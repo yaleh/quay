@@ -32,16 +32,101 @@ Deliver the versioned, lossless Quay domain-history contract and a zero-model, m
 
 ## Acceptance Criteria
 
-- [ ] `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs` exits 0 with nonzero executed test count; positive and negative cases exercise the shipping validator for all fields/states in Plan 2-3 and the representative fixture bundle, including absent relations != evaluated-zero and lossless 16-theme multilabel round-trip.
-- [ ] `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs` exits 0; capability subprocess tests call the public zero-model CLI, compare machine fields to the contract, assert zero model/launcher calls and no run/latest writes, and reject unknown kind by a named nonzero error.
-- [ ] `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs` exits 0; registered external leaf analyzer/fact-source dispatch succeeds without a central conditional edit, while duplicate/unknown/malformed registration refuses. Anti-rollback tests pin legacy claims schema/default/latest behavior and ensure domain capabilities do not claim unimplemented coverage.
-- [ ] `node scripts/analysis/domain-history-contract.mjs --check` exits 0 after importing the actual implementation and validating schema, fixtures and documentation together; malformed/cross-scope/hash/cursor and removed-implementation negative controls produce named nonpass, not false zero data.
+- [x] `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs` exits 0 with nonzero executed test count; positive and negative cases exercise the shipping validator for all fields/states in Plan 2-3 and the representative fixture bundle, including absent relations != evaluated-zero and lossless 16-theme multilabel round-trip.
+- [x] `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs` exits 0; capability subprocess tests call the public zero-model CLI, compare machine fields to the contract, assert zero model/launcher calls and no run/latest writes, and reject unknown kind by a named nonzero error.
+- [x] `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs` exits 0; registered external leaf analyzer/fact-source dispatch succeeds without a central conditional edit, while duplicate/unknown/malformed registration refuses. Anti-rollback tests pin legacy claims schema/default/latest behavior and ensure domain capabilities do not claim unimplemented coverage.
+- [x] `node scripts/analysis/domain-history-contract.mjs --check` exits 0 after importing the actual implementation and validating schema, fixtures and documentation together; malformed/cross-scope/hash/cursor and removed-implementation negative controls produce named nonpass, not false zero data.
 
 ## Definition of Done
 
-- [ ] Operate the shipping capability command and validator, retain exact commands, code revision, stdout and exit codes in task Evidence, and rerun the criterion against the final implementation. This task establishes contract correctness, not real model quality or release completion.
-- [ ] Positive/negative fixture arms, capability no-side-effect arm, registry dispatch arm and legacy claims anti-rollback arms actually pass through scripts/test.sh. Tests use node:test and a declared test group, isolated configured workspaces, no live models and no nested builds.
-- [ ] The criterion and reference share the shipping semantic contract and cannot pass on file presence alone; source registration remains a narrow seam. Do not modify old completed task/goal records, Cloudpit files or global provider status policy. Record relevant dependency-direction checks or honestly unmeasured architecture axes.
+- [x] Operate the shipping capability command and validator, retain exact commands, code revision, stdout and exit codes in task Evidence, and rerun the criterion against the final implementation. This task establishes contract correctness, not real model quality or release completion.
+- [x] Positive/negative fixture arms, capability no-side-effect arm, registry dispatch arm and legacy claims anti-rollback arms actually pass through scripts/test.sh. Tests use node:test and a declared test group, isolated configured workspaces, no live models and no nested builds.
+- [x] The criterion and reference share the shipping semantic contract and cannot pass on file presence alone; source registration remains a narrow seam. Do not modify old completed task/goal records, Cloudpit files or global provider status policy. Record relevant dependency-direction checks or honestly unmeasured architecture axes.
+
+## Evidence
+
+Revision `d3bb12aa3` on branch `task/gap-domain-history-contract-capabilities`; Node v24.21.0; worktree
+`/home/yale/work/quay-worktrees/gap-domain-history-contract-capabilities`. `scripts/test.sh` consumes
+prebuilt dist and refuses a stale bundle, so dist was rebuilt INSIDE this worktree first
+(`node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs &&
+bash plugin/scripts/sync-vendor.sh --sync-dist` ⇒ exit 0) — a real build step in a private worktree,
+not a build inside any test.
+
+AC-1/AC-2/AC-3 — `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs` ⇒ **exit 0**,
+`ℹ tests 17 / ℹ pass 17 / ℹ fail 0 / ℹ skipped 0` (nonzero executed count). Arms and what each measured:
+- fixture: 18 committed cases evaluated by the shipping evaluator — report=11, capabilities=2, cursor=5;
+  each `invalid` case must be refused with the EXACT code it names (a wrong-reason refusal fails).
+- lossless: representative report has 16 themes / 24 labels (7 multilabel, incl. a 3-label member);
+  canonical → parse → canonical is byte-identical, labels and member label sets step-by-step equal.
+- absent vs evaluated-zero: the two cases canonicalise to different bytes (`b443abed…` vs `f27940d1…`)
+  and relabelling one into the other is refused (`collection-state-mismatch`).
+- six-state vocabulary: every state accepted in its own shape, and refused in every other
+  (coverage count rules, reason/omitted rules, `truncated-without-omission`, `observed-through-*`).
+- clocks: 6 accepted basis/precision combinations, 8 refused (coarse→instant widening, integer-only
+  precisions, open-interval flag inconsistency, inverted interval, relabelled clock,
+  `closed-after-observation-cutoff`).
+- relations/subjects/evidence: original kind verbatim, direction, multi-evidence, claims-encoded
+  structure refused, resolved/unresolved identity rules, traversal//absolute//scheme/home locators
+  refused, excerpt-hash mismatch/pairing, by-hash-only vs present-empty excerpt remain distinct.
+- derived readings: development change classification and the three-valued comparison cannot be
+  asserted against their own values; `缺值` never reads as `不一致`.
+- capability subprocess (see AC-2 below) and registry/derivation/anti-rollback arms (AC-3).
+
+AC-2 — subprocess `node --no-warnings --experimental-strip-types packages/quay/bin/quay.ts report
+capabilities --json` in an isolated temp workspace whose PATH holds ONLY sentinel binaries
+(`claude`, `git`, `bash`, `sh`, `node`, `quay-launch.sh`, `curl`, each writing a marker) ⇒ **exit 0**;
+marker dir EMPTY (no launcher could have run), workspace dir EMPTY after the run, no `.quay/reports`
+created. The CLI document deep-equals `buildCapabilitiesDocument()` (canonical), and its machine
+fields equal the contract module's (`sourceStates`, `sourceKinds`, `fieldAuthorities`, `clockBases`,
+`clockPrecisions`, `relationDirections`, `selectionModes`, `collections`, `comparisonStates`,
+`cursorStates`, `reportSchema`, `contractVersion`). `--kind not-a-kind --json` ⇒ **exit 1**,
+`{evaluated:false, refusal:"unknown-kind", kind:"not-a-kind", supportedKinds:[report-claims,domain-history]}`,
+no `kinds` array, no marker fired, nothing written. `--kind domain-history` still lists ALL kinds
+(addressing, not filtering).
+
+AC-3 — a fact-source leaf DEFINED IN THE TEST FILE (`commit`, registrationId `test/commit-leaf/v1`)
+registers and dispatches through `registry.ts` with no central conditional edit; duplicate →
+`duplicate-registration`, out-of-vocabulary → `unknown-source`, no-collector → `malformed-registration`,
+known-but-unregistered dispatch → `unregistered-source`, a lying reading (state vs count/records) →
+`reading-invalid`. The capability document is DERIVED: injecting a registry changes the advertised
+`registrationId` for `commit`, and the shipping registry still advertises `null`. Analyzer seam:
+`unregistered-kind` ≠ `unknown-kind`. Anti-rollback: `DEFAULT_ANALYSIS_KIND=report-claims`,
+`ANALYSIS_KINDS[0]=report-claims`, `REPORT_DOC_SCHEMA=quay-report/v1`,
+`REPORT_SNAPSHOT_SCHEMA=quay-report-snapshot/v1`, `REPORT_LAYOUT.latestFile=.quay/reports/latest.json`;
+domain `run`/`publish` stay `unsupported`, and zero domain sources are advertised as evaluated.
+
+AC-4 — `node scripts/analysis/domain-history-contract.mjs --check` ⇒ **exit 0**,
+`7 pass · 0 fail · 0 not-evaluated`:
+`IMPORT`, `SURFACE` (22 exports callable; `{}` refused with 13 named codes; a minimal valid probe
+accepted — a validator that accepted everything would fail this arm), `FIXTURE`, `DOCS` (the doc's
+report example is accepted by `validateDomainReport` and its capabilities example EQUALS the shipping
+document — a stale example reds), `CAPABILITIES`, `NEGATIVE` (cross-scope evidence → `evidence-scope-mismatch`;
+stale hash → `report-hash-mismatch`; absent→evaluated-zero → `collection-state-mismatch`; malformed JSON →
+`parse-error`; cursor `ok`/`cross-scope`/`foreign-report`/`foreign-analysis`/`foreign-query`/`malformed`),
+`ANTIROLLBACK` (legacy claims constants unchanged; the 3 domain modules carry 5 import declarations —
+`kernel/sha256`, `semantic-fingerprint`, `./contract.ts`, `./registry.ts` — none reaching
+`report/report-service`, `report/report-call` model host or `plugin/`, checked positionally).
+
+Removed-implementation control (run, observed, restored): moving `contract.ts` aside ⇒ **exit 1**,
+`FAIL IMPORT IMPLEMENTATION-UNREADABLE: Cannot find module …`; restoring it ⇒ **exit 0**. Absent
+implementation never aggregates to a green reading.
+
+Two JSON examples in `docs/references/domain-history-contract.md` are machine-validated in the DOCS
+arm; the capabilities example must equal the shipping document, so the reference cannot drift silently.
+
+Architecture axes (ADR-007) — readings taken on the committed revision via archguard MCP
+(`archguard_analyze` scope `packages/quay/src/semantic/domain-history`, staleness=fresh, head d3bb12aa3):
+- L_D archguard: cycles=0 (class-level cycle detection over 82 entities / 254 relations in the 3 new modules)
+- L_G archguard: entities=82 interfaces=42 functions=40 relations=254 (call=55 dependency=50 composition=36); package-level graph is NOT available for TypeScript (`packageGraphKind=none`), so the package-level reading of this axis remains unmeasured rather than assumed clean
+- dependency direction: the domain contract/registry/capabilities modules reach only `kernel/` and
+  `semantic/semantic-fingerprint.ts`; no edge to the report service, the model host or `plugin/**`
+  (the criterion's ANTIROLLBACK arm re-checks this positionally on every run)
+
+Not claimed by this task: no collector is implemented (every source family reads `unimported`), no
+domain-history generator exists (`run`/`publish` advertised `unsupported`), and nothing here speaks to
+model quality, release or installation. The 400 KiB fixture repeats the representative document for
+each invalid arm because every case must be a complete document the shipping validator can judge; the
+provenance block records that the sample is de-identified and carries no consumer ids or UI DTOs.
 
 ## Touches
 
