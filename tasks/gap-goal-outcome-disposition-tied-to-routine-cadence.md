@@ -2,7 +2,7 @@
 id: gap-goal-outcome-disposition-tied-to-routine-cadence
 title: goal-outcome-disposition 只在 refresh 例程被「调用」时才落盘：绕过例程的载体发布（拷入 canonical /
   直接跑 producer）让 AC-988 最多红 2 小时
-status: ready
+status: done
 labels:
   - gap
   - defect

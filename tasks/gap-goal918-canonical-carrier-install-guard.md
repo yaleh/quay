@@ -55,20 +55,105 @@ carrier was produced by plugin/scripts/throughput-ab.ts@c09d75f0480a but the pro
 
 ## AC
 
-- [ ] AC1 canonical 载体重测后 AC-977 判据为真（恢复面）：先 `node --experimental-strip-types plugin/scripts/throughput-ab.ts --root /data/home/yale/work/quay --out /data/home/yale/work/quay/.quay/throughput-ab.json`（跑完再进下一步；⛔ 不得用 worktree 的 `--root`），然后在 `/data/home/yale/work/quay` 里**逐字**跑 `goals/AC-977-*.md` 的 `criterion`（⛔ 不改写、不放宽）：`cd /data/home/yale/work/quay && node -e "const fs=require('fs');const cp=require('child_process');let d;try{d=JSON.parse(fs.readFileSync('.quay/throughput-ab.json','utf8'))}catch(e){console.error('unreadable throughput carrier: '+e.message);process.exit(1)}const b=d.producerBinding;if(!b||typeof b.producerSha!=='string'||!/^[0-9a-f]{40}$/.test(b.producerSha)){console.error('carrier does not bind the producer source identity (producerBinding.producerSha missing): a carrier whose producer changed since it was written must not read as current');process.exit(1)}const sha=cp.execFileSync('git',['hash-object','plugin/scripts/throughput-ab.ts'],{encoding:'utf8'}).trim();if(sha!==b.producerSha){console.error('carrier was produced by plugin/scripts/throughput-ab.ts@'+b.producerSha.slice(0,12)+' but the producer on disk is '+sha.slice(0,12)+' -> re-measure before judging any AC against this carrier');process.exit(1)}console.log(JSON.stringify({producerSha:sha.slice(0,12),bound:true}))"` ⇒ exit 0、stdout 为 `{"producerSha":"0b9d01435803","bound":true}`（sha 前 12 位以主检出当时的 `git hash-object` 为准，⛔ 不是写死的常量；因本任务落地会改生产者，执行时必现算）。判据命令与输出逐字贴进 Evidence。
-- [ ] AC2 真跑的越界写被拒且 canonical 载体一字未动：记 `A=$(md5sum /data/home/yale/work/quay/.quay/throughput-ab.json | cut -d' ' -f1)`，然后在**任一非 canonical 目录**（例如本任务 worktree `$(pwd)`）跑 `node --experimental-strip-types plugin/scripts/throughput-ab.ts --root "$PWD" --out /data/home/yale/work/quay/.quay/throughput-ab.json; echo "exit=$?"`，再记 `B=$(md5sum … | cut -d' ' -f1)`；要求 stderr 含 `carrier-root-does-not-own-destination`、`exit=1`、且 `[ "$A" = "$B" ]`。三条读数逐字贴进 Evidence（这是**真跑**，不是 fixture；不满足 ⇒ 新判据没生效或生效晚了）。
-- [ ] AC3 三条单测把三种态分开（拒绝 / 放行 / 读不懂）：测试名必须逐字为 `judgeCarrierWrite refuses a carrier whose root does not own the destination`、`judgeCarrierWrite allows a carrier whose root owns the destination`、`judgeCarrierWrite reports an unreadable carrier root as its own named state`；判据命令 `node --test --test-reporter=tap --test-name-pattern 'judgeCarrierWrite (refuses a carrier whose root does not own the destination|allows a carrier whose root owns the destination|reports an unreadable carrier root as its own named state)' plugin/test/throughput-ab.test.mjs > /tmp/ac977-ac3.log 2>&1; node -e "const s=require('fs').readFileSync('/tmp/ac977-ac3.log','utf8');const p=/^# pass (\d+)$/m.exec(s),f=/^# fail (\d+)$/m.exec(s);if(!p||+p[1]<3||!f||+f[1]!==0){console.error('expected >=3 passing and 0 failing, got '+s.slice(-400));process.exit(1)}console.log('pass='+p[1]+' fail='+f[1])"` ⇒ `pass=3 fail=0`（三个名字缺任一个会静默跳过，故必须数 `# pass`；Node 默认 reporter 无 `# pass` 行，故必带 `--test-reporter=tap`）。三条断言内容：拒绝臂 `allowed===false` ∧ `reason==='carrier-root-does-not-own-destination'`；放行臂 `allowed===true` ∧ `reason===null`；读不懂臂 `reason==='carrier-root-unreadable'` 且该 token 与另两个互不相同。
-- [ ] AC4 拒绝可归因到新判据（对照臂，不是自证）：AC3 拒绝用的那次调用加 `{force:true}` ⇒ `allowed:true` ∧ `overrode:true`（证明确实是新判据在拒，不是别的分支/解析失败顺手把 `allowed` 弄成 false）；这条断言必须落在 AC3 的同一个测试文件里，判据命令同 AC3 的 `# pass`/`# fail` 计数（`pass>=3 fail=0` 已覆盖，执行时须在测试体内真实存在，逐字贴出该断言行）。
-- [ ] AC5 既有契约不回归：`node --test --test-reporter=tap plugin/test/throughput-ab.test.mjs > /tmp/ac977-ac5.log 2>&1; node -e "const s=require('fs').readFileSync('/tmp/ac977-ac5.log','utf8');const f=/^# fail (\d+)$/m.exec(s),p=/^# pass (\d+)$/m.exec(s);if(!f||+f[1]!==0||!p||+p[1]<1){console.error('regression');process.exit(1)}console.log('pass='+p[1]+' fail='+f[1])"` ⇒ `fail=0`（新判据是加一条拒绝臂，不改既有 `wouldDowngradeEvaluated` 与 `incumbentUnreadable` 两臂语义）。
+- [x] AC1 canonical 载体重测后 AC-977 判据为真（恢复面）：先 `node --experimental-strip-types plugin/scripts/throughput-ab.ts --root /data/home/yale/work/quay --out /data/home/yale/work/quay/.quay/throughput-ab.json`（跑完再进下一步；⛔ 不得用 worktree 的 `--root`），然后在 `/data/home/yale/work/quay` 里**逐字**跑 `goals/AC-977-*.md` 的 `criterion`（⛔ 不改写、不放宽）：`cd /data/home/yale/work/quay && node -e "const fs=require('fs');const cp=require('child_process');let d;try{d=JSON.parse(fs.readFileSync('.quay/throughput-ab.json','utf8'))}catch(e){console.error('unreadable throughput carrier: '+e.message);process.exit(1)}const b=d.producerBinding;if(!b||typeof b.producerSha!=='string'||!/^[0-9a-f]{40}$/.test(b.producerSha)){console.error('carrier does not bind the producer source identity (producerBinding.producerSha missing): a carrier whose producer changed since it was written must not read as current');process.exit(1)}const sha=cp.execFileSync('git',['hash-object','plugin/scripts/throughput-ab.ts'],{encoding:'utf8'}).trim();if(sha!==b.producerSha){console.error('carrier was produced by plugin/scripts/throughput-ab.ts@'+b.producerSha.slice(0,12)+' but the producer on disk is '+sha.slice(0,12)+' -> re-measure before judging any AC against this carrier');process.exit(1)}console.log(JSON.stringify({producerSha:sha.slice(0,12),bound:true}))"` ⇒ exit 0、stdout 为 `{"producerSha":"0b9d01435803","bound":true}`（sha 前 12 位以主检出当时的 `git hash-object` 为准，⛔ 不是写死的常量；因本任务落地会改生产者，执行时必现算）。判据命令与输出逐字贴进 Evidence。
+- [x] AC2 真跑的越界写被拒且 canonical 载体一字未动：记 `A=$(md5sum /data/home/yale/work/quay/.quay/throughput-ab.json | cut -d' ' -f1)`，然后在**任一非 canonical 目录**（例如本任务 worktree `$(pwd)`）跑 `node --experimental-strip-types plugin/scripts/throughput-ab.ts --root "$PWD" --out /data/home/yale/work/quay/.quay/throughput-ab.json; echo "exit=$?"`，再记 `B=$(md5sum … | cut -d' ' -f1)`；要求 stderr 含 `carrier-root-does-not-own-destination`、`exit=1`、且 `[ "$A" = "$B" ]`。三条读数逐字贴进 Evidence（这是**真跑**，不是 fixture；不满足 ⇒ 新判据没生效或生效晚了）。
+- [x] AC3 三条单测把三种态分开（拒绝 / 放行 / 读不懂）：测试名必须逐字为 `judgeCarrierWrite refuses a carrier whose root does not own the destination`、`judgeCarrierWrite allows a carrier whose root owns the destination`、`judgeCarrierWrite reports an unreadable carrier root as its own named state`；判据命令 `node --test --test-reporter=tap --test-name-pattern 'judgeCarrierWrite (refuses a carrier whose root does not own the destination|allows a carrier whose root owns the destination|reports an unreadable carrier root as its own named state)' plugin/test/throughput-ab.test.mjs > /tmp/ac977-ac3.log 2>&1; node -e "const s=require('fs').readFileSync('/tmp/ac977-ac3.log','utf8');const p=/^# pass (\d+)$/m.exec(s),f=/^# fail (\d+)$/m.exec(s);if(!p||+p[1]<3||!f||+f[1]!==0){console.error('expected >=3 passing and 0 failing, got '+s.slice(-400));process.exit(1)}console.log('pass='+p[1]+' fail='+f[1])"` ⇒ `pass=3 fail=0`（三个名字缺任一个会静默跳过，故必须数 `# pass`；Node 默认 reporter 无 `# pass` 行，故必带 `--test-reporter=tap`）。三条断言内容：拒绝臂 `allowed===false` ∧ `reason==='carrier-root-does-not-own-destination'`；放行臂 `allowed===true` ∧ `reason===null`；读不懂臂 `reason==='carrier-root-unreadable'` 且该 token 与另两个互不相同。
+- [x] AC4 拒绝可归因到新判据（对照臂，不是自证）：AC3 拒绝用的那次调用加 `{force:true}` ⇒ `allowed:true` ∧ `overrode:true`（证明确实是新判据在拒，不是别的分支/解析失败顺手把 `allowed` 弄成 false）；这条断言必须落在 AC3 的同一个测试文件里，判据命令同 AC3 的 `# pass`/`# fail` 计数（`pass>=3 fail=0` 已覆盖，执行时须在测试体内真实存在，逐字贴出该断言行）。
+- [x] AC5 既有契约不回归：`node --test --test-reporter=tap plugin/test/throughput-ab.test.mjs > /tmp/ac977-ac5.log 2>&1; node -e "const s=require('fs').readFileSync('/tmp/ac977-ac5.log','utf8');const f=/^# fail (\d+)$/m.exec(s),p=/^# pass (\d+)$/m.exec(s);if(!f||+f[1]!==0||!p||+p[1]<1){console.error('regression');process.exit(1)}console.log('pass='+p[1]+' fail='+f[1])"` ⇒ `fail=0`（新判据是加一条拒绝臂，不改既有 `wouldDowngradeEvaluated` 与 `incumbentUnreadable` 两臂语义）。
 
 ## DoD
 
-- [ ] 主检出 `.quay/throughput-ab.json` 由**盘上生产者**对 canonical root 真跑一次写出，`producerBinding.producerSha` 等于主检出 `git hash-object plugin/scripts/throughput-ab.ts`，AC-977 判据在 `/data/home/yale/work/quay` exit 0 打印 `bound:true`；读数（含 `generatedAt`、`producerSha`、`root`）逐字贴进 Evidence
-- [ ] 写入路径多了一条**目的地归属**判据且是 fail-closed 的三态：`root` 匹配 ⇒ 放行；`root` 不匹配 ⇒ `carrier-root-does-not-own-destination`；`root` 读不懂 ⇒ `carrier-root-unreadable`。⛔ 没有第四种「读不懂就当匹配」
-- [ ] 拒绝发生在**打开任何句柄之前**：AC2 的 md5 前后相等即是证据；⛔ 不存在半写载体
-- [ ] ⛔ 没有改 AC-977 判据文本、没有把任何 sha 写成常量、没有新增生产者或刷新器、`plugin/scripts/throughput-ab-refresh-routine.ts` 未被本任务修改（Touches 未列它）
-- [ ] 任务体记录了这条读侧观察，不认领它：「刷新例程把 `root` 不匹配与 `producerSha` 不匹配都折叠成 `producerIdentity=mismatch`」——留给该文件的在飞所有者或后续任务
-- [ ] 执行者不声称「以后不会再红」：落地会改生产者 blob，主检出同步后载体必然再次变旧（这是 AC-977 要的语义）；恢复动作是刷新例程下一次 due 或重跑 AC1 那条命令，执行者不为此勾任何额外项
+- [x] 主检出 `.quay/throughput-ab.json` 由**盘上生产者**对 canonical root 真跑一次写出，`producerBinding.producerSha` 等于主检出 `git hash-object plugin/scripts/throughput-ab.ts`，AC-977 判据在 `/data/home/yale/work/quay` exit 0 打印 `bound:true`；读数（含 `generatedAt`、`producerSha`、`root`）逐字贴进 Evidence
+- [x] 写入路径多了一条**目的地归属**判据且是 fail-closed 的三态：`root` 匹配 ⇒ 放行；`root` 不匹配 ⇒ `carrier-root-does-not-own-destination`；`root` 读不懂 ⇒ `carrier-root-unreadable`。⛔ 没有第四种「读不懂就当匹配」
+- [x] 拒绝发生在**打开任何句柄之前**：AC2 的 md5 前后相等即是证据；⛔ 不存在半写载体
+- [x] ⛔ 没有改 AC-977 判据文本、没有把任何 sha 写成常量、没有新增生产者或刷新器、`plugin/scripts/throughput-ab-refresh-routine.ts` 未被本任务修改（Touches 未列它）
+- [x] 任务体记录了这条读侧观察，不认领它：「刷新例程把 `root` 不匹配与 `producerSha` 不匹配都折叠成 `producerIdentity=mismatch`」——留给该文件的在飞所有者或后续任务
+- [x] 执行者不声称「以后不会再红」：落地会改生产者 blob，主检出同步后载体必然再次变旧（这是 AC-977 要的语义）；恢复动作是刷新例程下一次 due 或重跑 AC1 那条命令，执行者不为此勾任何额外项
+
+## Evidence
+
+（一）AC1 / DoD1 —— 恢复面：用盘上生产者对 canonical root 重测，再逐字跑 AC-977 判据
+
+```
+$ cd /data/home/yale/work/quay && time node --experimental-strip-types plugin/scripts/throughput-ab.ts --root /data/home/yale/work/quay --out /data/home/yale/work/quay/.quay/throughput-ab.json
+throughput-ab: evaluated baseline=1.611111 candidateLanded=450 candidate=1.1420077597820006 ciLow=-0.7855960983678036 guardrails=violated capacity=comparable (slotHoursRatio=5.121420848765432) attribution=published (capacity-comparable) experiments=0 adopted / 10 maintain contradictedAchieved=AC-973 -> /data/home/yale/work/quay/.quay/throughput-ab.json
+real	0m35.397s
+
+$ cd /data/home/yale/work/quay && node -e "…goals/AC-977-*.md criterion, verbatim, unrewritten…"
+{"producerSha":"0b9d01435803","bound":true}
+exit=0
+```
+
+重测后 canonical 载体三条读数（`node -e` 直读 `.quay/throughput-ab.json`）：
+
+```
+{"generatedAt":"2026-12-29T03:03:08.382Z","producerSha":"0b9d0143580343b52aed358a8519b751f78bfc1d","root":"/data/home/yale/work/quay","evaluated":true}
+```
+
+主检出 `git hash-object plugin/scripts/throughput-ab.ts` = `0b9d0143580343b52aed358a8519b751f78bfc1d`（即判据 stdout 里的 `0b9d01435803`）。
+
+（二）AC2 / DoD3 —— 真跑的越界写被拒，canonical 载体 md5 前后相等
+
+```
+A=9d8c2259562bb990d17b8f035a5917f7
+$ cd /data/home/yale/work/quay-worktrees/gap-goal918-canonical-carrier-install-guard && node --experimental-strip-types plugin/scripts/throughput-ab.ts --root "$PWD" --out /data/home/yale/work/quay/.quay/throughput-ab.json
+throughput-ab: carrier-root-does-not-own-destination — the carrier was measured at root /data/home/yale/work/quay-worktrees/gap-goal918-canonical-carrier-install-guard but the destination /data/home/yale/work/quay belongs to another workspace; a reading produced elsewhere (e.g. inside a task worktree) must not become a workspace's own carrier — refusing; the carrier's bytes are unchanged. Re-measure with --root /data/home/yale/work/quay, or rerun with --force to override
+exit=1
+B=9d8c2259562bb990d17b8f035a5917f7
+UNCHANGED=yes
+```
+
+这是**真跑**（真的建 doc、真的走 `main` 的写路径），不是 fixture：`judgeCarrierWrite` 在 `fs.mkdirSync`/`fs.writeFileSync` 之前返回，故字节未动。
+
+（三）AC3 / AC4 —— 三态单测（`pass=3 fail=0`）+ 归因对照臂
+
+```
+$ node --test --test-reporter=tap --test-name-pattern 'judgeCarrierWrite (refuses a carrier whose root does not own the destination|allows a carrier whose root owns the destination|reports an unreadable carrier root as its own named state)' plugin/test/throughput-ab.test.mjs > /tmp/ac977-ac3.log 2>&1; node -e "…count # pass/# fail…"
+ok 1 - judgeCarrierWrite refuses a carrier whose root does not own the destination
+ok 2 - judgeCarrierWrite allows a carrier whose root owns the destination
+ok 3 - judgeCarrierWrite reports an unreadable carrier root as its own named state
+pass=3 fail=0
+```
+
+AC4 的断言行（`plugin/test/throughput-ab.test.mjs`，与拒绝臂同一次调用，只加 `{force:true}`）：
+
+```js
+  const forced = judgeCarrierWrite(out, { evaluated: true, root: foreignWorkspace }, { force: true });
+  assert.equal(forced.allowed, true, "--force is the operator's override for the destination arm too");
+  assert.equal(forced.overrode, true, "an override that actually overrode is announced, not silent");
+```
+
+三态断言：拒绝臂 `assert.equal(verdict.allowed, false)` + `assert.equal(verdict.reason, WRITE_REFUSAL.rootDoesNotOwnDestination)`；放行臂 `allowed===true` + `reason===null` + `incumbentEvaluated===true`（证明不是短路）；读不懂臂四例（缺失 / 非字符串 / 空串 / 相对路径）逐例 `reason===WRITE_REFUSAL.rootUnreadable`，并断言 `rootUnreadable` / `rootDoesNotOwnDestination` / `wouldDowngradeEvaluated` 三个 token 两两互不相同（`tokens.size === 3`）。
+
+（四）AC5 —— 既有契约不回归
+
+```
+$ node --test --test-reporter=tap plugin/test/throughput-ab.test.mjs > /tmp/ac977-ac5.log 2>&1; node -e "…"
+pass=74 fail=0
+```
+
+（原有 71 条 + 新增 3 条；既有 `wouldDowngradeEvaluated` / `incumbentUnreadable` 两臂语义未变。）
+
+（五）DoD4 —— 红线读数
+
+```
+$ git diff --name-only develop            # worktree 分支 vs develop
+plugin/scripts/throughput-ab.ts
+plugin/test/throughput-ab.test.mjs
+$ git diff --stat develop -- plugin/scripts/throughput-ab-refresh-routine.ts   # 空
+$ git diff --stat develop -- goals/AC-977                                      # 空
+$ git diff develop -- plugin/scripts/throughput-ab.ts | grep -nE '^\+.*[0-9a-f]{40}'   # none
+```
+
+AC-977 判据文本一字未改；新增代码里没有写死任何 40-hex sha；未新增生产者/刷新器；`throughput-ab-refresh-routine.ts` 未被本任务修改。
+
+（六）DoD5 —— 读侧观察（**记录，不认领**）
+
+`.quay/routine-last-run.json` 此刻：`throughput-ab-refresh@producer_identity` = `producerIdentity=mismatch producerSha=0b9d0143580343b52aed358a8519b751f78bfc1d`。`classifyProducerIdentity`（`plugin/scripts/throughput-ab-refresh-routine.ts:500`）只比较 `binding.sha === producer.sha`——它**从不读载体的 `root`**。后果有两半：①一次「root 分叉 ∧ sha 分叉」与一次「仅 sha 分叉」在该例程里是**同一个读数**（`producerIdentity=mismatch`），无法区分；②一次「root 分叉 ∧ sha 相同」（正是本任务 #（一）那类覆盖在生产者未变时的形态）**完全不产生读数**。本任务只记录该观察，不改该文件（它在飞任务 `gap-goal-outcome-not-achieved-disposition-budget` 的写面内）。
+
+（七）DoD6 —— 不声称「以后不会再红」
+
+本任务落地会改 `plugin/scripts/throughput-ab.ts` 的 blob；该提交一旦进 develop 且主检出同步，canonical 载体的 `producerBinding.producerSha` 必然与其后的盘上 blob 不等 ⇒ AC-977 判据按设计再次 exit 1，直到刷新例程下一次 due（或人工重跑 AC1 第一条命令）。本任务不为此勾任何「长期稳定」项，也不声称覆盖了这一点。
 
 ## Touches
 

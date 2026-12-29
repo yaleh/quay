@@ -320,11 +320,14 @@ import {
   coldstartCarrierRoutineFromConfig,
 } from "./coldstart-carrier-routine.ts";
 import {
+  CARRIER_DISPOSITION_RECONCILE_PRODUCER,
   DEFAULT_INTERVAL_MINUTES as DEFAULT_THROUGHPUT_AB_REFRESH_INTERVAL_MIN,
   GOAL_OUTCOME_DISPOSITION_FACT,
   ROUTINE_NAME as THROUGHPUT_AB_REFRESH_ROUTINE_NAME,
   formatThroughputAbRefreshAssembly,
+  reconcileGoalOutcomeDisposition,
   throughputAbRefreshRoutineFromConfig,
+  type CarrierDispositionReconcileReading,
 } from "./throughput-ab-refresh-routine.ts";
 // READY-POOL-APPLY-OVERHEAD-A/B-REFRESH 轨道（tasks/gap-meta-ready-pool-apply-overhead-ab-refresh-
 // routine，GOAL-921 / AC-1000）：AC-995 / AC-996 / AC-1000 每轮读的
@@ -3952,6 +3955,20 @@ export interface QualityGateLoopOptions {
   /** 哪些 Fact 一产出就落一行（见 `IMMEDIATE_CARRIER_FACTS`）。缺省 = 生产集合；`[]` 是负臂
    *  （等价于「删掉即时落盘」这个改坏实现）：同一份 fixture 上 AC-988 判据必须因此变假。 */
   immediateCarrierFacts?: readonly string[];
+  /** 每轮对账（task gap-goal-outcome-disposition-tied-to-routine-cadence；生产读数
+   *  2026-12-29T02:26:49Z：载体窗口终点之后的 32 个 quality 轮零处置记录，而下一次例程调用还有 2h）。
+   *
+   *  处置记录过去只由 `throughput-ab-refresh` 例程的 `run()` 返回值发出 ⇒ 只在**例程被调用的轮**
+   *  存在；而载体的**写入**不止例程一条路（① 把别处产出的载体拷进 canonical 路径；② 直接跑
+   *  `throughput-ab.ts --root <root> --out <root>/.quay/throughput-ab.json`）。两条路都不经过例程
+   *  ⇒ 它们落地的窗口没有任何人处置，AC-988 因此最多红 2h。
+   *
+   *  `true` ⇒ 轮装配处在例程循环**之后**补一次「载体比末条 disposition 新 ⇒ 现在就处置」的对账：
+   *  读一次载体 + 扫一次轮记录尾部（⛔ 不跑 producer、⛔ 不写载体、⛔ 不新增写者），需要处置时用
+   *  例程**同一个** `buildGoalOutcomeDispositionFact` 造 Fact、用**同一个** `flushImmediateFactRecords`
+   *  落盘。缺省 `false`：只有 quality 的 main 在 `throughput-ab-refresh` 例程 `enabled` 时打开——
+   *  本循环被 goal/meta 两种 kind 共用，⛔ 不在它们的工作区里凭空产处置记录。 */
+  reconcileCarrierDisposition?: boolean;
 }
 
 /** 停机时给**在飞例程**的协作宽限（ms）。
@@ -4088,8 +4105,19 @@ export function computeRoundRecord(args: {
   /** 本轮 `forceDue` **读不到输入**（`evaluated:false`）的例程名。它与 `forceDueRoutines:[]` 不同形：
    *  「判不了 ⇒ 回落到间隔」不是「判过、不需要强制」（硬规则 3b）。 */
   forceDueUnevaluated?: readonly string[];
+  /** 每轮对账的读数（task gap-goal-outcome-disposition-tied-to-routine-cadence）。⛔ 缺省 = 键缺席，
+   *  语义是「本循环没开这个机制」；开了但没东西要处置时它是**在场**的（`emitted:false` + 具名
+   *  `reason`）——「对账跑了、没有要处置的」与「对账没跑」不得同形（硬规则 3b）。 */
+  carrierDispositionReconcile?: {
+    evaluated: boolean;
+    emitted: boolean;
+    reason: CarrierDispositionReconcileReading["reason"];
+    carrierWindowEnd: string | null;
+    lastDispositionWindowEnd: string | null;
+    lastDispositionTs: string | null;
+  };
 }): Record<string, unknown> {
-  const { round, runId, pid, at, facts, halted = false, skippedRoutines = [], stoppedMidRound = false, watchdogs = [], forceDueRoutines = [], forceDueUnevaluated = [] } = args;
+  const { round, runId, pid, at, facts, halted = false, skippedRoutines = [], stoppedMidRound = false, watchdogs = [], forceDueRoutines = [], forceDueUnevaluated = [], carrierDispositionReconcile } = args;
   // 轮级界 = 本轮各例程界里的**最大**有限值；没有任何有限界（未跑 / 全部不设限）⇒ null。
   // ⛔ 不折成 0 或 Infinity：那两种取值会与「设了一个界」同形（硬规则 3b）。
   const finite = watchdogs.map((w) => w.watchdogMs).filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
@@ -4108,6 +4136,8 @@ export function computeRoundRecord(args: {
     // ⛔ 丢掉内部的 `ms`（可能 Infinity ⇒ JSON 变 null，与「没有界」同形）。
     watchdogs: watchdogs.map((w) => ({ routine: w.routine, watchdogMs: w.watchdogMs, bounded: w.bounded, source: w.source })),
     watchdogMs: finite.length > 0 ? Math.max(...finite) : null,
+    // 每轮对账的读数：只在**本循环开了**这个机制时在场（键缺席 = 没开 ⇒ 两种态不共形）。
+    ...(carrierDispositionReconcile === undefined ? {} : { carrierDispositionReconcile }),
   };
 }
 
@@ -4335,6 +4365,9 @@ async function runRoutineWithWatchdog(
 export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): Promise<number> {
   const { root, intervalMs, once, maxRounds, roundLogFile, runId, json, pidFile, routines } = opts;
   const controlStateRel = opts.controlStateRel ?? QUALITY_CONTROL_STATE_REL;
+  /** 每轮对账开关（task gap-goal-outcome-disposition-tied-to-routine-cadence）。见接口注释：
+   *  缺省 `false`，只有 quality 的 main 在例程 enabled 时打开。 */
+  const reconcileCarrierDisposition = opts.reconcileCarrierDisposition === true;
   /** 哪些 Fact 一产出就落一行（见 `IMMEDIATE_CARRIER_FACTS`）。缺省 = 生产集合；`[]` 是负臂/改坏
    *  实现的等价物（同一份 fixture 上关掉即时落盘 ⇒ AC-988 判据必须为假，否则它测的不是这件事）。 */
   const immediateCarrierFacts = opts.immediateCarrierFacts ?? IMMEDIATE_CARRIER_FACTS;
@@ -4538,11 +4571,46 @@ export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): 
         facts.push(stampFactOutcome({ name: r.name, value: null, state: "failed", reason: `routine threw: ${(e as Error).message}` }, "failed"));
       }
     }
+    // ── 每轮对账：载体比末条 disposition 新 ⇒ 现在就处置 ─────────────────────────────────────────
+    // （task gap-goal-outcome-disposition-tied-to-routine-cadence；开关语义见
+    // `QualityGateLoopOptions.reconcileCarrierDisposition`）
+    // ⛔ 只读：读一次载体 + 扫一次轮记录尾部；⛔ 不 spawn producer、⛔ 不写载体 ⇒ 例程仍是载体的唯一写者。
+    // 位置在例程循环**之后**：例程本轮若 promote 了新载体并已交出 disposition，末条 disposition 就是它，
+    // 这里因此不会为同一窗口再写一条；例程整轮**没被调用**（间隔未到）时，这里正是唯一会发处置记录的地方。
+    let reconcileReading: CarrierDispositionReconcileReading | null = null;
+    if (reconcileCarrierDisposition) {
+      reconcileReading = reconcileGoalOutcomeDisposition({ root: resolveRoot, roundLogFile });
+      if (reconcileReading.shouldEmit && reconcileReading.fact !== null) {
+        const reconciled = [reconcileReading.fact];
+        facts.push(...reconciled);
+        // 复用**同一**落盘路径（⛔ 第二条写者）：这条读数与例程交出的处置记录同形、同样立即可见。
+        // `routine` 记对账器自己的名字——「谁产出了这条读数」必须可答（硬规则 3b：⛔ 冒称例程跑过）。
+        flushImmediateFactRecords(roundLogFile, {
+          round, runId, pid: process.pid, at: new Date().toISOString(),
+          routine: CARRIER_DISPOSITION_RECONCILE_PRODUCER,
+          facts: reconciled, names: [GOAL_OUTCOME_DISPOSITION_FACT],
+        });
+      }
+    }
     const rec = computeRoundRecord({
       round, runId, pid: process.pid, at: new Date().toISOString(), facts, halted,
       skippedRoutines: skipped, stoppedMidRound, watchdogs,
       // 第二道 due 时钟的读数：`[]` = 求值过、无强制项（⛔ 不是「字段缺席」）；未评估项单独一列。
       forceDueRoutines: [...forced], forceDueUnevaluated,
+      // 对账读数（键缺席 ⇔ 本循环没开这个机制 ⇒ 「对账跑了、没有要处置的」与「对账没跑」不同形）。
+      // ⛔ 不把 `fact` 抄进来：它已经在 `facts` 里。
+      ...(reconcileReading === null
+        ? {}
+        : {
+            carrierDispositionReconcile: {
+              evaluated: reconcileReading.evaluated,
+              emitted: reconcileReading.shouldEmit,
+              reason: reconcileReading.reason,
+              carrierWindowEnd: reconcileReading.carrierWindowEnd,
+              lastDispositionWindowEnd: reconcileReading.lastDispositionWindowEnd,
+              lastDispositionTs: reconcileReading.lastDispositionTs,
+            },
+          }),
     });
     try {
       fs.mkdirSync(path.dirname(roundLogFile), { recursive: true });
@@ -5102,7 +5170,7 @@ export async function main(argv: string[]): Promise<number> {
     readyPoolApplyOverheadAbRefreshRoutine: readyPoolApplyOverheadAbRefresh.routine,
   });
 
-  return runResidentQualityGateLoop({ root: rootDir, intervalMs: interval, once, maxRounds, roundLogFile, runId: resolvedRunId, json, pidFile, routines, routineWatchdogMs, kind: "quality" });
+  return runResidentQualityGateLoop({ root: rootDir, intervalMs: interval, once, maxRounds, roundLogFile, runId: resolvedRunId, json, pidFile, routines, routineWatchdogMs, kind: "quality", reconcileCarrierDisposition: throughputAbRefresh.enabled });
 }
 
 // Direct entry guard (gate-script-base convention)：仅当本文件是入口时跑 main()。
