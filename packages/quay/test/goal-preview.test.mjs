@@ -328,6 +328,50 @@ test("AC2: the snapshot carries the main checkout's .quay/ but never its instanc
   }
 });
 
+// ── the SECOND SITE of the snapshot-size policy (gap-refresh-snapshot-reports-carrier-over-bound-
+// swallowed, AC5 / 硬规则 5b) ─────────────────────────────────────────────────────────────────────
+// `refresh-worktree-quay.sh` was not the only copy of this policy: `PREVIEW_SNAPSHOT_SKIP_DIRS` here
+// claims to be "the same set", listed 4 directories and — because it predates commit 8047248d2 —
+// missed the report run store entirely. The goal side took the same hit (goal-GOAL-926: 9035 MiB
+// `.quay`). The report store is NOT one class, so the fix must not be one line either: `runs/` and
+// `snapshots/` are per-RUN HISTORY (a directory per run, never read by position), while
+// `latest.json` (`report-refresh-routine.ts`'s `LATEST_POINTER_REL`) and `previews/<revisionId>.json`
+// (AC-1008) are CURRENT STATE read BY POSITION. A `reports` entry in PREVIEW_SNAPSHOT_SKIP_DIRS would
+// kill the last two; the subtree list keeps them.
+test("AC2-report-store: the snapshot skips reports/runs + reports/snapshots (per-run history) but keeps latest.json and previews/<rev>.json", () => {
+  const main = fs.mkdtempSync(path.join(os.tmpdir(), "gp-snap-reports-main-"));
+  const dst = fs.mkdtempSync(path.join(os.tmpdir(), "gp-snap-reports-dst-"));
+  try {
+    const q = path.join(main, ".quay");
+    fs.mkdirSync(path.join(q, "reports", "runs", "rep-20261230T000000Z-abcdef"), { recursive: true });
+    fs.writeFileSync(path.join(q, "reports", "runs", "rep-20261230T000000Z-abcdef", "run.json"), "{\"run\":\"probe\"}\n", "utf8");
+    fs.mkdirSync(path.join(q, "reports", "snapshots"), { recursive: true });
+    fs.writeFileSync(path.join(q, "reports", "snapshots", "deadbeef.json"), "{\"snapshot\":true}\n", "utf8");
+    fs.mkdirSync(path.join(q, "reports", "previews"), { recursive: true });
+    fs.writeFileSync(path.join(q, "reports", "previews", "rev-abc123.json"), "{\"revision\":\"rev-abc123\"}\n", "utf8");
+    fs.writeFileSync(path.join(q, "reports", "latest.json"), "{\"report\":\"rep-20261230T000000Z-abcdef\"}\n", "utf8");
+    fs.writeFileSync(path.join(q, "config.yml"), "loop: {}\n", "utf8");
+
+    const r = snapshotQuayDirInto(main, dst);
+    assert.equal(r.state, "copied", JSON.stringify(r));
+    // (a) per-run HISTORY — skipped, and REPORTED as excluded (not silently absent).
+    assert.equal(fs.existsSync(path.join(dst, ".quay", "reports", "runs")), false, "reports/runs/** must not enter a preview snapshot");
+    assert.equal(fs.existsSync(path.join(dst, ".quay", "reports", "snapshots")), false, "reports/snapshots/** must not enter a preview snapshot");
+    assert.ok(
+      r.excluded.includes(path.join("reports", "runs") + "/"),
+      `reports/runs must be REPORTED as excluded, not silently missing: ${JSON.stringify(r.excluded)}`,
+    );
+    // (b) CURRENT STATE read by POSITION — must still land.
+    assert.ok(fs.existsSync(path.join(dst, ".quay", "reports", "latest.json")), "reports/latest.json must still be copied (LATEST_POINTER_REL)");
+    assert.ok(fs.existsSync(path.join(dst, ".quay", "reports", "previews", "rev-abc123.json")), "reports/previews/<revisionId>.json must still be copied (AC-1008)");
+    // (c) NEGATIVE CONTROL — the exclusion is scoped to the two subtrees, not to `reports/`.
+    assert.ok(fs.existsSync(path.join(dst, ".quay", "config.yml")), "ordinary current state must still be copied alongside them");
+  } finally {
+    fs.rmSync(main, { recursive: true, force: true });
+    fs.rmSync(dst, { recursive: true, force: true });
+  }
+});
+
 test("AC3: the AC-288 address-derivation block, run in the preview root, finds the preview serve", async () => {
   const fx = mkPreviewFixture();
   try {

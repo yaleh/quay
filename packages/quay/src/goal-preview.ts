@@ -94,6 +94,25 @@ export const PREVIEW_INSTANCE_FILES: readonly string[] = [
  *  that subtree — walking it would copy the in-progress worktree into the snapshot (and into itself).
  *  ⛔ Keep this entry in sync with the goal-merge base derivation. */
 export const PREVIEW_SNAPSHOT_SKIP_DIRS: readonly string[] = ["node-compile-cache", "manager-inbox", "outer-inbox", "goal-merge-worktrees"];
+/** Heavy `.quay/` **subtrees** (paths — NOT top-level directory names) a snapshot skips. Separate from
+ *  {@link PREVIEW_SNAPSHOT_SKIP_DIRS} because the granularity is different and that difference is the
+ *  whole point: `reports/**` (the report run store, commit 8047248d2) mixes per-RUN HISTORY with
+ *  CURRENT STATE that is read BY POSITION —
+ *    · `reports/runs/**` + `reports/snapshots/**` — history, one directory per run; never read from a
+ *      worktree by position. Copying them is what inflated every task worktree to 4587 / 9035 / 4810
+ *      MiB against a 512 MiB bound (task gap-refresh-snapshot-reports-carrier-over-bound-swallowed).
+ *    · `reports/latest.json` — `report-refresh-routine.ts`'s `LATEST_POINTER_REL`, read by position.
+ *    · `reports/previews/<revisionId>.json` — AC-1008 opens it by position.
+ *  ⇒ skipping the top-level NAME `reports` would kill the last two, so `reports` is deliberately NOT
+ *  in {@link PREVIEW_SNAPSHOT_SKIP_DIRS}; these two SUBTREES are skipped instead (硬规则 5b: the same
+ *  policy lives at a second site — refresh-worktree-quay.sh's `REFRESH_SNAPSHOT_EXCLUDE` — and both
+ *  were fixed in the same batch). */
+export const PREVIEW_SNAPSHOT_SKIP_TREES: readonly string[] = ["reports/runs", "reports/snapshots"];
+/** Skip predicate for a `.quay/`-relative path that is one of the heavy subtrees (or below one). */
+export function isPreviewSnapshotSkippedTree(rel: string): boolean {
+  const p = String(rel).split(path.sep).join("/").replace(/\/+$/, "");
+  return PREVIEW_SNAPSHOT_SKIP_TREES.some((t) => p === t || p.startsWith(`${t}/`));
+}
 /** Skip predicate for a whole file name matching the dated full-suite log convention. */
 export function isPreviewSnapshotSkippedLog(name: string): boolean {
   return /^full-suite-.*\.log$/.test(name);
@@ -260,6 +279,13 @@ export function snapshotQuayDirInto(mainRoot: string, previewRoot: string, opts:
       if (e.isDirectory()) {
         if (rel === "" && PREVIEW_SNAPSHOT_SKIP_DIRS.includes(e.name)) {
           excluded.push(`${childRel}/`);
+          continue;
+        }
+        // Heavy SUBTREES (a path, not a top-level name) — the report run store's per-run history.
+        // `reports/latest.json` and `reports/previews/**` sit NEXT TO them and must still be copied.
+        if (isPreviewSnapshotSkippedTree(childRel)) {
+          excluded.push(`${childRel}/`);
+          reasons.push(`${childRel}: report-run-store history (per-run; not current state)`);
           continue;
         }
         fs.mkdirSync(path.join(dst, childRel), { recursive: true });

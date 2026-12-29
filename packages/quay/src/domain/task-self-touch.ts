@@ -32,7 +32,7 @@
 //     gap-routine-semantic-dedup-scan-extract-touches-section-two-rules, whose finding measured the
 //     two rules diverging on 5 of 3518 store bodies (the local latch read ZERO entries there).
 
-import { normalizeTouchEntry, stripTouchQuotes } from "./touches-annotation.ts";
+import { normalizeTouchEntry, stripTouchQuotes, splitTouchEntryAlternatives } from "./touches-annotation.ts";
 
 /** Labels whose tasks are not dispatchable work: `fixture` (gate demos) and `ac` (AC records).
  *  The ready-pool already excludes both; `task_check` must not fail a task the pool never judges. */
@@ -88,7 +88,12 @@ export function parseTouchEntriesWithTags(touchesSection: string | null | undefi
     const tag = touchTagOf(entry);
     const path = normalizeTouchEntry(entry);
     if (!path) continue;
-    out.push({ path, tag });
+    // ONE bullet may declare MORE THAN ONE path — `A 或 B` names two real alternatives, and both are
+    // declarations (see splitTouchEntryAlternatives). Expanding here (rather than in the paths-only
+    // reader) is what keeps the tag-aware and the paths-only readers in PARITY: every downstream
+    // judge sees the same path LIST. Both alternatives inherit the line's tag — a `(new)` on an
+    // alternatives bullet describes the entry, and there is no per-alternative spelling.
+    for (const p of splitTouchEntryAlternatives(path)) out.push({ path: p, tag });
   }
   return out;
 }

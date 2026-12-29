@@ -23,11 +23,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { diagnoseTouches } from "../scripts/touches-parser.ts";
+import { diagnoseTouches, parseTouchEntries, parseTouchEntriesWithTags, extractTouchesSection } from "../scripts/touches-parser.ts";
+import { isConcreteTouchPathToken } from "../../packages/quay/src/domain/touches-annotation.ts";
 import {
   TOUCHES_PROBLEM_CODES,
   TOUCHES_READING_CODES,
@@ -115,6 +117,112 @@ for (const arm of PROBLEM_ARMS) {
 test("AC2 matrix: a fully clean declaration produces NO problem codes at all", () => {
   const d = diagnoseTouches(body("- plugin/scripts/foo.ts (new)", "- plugin/scripts/old.ts (delete)", "- plugin/test/x.test.mjs"));
   assert.deepEqual(d.problems, [], "a clean declaration must report nothing — otherwise 'clean' and 'broken' share a shape");
+});
+
+// ── the WHITESPACE annotation spelling (gap-refresh-snapshot-reports-carrier-over-bound-swallowed
+// AC7) ───────────────────────────────────────────────────────────────────────────────────────────
+// The trailing-paren strip cannot reach `path 或 alternative` / `path — 说明`, so those entries
+// parsed to a "path" that matches NO file. The AC chose option (b) — the parser ACCEPTS `A 或 B` and
+// returns BOTH candidates — because option "strip the tail" would silently narrow a declaration (the
+// 「或」 half is a real path, not prose). The dash spelling is an EXPLANATION, so its tail is stripped
+// (and ⛔ its tokens are NOT harvested: `… — 仅当本任务新增 plugin/scripts 文件时` would otherwise
+// declare the bare DIRECTORY `plugin/scripts`).
+const paths = (entries) => entries.map((e) => (typeof e === "string" ? e : e.path));
+
+test("AC7 negative control: the two REAL annotated entries resolve to their file (landed 0 → >0)", () => {
+  // Sample ① — the dash spelling, in the Touches of done task
+  // gap-worktree-quay-snapshot-copies-multi-gb-ledgers.
+  const dashEntry = "- plugin/scripts/capability-catalog-declarations.json — 仅当本任务新增 plugin/scripts 文件时";
+  // Sample ② — the 「或」 spelling, in the Touches of task gap-b3-arbitration-inflight-vs-backlog.
+  const huoEntry = "- plugin/scripts/slot-refill.ts 或派发脚本";
+  const landed = (p) => Number(spawnSync("git", ["log", "--oneline", "--", p], { cwd: REPO_ROOT, encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean).length);
+
+  for (const [label, entry, expected] of [
+    ["① dash", dashEntry, "plugin/scripts/capability-catalog-declarations.json"],
+    ["② 或", huoEntry, "plugin/scripts/slot-refill.ts"],
+  ]) {
+    const read = paths(parseTouchEntries(body(entry)));
+    assert.deepEqual(read, [expected], `${label}: the annotation must be stripped to the real path (got ${JSON.stringify(read)})`);
+    // TWO-STATE: the pre-fix reading (annotation merged into the path) is what the instrument saw as
+    // `landed=0`; the fixed reading must be >0. Both halves are printed — the negative one is the
+    // proof that the instrument was reading the wrong string, not that the file has no history.
+    const before = landed(`${expected}${label === "① dash" ? " — 仅当本任务新增 plugin/scripts 文件时" : " 或派发脚本"}`);
+    const after = landed(expected);
+    assert.equal(before, 0, `${label}: the PRE-FIX path (annotation merged in) must have 0 commits — that is the landed=0 reading`);
+    assert.ok(after > 0, `${label}: the fixed path must have history (landed>0), got ${after}`);
+    console.log(`# AC7 ${label}: pre-fix landed=${before} · post-fix landed=${after} · path=${expected}`);
+  }
+});
+
+test("AC7 alternatives: `A 或 B` returns BOTH candidate paths — neither is silently dropped", () => {
+  const read = paths(parseTouchEntries(body("- scripts/test.sh 或 plugin/scripts/full-suite-runner.ts")));
+  assert.deepEqual(read, ["scripts/test.sh", "plugin/scripts/full-suite-runner.ts"], "both alternatives are declared paths");
+  // A prose alternative is NOT a path — but the unambiguous path half must survive.
+  assert.deepEqual(paths(parseTouchEntries(body("- plugin/scripts/lifecycle.ts 或调用侧"))), ["plugin/scripts/lifecycle.ts"]);
+  assert.deepEqual(paths(parseTouchEntries(body("- plugin/scripts/full-suite-runner.ts 或外层接线"))), ["plugin/scripts/full-suite-runner.ts"]);
+  // ⛔ the dash spelling must NOT harvest its explanation's tokens (the real entry names a DIRECTORY).
+  assert.deepEqual(
+    paths(parseTouchEntries(body("- plugin/scripts/capability-catalog-declarations.json — 仅当本任务新增 plugin/scripts 文件时"))),
+    ["plugin/scripts/capability-catalog-declarations.json"],
+    "an explanation's `plugin/scripts` must not become a declared touch",
+  );
+});
+
+test("AC7 no-regression: bare paths, `path (new)`, backticked tails, and OTHER separators keep their reading", () => {
+  // The rules this task must not disturb (the AC names them): a bare path, a trailing half-width
+  // paren annotation, and the residual-backtick form are unchanged.
+  assert.deepEqual(paths(parseTouchEntries(body("- plugin/scripts/foo.ts"))), ["plugin/scripts/foo.ts"]);
+  assert.deepEqual(paths(parseTouchEntries(body("- plugin/scripts/foo.ts (new)"))), ["plugin/scripts/foo.ts"]);
+  assert.deepEqual(paths(parseTouchEntries(body("- `plugin/scripts/foo.ts` (new)"))), ["plugin/scripts/foo.ts"]);
+  assert.deepEqual(paths(parseTouchEntries(body("- `plugin/scripts/foo.ts (new)`"))), ["plugin/scripts/foo.ts"]);
+  // ` + ` and ` / ` composites stay ONE composite entry: they are the `touches-one-entry-one-path`
+  // judgement's (sa5b-5) input, and re-reading them here would make parser and judgement disagree.
+  assert.deepEqual(
+    paths(parseTouchEntries(body("- plugin/scripts/a.ts + plugin/scripts/b.ts"))),
+    ["plugin/scripts/a.ts + plugin/scripts/b.ts"],
+  );
+  // A PROSE bullet stays verbatim (out of scope; the census keeps counting it).
+  assert.deepEqual(paths(parseTouchEntries(body("- 目标第三方项目 meta-cc 的数据面"))), ["目标第三方项目 meta-cc 的数据面"]);
+  // …and the tag-aware reader stays in PARITY with it (the parity invariant `kernel-pure-judges`
+  // asserts on fixtures, re-asserted here on the new multi-path arm).
+  const doc = body("- scripts/test.sh 或 plugin/scripts/full-suite-runner.ts", "- plugin/scripts/a.ts (new)");
+  assert.deepEqual(paths(parseTouchEntriesWithTags(doc)), paths(parseTouchEntries(doc)));
+});
+
+test("AC7 live census: no `## Touches` entry in tasks/*.md is left with an unstripped 或/dash annotation", () => {
+  // The instrument the AC asks for: the REAL parser over the REAL store (⛔ no regex over the
+  // declarations). The invariant is scoped to the TWO spellings this task resolves — a whitespace
+  // tail that starts with 「或」 or a dash. A shrink-to-zero invariant, not a shrink-only grandfather
+  // list. Everything else with whitespace in it is reported separately and is explicitly out of
+  // scope: ` + ` / ` / ` composites (the `touches-one-entry-one-path` judgement's input) and prose
+  // bullets (the AC's ② class, not required to be fixed here).
+  const tasksDir = path.join(REPO_ROOT, "tasks");
+  const files = fs.readdirSync(tasksDir).filter((f) => f.endsWith(".md"));
+  let entries = 0;
+  const annotationLeft = [];
+  const other = [];
+  for (const f of files) {
+    const text = fs.readFileSync(path.join(tasksDir, f), "utf8");
+    const sel = extractTouchesSection(text);
+    if (!sel.hasSection) continue;
+    for (const p of parseTouchEntries(sel.section)) {
+      entries++;
+      if (!/\s/.test(p)) continue;
+      const head = p.split(/\s+/)[0];
+      const tail = p.replace(/^\S+\s+/, "");
+      // The predicate is the parser's OWN (imported), so this census cannot drift from what the
+      // parser decided; a prose bullet is not a declaration being narrowed.
+      if (isConcreteTouchPathToken(head) && /^[或—–]/.test(tail)) annotationLeft.push(`${f} :: ${p}`);
+      else other.push(`${f} :: ${p}`);
+    }
+  }
+  assert.ok(entries > 0, "the census must read a non-empty store (a zero here means the predicate never ran)");
+  assert.deepEqual(
+    annotationLeft,
+    [],
+    `an 或/dash annotation is still merged into the path reading: ${annotationLeft.slice(0, 5).join(" | ")}`,
+  );
+  console.log(`# AC7 live census: files=${files.length} entries=${entries} or/dash-annotation=0 · other-whitespace(out of scope: ' + '/' / ' composites + prose)=${other.length}`);
 });
 
 // ── AC2: the three READING codes, each with its positive arm ─────────────────────────────────────

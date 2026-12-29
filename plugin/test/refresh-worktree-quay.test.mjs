@@ -43,6 +43,16 @@
 //   AC5 — `archive/**` (the retention WRITE HISTORY `carrier-retention.ts` moves carriers into) is
 //         neither copied into a snapshot nor counted toward the bound, AND a stale worktree copy is
 //         pruned (non-`!` second semantics). Negative control: current state still lands.
+//   ── reports carriers (gap-refresh-snapshot-reports-carrier-over-bound-swallowed) ──
+//   AC1r — `reports/runs/**` + `reports/snapshots/**` (per-run HISTORY) are neither copied nor
+//         counted, and a stale worktree copy is pruned; `reports/model-shards/**` is a CACHE class
+//         (`!`): never copied, own copy kept, and NOT counted toward the bound (the measure descends
+//         into `reports/` precisely so the worktree's own shards cannot inflate the reading);
+//         `reports/latest.json` + `reports/previews/**` (CURRENT STATE, read by position) still land.
+//   AC2r — the anti-one-size-fits-all arm: the shipped declaration keeps latest.json + previews,
+//         and a `reports/**` declaration must FAIL that arm (so the exclusion is not "skip it all").
+//   AC6  — the SAVINGS 口径 as an executable criterion: a 64 MiB reflink is charged FULL by the user
+//         quota and a hardlink ≈0 ⇒ savings are reported in `quota -v` blocks, never in du/reflink.
 //
 // Run:
 //   scripts/test.sh plugin/test/refresh-worktree-quay.test.mjs
@@ -486,4 +496,145 @@ test("AC5 — archive/** (retention write history) is not copied into the snapsh
   } finally {
     rmrf(main);
   }
+});
+
+// ── reports/ carriers (gap-refresh-snapshot-reports-carrier-over-bound-swallowed) ──────────────
+// `reports/` arrived AFTER the exclusion declaration (commit 8047248d2, 2026-12-23) and — by the
+// declaration's own "a new carrier is copied automatically" semantics — entered every worktree
+// snapshot: measured worktree `.quay` 4587 / 9035 / 4810 MiB = 9–17× the 512 MiB bound, with the
+// worktree-only inode share of `reports/runs`+`reports/snapshots` at 4.47 GiB. The three classes are
+// NOT interchangeable, which is what these arms pin:
+//   runs/ + snapshots/  — per-RUN HISTORY      ⇒ excluded AND pruned (non-`!`)
+//   model-shards/       — CACHE                ⇒ never copied, own copy preserved (`!`)
+//   latest.json         — CURRENT STATE        ⇒ copied (LATEST_POINTER_REL is read by position)
+//   previews/<rev>.json — CURRENT STATE        ⇒ copied (AC-1008 opens it by position)
+function addReportsCarriers(main) {
+  const r = path.join(main, ".quay", "reports");
+  fs.mkdirSync(path.join(r, "runs", "rep-20261230T000000Z-abcdef"), { recursive: true });
+  fs.writeFileSync(path.join(r, "runs", "rep-20261230T000000Z-abcdef", "run.json"), "{\"run\":\"probe\"}\n", "utf8");
+  fs.mkdirSync(path.join(r, "snapshots"), { recursive: true });
+  fs.writeFileSync(path.join(r, "snapshots", "deadbeef.json"), "{\"snapshot\":true}\n", "utf8");
+  fs.mkdirSync(path.join(r, "model-shards"), { recursive: true });
+  fs.writeFileSync(path.join(r, "model-shards", "shard-0.bin"), "main-side-shard\n", "utf8");
+  fs.mkdirSync(path.join(r, "previews"), { recursive: true });
+  fs.writeFileSync(path.join(r, "previews", "rev-abc123.json"), "{\"revision\":\"rev-abc123\"}\n", "utf8");
+  fs.writeFileSync(path.join(r, "latest.json"), "{\"report\":\"rep-20261230T000000Z-abcdef\"}\n", "utf8");
+  return r;
+}
+
+function countFilesUnder(p) {
+  if (!fs.existsSync(p)) return 0;
+  let n = 0;
+  for (const e of fs.readdirSync(p, { withFileTypes: true })) {
+    if (e.isDirectory()) n += countFilesUnder(path.join(p, e.name));
+    else n += 1;
+  }
+  return n;
+}
+
+test("AC1r — reports/: runs+snapshots leave the snapshot (copy AND prune), model-shards is a cache class, latest.json/previews still land", () => {
+  const { main, wt } = makeRepo();
+  try {
+    addReportsCarriers(main);
+    // A worktree holding a snapshot made BEFORE this policy — the exact 4.47 GiB class.
+    fs.mkdirSync(path.join(wt, ".quay", "reports", "runs", "rep-old"), { recursive: true });
+    fs.writeFileSync(path.join(wt, ".quay", "reports", "runs", "rep-old", "run.json"), "stale-run\n", "utf8");
+    fs.mkdirSync(path.join(wt, ".quay", "reports", "snapshots"), { recursive: true });
+    fs.writeFileSync(path.join(wt, ".quay", "reports", "snapshots", "stale-snap.json"), "stale-snap\n", "utf8");
+    // The worktree's OWN shards (cache class): preserved, and — the accounting half — NOT COUNTED
+    // toward the bound. Sparse 700M > the 512 MiB bound, so a top-level `du -sb reports` lump that
+    // folded the worktree's own cache into the reading would exit 3 here.
+    const ownShardDir = path.join(wt, ".quay", "reports", "model-shards");
+    fs.mkdirSync(ownShardDir, { recursive: true });
+    const ownShard = path.join(ownShardDir, "own-shard.bin");
+    const tr = spawnSync("truncate", ["-s", String(700 * 1024 * 1024), ownShard], { encoding: "utf8" });
+    assert.equal(tr.status, 0, `truncate failed: ${tr.stderr ?? ""}`);
+
+    const r = bash([SCRIPT, wt, "--root", main]);
+    assert.equal(r.status, 0, `the worktree's own model-shards must not trip the bound (exit ${r.status}): ${r.stdout} ${r.stderr}`);
+
+    // (a) copy side — per-run HISTORY never enters a snapshot.
+    assert.equal(countFilesUnder(path.join(wt, ".quay", "reports", "runs")), 0, "main's reports/runs/** must NOT be copied into the snapshot");
+    assert.equal(countFilesUnder(path.join(wt, ".quay", "reports", "snapshots")), 0, "main's reports/snapshots/** must NOT be copied into the snapshot");
+    // (b) prune side — the pre-policy stale copies (the 4.47 GiB class) are deleted.
+    assert.ok(!fs.existsSync(path.join(wt, ".quay", "reports", "runs", "rep-old", "run.json")), "a stale reports/runs copy must be PRUNED");
+    assert.ok(!fs.existsSync(path.join(wt, ".quay", "reports", "snapshots", "stale-snap.json")), "a stale reports/snapshots copy must be PRUNED");
+    // (c) cache class — never copied, own copy kept.
+    assert.ok(!fs.existsSync(path.join(wt, ".quay", "reports", "model-shards", "shard-0.bin")), "main's model-shards must NOT be copied (cache class)");
+    assert.ok(fs.existsSync(ownShard), "the worktree's OWN model-shards must survive (cache class is never pruned)");
+    // (d) current state — read BY POSITION, so it must still land.
+    assert.ok(fs.existsSync(path.join(wt, ".quay", "reports", "latest.json")), "reports/latest.json must still be copied (report-refresh-routine's LATEST_POINTER_REL)");
+    assert.ok(fs.existsSync(path.join(wt, ".quay", "reports", "previews", "rev-abc123.json")), "reports/previews/<revisionId>.json must still be copied (AC-1008 opens it by position)");
+    assert.match(r.stderr, /within bound/, "the reading must say within bound");
+    const snapBytes = Number((spawnSync("du", ["-sb", path.join(wt, ".quay", "reports")], { encoding: "utf8" }).stdout ?? "").split(/\s+/)[0]);
+    console.log(`# AC1r: runs_files=${countFilesUnder(path.join(wt, ".quay", "reports", "runs"))} · snapshots_files=${countFilesUnder(path.join(wt, ".quay", "reports", "snapshots"))} · own-shard-kept=true · latest.json=true · previews=true · copy-line=${(r.stderr.match(/copied [^\n]*/) ?? [""])[0]}`);
+    assert.ok(Number.isFinite(snapBytes), "the worktree reports dir must be measurable");
+  } finally {
+    rmrf(main);
+  }
+});
+
+test("AC2r — anti-one-size-fits-all: a `reports/**` declaration must FAIL the latest.json arm", () => {
+  const { main, wt } = makeRepo();
+  const wide = scriptWithDeclaration(["reports/**"]);
+  try {
+    addReportsCarriers(main);
+
+    // POSITIVE arm — the shipped declaration keeps the current-state carriers.
+    const ok = bash([SCRIPT, wt, "--root", main]);
+    assert.equal(ok.status, 0, `script exited ${ok.status}: ${ok.stdout} ${ok.stderr}`);
+    assert.ok(
+      fs.existsSync(path.join(wt, ".quay", "reports", "latest.json")),
+      "AC2r positive: reports/latest.json IS copied by the shipped declaration (report-refresh-routine reads it at LATEST_POINTER_REL)",
+    );
+    assert.ok(
+      fs.existsSync(path.join(wt, ".quay", "reports", "previews", "rev-abc123.json")),
+      "AC2r positive: reports/previews/<revisionId>.json IS copied (AC-1008 is the potential breakpoint)",
+    );
+
+    // NEGATIVE arm — the tempting fix (`reports/**`) kills BOTH, i.e. this arm is genuinely falsifiable.
+    rmrf(path.join(wt, ".quay"));
+    const bad = bash([wide.script, wt, "--root", main]);
+    assert.equal(bad.status, 0, `mutated script exited ${bad.status}: ${bad.stdout} ${bad.stderr}`);
+    assert.ok(
+      !fs.existsSync(path.join(wt, ".quay", "reports", "latest.json")),
+      "AC2r negative: `reports/**` DOES drop latest.json — the arm fails exactly as the AC requires (so the shipped declaration is not 'skip everything big')",
+    );
+    assert.ok(
+      !fs.existsSync(path.join(wt, ".quay", "reports", "previews", "rev-abc123.json")),
+      "AC2r negative: `reports/**` also drops previews/<revisionId>.json — the second potential breakpoint",
+    );
+    console.log("# AC2r two-state: shipped(latest.json=present, previews=present) · reports/**(latest.json=absent, previews=absent)");
+  } finally {
+    rmrf(main);
+    rmrf(wide.dir);
+  }
+});
+
+// ── AC6 — the SAVINGS 口径, pinned as an executable criterion ───────────────────────────────────
+// The savings this task claims are QUOTA blocks, and the reason is not stylistic: on this host's XFS
+// user quota a **reflink copy is charged in FULL** (extents are shared, quota is not), while a
+// **hardlink costs ~0**. So `cp --reflink=auto` is neither free nor evidence, and a `du` reading is
+// an upper bound, never a saving. The criterion itself lives in the script that REPORTS the size
+// (`--quota-reflink-check`: 64 MiB, exit 0 = holds, 4 = NOT-EVALUATED, 5 = a half failed); this arm
+// pins that vocabulary from the outside — a mode that silently exits 0 on a host it could not
+// measure would make "holds" and "never ran" the same reading (硬规则 3b).
+test("AC6 — the savings 口径 is an executable criterion: 64 MiB reflink charged FULL, hardlink ≈0", () => {
+  const r = bash([SCRIPT, "--quota-reflink-check"]);
+  const out = `${r.stdout}${r.stderr}`;
+  assert.ok([0, 4].includes(r.status), `the criterion must HOLD (0) or be NOT-EVALUATED (4), not FAIL (5)/crash — exit ${r.status}: ${out}`);
+  if (r.status === 4) {
+    assert.match(out, /NOT-EVALUATED/, "exit 4 must SAY it could not measure (it must not share the passing shape)");
+    console.log(`# AC6 NOT-EVALUATED on this host: ${out.trim().split("\n").pop()}`);
+    return;
+  }
+  // Parse the two deltas instead of matching a literal: the run happens alongside the rest of the
+  // suite, so a concurrent write can move the reflink reading ABOVE 65,536 KiB (measured +67,584).
+  // "full charge" is a LOWER bound (≥ 90%), and "hardlink ≈0" is a two-sided band.
+  const reflinkD = Number((out.match(/reflink=(-?\d+)/) ?? [])[1]);
+  const hardD = Number((out.match(/hardlink=(-?\d+)/) ?? [])[1]);
+  assert.ok(Number.isFinite(reflinkD) && Number.isFinite(hardD), `the passing reading must print both deltas as numbers: ${out}`);
+  assert.ok(reflinkD >= 0.9 * 65536, `a 64 MiB reflink must be charged FULL (got ${reflinkD} KiB, expected ≥58,982) — reflink does NOT save quota`);
+  assert.ok(Math.abs(hardD) <= 4096, `a hardlink must cost ≈0 quota blocks (got ${hardD} KiB)`);
+  console.log(`# AC6 口径 HOLDS: reflink=${reflinkD} KiB (full 65,536 ⇒ quota charges reflinks in full) · hardlink=${hardD} KiB (≈0)`);
 });
