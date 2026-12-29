@@ -181,4 +181,4 @@ ambiguous        <- real fork EAGAIN, receive-pack (same host condition, push si
 - **分支状态**：`git merge --no-edit develop` 两次均无冲突、无 UU；`git rev-list --count HEAD..develop` = 0（每轮 ff 都会成功）；工作树无 tracked 改动。
 - **scoped-gate 缓存**：`--write-scoped-gate-cache` 以合并后 `git rev-parse develop` 的 sha 写入 `.quay/scoped-gate-cache.json`。
 
-**本任务代码 delta 本轮未变**（仍是 claim-task.ts 的诊断取值与消息字段 + 两个测试载体）；本轮新增的只有运行态载体的一次数据修复与宿主编译包装器的一次兜底，二者都不在 git 里，故 Touches 未变、ADR-007 的暗轴理由继续成立。
+**本任务代码 delta 本轮未变**（仍是 claim-task.ts 的诊断取值与消息字段 + 两个测试载体）；本轮新增的只有运行态载体的一次数据修复与宿主外壳包装器（`/home/yale/.local/bin/claude`）的一次兜底，二者都不在 git 里，故 Touches 未变、ADR-007 的暗轴理由继续成立。
