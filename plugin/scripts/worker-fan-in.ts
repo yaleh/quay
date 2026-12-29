@@ -1741,10 +1741,18 @@ export interface ChangedSignature {
  *  - `hard-red`      —— 有 task 独有红点（`task-introduced-red`）或同 id 断言文本变化
  *                       （`changed-assertion`）⇒ 拦截；
  *  - `not-evaluated` —— 输入不完整（成因在 reason 里）⇒ 调用方维持改动前的硬红。
- *  ⛔ baseline 比 task **多**不算差（本任务修掉的红点下一轮就不在 task 集合里了）——只拦「变差」方向。 */
+ *  ⛔ baseline 比 task **多**不算差（本任务修掉的红点下一轮就不在 task 集合里了）——只拦「变差」方向。
+ *
+ *  `uncompared` = **文本不可比**的红点（⛔ 不是「比较过且相等」）：两臂的失败记录粒度不同——task 臂的
+ *  日志来自 full-suite reporter（`__PERFILE_FAILURE__ <path> failure=<token>`，**文件级**、带断言文本），
+ *  baseline 臂是窄重跑（`loop.rerun_command` = `scripts/test.sh <file…>`，不带 sidecar，只有 spec 的
+ *  `test at` + `✖ <name>`，**测试级**、只有测试名）。两条签名指向**同一个**红点，但基线侧结构上不提供
+ *  断言文本 ⇒ 拿 token 文本去比基线**永远**不等（gap-routine-semantic-dedup-scan-judge-facade-pair 的
+ *  生产读数：2 个 develop 自带红、task 臂 4 条签名 / 基线臂 2 条 ⇒ 恒 `changed-assertion`）。
+ *  把它们记进 `uncompared` 而不是折进「相等」：判词里必须看得见「这部分没比文本」（硬规则 3b）。 */
 export type BaselineEquivalenceVerdict =
-  | { kind: "exempt"; unchanged: number; signature: string }
-  | { kind: "hard-red"; reason: "task-introduced-red" | "changed-assertion"; added: FailureSignature[]; changed: ChangedSignature[]; signature: string }
+  | { kind: "exempt"; unchanged: number; uncompared: FailureSignature[]; signature: string }
+  | { kind: "hard-red"; reason: "task-introduced-red" | "changed-assertion"; added: FailureSignature[]; changed: ChangedSignature[]; uncompared: FailureSignature[]; signature: string }
   | { kind: "not-evaluated"; reason: string };
 
 function signatureKey(s: FailureSignature): string {
@@ -1768,11 +1776,39 @@ export function compareFailureSignatures(
     if (l === undefined) baseById.set(b.file, [b.text]);
     else l.push(b.text);
   }
+  // 基线侧**文件级**签名（无 `name`）的存在性——只有它在，才谈得上「同一粒度比文本」。
+  const baseHasFileLevel = new Set<string>();
+  for (const b of baseline) if (b.name === undefined) baseHasFileLevel.add(b.file);
+  // task 侧每个文件的**测试级**签名及其逐字命中数：粒度差的吸收只在这个文件的所有测试级签名都
+  // 逐字相等时成立（否则「测试级已经证明变差」，那条文件级签名不得替它开脱）。
+  const taskNamed = new Map<string, { total: number; matched: number }>();
+  for (const t of task) {
+    if (t.name === undefined) continue;
+    const g = taskNamed.get(t.file) ?? { total: 0, matched: 0 };
+    g.total += 1;
+    if (baseKeys.has(signatureKey(t))) g.matched += 1;
+    taskNamed.set(t.file, g);
+  }
   const added: FailureSignature[] = [];
   const changed: ChangedSignature[] = [];
+  const uncompared: FailureSignature[] = [];
   for (const t of task) {
     if (baseKeys.has(signatureKey(t))) continue;
     const baseTexts = baseById.get(t.file);
+    // ── 粒度差（⛔ 不是「断言变了」）────────────────────────────────────────────────────────────
+    // 这一条签名是**文件级**（`__PERFILE_FAILURE__` token / 空 marker，没有 `name`），而基线侧对同一
+    // 文件**一条文件级签名也没有**（窄重跑不带 sidecar）⇒ 基线结构上不提供可比文本。此时若该文件的
+    // **测试级**签名在两侧已逐字相等（`matched === total > 0`），这个红点在两边都能提供的最细粒度上
+    // 是同一个点 ⇒ 记 `uncompared`（文本没比），⛔ 不记 `changed`（断言变了）也⛔ 不记 `added`（新红）。
+    // 三条负控保证它不放宽闸：基线也带文件级签名却文本不同 ⇒ 仍 `changed-assertion`；task 侧该文件
+    // 没有任何测试级签名 ⇒ 无从证明同一点 ⇒ 仍 `added`；task 的测试级签名本身就没对上 ⇒ 仍 `changed`。
+    if (t.name === undefined && baseTexts !== undefined && !baseHasFileLevel.has(t.file)) {
+      const g = taskNamed.get(t.file);
+      if (g !== undefined && g.total > 0 && g.matched === g.total) {
+        uncompared.push(t);
+        continue;
+      }
+    }
     if (baseTexts !== undefined && !baseTexts.includes(t.text)) {
       changed.push({ file: t.file, baselineText: baseTexts.join(" | "), taskText: t.text });
     } else {
@@ -1780,9 +1816,9 @@ export function compareFailureSignatures(
     }
   }
   const signature = failureSignatureSetKey(task);
-  if (changed.length > 0) return { kind: "hard-red", reason: "changed-assertion", added, changed, signature };
-  if (added.length > 0) return { kind: "hard-red", reason: "task-introduced-red", added, changed, signature };
-  return { kind: "exempt", unchanged: task.length, signature };
+  if (changed.length > 0) return { kind: "hard-red", reason: "changed-assertion", added, changed, uncompared, signature };
+  if (added.length > 0) return { kind: "hard-red", reason: "task-introduced-red", added, changed, uncompared, signature };
+  return { kind: "exempt", unchanged: task.length - uncompared.length, uncompared, signature };
 }
 
 // ── 电路断路器（AC4）：同一任务连续 N 轮撞【同一签名】⇒ 停止自动重派 + 可读的循环死锁诊断 ────────────
@@ -4643,7 +4679,10 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
         exit: 0, wall_ms: Date.now() - t0, ok: verdict.kind === "exempt",
         verdict: verdict.kind,
         ...prebuildTrace(),
-        ...(verdict.kind === "hard-red" ? { hardReason: verdict.reason, added: verdict.added.length, changed: verdict.changed.length } : {}),
+        ...(verdict.kind === "hard-red" ? { hardReason: verdict.reason, added: verdict.added.length, changed: verdict.changed.length, uncomparedText: verdict.uncompared.length } : {}),
+        // `exempt` 也要带这条读数：粒度差吸收掉的红点「文本没比」——⛔ 不让它与「逐字比过并相等」
+        // 在 trace 上同形（硬规则 3b）。0 是**评估过**的零（基线侧带了文件级签名 ⇒ 全部比过文本）。
+        ...(verdict.kind === "exempt" ? { uncomparedText: verdict.uncompared.length } : {}),
         ...(verdict.kind === "not-evaluated" ? { reason: verdict.reason } : {}),
         ...extra,
       });
@@ -5861,9 +5900,17 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
         //    （日志不是一轮完整 suite 的失败集合，拿它当「签名集合」去比对是本机制自己的 3b 违规）。
         baselineEquivalence = await runBaselineEquivalence(suiteLogText, failedTestFiles, deltaList);
         if (baselineEquivalence !== null && baselineEquivalence.verdict.kind === "exempt") {
+          // 粒度差吸收掉的点必须**出现在人读的判词里**（⛔ 不让「文本没比」与「逐字相等」同形，硬规则 3b）：
+          // 基线臂是窄重跑、不带 `__PERFILE_FAILURE__` sidecar ⇒ 文件级红点只有 task 臂有文本。
+          const uncompared = baselineEquivalence.verdict.uncompared.length;
           traceSuiteEvent("baseline-red-exempt", {
             exit: 0, wall_ms: 0, ok: true,
-            reason: `task red set is verbatim-equal to the ${mergeTarget} baseline red set (${baselineEquivalence.verdict.unchanged} red point(s)) — landing as green (no gate relaxed: a new/changed red would have hard-failed)`,
+            uncomparedText: uncompared,
+            reason: `task red set is verbatim-equal to the ${mergeTarget} baseline red set (${baselineEquivalence.verdict.unchanged} red point(s)`
+              + (uncompared > 0
+                ? ` + ${uncompared} file-level red point(s) whose text the baseline rerun does not carry — matched at the test level, text NOT compared)`
+                : `)`)
+              + ` — landing as green (no gate relaxed: a new/changed red would have hard-failed)`,
           });
           // 落到下面的绿块（同 rerun-green 的形状：本轮终态是「可继续」，⛔ 不双写红色轮次记录）。
         } else {

@@ -1395,6 +1395,94 @@ test("AC5 (parser prefers the reporter's token) — a token-carrying marker whos
     `without a token the log-text fallback must still produce one text-bearing signature, got ${JSON.stringify(q.signatures)}`);
 });
 
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-routine-semantic-dedup-scan-judge-facade-pair — 两臂的失败记录【粒度不同】⇒ 同一个红点被判成
+// changed-assertion
+//
+// 生产读数（2026-12-29，quay 本仓，`fan-in-suite-…judge-facade-pair~wk-prod-anchor~*-{baseline,}.log`，
+// 两个**都是 develop 自带**的红点）：task 臂日志 = full-suite reporter 形态 ⇒ 每个红点**两条**签名
+// （spec 的 `test at` + `✖ <name>` 给**测试级**；`__PERFILE_FAILURE__ … failure=<token>` 给**文件级**、
+// 带断言文本）；baseline 臂日志 = `loop.rerun_command`（`scripts/test.sh <file…>`）⇒ **只有** spec 形态的
+// **测试级**签名（那条窄路径不加载 measure-suite-reporter，⛔ 没有 sidecar）。于是同一红点在两侧是
+// 「文件级文本 vs 测试级名字」——永不可能逐字相等 ⇒ `changed-assertion` ⇒ 硬红。
+// 判词原文：`{"verdict":"hard-red","hardReason":"changed-assertion","added":0,"changed":1}`（×2 文件）。
+//
+// 修法（比较侧，⛔ 不动解析侧：token 是任务侧货真价实的信息）：只按**两边都提供了的粒度**比——基线侧
+// 对该文件没有任何文件级签名时，任务侧的文件级签名不被读成「断言变了」，而是记进 `uncompared`；
+// 前提是该文件的**测试级**签名逐字相等（否则测试级已证明变差，文件级签名不得替它开脱）。
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** task 臂形态：spec 块（测试级）+ `__PERFILE_FAILURE__` sidecar（文件级 token）。 */
+function fullSuiteRedLog(file, testName, assertion) {
+  return `__PERFILE__ duration_ms=1 ${file} passed=false end_ms=1\n`
+    + `__PERFILE_FAILURE__ ${file} failure=${assertion}\n`
+    + `\n✖ failing tests:\n\ntest at ${file}:1:1\n✖ ${testName} (1.5ms)\n`
+    + `  AssertionError [ERR_ASSERTION]: ${assertion}\n`;
+}
+
+/** baseline 臂形态：窄重跑 —— 只有 spec 块，没有 sidecar（`scripts/test.sh <file…>` 的真实输出形态）。 */
+function narrowRerunRedLog(file, testName, assertion) {
+  return `\n✖ failing tests:\n\ntest at ${file}:1:1\n✖ ${testName} (1.5ms)\n`
+    + `  AssertionError [ERR_ASSERTION]: ${assertion}\n`;
+}
+
+const GRAN_FILE = "plugin/test/rework-predictors.test.mjs";
+const GRAN_TEST = "AC1: the real corpus yields ≥600 analysable tasks with the full field set";
+const GRAN_ASSERTION = "every line of the production carrier parses";
+
+test("granularity (positive arm) — a file-level token on the task side vs a test-level-only baseline is `uncompared`, NOT `changed-assertion` (the pre-existing develop red is exempt)", () => {
+  const task = parseFailureSignatures(fullSuiteRedLog(GRAN_FILE, GRAN_TEST, GRAN_ASSERTION), "/wt/repo");
+  const base = parseFailureSignatures(narrowRerunRedLog(GRAN_FILE, GRAN_TEST, GRAN_ASSERTION), "/wt/base");
+  assert.equal(task.evaluated, true, `task side must parse, got ${JSON.stringify(task)}`);
+  assert.equal(base.evaluated, true, `baseline side must parse, got ${JSON.stringify(base)}`);
+  // 前提读数（⛔ 不是巧合）：task 侧每个红点两条签名，baseline 侧一条 —— 这正是粒度差。
+  assert.equal(task.signatures.length, 2, `task side carries the test-level AND file-level signature, got ${JSON.stringify(task.signatures)}`);
+  assert.equal(base.signatures.length, 1, `the narrow rerun carries only the test-level signature, got ${JSON.stringify(base.signatures)}`);
+  const v = compareFailureSignatures(task.signatures, base.signatures);
+  assert.equal(v.kind, "exempt", `the same pre-existing red on two record granularities must be exempt, got ${JSON.stringify(v)}`);
+  assert.equal(v.unchanged, 1, "the test-level point was compared verbatim");
+  assert.equal(v.uncompared.length, 1, "the file-level point's text was NOT compared — it must be visible, ⛔ folded into 'equal'");
+  assert.deepEqual(v.uncompared[0], { file: GRAN_FILE, text: GRAN_ASSERTION }, "the uncompared point keeps its identity (file + token text)");
+});
+
+test("granularity (negative control a) — when the BASELINE also carries file-level text, different text is still `changed-assertion` (⛔ the absorption is not a blanket exemption)", () => {
+  const task = parseFailureSignatures(fullSuiteRedLog(GRAN_FILE, GRAN_TEST, GRAN_ASSERTION), "/wt/repo");
+  const base = parseFailureSignatures(fullSuiteRedLog(GRAN_FILE, GRAN_TEST, "a DIFFERENT assertion"), "/wt/base");
+  const v = compareFailureSignatures(task.signatures, base.signatures);
+  assert.equal(v.kind, "hard-red", `a text change must stay hard-red, got ${JSON.stringify(v)}`);
+  assert.equal(v.reason, "changed-assertion");
+  assert.ok(v.changed.some((c) => c.taskText === GRAN_ASSERTION), `the changed point must be named: ${JSON.stringify(v.changed)}`);
+});
+
+test("granularity (negative control b) — a file-level red on a file the baseline never names is `task-introduced-red` (⛔ not exempt)", () => {
+  const task = parseFailureSignatures(fullSuiteRedLog(GRAN_FILE, GRAN_TEST, GRAN_ASSERTION), "/wt/repo");
+  const base = parseFailureSignatures(narrowRerunRedLog("plugin/test/other.test.mjs", "other breaks", "boom"), "/wt/base");
+  const v = compareFailureSignatures(task.signatures, base.signatures);
+  assert.equal(v.kind, "hard-red", `a red point absent from the baseline must stay hard-red, got ${JSON.stringify(v)}`);
+  assert.equal(v.reason, "task-introduced-red");
+  assert.ok(v.added.some((a) => a.file === GRAN_FILE), `the new red must be named: ${JSON.stringify(v.added)}`);
+});
+
+test("granularity (negative control c) — a file-level-ONLY task red (no test-level signature) is never matched against a test-level baseline", () => {
+  // task 侧只有 sidecar（没有 spec 块）：无从证明「与基线那个测试级签名是同一个点」⇒ 仍硬红。
+  const onlyFileLevel = `__PERFILE__ duration_ms=1 ${GRAN_FILE} passed=false end_ms=1\n`
+    + `__PERFILE_FAILURE__ ${GRAN_FILE} failure=${GRAN_ASSERTION}\n`;
+  const task = parseFailureSignatures(onlyFileLevel, "/wt/repo");
+  const base = parseFailureSignatures(narrowRerunRedLog(GRAN_FILE, GRAN_TEST, GRAN_ASSERTION), "/wt/base");
+  assert.equal(task.evaluated, true, `must parse, got ${JSON.stringify(task)}`);
+  const v = compareFailureSignatures(task.signatures, base.signatures);
+  assert.equal(v.kind, "hard-red", `a file-level-only red cannot be proven pre-existing, got ${JSON.stringify(v)}`);
+  assert.deepEqual(v.uncompared, [], "nothing may be absorbed without a matching test-level point");
+});
+
+test("granularity (negative control d) — a CHANGED test-level assertion keeps the file-level token out of the absorption (still hard-red)", () => {
+  const task = parseFailureSignatures(fullSuiteRedLog(GRAN_FILE, GRAN_TEST, GRAN_ASSERTION), "/wt/repo");
+  const base = parseFailureSignatures(narrowRerunRedLog(GRAN_FILE, "a renamed test", GRAN_ASSERTION), "/wt/base");
+  const v = compareFailureSignatures(task.signatures, base.signatures);
+  assert.equal(v.kind, "hard-red", `an unmatched test-level point must not be laundered by the file-level token, got ${JSON.stringify(v)}`);
+  assert.deepEqual(v.uncompared, [], "no absorption while the test-level evidence disagrees");
+});
+
 // ── 重跑臂的静态检查开关（gap-develop-baseline-fix-20261224t1338z）────────────────────────────────
 //
 // 载体里那次 `not-evaluated / watchdog-killed` 的成因是**两臂**都被 300s 组 kill：重跑命令
