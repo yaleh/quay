@@ -5906,7 +5906,7 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
           traceSuiteEvent("baseline-red-exempt", {
             exit: 0, wall_ms: 0, ok: true,
             uncomparedText: uncompared,
-            reason: `task red set is verbatim-equal to the ${mergeTarget} baseline red set (${baselineEquivalence.verdict.unchanged} red point(s)`
+            reason: `task red set is a subset of the ${mergeTarget} baseline red set (${baselineEquivalence.verdict.unchanged} red point(s) compared verbatim`
               + (uncompared > 0
                 ? ` + ${uncompared} file-level red point(s) whose text the baseline rerun does not carry — matched at the test level, text NOT compared)`
                 : `)`)
