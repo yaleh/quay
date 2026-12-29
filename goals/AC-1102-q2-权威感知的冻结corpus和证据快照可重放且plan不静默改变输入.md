@@ -1,7 +1,7 @@
 ---
 id: AC-1102
 title: Q2：权威感知的冻结corpus和证据快照可重放且plan不静默改变输入
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-932
 criterion: node scripts/analysis/domain-history-snapshot.mjs --check
@@ -14,6 +14,11 @@ statusLog:
     to: active
     actor: goal-cli
     reason: ""
+  - at: 2026-12-29T21:23:43.512Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: not-evaluated
   reason: no judge configured
