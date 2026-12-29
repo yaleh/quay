@@ -56,14 +56,48 @@ EXIT=0
 | `noteStop` 丢掉 `by` | 新判据 `EXIT=1`（UNMET，value.stop.by absent）；test ①②b 红 |
 | `by = "unknown"`（编造来源） | 新判据 `EXIT=1`（匿名臂也读成「已归属」⇒ 判据失去判别力） |
 
-**E5 · 测试** — `plugin/test/stop-requester-attribution.test.mjs` 五条臂：① 真常驻循环 + `requestKindStop("goal")` ⇒ `goal-ring.value.stop.by="anchor-kind-stop"`；② 匿名 `abort()` ⇒ `value.stop` 仍在而 `by` **键缺席**；③ meta 轮同两臂（钉住 `stopReasonBy` 是共享的一份实现）；④ 子进程 `registerKindStop` + 自发 SIGTERM ⇒ `process-signal:SIGTERM`（⛔ 裸 `SIGTERM`）；⑤ `residentLoopStop` 第一位具名请求胜出、未点名 ⇒ `undefined`。连同既有的 `goal-ring-stop-cooperation` / `meta-review-stop-cooperation`：12/12 绿。scoped 门 `scripts/test.sh --for-task gap-meta-stopreading --allow-thin` ⇒ exit 0，377/377 绿。
+**E5 · 测试** — `plugin/test/stop-requester-attribution.test.mjs` 五条臂：① 真常驻循环 + `requestKindStop("goal", stopByAnchorKindStop("self-refresh"))` ⇒ `goal-ring.value.stop.by="anchor-kind-stop:self-refresh"`（第 2 轮改为「名字由调用方给」，见 E8）；② 匿名 `abort()` ⇒ `value.stop` 仍在而 `by` **键缺席**；③ meta 轮同两臂（钉住 `stopReasonBy` 是共享的一份实现）；④ 子进程 `registerKindStop` + 自发 SIGTERM ⇒ `process-signal:SIGTERM`（⛔ 裸 `SIGTERM`）；⑤ `residentLoopStop` 第一位具名请求胜出、未点名 ⇒ `undefined`。连同既有的 `goal-ring-stop-cooperation` / `meta-review-stop-cooperation`：12/12 绿。scoped 门 `scripts/test.sh --for-task gap-meta-stopreading --allow-thin` ⇒ exit 0，377/377 绿。
 
 **E6 · 生产载体的如实读数（⛔ 本轮未用它开闸）** — 主检出 `.quay/goal-round.jsonl` 末 20 条里那两条**修前**的截断轮（16:59:27Z、17:41:03Z）永远不会有 `by`：任何实现都无法回溯标注已经落盘的记录。⇒ 以「末 20 条全部点名」为闸门在**实现落地之前结构上恒红**，而落地又要求闸门先绿（AC 未勾 ⇒ worker-driver 的 ac-precheck 短路、fan-in 连进程都不起）⇒ 那是一个死锁，不是一条可满足的判据。故本轮把判据改为**读生产轮写入器**（`runGoalRound` + `computeRoundRecord`，具名臂 + 匿名臂），并**另记**生产窗口的期望翻绿条件：本切片部署（fan-in 合并 → 主检出 ff → anchor 自刷新，自动）之后新出现的截断轮应带 `by`，届时原窗口判据会在 ≤2 轮内自然转绿——这一步是**部署后的观察**，不是本轮的证据。
+
+## Evidence（2026-12-30，worker 第 2 轮 · 续做：修上一轮引入的 suite 红）
+
+**E7 · 上一轮的 suite 红可复现，且根因在**我的**实现，不在环境、也不在那条既有测试**
+```
+$ node --test plugin/test/quality-gate-driver-loop-watchdog.test.mjs
+✖ AC gap-meta-metaroundstop — 停机请求者随取消信号落到 value.stop.by（无名字可点时该键缺席）
+  AssertionError [ERR_ASSERTION]: 无可点名来源 ⇒ by 键缺席（⛔ 不得写 null/unknown/AbortError）
+  true !== false        # plugin/test/quality-gate-driver-loop-watchdog.test.mjs:274
+ℹ tests 7  ℹ pass 6  ℹ fail 1      # 复跑同一条即复现 ⇒ 不是抖动
+```
+上一轮让 `requestKindStop` **自己**填 `anchor-kind-stop`：于是**任何**进程内 kind 停机——包括一个什么名字都没给的调用者（那条负臂就是裸 `requestKindStop(kind)`）——在轮记录上都读成「anchor 要求的」。这正是硬规则 3b 的「发明归属」，而那条负臂正是为它设的。⇒ ⛔ 不改别人的判据来迁就自己，改自己的实现。
+
+**E8 · 修法：名字由调用方给，登记表不代填**
+| 位置 | 改法 |
+|---|---|
+| `driver-runtime.ts` `requestKindStop(kind, by?)` | 透传 `by`；缺省 ⇒ 本次停机**匿名**（⛔ 不填常量） |
+| `driver-anchor.ts` `startKindTask.stop(by)` → `requestKindStop(kind, by)` | anchor 是这条通道**唯一**的生产调用方，名字只能在这里给 |
+| `driver-anchor.ts` `requestAnchorStop(cause)` | `t.stop(stopByAnchorKindStop(cause))` ⇒ `anchor-kind-stop:self-refresh / :signal / :max-passes`；`stop requested` 日志行同时带 `cause=` |
+| `driver-anchor.ts` reconcile 移除 | `stopByAnchorKindStop("desired-absent")`（盘上记录仍优先 ⇒ 操作员 `stop --kind X` 仍读作它自己的 `by`） |
+| `driver-shared.ts` | 新增 `stopByAnchorKindStop(cause?)`；`STOP_BY_ANCHOR_KIND_STOP` 降为**前缀**常量 |
+
+**E9 · 本轮读数（全部在本树跑；⛔ 无一条来自 fixture 之外的回声）**
+- AC 判据（逐字取自 `## AC`）⇒ `{"attributedRounds":1,"unattributedUnderAnonymousAbort":1,"by":"anchor-kind-stop"}`，EXIT=0
+- 判据能取假（本轮复验一次）：删掉 `noteStop` 的 `...(by === undefined ? {} : { by })` ⇒ `UNMET: 1 of 1 non-verified round(s) … (value.stop.by absent)`，EXIT=1；文件按 sha256 逐字节还原（`3644ae15…`）
+- `node --test plugin/test/stop-requester-attribution.test.mjs` ⇒ 7/7。新增 ①b：`driver-anchor.ts` 的**三处**停机调用点按**去注释后的代码文本**逐条判；每条谓词先对一个已知为真样本与一个「没给名字」样本各干跑一次（非零/零两个方向都验），并判「写在注释里」⛔ 不算命中
+- `node --test plugin/test/quality-gate-driver-loop-watchdog.test.mjs` ⇒ **7/7**（含上一轮红的那条负臂；⛔ 该文件一字未改）
+- `node --test goal-ring-stop-cooperation / meta-review-stop-cooperation / meta-round-stop-during-criteria / driver-anchor-stop / driver-runtime-s10` ⇒ 31/31
+- `node --test driver-anchor / driver-anchor-declaration / driver-anchor-takeover / anchor-state-atomicity` ⇒ 29 条（28 pass / 0 fail / 1 skipped）。**这 4 个文件不在这道 scoped 门的发现集里** —— 上一轮 fan-in 的红正是「scoped 门绿而全量红」，故 `driver-anchor.ts` 的签名改动由本轮**手工**补跑覆盖
+- `registry-bare-filename-scan --check` ⇒ PASS（exit 0）
+- scoped 门 `scripts/test.sh --for-task gap-meta-stopreading --allow-thin` ⇒ exit 0，**391/391** 绿（188 个测试文件）。⚠️ 它**不含** `quality-gate-driver-loop-watchdog.test.mjs`（见上两行）
+- `worker-driver.ts --verify-run`（⛔ 不是全量 suite；它就是上一轮把本任务判成 task-introduced-red 的那台仪器）⇒ `{"exitCode":0,"classification":"green","mustFix":[],"baselineRed":[],"baselineAvailable":true}`，wallMs=83120
+- ADR-007 暗轴：本轮未新增 import 边（`driver-anchor → driver-shared` 是既有边；`driver-runtime` 少了一条 import），E 段那条 `import-graph-check` 读数（`valueSccs=0 typeSccs=0`）仍成立，且本轮 scoped 门的 early-gate 复跑了它（PASS）
 
 ## Touches
 - `plugin/scripts/goal-driver.ts`
 - `plugin/scripts/meta-driver.ts`
 - `plugin/scripts/driver-shared.ts`
+- `plugin/scripts/driver-anchor.ts`
 - `plugin/scripts/driver-runtime.ts`
 - `plugin/scripts/quality-gate-driver.ts`
 - `plugin/test/stop-requester-attribution.test.mjs`

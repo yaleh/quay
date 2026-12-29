@@ -76,7 +76,7 @@ import { parseFrontmatterCompletely, frontmatterStatus, frontmatterGoalAc } from
 import { TASK_STATUS } from "./task-status.ts";
 // AC150 同族（G9 语义环）：资源门 + halt 判定与 worker/promotion 共用同一份实现（driver-shared.ts，
 // ⛔ 非复制粘贴）。
-import { resourceGateCheck, isHalted } from "./driver-shared.ts";
+import { resourceGateCheck, isHalted, stopReasonBy } from "./driver-shared.ts";
 // AC140-4：llm_invoked 判定读配置声明的 LLM 命令集（单一实现 = promotion-driver 的 isLlmInvocation，
 // ⛔ 不在本文件另写一份 base==="claude" 字面量判定）。
 import { isLlmInvocation } from "./promotion-driver.ts";
@@ -4218,6 +4218,18 @@ export interface GoalRoundReadings {
     deferred: string[];
     /** 被截断的判据条数：已枚举到、但本轮没有 gate 的 AC 数（⛔ 0 = 恰好停在最后一条之后）。 */
     criteriaDeferred: number;
+    /** **谁**请求的停机（`AbortSignal.reason` 里点名的那个来源，逐字；取值规则见 `stopReasonBy`）。
+     *
+     *  WHY 要有它（tasks/gap-meta-stopreading）：上面四位只说「停在哪个阶段、推迟了什么」，⛔ 不说
+     *  「谁要求停的」。于是连续几轮在 `flips`/`gapSpawn` 之前被截断的 goal 环，在**任何**载体上
+     *  都只能读成「一轮什么也没做」——与「空闲轮」逐字同形（硬规则 3b）。实测两根环
+     *  （`drivers.meta` / `drivers.goal`）各连续 2 轮 `not-evaluated`，而 promotion/worker 秒级推进，
+     *  归因只能靠人去翻 `anchor.log`。
+     *
+     *  ⛔ **键缺席 = 这次停机没有点名任何来源**，不是「来源未知所以填个 unknown」：匿名 `abort()`
+     *  在 Node 里合成一条 `DOMException{name:"AbortError"}`，把它写成 `by` 等于发明一个来源。
+     *  ⛔ 也不要把它读成「没人请求停机」——那由 `stop` 这一段**是否存在**表达（两者不同形）。 */
+    by?: string;
   } | null;
   /** 本轮各阶段的**实测工时**（tasks/gap-goal-ring-round-never-completes-under-flat-watchdog 步 1）。
    *
@@ -5147,7 +5159,16 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   /** 观测到停机：**第一次**观测点（阶段名 + 时刻）为权威，其余调用只**并入**被推迟的阶段与判据条数
    *  （⛔ 不覆盖：后来的边界不是「停在哪」的答案，只是同一个截断面的更多细节）。 */
   const noteStop = (phase: string, deferred: string[] = []): void => {
-    if (stopReading === null) stopReading = { at: new Date().toISOString(), phase, deferred: [], criteriaDeferred: 0 };
+    if (stopReading === null) {
+      // 请求者在**第一次**观测点取值（`AbortSignal.reason` 一旦 abort 就不再变，但把它绑在
+      // 「第一次观测」上与 `at`/`phase` 同源：三者描述的都是同一个截断面）。取不出名字 ⇒ 键缺席
+      // （⛔ 不写 `by: undefined`，⛔ 不编一个 `"unknown"`；见 `GoalRoundReadings["stop"].by`）。
+      const by = stopReasonBy(signal);
+      stopReading = {
+        at: new Date().toISOString(), phase, deferred: [], criteriaDeferred: 0,
+        ...(by === undefined ? {} : { by }),
+      };
+    }
     for (const d of deferred) if (!stopReading.deferred.includes(d)) stopReading.deferred.push(d);
   };
 
@@ -6081,6 +6102,11 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
           `round completed at a stop boundary: ${criteria.length} criteria gated, ${flips.length} flip(s); ` +
           `stop observed at phase ${stopReading.phase} — deferred: [${stopReading.deferred.join(",")}]` +
           (stopReading.criteriaDeferred > 0 ? `, criteria deferred: ${stopReading.criteriaDeferred}` : "") +
+          // 请求者**同时**进人读的那一行（gap-meta-stopreading）：只写在结构化字段上时，翻
+          // `.quay/goal-round.jsonl` 的人仍然要自己解析 JSON 才知道「谁要求停的」；而这条 reason
+          // 正是 `quay driver status` / 轮记录速览最先看到的那一行。⛔ 未点名时**不写**这一段
+          // （⛔ 不落成 "by unknown"——那会把「没点名」伪装成一次具名归属，硬规则 3b）。
+          (stopReading.by === undefined ? "" : ` [stop requested by ${stopReading.by}]`) +
           ` (gaps + goal-next still computed for this round; ⛔ not a verified round)`,
       },
       sufficiencyFacts,
