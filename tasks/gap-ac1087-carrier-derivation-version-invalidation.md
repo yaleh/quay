@@ -58,14 +58,14 @@ EXIT=1
 
 ## AC
 
-- [ ] 1. 主判据（生产面）：`node --no-warnings --experimental-strip-types plugin/scripts/goal-ac-cost-calibration-check.ts --root . --json` ⇒ **exit 0**，且 JSON 里 `undeclaredKill:0`、`over60:0`、`bad:[]`、`producedBy` 非空；必须 `--root .` 读本检出的真 `goals/` 与真 `.quay/gate-events.jsonl`（⛔ 不接受 fixture 根，⛔ 不接受手改的载体 JSON）；贴命令与完整 JSON。
-- [ ] 2. 载体带派生版本：`grep -c 'GOAL_AC_COST_CALIBRATION_DERIVATION_VERSION' packages/quay/src/core/goal-ac-cost-calibration.ts` ≥ 2（定义 + 判等使用点），且 `node -e 'const c=require("./.quay/goal-ac-cost-calibration.json");console.log(JSON.stringify({derivation:c.derivation,schema:c.schema,producedBy:c.producedBy}))'` 的 `derivation` 等于该常量；贴 grep 计数 + 载体三字段。
-- [ ] 3. 失效臂（正）：复制生产载体到临时根，把副本 `derivation` 改小**并保留** AC-1112 的假 kill 条目 ⇒ 调 `openAcCostCalibration` 后该副本里 AC-1112 的 `killCount` 为 0、`producedBy` 变成 `goal-store:ledger-rebuild`；贴 before/after 两份条目 JSON（before 必须实测 `killCount>0`，否则本臂是空转）。
-- [ ] 4. 续读臂（负，增量没被退化）：取一份 `derivation` **相同**的载体副本，向其 `gate-events.jsonl` 追加 1 条新 id 的 goal 行（带 `durationMs`）⇒ `openAcCostCalibration` 后 `Object.keys(cal.acs).length` 恰好 +1，且 `cal.ledgerBytesScanned` 等于新文件字节数；贴追加前后条目数、`ledgerBytesScanned` 与文件 size。⛔ 若这一臂需要整段重扫才通过，说明失效判据写错（把 O(1) 增量退化成每轮全扫）。
-- [ ] 5. 谓词版本纪律可取假：把 `isGoalAcCostKill` 退回无锚子串语义 `/timeout|SIGKILL|spawn/i` 而**不**改 `DERIVATION_VERSION` ⇒ `node --no-warnings --experimental-strip-types --test plugin/test/goal-ac-cost-calibration-derivation.test.mjs` **exit 非 0**；随后恢复谓词并把 `DERIVATION_VERSION` +1、同步登记新的摘要/向量 ⇒ exit 0；贴两次 exit code 与失败臂的断言文本。
-- [ ] 6. 假 kill 已从生产载体清零且真实耗时未被误删：生产载体里 AC-1112 与 AC-927 均 `killCount:0` 且 `lastKillReason` 为空串，同时 AC-927 的 `maxDurationMs` 仍在 2000–2100ms 区间（≈2054，未被顺手删掉）；贴两份条目 JSON。
-- [ ] 7. 判据未被放宽：本任务的改动不触碰 `goals/AC-1087-*.md`（`git diff <merge-base>...HEAD --name-only -- goals/` 不含该文件），且 `grep -c '60%' goals/AC-1087-*.md` ≥ 4、`grep -c 'no timeoutMs' goals/AC-1087-*.md` ≥ 1、`grep -c 'goal-ac-cost-calibration' goals/AC-1087-*.md` ≥ 1；贴 diff 路径清单与三条 grep 计数。
-- [ ] 8. 门与泳道：`bash scripts/test.sh --for-task gap-ac1087-carrier-derivation-version-invalidation --allow-thin` ⇒ exit 0，且运行日志里出现 `plugin/test/goal-ac-cost-calibration-derivation.test.mjs` 的**实际执行行**（证明新测试被收进泳道，而不是只躺在盘上）；贴 exit code 与该行。
+- [x] 1. 主判据（生产面）：`node --no-warnings --experimental-strip-types plugin/scripts/goal-ac-cost-calibration-check.ts --root . --json` ⇒ **exit 0**，且 JSON 里 `undeclaredKill:0`、`over60:0`、`bad:[]`、`producedBy` 非空；必须 `--root .` 读本检出的真 `goals/` 与真 `.quay/gate-events.jsonl`（⛔ 不接受 fixture 根，⛔ 不接受手改的载体 JSON）；贴命令与完整 JSON。
+- [x] 2. 载体带派生版本：`grep -c 'GOAL_AC_COST_CALIBRATION_DERIVATION_VERSION' packages/quay/src/core/goal-ac-cost-calibration.ts` ≥ 2（定义 + 判等使用点），且 `node -e 'const c=require("./.quay/goal-ac-cost-calibration.json");console.log(JSON.stringify({derivation:c.derivation,schema:c.schema,producedBy:c.producedBy}))'` 的 `derivation` 等于该常量；贴 grep 计数 + 载体三字段。
+- [x] 3. 失效臂（正）：复制生产载体到临时根，把副本 `derivation` 改小**并保留** AC-1112 的假 kill 条目 ⇒ 调 `openAcCostCalibration` 后该副本里 AC-1112 的 `killCount` 为 0、`producedBy` 变成 `goal-store:ledger-rebuild`；贴 before/after 两份条目 JSON（before 必须实测 `killCount>0`，否则本臂是空转）。
+- [x] 4. 续读臂（负，增量没被退化）：取一份 `derivation` **相同**的载体副本，向其 `gate-events.jsonl` 追加 1 条新 id 的 goal 行（带 `durationMs`）⇒ `openAcCostCalibration` 后 `Object.keys(cal.acs).length` 恰好 +1，且 `cal.ledgerBytesScanned` 等于新文件字节数；贴追加前后条目数、`ledgerBytesScanned` 与文件 size。⛔ 若这一臂需要整段重扫才通过，说明失效判据写错（把 O(1) 增量退化成每轮全扫）。
+- [x] 5. 谓词版本纪律可取假：把 `isGoalAcCostKill` 退回无锚子串语义 `/timeout|SIGKILL|spawn/i` 而**不**改 `DERIVATION_VERSION` ⇒ `node --no-warnings --experimental-strip-types --test plugin/test/goal-ac-cost-calibration-derivation.test.mjs` **exit 非 0**；随后恢复谓词并把 `DERIVATION_VERSION` +1、同步登记新的摘要/向量 ⇒ exit 0；贴两次 exit code 与失败臂的断言文本。
+- [x] 6. 假 kill 已从生产载体清零且真实耗时未被误删：生产载体里 AC-1112 与 AC-927 均 `killCount:0` 且 `lastKillReason` 为空串，同时 AC-927 的 `maxDurationMs` 仍在 2000–2100ms 区间（≈2054，未被顺手删掉）；贴两份条目 JSON。
+- [x] 7. 判据未被放宽：本任务的改动不触碰 `goals/AC-1087-*.md`（`git diff <merge-base>...HEAD --name-only -- goals/` 不含该文件），且 `grep -c '60%' goals/AC-1087-*.md` ≥ 4、`grep -c 'no timeoutMs' goals/AC-1087-*.md` ≥ 1、`grep -c 'goal-ac-cost-calibration' goals/AC-1087-*.md` ≥ 1；贴 diff 路径清单与三条 grep 计数。
+- [x] 8. 门与泳道：`bash scripts/test.sh --for-task gap-ac1087-carrier-derivation-version-invalidation --allow-thin` ⇒ exit 0，且运行日志里出现 `plugin/test/goal-ac-cost-calibration-derivation.test.mjs` 的**实际执行行**（证明新测试被收进泳道，而不是只躺在盘上）；贴 exit code 与该行。
 
 ## DoD
 
@@ -75,13 +75,103 @@ EXIT=1
 - `goals/AC-1087-*.md` 的 criterion 未被放宽：diff 为空，且两条臂的 60% / 无 timeoutMs 文字仍在。
 - 全量门不因此变红，新测试被 `scripts/test.sh` 收进泳道。
 
+## Evidence
+
+全部读数 2026-12-30（+0800），worktree `/home/yale/work/quay-worktrees/gap-ac1087-carrier-derivation-version-invalidation` @ 实现提交 `8781f97af`，生产面读的是本检出 `--root .`。
+
+**AC1 — 生产判据**
+
+```
+$ cd /data/home/yale/work/quay && node --no-warnings --experimental-strip-types plugin/scripts/goal-ac-cost-calibration-check.ts --root . --json
+EXIT=0
+{
+  "acRecords": 432, "measured": 174, "judged": 184,
+  "undeclaredKill": 0, "over60": 0, "bad": [], "violations": [],
+  "producedBy": "goal-store:ledger-rebuild",
+  "ledgerBytesScanned": 319658045,
+  "carrierUpdatedAt": "2026-12-29T23:09:35.589Z",
+  "unreadableRecords": [], "orphanEntries": 0
+}
+```
+
+**AC2 — 载体派生版本**
+
+```
+$ grep -c 'GOAL_AC_COST_CALIBRATION_DERIVATION_VERSION' packages/quay/src/core/goal-ac-cost-calibration.ts   # (worktree source)
+6
+$ node -e 'const c=require("./.quay/goal-ac-cost-calibration.json");console.log(JSON.stringify({derivation:c.derivation,schema:c.schema,producedBy:c.producedBy}))'
+{"derivation":1,"schema":1,"producedBy":"goal-store:ledger-rebuild"}
+```
+
+**AC3 — 失效臂（生产载体副本 + 生产台账 symlink；`derivation` 0）**
+
+```
+before.acs[AC-1112] = {"maxDurationMs":1.2044420000001992,"durationSamples":6,"killCount":6,"lastKillReason":"criterion-capability-unevaluable: criterion refused BEFORE execution — it is not a reading. uncertifiable-executed-artifact: plugin/test/goal-ac-timeoutms-admis","lastKillAt":"2026-12-29T22:51:39.988Z","declaredTimeoutMsAtKill":null,"updatedAt":"2026-12-29T22:51:39.988Z"}
+after.acs[AC-1112]  = {"maxDurationMs":1.2044420000001992,"durationSamples":7,"killCount":0,"lastKillReason":"","lastKillAt":null,"declaredTimeoutMsAtKill":null,"updatedAt":"2026-12-29T23:08:06.637Z"}
+after producedBy    = "goal-store:ledger-rebuild" derivation = 1
+after on-disk       = {"maxDurationMs":1.2044420000001992,"durationSamples":7,"killCount":0,...}
+```
+
+**AC4 — 续读臂（生产载体副本 + 截到 `ledgerBytesScanned` 的真台账副本 + 1 条新 id 行）**
+
+```
+entries before = 184  after = 185  delta = 1
+ledgerBytesScanned = 319658279  ledger size = 319658279  equal = true
+AC-9999 entry = {"maxDurationMs":42.5,"durationSamples":1,"killCount":0,...}
+already-folded real kill (AC-1054) killCount = 41 -> 41   (a full re-scan would have doubled it)
+carrier meta = {"derivation":1,"producedBy":"goal-store:ledger-rebuild"}
+```
+
+**AC5 — 谓词↔版本配对，两次反向读数**
+
+```
+# 谓词退回 /timeout|SIGKILL|spawn/i 且不改 DERIVATION_VERSION
+EXIT=1
+AssertionError: vector "cause:timeout": the predicate answered the wrong way (registered for derivation 1: true)
+  (AC3 两条臂同时转红：the false kill must be gone — a corrected predicate has to be able to retract its predecessor's monotone reading)
+# 恢复谓词 + DERIVATION_VERSION 2 + 登记同一组向量
+EXIT=0   (pass 6 / fail 0)
+# 复原为最终状态（版本 1、语义不变）
+EXIT=0   (pass 6 / fail 0)
+```
+
+**AC6 — 生产载体清零且真实耗时保留**（重建命令 `goal check --stale-pass --sweep --budget 0 --root /data/home/yale/work/quay`，真实生产路径、真台账，11.99s）
+
+```
+AC-1112 = {"maxDurationMs":1.2044420000001992,"durationSamples":7,"killCount":0,"lastKillReason":"","lastKillAt":null,"declaredTimeoutMsAtKill":null,"updatedAt":"2026-12-29T23:08:06.637Z"}
+AC-927  = {"maxDurationMs":2054.536871,"durationSamples":422,"killCount":0,"lastKillReason":"","lastKillAt":null,"declaredTimeoutMsAtKill":null,"updatedAt":"2026-12-29T22:58:30.348Z"}
+meta    = {"derivation":1,"schema":1,"producedBy":"goal-store:ledger-rebuild","ledgerBytesScanned":319658045,"entries":184}
+# 重折只清误判、没有顺手删真 kill：重建后载体仍有 23 个 killCount>0 的 AC（如 AC-1054=41、AC-338=7）
+```
+
+**AC7 — 判据未被放宽**
+
+```
+$ git diff <merge-base>...HEAD --name-only -- goals/     → (空)
+$ grep -c '60%' goals/AC-1087-*.md                       → 4
+$ grep -c 'no timeoutMs' goals/AC-1087-*.md              → 1
+$ grep -c 'goal-ac-cost-calibration' goals/AC-1087-*.md  → 2
+```
+
+**AC8 — 门与泳道**
+
+```
+$ bash scripts/test.sh --for-task gap-ac1087-carrier-derivation-version-invalidation --allow-thin
+EXIT=0
+✔ AC3 — a stale derivation (no stamp at all (version-less legacy carrier)) RETRACTS the false kill and keeps the real duration (2.507481ms)
+✔ AC4 — a current carrier resumes: exactly ONE new entry, and no already-folded kill is counted twice
+✔ AC5 — the kill predicate's semantics match the registry entry for the CURRENT derivation version
+ℹ tests 79 / pass 79 / fail 0
+```
+
 ## Touches
 
 - packages/quay/src/core/goal-ac-cost-calibration.ts
+- packages/quay/src/core/goal-store-types.ts
 - plugin/test/goal-ac-cost-calibration-derivation.test.mjs
 - tasks/gap-ac1087-carrier-derivation-version-invalidation.md
 
 ## 暗轴（ADR-007）
 
-- L_D：本任务只改既有模块内的派生版本判据（预期 0 新增 import、0 新增/删除模块），落地时跑 `node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` 并贴读数。
-- L_G：archguard 不在本机 PATH（archguard-runner 头注释自陈）⇒ 该轴仍暗，本轮不作数值声明。
+- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 files=840 edges=2787 kernelViolations=0（`plugin/scripts/import-graph-check.ts --root .`，PASS；与 headBaseline 相同，0 新增 import、0 新增/删除模块）
+- L_G 该轴仍暗,理由:archguard 不在本机 PATH（archguard-runner 头注释自陈），本轮不作数值声明

@@ -2,7 +2,7 @@
 id: gap-ac1064-spawn-deadline-refusal-not-in-writing-tree
 title: AC-1064 第三次红：会 spawn 的 criterion 无 timeoutMs 仍能写入 —— 拒绝闸只存在于
   goal/GOAL-927，而写入面跑的是 develop/author 的代码
-status: ready
+status: done
 labels:
   - gap
   - defect

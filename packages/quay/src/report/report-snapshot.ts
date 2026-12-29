@@ -345,35 +345,12 @@ export function diffSnapshotToTasks(frozen: FrozenSnapshot, currentTasks: readon
 //   (a per-file parse failure is a FOURTH reading, carried per id as `parseError`, so one broken
 //    file can neither poison the batch nor masquerade as an empty one.)
 
-/** One carrier's parse of one task file. `null` on every ABSENT field is load-bearing: a missing
- *  `depends_on` is NOT `[]`, and a missing `labels` is NOT `[]` (硬规则 6 / 缺值 ≠ 空). */
-export interface CarrierTaskFields {
-  status: string | null;
-  title: string | null;
-  labels: string[] | null;
-  dependsOn: string[] | null;
-  goalAc: string | null;
-  body: string | null;
-  bodyHash: string | null;
-  /** Named parse failure for THIS file (`null` ⇔ parsed). Never silently emptied. */
-  parseError: string | null;
-}
+// The carrier SHAPE lives in `semantic/carrier-types.ts` (a leaf): the domain slice freezes these
+// readings, so a `report → semantic/domain-history → report` type edge would close a directory
+// cycle. The READER stays here; only the vocabulary moved.
+import type { AuthorityCarrier, CarrierTaskFields } from "../semantic/carrier-types.ts";
+export type { AuthorityCarrier, CarrierTaskFields } from "../semantic/carrier-types.ts";
 
-export interface AuthorityCarrier {
-  /** See the four states above. */
-  state: "inactive" | "ok" | "not-evaluated";
-  reason: string | null;
-  /** The declared merge-target ref name (null ⇔ inactive / not-a-git-root). */
-  ref: string | null;
-  /** The ref's resolved commit. ⛔ A REF SHA IS NOT A CLOCK and NOT a content identity for the
-   *  whole row — it names only the commit the REF carrier was read at. */
-  refSha: string | null;
-  /** The ref carrier: only ids PRESENT on the ref appear; `null` ⇔ not-evaluated. */
-  refFiles: Record<string, CarrierTaskFields> | null;
-  /** The working-tree carrier for the SAME ids, read from `tasks/<id>.md`. Always present. */
-  worktreeFiles: Record<string, CarrierTaskFields>;
-  diagnostics: string[];
-}
 
 /** Parse ONE task file's text into carrier fields. Never throws: a malformed file is a named
  *  `parseError`, because a throw here would turn one bad file into a failed whole-store reading. */
