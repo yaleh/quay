@@ -137,15 +137,6 @@ ambiguous        <- real fork EAGAIN, receive-pack (same host condition, push si
 - `plugin/scripts/release-task.sh`
 - `plugin/test/supersede-mirror-carrier.test.mjs`
 
-## Blocker
-
-**2026-12-29T15:35:22.554Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: every line of the production carrier parses [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=- changed=plugin/test/rework-predictors.test.mjs,plugin/test/launch-settings.test.mjs]
-- run_id：wk-prod-anchor
-- session_id：6218c224-7631-4dbc-b60e-42ddad385fb7
-
-
 ## Evidence — 2026-12-30（续做轮：两条 suite 红均非本任务 delta，已分别定位并修复其真实成因）
 
 上一轮 exited-not-landed 卡在两条 suite 红（`rework-predictors` / `launch-settings`）。本轮先按「先复跑再判定」复现，两条都稳定复现（非 flake），随后各自定位到**真实成因**并修好，本条 AC/DoD 的实现未改动（本任务代码 delta 与上一轮相同，未新增提交）。

@@ -158,6 +158,16 @@ export interface RatchetJudgeVerdict<A extends string, B> {
  *  and (import-graph only) the extra blocked axes it ANDs onto `ok`. A consumer composes:
  *  `{...core, ok: core.ok && !…}`.
  *
+ *  ⛔ The two FACADES that survived that extraction are now GONE (the same routine's later
+ *  `judge-facade-pair` finding, kind `byte-identical-body`, verdict `real-duplication`, runId
+ *  `semantic-dedup-scan-1798544557602`): sh-census-check#judge and shipped-set-rules#judge were
+ *  byte-identical one-line bodies — `judgeRatchet(measured, baseline, worktree, head,
+ *  BASELINE_AXES)` — so a reader saw two entry points and one mechanism, and a future fix would
+ *  have had to find both. Their two exported `RatchetVerdict` interfaces are likewise now type
+ *  aliases of `RatchetJudgeVerdict` below rather than second declarations of the same five fields.
+ *  Each consumer calls `judgeRatchet` with its own axes, which is what import-graph-check did all
+ *  along. The per-consumer part was never the verdict; it is the axis list and the Baseline type.
+ *
  *  `measured`/`baseline` are deliberately `Record<A, number>` rather than `B`: each consumer's
  *  baseline may carry extra non-axis fields (shipped-set's recorded `shipped` reading), and those
  *  are NOT something this judgment may silently start reading as an axis. Only `axes` decides what

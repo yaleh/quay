@@ -32,13 +32,12 @@ import {
   countCodeLines,
   decide,
   extractEmbeddedInterpreters,
-  judge,
   measuredOf,
   parseExceptions,
   readCensus,
   scanCopies,
 } from "../scripts/sh-census-check.ts";
-import { checkBaselineShrinkOnly } from "../scripts/ratchet-baseline.ts";
+import { checkBaselineShrinkOnly, judgeRatchet } from "../scripts/ratchet-baseline.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -181,12 +180,16 @@ test("checkBaselineShrinkOnly: equal and lower pass, a raise is caught, absent H
   assert.deepEqual(checkBaselineShrinkOnly({ embeddedInterpreterLines: 9, duplicateCopies: 9 }, null, BASELINE_AXES), { raised: [], bootstrap: true });
 });
 
-test("judge reds on EITHER axis and on a raised baseline, and greens only when all three hold", () => {
+// The module's OWN ratchet axes (BASELINE_AXES above) are what these arms pin: the verdict itself is
+// ratchet-baseline.ts's `judgeRatchet` (semantic-dedup-scan `judge-facade-pair` deleted this module's
+// one-line `judge` facade), so what a sh-census regression would look like here is the wrong AXIS
+// LIST, not a wrong body.
+test("judgeRatchet on sh-census' axes reds on EITHER axis and on a raised baseline, and greens only when all three hold", () => {
   const base = { embeddedInterpreterLines: 100, duplicateCopies: 5 };
-  assert.equal(judge({ embeddedInterpreterLines: 100, duplicateCopies: 5 }, base, base, base).ok, true);
-  assert.deepEqual(judge({ embeddedInterpreterLines: 101, duplicateCopies: 5 }, base, base, base).over, ["embeddedInterpreterLines"]);
-  assert.deepEqual(judge({ embeddedInterpreterLines: 100, duplicateCopies: 6 }, base, base, base).over, ["duplicateCopies"]);
-  assert.deepEqual(judge({ embeddedInterpreterLines: 0, duplicateCopies: 0 }, base, { ...base, duplicateCopies: 6 }, base).baselineRaised, ["duplicateCopies"]);
+  assert.equal(judgeRatchet({ embeddedInterpreterLines: 100, duplicateCopies: 5 }, base, base, base, BASELINE_AXES).ok, true);
+  assert.deepEqual(judgeRatchet({ embeddedInterpreterLines: 101, duplicateCopies: 5 }, base, base, base, BASELINE_AXES).over, ["embeddedInterpreterLines"]);
+  assert.deepEqual(judgeRatchet({ embeddedInterpreterLines: 100, duplicateCopies: 6 }, base, base, base, BASELINE_AXES).over, ["duplicateCopies"]);
+  assert.deepEqual(judgeRatchet({ embeddedInterpreterLines: 0, duplicateCopies: 0 }, base, { ...base, duplicateCopies: 6 }, base, BASELINE_AXES).baselineRaised, ["duplicateCopies"]);
 });
 
 // ── the NOT-EVALUATED paths (硬规则 3b) ─────────────────────────────────────────────────────────────
