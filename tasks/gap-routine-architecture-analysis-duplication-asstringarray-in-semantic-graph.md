@@ -55,6 +55,8 @@ extract one shared helper inside semantic/graph; do NOT point these at kernel/fr
 - `packages/quay/src/kernel/frontmatter.ts:91` —— 返回 `[]` 的那一种（上一轮 `gap-routine-semantic-dedup-scan-as-string-array` 合并的就是它），契约不同，**不并入**。
 三者都不是同一契约，因此不属同一 concept，不并入。
 
+**同一对文件里还剩一处同名范围的重复，本轮有意不动**：两个文件都还有一行 `const MS_ISO_UTC = /^\d{4}-…Z$/;`。它是**常量字面量**、不带行为契约，且本 finding 的 concept 是 `asStringArray`（concept_key 按符号计），把它塞进以该 narrowing 命名的叶子会是错误的落点；若例行复核判定它值得共享，它会以**自己的** concept_key 立自己的任务。记在这里是为了说明 5b 扫描看见过它、这是一次判断而不是遗漏。
+
 **行为不变**：`plugin/test/pec-agent-context.test.mjs` + `plugin/test/pec-cockpit-handoff.test.mjs` + `packages/quay/test/directory-cycle.test.mjs` 共 33 tests 全绿（调用点的取舍路径未动）。
 
 **复发预测的取证边界**：`concept_recurs_after_merge` 只能在落地后的下一次 `architecture-analysis` 轮读取；截至处置时 `.quay/routine-findings.jsonl` 中该 `concept_key` 只有 1 条 finding 记录（ts `2026-12-29T14:38:12.851Z`）。本轮**不宣称**已复发/未复发。
@@ -65,19 +67,24 @@ extract one shared helper inside semantic/graph; do NOT point these at kernel/fr
 - 新守卫测试 `packages/quay/test/semantic-graph-string-array.test.mjs` → `pass 13` / `fail 0`。
 - 既有测试 `plugin/test/pec-agent-context.test.mjs`、`plugin/test/pec-cockpit-handoff.test.mjs`、`packages/quay/test/directory-cycle.test.mjs` → `tests 33` / `pass 33` / `fail 0`。
 - `npx tsc --noEmit -p packages/quay/tsconfig.json` → exit 0。
-- scoped gate `bash scripts/test.sh --for-task gap-routine-architecture-analysis-duplication-asstringarray-in-semantic-graph --allow-thin` → 见 fan-in 前的收尾读数（本轮由派发链执行）。
-- `anti-drift-touches-check.ts --task … --worktree … --merge-target develop` → 见收尾（本轮改动全部在 `## Touches` 内；两个新文件已在此声明）。
+- scoped gate（fan-in 跑的同一命令）`bash scripts/test.sh --for-task gap-routine-architecture-analysis-duplication-asstringarray-in-semantic-graph --allow-thin` → **exit 0**，`tests 91` / `pass 91` / `fail 0`（含本任务的 13 arms）。
+- `worker-driver.ts --verify-run --task … --worktree …` → `classification: "green"`，`exitCode: 0`，`baselineAvailable: true`，`mustFix: []`。
+- `registry-bare-filename-scan.ts --check --root <worktree>` → **exit 0**，`PASS … none in dead set (after=15)`。
+- `anti-drift-touches-check.ts --task … --worktree … --merge-target develop` → **exit 0**，`ANTI-DRIFT OK … 4 actual file(s), all within declared Touches (5 glob(s))`。
+- `git merge --no-edit develop` → 干净合入（`Merge made by the 'ort' strategy`，无冲突）。
+- `worker-driver.ts --write-scoped-gate-cache --develop-sha 9532655bd1b0da18d29db22d3a8d6c3c3c74955a` → cache 已写。
+- dist 按 `scripts/test.sh` 自己点名的三步产物化（`build-dist.mjs` ×2 + `sync-vendor.sh --sync-dist`；`dist/` 为 gitignore，不入提交）——这是产出构建产物，不是把 build 当验证跑。
 
 ## Dark axis (ADR-007)
 - L_D duplication: null_returning_asstringarray_defs=1 files_scanned=684 (pre-fix=2)
-- L_D graph: directory_cycle_violations=0 (packages/quay/test/directory-cycle.test.mjs 13 tests green)
+- L_D graph: directory_cycle_violations=0 (packages/quay/test/directory-cycle.test.mjs 13 tests green; import-graph-check valueSccs=0 typeSccs=0 reverseEdges=0)
 
 ## AC
 - [x] `.quay/routine-findings.jsonl` 中 finding `duplication-asstringarray-in-semantic-graph`（routine `architecture-analysis`，runId `architecture-analysis-1798555092851`）所描述的问题被复核并处置 —— 复核：两副本 9 行逐字节相同（`sha256=7a254ae1…`，见 Resolution）；处置：抽出 `packages/quay/src/semantic/graph/string-array.ts` 唯一叶子，两处私有副本删除并改为 import（commit `85b7b6f99`）。
 - [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案 —— **修掉**，且可核：同一判据点名的全树扫描 `hits` 由 2 → 1（唯一命中即叶子），守卫测试在副本回来时red（`pass 13`，含 4 条负控制）。
 
 ## DoD
-- [x] 上面的判据实跑通过 —— 见 `## Verification`：契约扫描 684 文件 pre=2/post=1；守卫测试 13/13；既有 33 tests 全绿；`tsc --noEmit` exit 0。
+- [x] 上面的判据实跑通过 —— 见 `## Verification`：契约扫描 684 文件 pre=2/post=1；守卫测试 13/13；既有 33 tests 全绿；`tsc --noEmit` exit 0；scoped gate 91/91 exit 0；verify-run green；anti-drift exit 0。
 - [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑 —— 例程只写了 `finding` 与 `filing-round` 两条记录（`.quay/routine-findings.jsonl`），修复与全部读数是本任务在独立 worktree `/data/home/yale/work/quay-worktrees/gap-routine-architecture-analysis-duplication-asstringarray-in-semantic-graph` 内由派发链执行的；探针未参与修复。
 
 ## Touches
