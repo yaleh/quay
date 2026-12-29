@@ -61,6 +61,7 @@ const S = await import(mod("packages/quay/src/report/report-service.ts"));
 const RRS = await import(mod("packages/quay/src/report/report-run-store.ts"));
 const LP = await import(mod("packages/quay/src/report/run-store/latest-pointer.ts"));
 const RM = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
+const LAYOUT = await import(mod("packages/quay/src/report/run-store/layout.ts"));
 const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT_SCHEMA } = await import(
   mod("packages/quay/src/semantic/section-contract.ts")
 );
@@ -497,4 +498,41 @@ test("7a each injected control failure turns its OWN arm red", () => {
     assert.equal(failing.length, 1, `injecting ${injection} broke ${failing.length} arms: ${failing.join(", ")}`);
     assert.equal(baselineFailing.has(expectedArm), false, `the baseline already fails ${expectedArm}`);
   }
+});
+
+// ══ 8. LEGACY ANTI-ROLLBACK ═════════════════════════════════════════════════════════════════
+
+test("8a a domain run leaves the legacy claims schema, bytes and pointer untouched", async () => {
+  const ws = makeWorkspace("antirollback");
+  // ① the legacy claims path still produces ITS document through the same runtime.
+  const claimsPrepare = S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace });
+  assert.equal(claimsPrepare.run.analyzer.kind, "report-claims", "an omitted kind IS still the legacy claims analyzer");
+  assert.equal(claimsPrepare.run.analyzer.plan, null, "the claims path plans through mapReduce, not the analyzer seam");
+  const claims = await S.executeReportRun({ root: ws.root, runId: claimsPrepare.runId });
+  assert.equal(claims.run.phase, "succeeded", claims.error);
+  assert.equal(claims.report.schema, "quay-report/v1");
+  assert.equal(claims.report.modelSynthesis.modelCalls, 0);
+  assert.equal(RRS.computeReportId(claims.report), claims.report.reportId, "the claims content address still re-derives");
+  const claimsFile = LAYOUT.reportFilePath(ws.root, claimsPrepare.runId);
+  assert.equal(fs.existsSync(claimsFile), true, "the claims report file the anti-rollback reading needs is absent");
+  const claimsBytes = fs.readFileSync(claimsFile, "utf8");
+  const latestPath = path.join(ws.root, ".quay", "reports", "latest.json");
+  const before = fs.existsSync(latestPath) ? fs.readFileSync(latestPath, "utf8") : null;
+
+  // ② a full domain run in the SAME workspace.
+  const run = await runDomain(ws);
+  assert.equal(run.result.run.phase, "succeeded", run.result.error);
+  assert.equal(run.artifact.document.analysis.kind, "domain-history");
+  assert.notEqual(run.artifact.document.identity.reportId, claims.report.reportId, "the two kinds are two documents");
+
+  // ③ the claims carrier is byte-identical, and its pointer never moved.
+  const after = fs.existsSync(latestPath) ? fs.readFileSync(latestPath, "utf8") : null;
+  assert.equal(after, before, "a domain run moved the legacy claims latest pointer");
+  assert.equal(fs.readFileSync(claimsFile, "utf8"), claimsBytes, "a domain run rewrote the claims report bytes");
+  assert.equal(LP.readLatest(ws.root).state, "absent", "no claims pointer exists for a deterministic claims report — and the domain run did not create one");
+  // ④ the claims path still executes AFTER the domain run (no registry/pointer contamination).
+  const again = S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace });
+  const claimsAgain = await S.executeReportRun({ root: ws.root, runId: again.runId });
+  assert.equal(claimsAgain.run.phase, "succeeded", claimsAgain.error);
+  assert.equal(claimsAgain.report.schema, "quay-report/v1");
 });
