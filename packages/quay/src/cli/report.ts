@@ -57,6 +57,9 @@ import {
   createDomainReplayAnalyzer,
   isAnalyzerRefusal,
   registerAnalyzerAdapter,
+  validateDomainArtifact,
+  LEGACY_CLAIMS_KIND,
+  DOMAIN_ANALYZER_KIND as DOMAIN_HISTORY_KIND,
   type AnalyzerAdapterRegistry,
 } from "../semantic/domain-history/analyzer.ts";
 import { resolveExtractionNamespace, type NamespaceResolution } from "../report/report-namespace.ts";
@@ -71,8 +74,9 @@ import {
   type PreviewShowDocument,
 } from "../report/report-preview.ts";
 import { listWarmupRunIds } from "./semantic-warmup.ts";
-import { buildRunStatus, type RunStatusDocument } from "../report/report-run-store.ts";
+import { buildRunStatus, readAnalyzerArtifact, type RunStatusDocument } from "../report/report-run-store.ts";
 import { latestRunId, listRunIds, readRun } from "../report/run-store/run-manifest.ts";
+import * as LP from "../report/run-store/latest-pointer.ts";
 import { readCancel, requestCancel } from "../report/run-store/cancel-fact.ts";
 import { buildCapabilitiesDocument, renderCapabilitiesText, type CapabilityRefusal } from "../semantic/domain-history/capabilities.ts";
 import { DOMAIN_HISTORY_CAPABILITIES_SCHEMA, type CapabilityDocument } from "../semantic/domain-history/contract.ts";
@@ -280,7 +284,8 @@ export async function executeDetachedRun(root: string, runId: string, budget: Pa
       cancelled: false,
     };
   }
-  return executeReportRun({ root, runId, budget, ...(analyzerAdaptersFromEnv() ? { analyzerAdapters: analyzerAdaptersFromEnv()! } : {}) });
+  const adapters = analyzerAdaptersFromEnv();
+  return executeReportRun({ root, runId, budget, ...(adapters ? { analyzerAdapters: adapters } : {}) });
 }
 
 async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOutcome> {
@@ -309,13 +314,14 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
   if (resumeRun !== null) {
     const root = executionRoot(flags);
     let resumed: Awaited<ReturnType<typeof resumeReportRun>>;
+    const resumeAdapters = analyzerAdaptersFromEnv();
     try {
       resumed = await resumeReportRun({
         root,
         runId: resumeRun,
         budget: budgetParsed.budget,
         ...(refreshParsed.value !== null ? { refreshIntervalMinutes: refreshParsed.value } : {}),
-        ...(analyzerAdaptersFromEnv() ? { analyzerAdapters: analyzerAdaptersFromEnv()! } : {}),
+        ...(resumeAdapters ? { analyzerAdapters: resumeAdapters } : {}),
       });
     } catch (e) {
       return { runId: resumeRun, phase: "failed", reportId: null, error: `report run --resume: ${(e as Error).message}`, cancelled: false, stdout: "", exitCode: 1 };
@@ -664,6 +670,13 @@ export async function handleReport({ sub, flags }: CliCtx) {
     else {
       process.stdout.write(`run ${doc.runId}: ${doc.phase}${doc.error ? ` (${doc.error})` : ""}\n`);
       process.stdout.write(`  snapshot ${doc.snapshotId}\n  report ${doc.reportId ?? "(none)"}\n  tokens: actual=${doc.usage.actual ?? "unavailable"} estimated=${doc.usage.estimated ?? "none"}\n`);
+      if (doc.analyzer) {
+        // WHICH ANALYZER (GOAL-932 / AC-1103): a status reader must not have to infer it from files.
+        const seam = doc.analyzer;
+        process.stdout.write(
+          `  analyzer: ${seam.kind} (${seam.schema}, ${seam.implementation}, transport=${seam.transport.mode})${seam.plan ? ` plan=${seam.plan.fingerprint.slice(0, 12)}… shards=${seam.plan.shards.length}` : ""}${seam.shards ? ` replayed=${seam.shards.replayed} reused=${seam.shards.reused}` : ""}${seam.latest ? ` latest=${seam.latest.moved ? "moved" : `not moved (${seam.latest.reasons.join("; ")})`}` : ""}${seam.refusal ? ` refusal=${seam.refusal.code}` : ""} artifact=${doc.analyzerArtifact}\n`,
+        );
+      }
       // The execution/recovery ledger is its own line: a phase that only STARTED is not printed as
       // finished, and a resumed run is visible as resumed (⛔ never folded into `phase`).
       process.stdout.write(
@@ -716,6 +729,47 @@ export async function handleReport({ sub, flags }: CliCtx) {
 
   if (sub === "show") {
     const root = resolvedRoot(flags);
+    // ── `report show --kind <analysis-kind> [--run <id>]` — THE KIND-ISOLATED READER (AC-1103) ──
+    // An analyzer artifact is a different document under a different pointer; the CLAIMS reader above
+    // stays byte-identical when `--kind` is omitted. The artifact is judged by the analyzer's OWN
+    // validator, so a tampered document reads `unreadable`, never 「ok」 with a wrong reportId.
+    const showKind = str(flags, "kind");
+    if (showKind !== null && showKind !== LEGACY_CLAIMS_KIND) {
+      if (showKind !== DOMAIN_HISTORY_KIND) {
+        process.stderr.write(`report show: no reader is registered for analysis kind ${JSON.stringify(showKind)}\n`);
+        process.exitCode = 1;
+        return;
+      }
+      const pointer = LP.readAnalyzerLatest(root, showKind);
+      const id = runFlag ?? (pointer.state === "ok" ? pointer.pointer.runId : null);
+      if (id === null) {
+        if (wantJson) writeJson({ command: "report show", kind: showKind, state: "absent", evaluated: false, reason: pointer.reason ?? `no ${showKind} analysis has been published` });
+        else process.stderr.write(`absent: ${pointer.reason ?? `no ${showKind} analysis has been published`}\n`);
+        process.exitCode = 3;
+        return;
+      }
+      const artifact = readAnalyzerArtifact(root, id, validateDomainArtifact);
+      const status = buildRunStatus(root, id);
+      const doc = {
+        command: "report show",
+        kind: showKind,
+        runId: id,
+        artifactSchema: status?.analyzer?.schema ?? null,
+        state: artifact.state,
+        reportId: artifact.reportId,
+        reportHash: artifact.reportHash,
+        identity: artifact.state === "ok" ? (artifact.document as { identity?: unknown }).identity ?? null : null,
+        pointer: pointer.state === "ok" ? pointer.pointer : null,
+        evaluated: artifact.state === "ok",
+        reason: artifact.reason,
+      };
+      if (wantJson) writeJson(doc);
+      else if (artifact.state === "ok") {
+        process.stdout.write(`${showKind} artifact ${artifact.reportId} (run ${id})\n  reportHash ${artifact.reportHash}\n`);
+      } else process.stderr.write(`${artifact.state}: ${artifact.reason ?? ""}\n`);
+      process.exitCode = artifact.state === "ok" ? 0 : artifact.state === "unreadable" ? 1 : 3;
+      return;
+    }
     const doc: ShowDocument = showReport(root, runFlag);
     if (wantJson) writeJson(doc);
     else if (doc.state === "ok" && doc.report) {
@@ -786,7 +840,8 @@ export async function handleReport({ sub, flags }: CliCtx) {
       "            else the single namespace the extraction cache holds, else 'unassigned'.\n" +
       "  status    [--root <ws>] [--run <runId>] [--json]\n" +
       "  cancel    [--root <ws>] [--run <runId>] [--reason <text>] [--json]\n" +
-      "  show      [--root <ws>] [--run <runId>] [--json]\n" +
+      "  show      [--root <ws>] [--run <runId>] [--kind <analysis-kind>] [--json]\n" +
+      "            --kind reads a KIND-ISOLATED analyzer artifact (default: the claims report)\n" +
       "  latest    [--root <ws>] [--provider <id>] [--json]\n" +
       "  validate  [--root <ws>] [--run <runId>] [--provider <id>] [--json]\n",
   );

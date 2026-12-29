@@ -1131,6 +1131,19 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
     );
     if (options.failAt === "verify") throw new Error("injected failure at verify (test seam)");
 
+    // ── LATE-CANCEL / PUBLICATION ORDERING (Plan 4/5), stated as an order of writes ───────────
+    //   1. `checkCancel()` (above, at the verify boundary) — a cancel requested DURING the shard
+    //      phase stops the run BEFORE anything is installed: no artifact, no pointer move.
+    //   2. the immutable artifact is written by content address (same bytes = no-op, different
+    //      bytes under one run id = a named throw);
+    //   3. ONLY THEN the kind-isolated pointer is moved, and only when the contract verdict and the
+    //      re-derived content address both hold.
+    // A cancel observed after (3) is a cancel of a run that ALREADY published — the run is
+    // `succeeded`, and the pointer names an eligible document. There is no state in which the
+    // pointer names a document that was not fully written, because the pointer is written LAST and
+    // its target is immutable. A crash between (2) and (3) leaves a valid artifact and the PREVIOUS
+    // pointer: the resumed execution rewrites the same immutable bytes (created:false) and then
+    // moves the pointer. ⛔ No partial latest update exists as a shape.
     const writeAttempt = begin("write");
     const artifactFile = analyzerReportFilePath(root, run.runId);
     const written = writeAnalyzerArtifact(root, run.runId, {

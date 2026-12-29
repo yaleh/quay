@@ -556,6 +556,38 @@ await controlArm("CONTROL-NO-IMPLEMENTATION", "no-implementation", async () => {
   return { ok: true, detail: `unknown kind → unknown-kind; shipping ${DOMAIN_KIND} → unimplemented-kind; 0 run(s) minted; capability registry advertises run=${JSON.stringify(runOp.state)}` };
 });
 
+// ── ARM: DIRECTION (the seam is one-way, and the runtime really imports it) ─────────────────
+{
+  try {
+    const { buildNonCodeMask } = await load("plugin/scripts/checker-lib.ts");
+    const semanticDir = path.join(ROOT, "packages", "quay", "src", "semantic", "domain-history");
+    const seams = ["analyzer.ts", "contract.ts", "registry.ts", "capabilities.ts"];
+    const edges = [];
+    const problems = [];
+    for (const file of seams) {
+      const source = fs.readFileSync(path.join(semanticDir, file), "utf8");
+      // POSITION judgement, not text matching: `buildNonCodeMask` models comments AND string
+      // literals, so a `report/` path inside a doc-comment cannot be read as an import edge.
+      const mask = buildNonCodeMask(source);
+      for (const match of source.matchAll(/from\s+"([^"]+)"/g)) {
+        if (mask[match.index ?? 0] !== 0) continue;
+        const spec = match[1];
+        edges.push(`${file}→${spec}`);
+        if (/\/report\/|\.\.\/report/.test(spec)) problems.push(`${file} imports ${spec} (the domain slice must not reach the report layer: the dependency is report → semantic/domain-history)`);
+        if (spec.includes("plugin/")) problems.push(`${file} imports ${spec} (no plugin-layer edge)`);
+      }
+    }
+    const serviceSource = fs.readFileSync(path.join(ROOT, "packages", "quay", "src", "report", "report-service.ts"), "utf8");
+    if (!/from\s+"\.\.\/semantic\/domain-history\/analyzer\.ts"/.test(serviceSource)) {
+      problems.push("report-service.ts does not import the analyzer seam — the adapter would be orphaned (a layout/type field with no runtime consumer)");
+    }
+    if (problems.length > 0) fail("DIRECTION", "DEPENDENCY-DIRECTION-BROKEN", problems.join("; "));
+    else pass("DIRECTION", `${seams.length} domain module(s), ${edges.length} import edge(s), NONE reaching report/ or plugin/; report-service.ts imports semantic/domain-history/analyzer.ts (one-way, wired)`);
+  } catch (err) {
+    fail("DIRECTION", "DIRECTION-PROBE-THREW", `${(err && err.message) || String(err)}`);
+  }
+}
+
 // ── ARM: ANTIROLLBACK (the legacy claims path and the legacy pointer are untouched) ─────────
 {
   try {

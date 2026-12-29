@@ -540,7 +540,9 @@ export function createDomainReplayAnalyzer(options: DomainReplayOptions): Analyz
       if (!isRecordish(body)) return refuseAnalyzer("answer-invalid", "report-body", "the assembled body must be an object");
       const scopeProblem = typeof identity.workspaceScope === "string" && identity.workspaceScope !== "" ? null : "the report identity carries no workspace scope";
       if (scopeProblem !== null) return refuseAnalyzer("input-unreadable", "identity", scopeProblem);
-      const document: Record<string, unknown> = {
+      // A CLONE: re-scoping rewrites the evidence locators, and the recorded answer this body came
+      // from is the caller's data (and, on a cache hit, the payload the store must keep verbatim).
+      const document: Record<string, unknown> = JSON.parse(JSON.stringify({
         ...body,
         identity: {
           workspaceScope: identity.workspaceScope,
@@ -559,7 +561,7 @@ export function createDomainReplayAnalyzer(options: DomainReplayOptions): Analyz
           },
         },
         analysis: { kind: DOMAIN_ANALYZER_KIND, synthesis: "none", modelCalls: 0 },
-      };
+      }));
       // Re-scope the recorded evidence to THIS workspace (see `restampScope`).
       restampScope(document, identity.workspaceScope);
       const reportHash = computeReportHash(document as never);

@@ -278,6 +278,42 @@ test("1b a registered domain replay run executes through the same runtime and pe
   assert.equal(legacyLatestBytes(ws.root), null, "a domain run must not create the legacy claims latest.json");
 });
 
+test("1d the KIND-ISOLATED public readers report the analyzer without touching the claims surfaces", async () => {
+  const ws = fixture("readers");
+  const run = await fullDomainRun(ws, "readers");
+  assert.equal(run.result.run.phase, "succeeded", run.result.error);
+
+  const status = spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", CLI, "report", "status", "--run", run.prepared.runId, "--root", ws.root, "--json"], { encoding: "utf8" });
+  assert.equal(status.status, 0, status.stderr);
+  const statusDoc = JSON.parse(status.stdout);
+  assert.equal(statusDoc.analyzer.kind, DOMAIN_KIND);
+  assert.equal(statusDoc.analyzer.plan.shards.length, 2);
+  assert.equal(statusDoc.analyzer.shards.replayed, 2);
+  assert.equal(statusDoc.analyzerArtifact, "ok");
+  assert.equal(statusDoc.carriers.report, "absent", "a domain run writes no claims report.json");
+
+  const show = spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", CLI, "report", "show", "--kind", DOMAIN_KIND, "--run", run.prepared.runId, "--root", ws.root, "--json"], { encoding: "utf8" });
+  assert.equal(show.status, 0, show.stderr);
+  const showDoc = JSON.parse(show.stdout);
+  assert.equal(showDoc.state, "ok");
+  assert.equal(showDoc.reportId, run.artifact.reportId);
+  assert.equal(showDoc.reportHash, run.artifact.reportHash);
+  assert.equal(showDoc.identity.runId, run.prepared.runId);
+
+  // Following the KIND pointer (no --run) reads the same artifact ...
+  const byPointer = spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", CLI, "report", "show", "--kind", DOMAIN_KIND, "--root", ws.root, "--json"], { encoding: "utf8" });
+  assert.equal(byPointer.status, 0, byPointer.stderr);
+  assert.equal(JSON.parse(byPointer.stdout).reportId, run.artifact.reportId);
+  // ... while the CLAIMS reader still sees nothing (kind isolation, both directions).
+  const claimsShow = spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", CLI, "report", "show", "--run", run.prepared.runId, "--root", ws.root, "--json"], { encoding: "utf8" });
+  assert.equal(claimsShow.status, 3, claimsShow.stdout + claimsShow.stderr);
+  assert.notEqual(JSON.parse(claimsShow.stdout).state, "ok", "the claims reader must not read a domain artifact");
+  // An unknown kind has NO reader: a named refusal, not a claims fallback.
+  const unknownKind = spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", CLI, "report", "show", "--kind", "not-a-kind", "--root", ws.root, "--json"], { encoding: "utf8" });
+  assert.equal(unknownKind.status, 1);
+  assert.match(unknownKind.stderr, /no reader is registered for analysis kind "not-a-kind"/);
+});
+
 test("1c unknown and unexecutable kinds are NAMED refusals that mint NO run", () => {
   const ws = fixture("refuse");
   const before = fs.existsSync(path.join(ws.root, ".quay", "reports", "runs"))
