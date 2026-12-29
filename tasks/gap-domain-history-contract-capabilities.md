@@ -60,7 +60,8 @@ carrying a known-lossy v1 forward).
 worktree (`node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs
 && bash plugin/scripts/sync-vendor.sh --sync-dist` ⇒ exit 0) — a real build step in a private
 worktree, never a build inside a test. `node_modules/.bin/tsc --noEmit -p tsconfig.json` ⇒ 0 errors.
-Both AC commands were re-run AFTER BOTH develop merges, on the final tree (`0d405cfb7`).
+Both AC commands were re-run AFTER BOTH develop merges, on the final tree (`0d405cfb7`). Commits after that point are task-body-only writes (Evidence/checkbox
+prose); the tree under test — code, fixture, docs, criterion — is unchanged by them.
 
 The three refuted scenarios are now POSITIVE arms of the shipping validator, not workarounds:
 1. `source-read-failure-state` → SOURCE_STATES now separates THREE groups: UNEVALUATED (`absent`,
