@@ -262,17 +262,22 @@ $ … | grep '^-' | grep -c 'assert\.'
   - L_D import-graph-check: files=832 edges=2756 (value=2513 type=243) valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0 retiredShimHits=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` ⇒ PASS / exit 0，2026-12-29 本任务 worktree 实测；`baseline` 与 `headBaseline` 同为 `{"valueSccs":0,"typeSccs":0,"reverseEdges":0}`）
   - L_G：该轴仍暗,理由:本 diff 只在既有两模块内加一个分支与注释，不新增/移动模块、不新增依赖边、不新增载体路径，L_G 的重复/再造抽象读数对本 diff 无增量（未跑 instrumentation 是有意的范围选择，不是漏测）。
 
-### 收尾（merge / dist / registry / scoped gate / anti-drift）
+### 收尾（merge / dist / registry / scoped gate / anti-drift / cache）
 
 ```
-$ git -C <worktree> merge --no-edit develop      # 第一次：Already up to date.
-$ git -C <worktree> merge --no-edit develop      # develop 前进 1 提交后：Merge made by the 'ort' strategy（仅 goals/AC-1099-*.md）
+$ git -C <worktree> merge --no-edit develop   # ① TASK 开工时：Already up to date.
+$ git -C <worktree> merge --no-edit develop   # ② develop 前进 1 提交后：Merge made by the 'ort' strategy（仅 goals/AC-1099-*.md）
+$ git -C <worktree> merge --no-edit develop   # ③ 本任务 task_write 落到 develop 后：Merge made by the 'ort' strategy（tasks/gap-ac1075-….md，+188/-12）
 $ node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist
-BUILD1_EXIT=0  BUILD2_EXIT=0  SYNC_EXIT=0        # dist 未被 git 跟踪：`git ls-files 'packages/*/dist/*' | wc -l` ⇒ 0
+BUILD1_EXIT=0  BUILD2_EXIT=0  SYNC_EXIT=0     # dist 未被 git 跟踪：`git ls-files 'packages/*/dist/*' | wc -l` ⇒ 0
 $ node …/registry-bare-filename-scan.ts --check --root <worktree>
 PASS: bare-filename scan found 11 referenced script(s) + 1093 extra-kind ref(s); none in dead set (after=15)   REGISTRY_EXIT=0
 $ bash scripts/test.sh --for-task gap-ac1075-in-scope-set-grows-after-filing --allow-thin
-ℹ tests 107 / ℹ pass 107 / ℹ fail 0                SCOPED_GATE_EXIT=0
+ℹ tests 107 / ℹ pass 107 / ℹ fail 0           SCOPED_GATE_EXIT=0   # 第一次（Touches 尚未含 store.ts）
+$ bash scripts/test.sh --for-task gap-ac1075-in-scope-set-grows-after-filing --allow-thin
+ℹ tests 142 / ℹ pass 142 / ℹ fail 0           SCOPED_GATE_EXIT=0   # 最终树（Touches 已含 store.ts ⇒ 选择面多了 35 个 store 用例，全绿）
+$ node --experimental-strip-types …/worker-driver.ts --write-scoped-gate-cache --task gap-ac1075-… --develop-sha <develop>
+{"event":"scoped-gate-cache-written","task":"gap-ac1075-in-scope-set-grows-after-filing","developSha":"75b1046251eded1e43c67c9a8d516f5211e0c3f0"}   CACHE_EXIT=0
 ```
 
 第一次 scoped gate 是 `SCOPED_GATE_EXIT=3` + `PREBUILT_DIST_STALE`（分支改了 `packages/quay/src/goal-ac-write-face.ts`，worktree 里预构建的 dist 旧于源码）——按脚本自己给的命令重建 dist（**真实构建步骤**，不是测试内跑 build 验证）后重跑得绿。⛔ 不把那次 exit 3 写成 pass。
@@ -287,7 +292,16 @@ ANTI-DRIFT HARD FAIL: task gap-ac1075-in-scope-set-grows-after-filing — 1 viol
 ANTIDRIFT_EXIT=1
 ```
 
-成因与处置：上一轮的注释更新落在未声明的 `store.ts` 上。该注释是**本任务的产物**——它把已被加宽证伪的 SCOPE 描述改成新读数，回退它会让 `store.ts` 这个写入面消费点继续描述旧的（较窄的）集合，即留下假文档；因此本提交把 `packages/quay-native/src/store.ts` 补进 `## Touches`（⛔ 不回退注释）。
+成因与处置：上一轮的注释更新落在未声明的 `store.ts` 上。该注释是**本任务的产物**——它把已被加宽证伪的 SCOPE 描述改成新读数，回退它会让 `store.ts` 这个写入面消费点继续描述旧的（较窄的）集合，即留下假文档；因此本任务把 `packages/quay-native/src/store.ts` 补进 `## Touches`（⛔ 不回退注释）。
+
+复核（补进 Touches 之后，同一命令重跑）：
+
+```
+$ node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts \
+    --task gap-ac1075-in-scope-set-grows-after-filing --worktree <worktree> --merge-target develop
+ANTI-DRIFT OK: task gap-ac1075-in-scope-set-grows-after-filing — 3 actual file(s), all within declared Touches (5 glob(s))
+ANTIDRIFT_EXIT=0
+```
 
 ## Blocker
 
