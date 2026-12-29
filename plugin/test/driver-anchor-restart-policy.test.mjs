@@ -490,12 +490,22 @@ test("AC4② — the escalation is BOUNDED: below K the same signature is only '
   assert.equal(record.limit, 50);
 
   // 跨过若干次抛出之后仍不得升级：升级是「连续超过 K」，不是一个更醒目的日志级别。
-  await new Promise((r) => setTimeout(r, 2000));
-  const j = readAnchorJson(root);
+  // ⛔ 等的是**那个谓词**，不是一段固定的墙钟（measured 2026-12-29: a fixed 2 s sleep made this
+  //   assertion a function of how fast the box schedules respawn cycles — it was red on 2 of 10 CI
+  //   runs with `the counter is advancing while the signature stays the same`, actual=false, while
+  //   the mechanism was healthy. The predicate is unchanged; only the waiting is bounded-polled, so
+  //   a machine that is slow costs time instead of a false red, and a mechanism that really stopped
+  //   counting still fails — at the deadline, with the last reading named.)
+  const advanced = await waitForKindFailure(
+    root,
+    (r) => r.consecutive > record.consecutive,
+    25_000,
+    `kindFailures.outer.consecutive to advance past ${record.consecutive} while the signature stays the same`,
+  );
+  const j = advanced.state;
   assert.equal(j.kindFailures.outer.state, "repeating", "below the bound there is NO permanent-failure");
   assert.equal(j.kindFailures.outer.respawn, "continuing");
   assert.equal((j.kinds ?? []).includes("outer"), true, "below the bound the kind is still hosted (it keeps being respawned)");
-  assert.ok(j.kindFailures.outer.consecutive > record.consecutive, "the counter is advancing while the signature stays the same");
 });
 
 // ── AC4③ — the counter itself (pure): what counts as "the SAME error, consecutively" ─────────────
