@@ -59,5 +59,5 @@ resume    按 AC1+AC3（停漏+清存量）→ AC4（硬闸，第二个提交）
 - plugin/scripts/refresh-worktree-quay.sh
 - plugin/test/refresh-worktree-quay.test.mjs
 - scripts/test.sh
-- packages/quay/src/goal-preview.ts — 视 AC5 结论（同批修则必改；另立则不改并写明理由）
+- packages/quay/src/goal-preview.ts
 - tasks/gap-refresh-snapshot-reports-carrier-over-bound-swallowed.md
