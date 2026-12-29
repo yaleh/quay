@@ -506,6 +506,27 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Point TMPDIR at the runner's disk-backed temp dir (not the container's mount)
+        # The SAME declaration the `test` job carries, for the SAME reason — and its absence here is
+        # why this job was red on every dispatch (measured 2026-12-29, run 52459835196):
+        #   `test/cold-start-e2e.sh: line 195: /tmp/tmp.…/quay-dev/plugin/bin/quay: Permission denied`
+        # The script `mktemp -d`s its build tree and then EXECUTES `plugin/bin/quay` from it. On this
+        # self-hosted runner the container's `/tmp` is a tmpfs mount that does not carry the exec bit
+        # for that path, so the artifact is fine (the orphan commit records `100755` — verified on a
+        # local `publish-dist-branch.sh` build) and the INSTALL is fine; only the place it was
+        # extracted to could not be executed from. Pointing TMPDIR at `runner.temp` (disk-backed)
+        # removes that variable without touching the artifact or the script.
+        # ⛔ Step + `$GITHUB_ENV`, not the job's `env:` block: `runner` is not a legal context there
+        # and writing it would fail workflow validation for the whole file. ⛔ Fail closed on an
+        # empty RUNNER_TEMP rather than exporting `TMPDIR=`, which would silently fall back to /tmp.
+        run: |
+          set -euo pipefail
+          if [ -z "${RUNNER_TEMP:-}" ]; then
+            echo "FAIL: RUNNER_TEMP is empty — refusing to export an empty TMPDIR (mktemp would fall back to the /tmp this step exists to avoid)" >&2
+            exit 1
+          fi
+          echo "TMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
+          echo "TMPDIR -> ${RUNNER_TEMP} (filesystem: $(stat -f -c %T "${RUNNER_TEMP}" 2>/dev/null || echo unreadable))"
       - name: Install workspace deps (the build needs esbuild)
         run: npm install
       - name: Cold-start e2e (install the plugin from build artifacts, no --push)
