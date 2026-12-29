@@ -1,7 +1,7 @@
 ---
 id: gap-claim-task-check-touches-assert-unknown
 title: "`AC2: --check-touches` 断言红，但失败信息不含被比较的读数"
-status: todo
+status: ready
 labels:
   - gap
 parent: null
