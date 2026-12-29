@@ -73,6 +73,8 @@ import {
   type ParkingState,
 } from "./needs-human-parking-recheck.ts";
 import { isDirectEntry } from "./gate-script-base.ts";
+// 停机请求者的取值规则（单一实现，goal 环的 `value.stop.by` 用同一份）：见 `driver-shared.ts`。
+import { stopReasonBy } from "./driver-shared.ts";
 // 状态载体的原子写只有一份实现（kernel `writeJsonAtomic`，tmp + renameSync）。本文件的 `writeState`
 // 曾是**裸 writeFileSync**（O_TRUNC 后写 ⇒ 并发读者可观测到零长度/半写，与「文件不存在」同形），
 // 而 red-window-triage / runner-state-write 的同类 helper 早已委托 kernel —— 一处行为三个实现
@@ -5078,24 +5080,8 @@ export interface MetaRoundStop {
   by?: string;
 }
 
-/** 停机请求者（`AbortSignal.reason`）的**具名**取值；取不出名字 ⇒ `undefined`（⛔ 不编一个）。
- *
- *  三种形态分开，因为它们在「有没有点名来源」上**不同形**（硬规则 3b）：
- *   · 字符串 ⇒ 逐字（生产上 `quay driver stop` 落盘的 `by` 就是这种，见 `recordKindStop`）；
- *   · 有名错误 ⇒ `name: message`（`AbortSignal.timeout()` 给的是 `TimeoutError`——这是一个**真实的**
- *     来源，值得记下来；`AbortError` 除外，理由见 `MetaRoundStop.by`）；
- *   · 其余（无 reason / `undefined` / 随手传的对象）⇒ `undefined`。
- *
- *  ⛔ 不把 `AbortError` 的 message 折进去：那会让「匿名停机」在记录上看起来像一条具名来源。 */
-function stopReasonBy(signal: AbortSignal | undefined): string | undefined {
-  const reason: unknown = signal?.reason;
-  if (typeof reason === "string") return reason.trim() === "" ? undefined : reason;
-  if (typeof reason !== "object" || reason === null) return undefined;
-  const r = reason as { name?: unknown; message?: unknown };
-  if (typeof r.name !== "string" || r.name === "" || r.name === "AbortError") return undefined;
-  const message = typeof r.message === "string" ? r.message.trim() : "";
-  return message === "" ? r.name : `${r.name}: ${message}`;
-}
+// `stopReasonBy` 已迁到 `driver-shared.ts`（gap-meta-stopreading）：goal-driver 的 `value.stop.by`
+// 要的是**同一份**取值规则——两处各写一份，下一步就会有一边的词表先漂（硬规则 5b）。本文件只 import。
 
 /** 停机截断时交给常驻循环的那条 **`meta-driver` fact**。
  *

@@ -155,6 +155,57 @@ export type DiskStopReading = "stopped" | "not-stopped" | "not-evaluated";
 /** 盘上探针的轮询周期缺省（ms）= anchor 的 reconcile 周期 ⇒ 停机延迟 ≤ 1 个 reconcile tick。 */
 export const DISK_STOP_POLL_MS_DEFAULT = 500;
 
+// ── 停机**请求者**的具名取值（gap-meta-stopreading）────────────────────────────────────────────────
+//
+// WHY 这一组是共享的、⛔ 不是某个 driver 的私货：一份停机记录若只写「被停了」，那么
+// 「anchor 自刷新交棒」「操作员 `quay driver stop`」「进程收到 SIGTERM」这三种成因在轮记录上
+// **逐字同形**——而它们要求完全不同的处置（等自愈 / 人接管 / 查为什么被杀）。此前 meta-driver
+// 自己写了一份 `stopReasonBy`，goal-driver 的 `value.stop` 连 `by` 这一位都没有，于是连续几轮
+// 被截断的两条环（`drivers.meta` / `drivers.goal`）在所有读数上都只能读成「没人要求的空闲轮」。
+// 故：**一份实现、一个 home**（硬规则 5b——缺陷成簇，兄弟文件的同名逻辑不会自己跟上）。
+
+/** 停机请求者（`AbortSignal.reason`）的**具名**取值；取不出名字 ⇒ `undefined`（⛔ 不编一个）。
+ *
+ *  三种形态分开，因为它们在「有没有点名来源」上**不同形**（硬规则 3b）：
+ *   · 字符串 ⇒ 逐字（本仓库自己 `abort(by)` 的就是这种，见 `quality-gate-driver.ts` 的取消点）；
+ *   · 有名错误 ⇒ `name: message`（`AbortSignal.timeout()` 给的是 `TimeoutError`——这是一个**真实的**
+ *     来源，值得记下来；`AbortError` 除外，理由见下）；
+ *   · 其余（无 reason / `undefined` / 随手传的对象）⇒ `undefined`。
+ *
+ *  ⛔ 不把 `AbortError` 的消息折进去：匿名 `abort()` 在 Node 里合成的正是
+ *  `DOMException{name:"AbortError"}`，把它写成一个来源等于**发明**归属（硬规则 3b）。 */
+export function stopReasonBy(signal: AbortSignal | undefined): string | undefined {
+  const reason: unknown = signal?.reason;
+  if (typeof reason === "string") return reason.trim() === "" ? undefined : reason;
+  if (typeof reason !== "object" || reason === null) return undefined;
+  const r = reason as { name?: unknown; message?: unknown };
+  if (typeof r.name !== "string" || r.name === "" || r.name === "AbortError") return undefined;
+  const message = typeof r.message === "string" ? r.message.trim() : "";
+  return message === "" ? r.name : `${r.name}: ${message}`;
+}
+
+/** 进程内通道的**具名来源**前缀：anchor 经登记表要求本 kind 停机（`requestKindStop`）。
+ *  ⛔ 不写成 `"anchor"`：这一位要回答的是「哪条通道 + 哪个成因要求的」，而通道名就是前缀。
+ *
+ *  ⚠️ **名字由调用方给，⛔ 不由登记表编**（`driver-runtime.ts` 的 `requestKindStop(kind, by)`）：
+ *  登记表只知道「本进程里有人要求停这个 kind」，不知道是谁在要求——在那里填一个常量等于**合成**
+ *  归属（硬规则 3b），而 anchor 的信号停机与自刷新交棒要求完全不同的处置。 */
+export const STOP_BY_ANCHOR_KIND_STOP = "anchor-kind-stop";
+
+/** anchor 的 kind 停机路径 + **它的成因**（anchor 自己的 `stopCause` 词表，见 `driver-anchor.ts`
+ *  `requestAnchorStop`）：`anchor-kind-stop:self-refresh` 表示「等自愈（下一轮会接上）」，
+ *  `:signal` 表示「进程被信号停了，查谁发的」，`:desired-absent` 表示「期望态里没这个 kind」。 */
+export function stopByAnchorKindStop(cause?: string): string {
+  const c = typeof cause === "string" ? cause.trim() : "";
+  return c === "" ? STOP_BY_ANCHOR_KIND_STOP : `${STOP_BY_ANCHOR_KIND_STOP}:${c}`;
+}
+
+/** 进程信号通道的具名来源（`process.on("SIGTERM"|"SIGINT")`）。信号名承重：SIGTERM 与 SIGINT 在
+ *  「谁在收尾」上不是一回事（systemd / 容器 / 人手 Ctrl-C），⛔ 折成一个 `"signal"`。 */
+export function stopByProcessSignal(signal: string): string {
+  return `process-signal:${signal}`;
+}
+
 export interface ResidentLoopStopOptions {
   /** 盘上停机探针（见上 WHY）。不传 ⇒ 行为与从前**逐字**相同（只有进程信号 + 进程内登记）。 */
   diskStopProbe?: () => DiskStopReading;
@@ -168,8 +219,14 @@ export interface ResidentLoopStopOptions {
 export interface ResidentLoopStop {
   /** 停机是否已被请求（常驻 while 的条件用）。 */
   isStopRequested(): boolean;
-  /** 请求停机：置标志并唤醒当前 sleep。登记给 `registerKindStop` 的就是它。 */
-  requestStop(): void;
+  /** 请求停机：置标志并唤醒当前 sleep。登记给 `registerKindStop` 的就是它。
+   *  `by` = 请求者名（`STOP_BY_ANCHOR_KIND_STOP` / `stopByProcessSignal()`；盘上通道的 `by` 由
+   *  探针调用方自己读，见 `quality-gate-driver.ts` 的 `diskStopBy`）。⛔ 后续请求不覆盖第一位
+   *  ——「谁先要求停的」才是本轮的截断成因，后来的请求只是同一件事的又一次声明。 */
+  requestStop(by?: string): void;
+  /** 本控制器收到的**具名**请求者（⛔ `undefined` = 这条通道没有点名，不是「没人请求停机」——
+   *  那由 `isStopRequested()` 说）。第一位具名的请求为权威。 */
+  stoppedBy(): string | undefined;
   /** 可被 requestStop 唤醒的 sleep（到点或唤醒，均 resolve）。 */
   sleep(ms: number): Promise<void>;
 }
@@ -177,6 +234,8 @@ export interface ResidentLoopStop {
 /** 建一个常驻循环停机控制器（见上 WHY）。三 driver 各 import 本函数，⛔ 不各写一份四行副本。 */
 export function residentLoopStop(opts: ResidentLoopStopOptions = {}): ResidentLoopStop {
   let stopRequested = false;
+  // 请求者名（见 `stopReasonBy`）：第一位具名请求为权威，⛔ 后来者不覆盖（同 `noteStop` 的口径）。
+  let stopBy: string | undefined;
   let wakeResolve: (() => void) | null = null;
   // 当前在飞 sleep 排定的定时器 handle（见 WHY 第三条）：requestStop 提前唤醒时须 clearTimeout，
   // 否则悬空 handle 会把事件循环/测试进程拖到原 `ms` 到期。
@@ -204,7 +263,11 @@ export function residentLoopStop(opts: ResidentLoopStopOptions = {}): ResidentLo
 
   return {
     isStopRequested: () => probe(),
-    requestStop: () => {
+    stoppedBy: () => stopBy,
+    requestStop: (by?: string) => {
+      // 第一位具名请求者胜出（⛔ 后来的请求不覆盖：它回答的是「本轮**为什么**被截断」，一个轮
+      // 只有一个截断成因；覆盖会让「先到的成因」在记录上消失）。
+      if (stopBy === undefined && typeof by === "string" && by.trim() !== "") stopBy = by;
       stopRequested = true;
       if (wakeResolve) {
         const w = wakeResolve;
