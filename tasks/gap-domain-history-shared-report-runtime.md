@@ -81,14 +81,6 @@ Default-claims comparison: the same runtime's claims run ends `succeeded`, `sche
 
 Create todo only; drivers choose readiness from the exact dependency chain. This task owns shared runtime mechanics, not real model runs, build/release, Cloudpit acceptance or goal completion.
 
-## Blocker
-
-**2026-12-29T21:04:42.346Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：task status=ready (not done)
-- run_id：wk-prod-anchor
-- session_id：a6d9db22-ad8e-43be-b31e-2c6673b54460
-
 ## Independent Runtime Refutation Evidence
 
 2026-12-30 — Parent independently measured counterexamples against candidate `7e3335cd4` / implementation `db67a4b42`; supplied record: `/tmp/quay-q3-independent-refutation-20261230.json`. Each case used a fresh configured isolated temporary workspace; controls passed and fixtures were removed. Supported legacy prepare produced a queued run plus snapshot; replay registration and default/custom pure plans succeeded; real Q2 freeze/verify succeeded. No model calls, builds or code edits. Cloudpit peer technical review corroborates A/B/C as original Q3 scope, not authorization or a new requirement.
@@ -102,3 +94,11 @@ Within B, `analyzer.ts:459-489`: contextTokens=100/outputReserveTokens=8000 inco
 C — `report-service.ts:195-207`: snapshot write at 201 precedes kind resolution at 206. Unknown and shipping-unsupported kinds each leave snapshot JSON but no run despite named refusal; the checker only checks zero manifests. Validate before snapshot/run/artifact/latest writes and check complete directory deltas, without GC/deleting others' inputs; legitimately owned plan artifacts have a separate contract.
 
 Disposition: historical 17-test/13-checker greens remain recorded as replay-only mechanics, not proof of A/B/C or complete Q3. Only contradicted existing AC1 and DoD1 are unchecked; wording and all other boxes remain unchanged. These are original user-approved shared transport, Q2 accepted-plan/budget and named-refusal obligations, not added ACs. Q3 is not done; Q4 remains blocked. Q4 THSR prompt/codec/semantic-generator work remains Q4. This edit changes no code, tests, model, lifecycle or retry configuration.
+
+## Blocker
+
+**2026-12-29T21:57:54.760Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: a private copy of the plain-object narrowing came back — import { isPlainRecord, recordOrNull } from the kernel leaf instead [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/kernel-record-narrow.test.mjs,packages/quay/test/kernel-record-narrow.test.mjs,packages/quay/test/directory-cycle.test.mjs,packages/quay/test/directory-cycle.test.mjs,packages/quay/test/directory-cycle.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：da0d44ae-e38c-44b6-aa5b-695fb6c0142b
