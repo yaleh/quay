@@ -292,9 +292,22 @@ case " $* " in
   *)
     if [ "${QUAY_TEST_SKIP_QUAY_REFRESH:-0}" = "1" ]; then
       echo "scripts/test.sh: QUAY_TEST_SKIP_QUAY_REFRESH=1 — skipping worktree .quay refresh (nested selection/smoke run; outer suite already refreshed)" >&2
-    elif [ -f "${repo_root}/plugin/scripts/refresh-worktree-quay.sh" ]; then
-      bash "${repo_root}/plugin/scripts/refresh-worktree-quay.sh" "${repo_root}" \
-        || echo "scripts/test.sh: WARNING — refresh-worktree-quay.sh failed (exit $?); the suite may be environmentally red in this worktree" >&2
+    else
+      # ── AC4 (gap-refresh-snapshot-reports-carrier-over-bound-swallowed): the refresh has THREE
+      # outcomes, and `|| echo WARNING` collapsed them into one. `exit 3` = "the worktree `.quay`
+      # snapshot is OVER its bound" — a REAL, leverageable signal (some carrier that is not declared
+      # in REFRESH_SNAPSHOT_EXCLUDE is inflating EVERY worktree; measured 2026-12-30: 4587 / 9035 /
+      # 4810 MiB against a 512 MiB bound, i.e. 9–17×, printed by 20 real fan-in logs while this
+      # branch turned each one into a log line and the suite ran on). `exit 2` / a MISSING script =
+      # "the refresh could not run here" — an INFRASTRUCTURE fault, which must stay a WARNING or an
+      # environment problem becomes a red suite (the AC's negative control). A missing script needs
+      # no separate arm: `bash <absent>` returns 127 and lands on the WARNING path below, so
+      # absence is REPORTED (硬规则 3b) instead of silently skipped.
+      # ⛔ Do NOT report exit 3 as an environmental red: the message says so, and the exit code is 1
+      # ("this run is red", the suite's ordinary failure code) — 2 and 3 already mean
+      # "bad invocation" and PREBUILT_DIST_MISSING in this file. The classification stays on ONE
+      # line to keep the shrink-only sh census flat (plugin/sh-census-baseline.json).
+      bash "${repo_root}/plugin/scripts/refresh-worktree-quay.sh" "${repo_root}" || { refresh_rc=$?; if [ "${refresh_rc}" -eq 3 ]; then echo "scripts/test.sh: FATAL — refresh-worktree-quay.sh reports the worktree .quay snapshot is OVER REFRESH_SNAPSHOT_MAX_BYTES (exit 3): a carrier NOT declared in REFRESH_SNAPSHOT_EXCLUDE is inflating every worktree snapshot — declare it (or shrink it) in that policy block. ⛔ This is NOT an environment failure; the suite is red because the snapshot policy is incomplete." >&2; exit 1; fi; echo "scripts/test.sh: WARNING — refresh-worktree-quay.sh failed (exit ${refresh_rc}); the suite may be environmentally red in this worktree" >&2; }
     fi
     ;;
 esac
