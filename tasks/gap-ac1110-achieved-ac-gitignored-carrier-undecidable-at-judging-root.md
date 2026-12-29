@@ -2,7 +2,7 @@
 id: gap-ac1110-achieved-ac-gitignored-carrier-undecidable-at-judging-root
 title: AC-1110 判据在评据根 exit 1（3/3）：achieved AC 绑定的 gitignored `.quay/`
   载体只活在主检出，AC-1059 的退休声明停在 develop 未到 goal 线
-status: ready
+status: done
 labels:
   - gap
   - defect
