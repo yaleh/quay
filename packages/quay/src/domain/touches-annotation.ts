@@ -146,6 +146,61 @@ export function normalizeTouchEntry(entry: string): string {
   return cleaned.replace(/^\.\//, "").trim();                    // then a leading "./"
 }
 
+// ── splitTouchEntryAlternatives — the SECOND annotation spelling (task gap-refresh-snapshot-reports-
+// carrier-over-bound-swallowed, AC7) ──────────────────────────────────────────────────────────────
+// The trailing-paren strip above covers `path (new)` / `path（说明）`. It does NOT cover a WHITESPACE
+// tail, which is how this store actually writes two other things:
+//
+//   · `<path> 或 <alternative>`  — ALTERNATIVES. Every CONCRETE candidate is a real declared path, so
+//     ALL of them are returned. ⛔ Dropping the tail after 「或」 is the WRONG fix: it silently narrows
+//     a declaration (the task's own words: 「⛔ 只做「剥离」而把「或」后面的备选路径丢掉是错误修法」).
+//     Measured corpus 2026-12-30 (real parser over tasks/*.md: 3520 bodies / 21,474 entries):
+//     30 「或」-suffix entries in 27 files, e.g.
+//       `plugin/scripts/slot-refill.ts 或派发脚本`                           (one path + prose)
+//       `scripts/test.sh 或 plugin/scripts/full-suite-runner.ts`             (TWO paths)
+//     Before the fix each parsed to a path that matches NO file (git log: 0 commits — `landed=0`).
+//   · `<path> — <说明>` / `<path> —— <说明>` — an EXPLANATION, not an alternative. The tail carries no
+//     declared path (it is prose), so it is stripped; harvesting its tokens instead would turn
+//     `…capability-catalog-declarations.json — 仅当本任务新增 plugin/scripts 文件时` into a spurious
+//     DIRECTORY touch `plugin/scripts`. Measured: 1 entry, in
+//     tasks/gap-worktree-quay-snapshot-copies-multi-gb-ledgers.md.
+//
+// Any OTHER whitespace tail (` + `, ` / `, bare prose) is returned VERBATIM: those are the composite
+// multi-path bullets `touches-one-entry-one-path-check.ts` judges (judgement sa5b-5), and re-reading
+// them here would make the parser and that judgement read the same line differently.
+//
+// Prerequisite: the entry has already been through `normalizeTouchEntry` (quotes/parens stripped,
+// leading `./` removed) — this function only decides how many PATHS one entry declares.
+/** True when a first whitespace-delimited token is a CONCRETE path token — contains `/` or ends in a
+ *  short file extension. This is the predicate that decides "path vs prose" in
+ *  {@link splitTouchEntryAlternatives}; it is EXPORTED so a census/judge classifies entries with the
+ *  SAME rule instead of re-typing the regex (a second copy is the drift shape this file forbids). */
+export function isConcreteTouchPathToken(token: string): boolean {
+  return TOUCH_CONCRETE_PATH_RE.test(String(token ?? ""));
+}
+
+export function splitTouchEntryAlternatives(normalized: string): string[] {
+  const s = String(normalized ?? "").trim();
+  if (!s) return [];
+  if (!/\s/.test(s)) return [s];
+  const parts = /^(\S+)\s+([\s\S]+)$/.exec(s);
+  if (!parts) return [s];
+  const head = parts[1];
+  const tail = parts[2].trim();
+  // A prose bullet (`**Iteration-2 additions …`, `目标第三方项目 meta-cc 的数据面`) is NOT a path
+  // declaration being narrowed — it is left exactly as it was (the AC lists this class as
+  // out-of-scope; silently retyping it here would hide it from the census that tracks it).
+  if (!isConcreteTouchPathToken(head)) return [s];
+  if (/^[—–]/.test(tail)) return [head];        // `<path> — 说明`: an explanation, no path in the tail
+  if (!/^或/.test(tail)) return [s];            // some other separator: leave the composite reading
+  const out = [head];
+  for (const rawAlt of tail.split("或").slice(1)) {
+    const token = (rawAlt.trim().split(/\s+/)[0] ?? "").trim();
+    if (token && isConcreteTouchPathToken(token)) out.push(token);
+  }
+  return out;
+}
+
 export function parseTouchBulletPaths(touchesSection: string): string[] {
   if (!touchesSection) return [];
   return String(touchesSection)
@@ -154,6 +209,7 @@ export function parseTouchBulletPaths(touchesSection: string): string[] {
     .filter((l) => /^[-*]\s+/.test(l))
     .map((l) => l.replace(/^[-*]\s+/, "").trim())
     .map(normalizeTouchEntry)
+    .flatMap(splitTouchEntryAlternatives)
     .filter(Boolean);
 }
 

@@ -181,6 +181,16 @@ REFRESH_SNAPSHOT_EXCLUDE=(
   # 但各自副本保留（`!`）—— 删掉正在写的分片会把一次进行中的 run 打断。代价明确记录：worktree
   # 拿不到主仓分片，续跑要重算。
   "!reports/model-shards/**"
+  # `prebuilt-dist/**` — the content-addressed BUILD CACHE (`build-dist.mjs` keeps one directory per
+  # bundle hash; the suite consumes `packages/*/dist` + `plugin/vendor/*/dist`, never this tree — see
+  # `prebuilt-dist-preflight.sh`'s `prebuilt_dist_bundles()`). Same class as `node-compile-cache`:
+  # the worktree regenerates its own, so copying main's into it is pure duplication, while pruning it
+  # would break a build in flight ⇒ `!` (never copied, never pruned, NOT counted toward the bound).
+  # WHY IT IS HERE AT ALL: the AC3 sweep measured it as the RESIDUE after the reports fix — goal GOAL
+  # worktrees went 9035 → 1073 MiB and 8684 → 839 MiB, still over the bound, of which
+  # `.quay/prebuilt-dist` alone was 873 MB in `goal-GOAL-926`. Without this entry the new hard gate
+  # (`scripts/test.sh` exit 3 ⇒ red) would red those worktrees for a CACHE, which is a false red.
+  "!prebuilt-dist/**"
   # ⛔ `reports/latest.json` 与 `reports/previews/**` 有意【不写进】本清单：它们是【当前状态】载体，
   # 被**按位置**读 —— `plugin/scripts/report-refresh-routine.ts` 的 `LATEST_POINTER_REL` =
   # `.quay/reports/latest.json`，AC-1008 读 `.quay/reports/previews/<revisionId>.json`。把清单写成

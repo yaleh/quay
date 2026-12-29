@@ -106,7 +106,8 @@
         "packages/quay/test/gap-webui-task-detail-flat-body-needs-structure.test.mjs",
         "packages/quay/test/unparseable-frontmatter.test.mjs",
         "plugin/test/needs-human-parking-recheck.test.mjs",
-        "plugin/test/task-parsing-parity.test.mjs"
+        "plugin/test/task-parsing-parity.test.mjs",
+        "plugin/test/touches-parser-rules-a.test.mjs"
       ]
     },
     {
