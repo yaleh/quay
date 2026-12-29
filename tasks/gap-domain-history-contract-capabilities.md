@@ -32,18 +32,102 @@ Deliver the versioned, lossless Quay domain-history contract and a zero-model, m
 
 ## Acceptance Criteria
 
-- [ ] `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs` exits 0 with nonzero executed test count; positive and negative cases exercise the shipping validator for all fields/states in Plan 2-3 and the representative fixture bundle, including absent relations != evaluated-zero and lossless 16-theme multilabel round-trip.
+- [x] `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs` exits 0 with nonzero executed test count; positive and negative cases exercise the shipping validator for all fields/states in Plan 2-3 and the representative fixture bundle, including absent relations != evaluated-zero and lossless 16-theme multilabel round-trip.
 - [x] `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs` exits 0; capability subprocess tests call the public zero-model CLI, compare machine fields to the contract, assert zero model/launcher calls and no run/latest writes, and reject unknown kind by a named nonzero error.
 - [x] `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs` exits 0; registered external leaf analyzer/fact-source dispatch succeeds without a central conditional edit, while duplicate/unknown/malformed registration refuses. Anti-rollback tests pin legacy claims schema/default/latest behavior and ensure domain capabilities do not claim unimplemented coverage.
 - [x] `node scripts/analysis/domain-history-contract.mjs --check` exits 0 after importing the actual implementation and validating schema, fixtures and documentation together; malformed/cross-scope/hash/cursor and removed-implementation negative controls produce named nonpass, not false zero data.
 
 ## Definition of Done
 
-- [ ] Operate the shipping capability command and validator, retain exact commands, code revision, stdout and exit codes in task Evidence, and rerun the criterion against the final implementation. This task establishes contract correctness, not real model quality or release completion.
+- [x] Operate the shipping capability command and validator, retain exact commands, code revision, stdout and exit codes in task Evidence, and rerun the criterion against the final implementation. This task establishes contract correctness, not real model quality or release completion.
 - [x] Positive/negative fixture arms, capability no-side-effect arm, registry dispatch arm and legacy claims anti-rollback arms actually pass through scripts/test.sh. Tests use node:test and a declared test group, isolated configured workspaces, no live models and no nested builds.
 - [x] The criterion and reference share the shipping semantic contract and cannot pass on file presence alone; source registration remains a narrow seam. Do not modify old completed task/goal records, Cloudpit files or global provider status policy. Record relevant dependency-direction checks or honestly unmeasured architecture axes.
 
 ## Evidence
+
+### Q1 continuation (2026-12-30, refutation response) — FINAL for this task
+
+Implementation revision `47eb7a58a` (+ `5a46cd5ab`, the probe vocabulary pin), merged with `develop`
+at `3795c1832`; branch `task/gap-domain-history-contract-capabilities`; worktree
+`/home/yale/work/quay-worktrees/gap-domain-history-contract-capabilities`; Node v24.21.0.
+Contract v2: `quay-domain-history-report/v2` · `quay-domain-history-contract/v2` ·
+`quay-domain-history-producer/v2` · capability probe `quay-report-capabilities/v2` (the pinned
+runtime is an UNPUBLISHED candidate, so the versions were advanced with the shape rather than
+carrying a known-lossy v1 forward).
+
+`scripts/test.sh` consumes prebuilt dist and refuses a stale bundle, so dist was rebuilt INSIDE this
+worktree (`node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs
+&& bash plugin/scripts/sync-vendor.sh --sync-dist` ⇒ exit 0) — a real build step in a private
+worktree, never a build inside a test. `node_modules/.bin/tsc --noEmit -p tsconfig.json` ⇒ 0 errors.
+Both AC commands were re-run AFTER the develop merge, on the final tree.
+
+The three refuted scenarios are now POSITIVE arms of the shipping validator, not workarounds:
+1. `source-read-failure-state` → SOURCE_STATES now separates THREE groups: UNEVALUATED (`absent`,
+   `unsupported`, `unimported`, `read-failed`, `rotation`; `recordCount` MUST be null + a named
+   diagnostic), PARTIAL (`truncated`) and EVALUATED. Fixture case
+   `coverage-read-failed-and-rotation` carries a REGISTERED collector that ran and was refused
+   (`EACCES reading .quay/worker-attempts.jsonl`) plus a rotated-out event window. Negative
+   controls: a refusal reporting `recordCount: 0` ⇒ `coverage-state-mismatch`; evidence citing a
+   source that was never read ⇒ `evidence-cites-unread-source`; relabelling the refusal as
+   `absent` yields a DIFFERENT document (the test arm compares the canonical bytes).
+2. `truncated-discards-known-items` → `truncated` is a PARTIAL reading: the items actually read are
+   KEPT, coverage keeps the RETAINED `recordCount` (3) and states `omitted` (4), and the collection
+   keeps its 3 themes with `omitted: 2`. Fixture case `truncated-retains-known-items`. Negative
+   controls: truncation with no omission ⇒ `truncated-without-omission`; a partial reading
+   relabelled `evaluated-zero` ⇒ `collection-state-mismatch`; an UNREAD collection carrying items
+   ⇒ `collection-state-mismatch`.
+3. `semantic-payload-provenance-unrepresentable` → every semantic item now carries `evidenceType`
+   (`mechanical | model | proposed`) + `provenance` (`producerId`, `sourceKind`, `rawReplyHash`),
+   and the payload lives in NAMED fields: theme `title`/`summary`, relation `note`, development
+   `explanation`, open-item `question`/`reason`/`category`/`status`. A model item binds the
+   COMPLETE raw reply by sha256 and must CITE it (a span whose `rawHash` equals `rawReplyHash` and
+   whose `excerpt` carries the reply text), so the payload is replayable byte-for-byte. Fixture case
+   `representative-thsr-model-payload`. Negative controls: unknown authority ⇒
+   `evidence-type-unknown`; a mechanical item binding a reply ⇒ `provenance-mismatch`; a model
+   theme naming nothing ⇒ `theme-payload-missing`; a model item whose reply is not cited ⇒
+   `raw-reply-not-cited`; model payload in a `modelCalls: 0` report ⇒
+   `model-provenance-without-model-calls`; a dropped payload slot ⇒ `missing-field`.
+
+Commands and readings (worktree above, final tree):
+- `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs` ⇒ **exit 0**,
+  `ℹ tests 18 / ℹ pass 18 / ℹ fail 0 / ℹ skipped 0` (was 17). The fixture arm evaluates all
+  **28** committed cases (report=21, capabilities=2, cursor=5; was 18) and each `invalid` case must
+  be refused with the EXACT code it names. New arm: "honest read-failure, partial truncation and the
+  full THSR payload are representable, and cannot be faked" — it validates the three cases, asserts
+  the retained items/counts and every payload field, checks the raw-reply binding by recomputing
+  sha256 of the cited excerpt, round-trips the payload byte-identically, and requires each of the six
+  forgeries to earn its named refusal. The capability subprocess arm also compares
+  `contract.evidenceTypes` to the contract module.
+- `node scripts/analysis/domain-history-contract.mjs --check` ⇒ **exit 0**,
+  `8 pass · 0 fail · 0 not-evaluated` (was 7 arms): IMPORT, SURFACE (`{}` refused with 13 named
+  codes; a minimal valid probe accepted), FIXTURE (28 cases; 16 themes / 24 labels / 7 multilabel;
+  absent≠empty bytes `ea6a39d3…` vs `6f083b36…`), **REFUTATION** (21 checks: the three scenarios as
+  positives + 6 forgeries refused), DOCS (the report example is accepted and the capabilities
+  example EQUALS the shipping document), CAPABILITIES, NEGATIVE (5 controls + 6 cursor outcomes),
+  ANTIROLLBACK (legacy claims contract unchanged; 3 domain modules with 5 import declarations, none
+  reaching `report/report-service`, the model host or `plugin/`, checked positionally).
+
+The criterion shares the shipping semantic contract: it imports the shipping modules, re-evaluates
+the committed fixture, and its DOCS arm validates the reference's own examples — it cannot pass on
+file presence. Registration is still a narrow seam (map lookup, no central conditional); the
+shipping registry registers no collector.
+
+Architecture axes (ADR-007) — readings taken on the merged revision `3795c1832` via archguard MCP
+(`archguard_analyze`, scope `packages/quay/src/semantic/domain-history`, staleness=fresh):
+- L_D archguard: cycles=0 (class-level cycle detection over 83 entities / 270 relations in the 3 modules)
+- L_G archguard: entities=83 interfaces=43 functions=40 relations=270 (call=55 dependency=51 composition=40); package-level graph is NOT available for TypeScript (`packageGraphKind=none`), so the package-level reading of that axis remains unmeasured rather than assumed clean
+- dependency direction: the domain contract/registry/capabilities modules import only `kernel/sha256`
+  and `semantic/semantic-fingerprint`; no edge to the report service, the model host or `plugin/**`
+  (the criterion's ANTIROLLBACK arm re-checks this positionally on every run).
+
+Not claimed by this task: no collector is implemented (every family still reads `unimported`;
+`read-failed` / `rotation` / `truncated` are representable READINGS, not collectors), no
+domain-history generator exists (`run`/`publish` advertised `unsupported`), and nothing here
+speaks to model quality, release or installation. The fixture is ~520 KiB because every invalid arm
+must be a complete document the shipping validator can judge; its provenance block records that the
+sample is de-identified, the model reply is synthetic text, and no consumer ids or UI DTOs are carried.
+
+### Historical: the first candidate (`09d29bff7`) — superseded by the Q1 continuation above
 
 Final revision `09d29bff7` (merge of `develop` into `d25de16f3`; the contract first landed at `d3bb12aa3`,
 and `d25de16f3` added the `tsc` narrowing fixes) on branch `task/gap-domain-history-contract-capabilities`;
