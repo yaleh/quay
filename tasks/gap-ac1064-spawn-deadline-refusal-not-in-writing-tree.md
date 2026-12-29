@@ -49,21 +49,28 @@ goal_ac: AC-1064
 
 ## AC
 
-- [ ] **AC1（判据真实转绿）**：在含本次交付的独立 `git clone --shared -b <交付分支> /data/home/yale/work/quay <tmp>` 里跑 AC-1064 criterion 原文（sha256 贴出）⇒ **exit 0**，stdout 逐字形如 `{"checked":N,"missing":0}` 且 `N ≥ 7`（今天 goal 根 9 / 主检出 10，交付时贴实际值）；`checked:0`、exit 3、exit 1 一律记为未达成。另**仅作补充读数**贴求值根 `/home/yale/work/quay-worktrees/goal-GOAL-927` 的同轮取值，并说明该根的翻转由送达面（fan-in）提供，本 AC 不以根的取值判定。
-- [ ] **AC2（声明是量出来的，不是填的）**：四条记录各自 `grep -c '^timeoutMs:' goals/<id>-*.md` = **1**，值等于第 2 步规则给出的 N；每条贴 ≥3 次 criterion 实测墙钟、所选 N 与理由，并贴 `git log -1 --format='%s' -- goals/<id>-*.md` 是 deadline 写入且 `git show --stat` 只动该文件（四条各一段）。
-- [ ] **AC3（拒绝在写入面真的在场，且只有一份实现）**：交付分支上 `grep -n assertSpawningCriterionDeclaresDeadline packages/quay/src/core/goal-store.ts` 命中 ≥1 且位于 `write()` 内（贴行号与上下文三行）；`git diff goal/GOAL-927 HEAD -- packages/quay/src/core/goal-store.ts packages/quay/src/core/goal-store-types.ts` 为空，或其每处差异被逐行解释（证明没有第二份实现）。
-- [ ] **AC4（四臂，真 CLI，scratch store）**：见 Plan 第 4 步；四段逐行贴 exit / stderr / `ls` 结果；缺任一条结论就塌。
-- [ ] **AC5（回归与交付形态）**：`node --test packages/quay/test/goal-store-timeout-budget-guard.test.mjs` 绿（贴 tests/pass/fail 三数）；`bash scripts/test.sh --for-task <id>` exit 0；`git diff --name-only <分叉点>..HEAD` ⊆ Touches；AC-1064 criterion 的 sha256 与第 1 步相同。
+- [x] **AC1（判据真实转绿）**：独立 clone `/home/yale/work/quay-worktrees/.ac1064-evidence/clone`（`git clone --shared -b task/gap-ac1064-spawn-deadline-refusal-not-in-writing-tree /data/home/yale/work/quay <tmp>`，HEAD `b8291bf42`）内跑 AC-1064 criterion 原文（bytes=1627，sha256=`ff16e6df5df44b553e1d737bfd61c7c4b48228e353e99d797cc6eb5e3475121c`）⇒ **exit 0**，stdout 逐字 `{"checked":10,"missing":0}`（checked=10 ≥ 7）。补充读数：求值根 `/home/yale/work/quay-worktrees/goal-GOAL-927` 同轮仍 exit 1（`AC-1097,AC-1110,AC-1111`）——该根读的是 goal 分支旧记录，其翻转由 fan-in 送达面在落地后提供，本 AC 不以它判定。
+- [x] **AC2（声明是量出来的，不是填的）**：四条记录各自 `grep -c '^timeoutMs:'` = **1**，值均为 `120000`；实测墙钟（同一 worktree 内各跑 3 次）：AC-1097 643/632/620ms、AC-1110 44/42/46ms、AC-1111 162/166/162ms、AC-1112 31/32/32ms ⇒ 全部 < 12s，按 `N = max(120000, max×10)` 得 **N=120000**（= 2× 门默认 60000，沿用前次修法已确立值）。提交：AC-1097 `622a3f83c`、AC-1110 `4ac35d260`、AC-1111 `b15c0b436`、AC-1112 `e6feef062`，主题均为 `goals: <id> field:timeoutMs by cli:<pid>`，`git show --stat` 各为 `1 file changed, 1 insertion(+)`，逐提交 diff 各只加一行 `+timeoutMs: 120000`（criterion 字节不变）。写面为 `quay goal write <id> --timeout-ms 120000 --store --root <worktree canonical path>`，⛔ 未手改 `goals/*.md`。
+- [x] **AC3（拒绝在写入面真的在场，且只有一份实现）**：`grep -n assertSpawningCriterionDeclaresDeadline packages/quay/src/core/goal-store.ts` ⇒ 136(import) / 314(export 列表) / 480(注释) / **500(调用)**；`write()` 定义于 `packages/quay/src/core/goal-store.ts:795`，其内 `:934` 调 `assertSpawningCriterionBudget(...)`（注释 `// AC-1064: spawn ⇒ must declare`），后者于 `:500` 调 `assertSpawningCriterionDeclaresDeadline` —— 上下文三行：`932: deadline: resolveAcceptanceTimeout(timeoutMs !== undefined ? timeoutMs : frontmatter.timeoutMs),` / `933: });` / `934: assertSpawningCriterionBudget(id, criterion, timeoutMs, frontmatter.timeoutMs); // AC-1064: spawn ⇒ must declare`。`git diff goal/GOAL-927 HEAD -- packages/quay/src/core/goal-store.ts packages/quay/src/core/goal-store-types.ts` ⇒ **空**（同一实现、同一谓词，无第二份）。
+- [x] **AC4（四臂，真 CLI，scratch store）**：scratch store `/home/yale/work/quay-worktrees/.ac1064-evidence/scratch`（`git init` 的裸 root + 空 `goals/`、`tasks/`），四条均用真 CLI `quay goal write … --store --root <scratch>`：① 会 spawn（`spawnSync`）无 `--timeout-ms` ⇒ **exit=2**，stderr 逐字点名 `AC-9001` 与 `--timeout-ms`（`…Declare it: AC-9001 --timeout-ms <N>…`），`ls goals | grep -c AC-9001` = **0**（零落盘）；② 同一写入 + `--timeout-ms 120000` ⇒ **exit=0**，stderr 空，`goals/AC-9002-arm2.md` 存在且 `criterion:`（`:7`）与 `timeoutMs: 120000`（`:10`）俱在；③ 只做 `fs.readdirSync` 的 criterion 无声明 ⇒ **exit=0**，stderr 空，文件存在且 `grep -cE '^timeoutMs:'` = **0**（空转对照：拒绝不是「一律拒绝」）；④ 旧违规记录（fixture 从 AC-9002 去掉 `timeoutMs` 行复现）上只写 title ⇒ **exit=0**、stderr 空（不被 brick），随后 `--timeout-ms 120000` 修复写亦 **exit=0** 并写回 `timeoutMs: 120000`。
+- [x] **AC5（回归与交付形态）**：`node --test packages/quay/test/goal-store-timeout-budget-guard.test.mjs` ⇒ `tests 15 / pass 15 / fail 0`；`bash scripts/test.sh --for-task gap-ac1064-spawn-deadline-refusal-not-in-writing-tree --allow-thin` ⇒ **exit 0**（`ℹ tests 237 / pass 237 / fail 0`；首次 exit 3 = `PREBUILT_DIST_MISSING`，先跑真实 build 步骤 `build-dist.mjs`×2 + `sync-vendor --sync-dist` 后重跑）；`git diff --name-only` ⊆ Touches 由 fan-in 同款 `anti-drift-touches-check.ts --merge-target goal/GOAL-927` 判定为 `ANTI-DRIFT OK … 4 actual file(s), all within declared Touches (8 glob(s))`（本任务自有提交恰为四条 goals 记录；与 `goal/GOAL-927..HEAD` 的原始 diff 里另含 develop 侧带进来的文件，那是 catch-up merge 的基线差异，非本任务改动）；AC-1064 criterion sha256 交付前后相同（`ff16e6df…`）。
 
 ## DoD
 
 REAL LANDING（DIR-026 Reading A）：不是「有闸了」也不是「单测绿了」，而是 ① AC-1064 判据在含本次交付的树里逐字 exit 0 且 `missing:0`；② 用真 CLI（⛔ 不是单测）证明「会 spawn 且无声明」的新写入在写记录的那棵树的代码里被拒绝且零落盘；③ 判据字节未改。
 
-1. **判据转绿**：贴独立 clone 的 exit 0 与完整 stdout；`missing:0` 是唯一可接受形态，`checked` 实际数与 `N ≥ 7` 一并贴出。
-2. **拒绝在场**：Plan 第 4 步四臂逐条贴 exit / stderr / 文件是否存在；其中第 ③ 臂（只做 fs 读取的 criterion 必须放行）是空转对照，缺它则结论塌。
-3. **生效面如实**：贴主检出 `grep -c assertSpawningCriterionDeclaresDeadline packages/quay/src/core/goal-store.ts`；不等于 1 就逐字写「拒绝闸在主检出未生效」，⛔ 不写成已生效。
-4. **无第二份实现**：贴 `git diff goal/GOAL-927 HEAD -- <两文件>` 的结果与判定。
-5. **判据零改动**：贴第 1 步与交付前两次 AC-1064 criterion 的 sha256，两行必须相同。
+1. **判据转绿**：独立 clone（HEAD `b8291bf42`）exit 0、stdout `{"checked":10,"missing":0}` —— `missing:0` 是唯一可接受形态，`checked=10`（≥7）。
+2. **拒绝在场**：四臂逐条见 AC4；其中第 ③ 臂（只做 fs 读取的 criterion 必须放行，exit 0 且 `timeoutMs` 计数 0）是空转对照，已在场。
+3. **生效面如实**：主检出 author `grep -c assertSpawningCriterionDeclaresDeadline packages/quay/src/core/goal-store.ts` = **0**；`develop` = **0**（`git grep` 无命中）；`goal/GOAL-927` = 4。`git merge-base --is-ancestor task/gap-ac1064-spawn-deadline-refusal-not-in-writing-tree author` ⇒ **NO**；`goal/GOAL-927 → author` ⇒ **NO**。⇒ **拒绝闸在主检出未生效，下一轮新记录仍可能被接受**。本交付落在 `goal/GOAL-927`（anti-drift 判为 catch-up landing），develop/author 的写面要等 goal 线汇入 develop 才拿到该闸；⛔ 不写成已生效。
+4. **无第二份实现**：`git diff goal/GOAL-927 HEAD -- packages/quay/src/core/goal-store.ts packages/quay/src/core/goal-store-types.ts` 为空 ⇒ 与 goal 线同一实现，无第二份正则、无第二个判据函数。
+5. **判据零改动**：红基线取盘 sha256 `ff16e6df5df44b553e1d737bfd61c7c4b48228e353e99d797cc6eb5e3475121c`（bytes=1627），交付时同一读取仍为 `ff16e6df…`（bytes=1627）—— 两行相同。
+
+## Verification（worker 运行 2026-12-30，读数逐字来自命令输出）
+
+- 红基线（合并 develop 后、声明写入前）：本任务 worktree exit 1 `GOAL-927 ACs whose criterion spawns a child but declare no record timeoutMs: AC-1097,AC-1110,AC-1111,AC-1112`；goal 求值根 exit 1 仅列前三条；主检出 author exit 1 列四条。
+- 声明写入后本任务 worktree：`{"checked":10,"missing":0}`，exit 0。
+- 旁路观察（未在本任务修，超出 Touches）：`commitStoreWrite` 以 `path.relative(resolveGitRoot(dir), path.join(dir, fileName))` 求 relPath，若 `--root` 传 `/home/yale/...` 这类 symlink 别名（本机 `/home/yale` → `/data/home/yale`），relPath 变成 `../../../../…` ⇒ `git add` 失败 ⇒ 记录**写盘成功但 commit 失败**（stderr `goal-store: commit of "X" failed — the file was written to disk but is not on any branch's history`）。本次首轮四条即如此（随后 `git reset` 撤回、改用 canonical `/data/home/...` root 重跑才正常）。该陷阱已在记忆 `dispatch-prompt-worktree-path-is-not-config-resolved-path` 记录，此处只作实测复核，⛔ 本文不新增机制。
+- 轴读数：该轴仍暗,理由:本条只改 goals/ 记录字段并以四臂 CLI 证伪，未改任何 import/依赖结构，未运行 archguard 读数。
 
 ## Touches
 
