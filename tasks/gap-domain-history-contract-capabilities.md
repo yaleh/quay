@@ -45,12 +45,14 @@ Deliver the versioned, lossless Quay domain-history contract and a zero-model, m
 
 ## Evidence
 
-Revision `d3bb12aa3` on branch `task/gap-domain-history-contract-capabilities`; Node v24.21.0; worktree
-`/home/yale/work/quay-worktrees/gap-domain-history-contract-capabilities`. `scripts/test.sh` consumes
-prebuilt dist and refuses a stale bundle, so dist was rebuilt INSIDE this worktree first
-(`node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs &&
-bash plugin/scripts/sync-vendor.sh --sync-dist` ⇒ exit 0) — a real build step in a private worktree,
-not a build inside any test.
+Final revision `09d29bff7` (merge of `develop` into `d25de16f3`; the contract first landed at `d3bb12aa3`,
+and `d25de16f3` added the `tsc` narrowing fixes) on branch `task/gap-domain-history-contract-capabilities`;
+Node v24.21.0; worktree `/home/yale/work/quay-worktrees/gap-domain-history-contract-capabilities`.
+`scripts/test.sh` consumes prebuilt dist and refuses a stale bundle, so dist was rebuilt INSIDE this
+worktree (`node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs
+&& bash plugin/scripts/sync-vendor.sh --sync-dist` ⇒ exit 0) — a real build step in a private worktree,
+not a build inside any test. `node_modules/.bin/tsc --noEmit -p tsconfig.json` ⇒ 0 errors on the final tree.
+Both AC commands were re-run AFTER the develop merge on this final tree.
 
 AC-1/AC-2/AC-3 — `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs` ⇒ **exit 0**,
 `ℹ tests 17 / ℹ pass 17 / ℹ fail 0 / ℹ skipped 0` (nonzero executed count). Arms and what each measured:
@@ -105,7 +107,7 @@ stale hash → `report-hash-mismatch`; absent→evaluated-zero → `collection-s
 `parse-error`; cursor `ok`/`cross-scope`/`foreign-report`/`foreign-analysis`/`foreign-query`/`malformed`),
 `ANTIROLLBACK` (legacy claims constants unchanged; the 3 domain modules carry 5 import declarations —
 `kernel/sha256`, `semantic-fingerprint`, `./contract.ts`, `./registry.ts` — none reaching
-`report/report-service`, `report/report-call` model host or `plugin/`, checked positionally).
+`report/report-service`, the report model host or `plugin/`, checked positionally).
 
 Removed-implementation control (run, observed, restored): moving `contract.ts` aside ⇒ **exit 1**,
 `FAIL IMPORT IMPLEMENTATION-UNREADABLE: Cannot find module …`; restoring it ⇒ **exit 0**. Absent
@@ -114,10 +116,10 @@ implementation never aggregates to a green reading.
 Two JSON examples in `docs/references/domain-history-contract.md` are machine-validated in the DOCS
 arm; the capabilities example must equal the shipping document, so the reference cannot drift silently.
 
-Architecture axes (ADR-007) — readings taken on the committed revision via archguard MCP
-(`archguard_analyze` scope `packages/quay/src/semantic/domain-history`, staleness=fresh, head d3bb12aa3):
-- L_D archguard: cycles=0 (class-level cycle detection over 82 entities / 254 relations in the 3 new modules)
-- L_G archguard: entities=82 interfaces=42 functions=40 relations=254 (call=55 dependency=50 composition=36); package-level graph is NOT available for TypeScript (`packageGraphKind=none`), so the package-level reading of this axis remains unmeasured rather than assumed clean
+Architecture axes (ADR-007) — readings taken on the FINAL revision via archguard MCP
+(`archguard_analyze` scope `packages/quay/src/semantic/domain-history`, staleness=fresh, head 09d29bff7):
+- L_D archguard: cycles=0 (class-level cycle detection over 82 entities / 255 relations in the 3 new modules)
+- L_G archguard: entities=82 interfaces=42 functions=40 relations=255 (call=55 dependency=51 composition=36); package-level graph is NOT available for TypeScript (`packageGraphKind=none`), so the package-level reading of this axis remains unmeasured rather than assumed clean
 - dependency direction: the domain contract/registry/capabilities modules reach only `kernel/` and
   `semantic/semantic-fingerprint.ts`; no edge to the report service, the model host or `plugin/**`
   (the criterion's ANTIROLLBACK arm re-checks this positionally on every run)
