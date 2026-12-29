@@ -128,6 +128,9 @@ function freeze(tasksDir, request, extra = {}) {
     malformed: reading.malformed ?? [],
     carrier: reading.carrier,
     request: { ...SNAP.DEFAULT_SNAPSHOT_REQUEST, ...request },
+    // `extra.providerRead` is what the TRANSPORT said about the read (pages/total/paged) — a
+    // separate input from the rows themselves, which is why it is not folded into `reading`.
+    reading: extra.providerRead,
     tasksDir,
     now: extra.now,
   });
@@ -740,4 +743,214 @@ test("F1 the legacy claims snapshot/schema/latest/default are unchanged, and no 
   const domain = capabilities.document.kinds.find((kind) => kind.kind === "domain-history");
   assert.equal(domain.operations.find((op) => op.operation === "run").state, "unsupported");
   assert.ok(domain.sources.every((source) => !source.state.startsWith("evaluated")), "no source family may be advertised as collected");
+});
+
+// ══ G. Q2 COUNTEREXAMPLES (independent refutation, 2026-12-30) ════════════════════════════════
+//
+// Each arm below is one of the three counterexamples the parent recorded in the task's
+// `## Independent Snapshot Refutation Evidence`, and each has BOTH a positive arm (the corrected
+// reading) and a negative arm (the defect is DETECTED, not merely absent). They belong to the
+// original Q2 scope (provenance / provider-read completeness / dependency closure) — no new
+// acceptance item, mechanism or threshold.
+
+/** A Provider with NO filesystem store: `carrier: null`, no `tasksDir`, rows only. */
+function freezeProviderOnly(rows, request, reading) {
+  return SNAP.freezeDomainHistorySnapshot({
+    root: makeTmpDir("g-provider-"),
+    provider: "github",
+    tasks: rows,
+    malformed: [],
+    carrier: null,
+    request,
+    reading,
+    tasksDir: null,
+  });
+}
+
+/** A deep clone with the manifest hash and snapshot id RECOMPUTED, so a forged document is
+ *  internally hash-consistent and only a SEMANTIC check can catch it. */
+function forgeConsistently(snapshot, mutate) {
+  const doc = JSON.parse(JSON.stringify(snapshot));
+  mutate(doc);
+  doc.manifestHash = SNAP.computeManifestHash(doc.manifest);
+  doc.snapshotId = SNAP.computeSnapshotId({ manifestHash: doc.manifestHash, tasks: doc.tasks });
+  return doc;
+}
+
+function codesOf(verdict) {
+  return verdict.issues.map((issue) => issue.code);
+}
+
+test("G1 a provider with no filesystem surface freezes PROVIDER provenance, never a fabricated worktree/ref", () => {
+  const snapshot = assertOk(freezeProviderOnly([rowOf("P-1"), rowOf("P-2")], { mode: "all-tasks" }));
+  const p1 = taskById(snapshot, "P-1");
+  // Every non-ref field names the DERIVED source it actually came from.
+  for (const field of ["status", "title", "labels", "body"]) {
+    assert.equal(p1[field].carrier, "provider-abi", `${field} must name the Provider view-model as its carrier`);
+    assert.equal(p1[field].authority, "collector", `${field} is a DERIVED reading, not 「the working tree」`);
+    assert.equal(p1[field].state, "provider", `${field} must say WHICH surface carried it`);
+  }
+  // …and a field the Provider row did not carry is a PROVIDER absence, not a working-tree one.
+  for (const field of ["dependsOn", "goalAc"]) {
+    assert.equal(p1[field].value, null);
+    assert.equal(p1[field].authority, "unknown");
+    assert.equal(p1[field].carrier, "none");
+    assert.equal(p1[field].state, "missing-in-provider", "「provider 没给」 must not be labelled 「文件里没有」");
+  }
+  // The SUMMARY agrees with the rows it summarizes…
+  for (const entry of snapshot.manifest.authority.byField) {
+    if (entry.field === "depends_on" || entry.field === "goal_ac") {
+      // No row carried this field at all ⇒ no carrier may be named for it (缺值 = 未查).
+      assert.deepEqual(entry, { field: entry.field, authority: "unknown", carrier: "none" }, `byField.${entry.field} names a carrier although no row carried the field`);
+      continue;
+    }
+    assert.equal(entry.carrier, "provider-abi", `byField.${entry.field} names a carrier no row used`);
+    assert.equal(entry.authority, "collector", `byField.${entry.field} names an authority no row used`);
+  }
+  assert.equal(snapshot.manifest.authority.carrierState, "ref-inactive");
+  assert.equal(snapshot.manifest.authority.ref, null);
+  assert.equal(snapshot.manifest.sources.find((source) => source.source === "task").authority, "collector");
+  // …while the DECLARED policy is still published, as its own block, saying what it always said.
+  assert.deepEqual(
+    snapshot.manifest.authority.policy,
+    {
+      mode: "split",
+      byField: [
+        { field: "status", authority: "ref", carrier: "merge-target-ref" },
+        { field: "title", authority: "worktree", carrier: "worktree" },
+        { field: "labels", authority: "worktree", carrier: "worktree" },
+        { field: "depends_on", authority: "worktree", carrier: "worktree" },
+        { field: "goal_ac", authority: "worktree", carrier: "worktree" },
+        { field: "body", authority: "worktree", carrier: "worktree" },
+      ],
+    },
+    "the read-face POLICY must stay visible even when no carrier could exercise it",
+  );
+  assertVerified(snapshot);
+
+  // NEGATIVE: relabel a row as 「worktree」 and re-hash it so the row is internally consistent —
+  // the summary cross-check still catches the invention by name.
+  const forged = forgeConsistently(snapshot, (doc) => {
+    doc.tasks[0].status = { ...doc.tasks[0].status, authority: "worktree", carrier: "worktree", state: "worktree" };
+    doc.tasks[0].recordHash = SNAP.computeTaskRecordHash(doc.tasks[0]);
+  });
+  const forgedVerdict = SNAP.verifyDomainHistorySnapshot(forged);
+  assert.equal(forgedVerdict.state, "invalid");
+  assert.ok(
+    codesOf(forgedVerdict).includes("authority-summary-disagrees-with-rows"),
+    `a summary that names a carrier no field used must be refused by name: ${JSON.stringify(codesOf(forgedVerdict))}`,
+  );
+
+  // NEGATIVE: a summary that claims ref provenance while carrierState is ref-inactive.
+  const refClaim = forgeConsistently(snapshot, (doc) => {
+    doc.manifest.authority.byField = doc.manifest.authority.byField.map((entry) =>
+      entry.field === "status" ? { ...entry, authority: "ref", carrier: "merge-target-ref" } : entry,
+    );
+    doc.manifest.authority.carrierState = "ref-inactive";
+  });
+  assert.ok(
+    codesOf(SNAP.verifyDomainHistorySnapshot(refClaim)).includes("authority-summary-disagrees-with-rows"),
+    "a summary claiming the ref for a field no row read from the ref must be refused",
+  );
+});
+
+test("G2 an enumeration that contradicts the transport's own count is INCOMPLETE — never certified complete", () => {
+  const mismatch = assertOk(freezeProviderOnly([rowOf("P-1")], { mode: "all-tasks" }, { pages: 1, total: 2, paged: false }));
+  assert.equal(mismatch.manifest.providerRead.received, 1);
+  assert.equal(mismatch.manifest.providerRead.total, 2);
+  assert.equal(mismatch.manifest.providerRead.enumeration, "incomplete");
+  assert.equal(mismatch.manifest.complete, false, "a reading missing rows may not certify the whole filtered set");
+  assert.ok(
+    mismatch.manifest.diagnostics.some((d) => d.startsWith("provider-read:enumeration-incomplete") && d.includes("received=1") && d.includes("total=2")),
+    `the contradiction must be NAMED with both numbers: ${JSON.stringify(mismatch.manifest.diagnostics)}`,
+  );
+  // Integrity still verifies: the incompleteness is a FACT of the artifact, not a hash failure.
+  assertVerified(mismatch);
+
+  // POSITIVE: agreeing numbers are complete.
+  const consistent = assertOk(freezeProviderOnly([rowOf("P-1")], { mode: "all-tasks" }, { pages: 1, total: 1, paged: false }));
+  assert.equal(consistent.manifest.providerRead.enumeration, "consistent");
+  assert.equal(consistent.manifest.complete, true);
+
+  // POSITIVE: the comparison is against the RAW read set — a declared exclusion cuts AFTER it.
+  const tasksDir = makeTasksDir("g2", ["T-1", "T-2", "T-3"]);
+  const cut = assertOk(
+    freeze(tasksDir, { mode: "all-tasks", exclude: ["T-3"] }, { reading: readWorkspace(tasksDir), providerRead: { pages: 1, total: 3, paged: false } }),
+  );
+  assert.equal(cut.manifest.providerRead.received, 3, "all three rows were read…");
+  assert.deepEqual(cut.manifest.selection.resolvedIds, ["T-1", "T-2"], "…and the selection then cut one");
+  assert.equal(cut.manifest.providerRead.enumeration, "consistent");
+  assert.equal(cut.manifest.complete, true, "a legitimate exclusion must NOT read as a lost row");
+
+  // POSITIVE: no count reported ⇒ nothing is claimed (neither 「complete」 nor 「zero」).
+  const unknown = assertOk(freezeProviderOnly([rowOf("P-1")], { mode: "all-tasks" }, { pages: 1, total: null, paged: false }));
+  assert.equal(unknown.manifest.providerRead.enumeration, "not-reported");
+  assert.ok(unknown.manifest.providerRead.diagnostics.some((d) => d.includes("total-not-reported")));
+  assert.equal(unknown.manifest.complete, true, "an unreported count is not a failure — and not a claim either");
+
+  // NEGATIVE: flip `complete` back to true on the mismatching artifact, hash-consistently.
+  const certified = forgeConsistently(mismatch, (doc) => {
+    doc.manifest.complete = true;
+  });
+  assert.ok(
+    codesOf(SNAP.verifyDomainHistorySnapshot(certified)).includes("provider-read-incomplete-certified-complete"),
+    "a corpus whose transport count contradicts its rows may not be certified complete",
+  );
+
+  // NEGATIVE: relabel the enumeration as consistent — the two numbers are RE-DERIVED, so the label
+  // is not trusted (and `providerRead` is outside the content address, so no hash catches this).
+  const relabelled = JSON.parse(JSON.stringify(mismatch));
+  relabelled.manifest.providerRead.enumeration = "consistent";
+  assert.ok(
+    codesOf(SNAP.verifyDomainHistorySnapshot(relabelled)).includes("provider-read-enumeration-mismatch"),
+    "the enumeration must be re-derived from received/total, never trusted",
+  );
+});
+
+test("G3 an unread depends_on cannot prove a closure; a DECLARED empty list still can", () => {
+  // The defect: a Provider row that OMITS depends_on, with no carrier able to establish absence.
+  const unprovable = assertRefused(
+    freezeProviderOnly([rowOf("P-1")], { mode: "closure", roots: ["P-1"], includeDependencies: true, depth: null }),
+    "closure-unprovable",
+  );
+  assert.deepEqual(unprovable.details.unprovable, [{ taskId: "P-1", depth: 0 }], "the refusal names WHICH node could not be expanded");
+
+  // …including a node reached THROUGH a known edge (the check is not root-only).
+  const deep = assertRefused(
+    freezeProviderOnly([rowOf("P-1", { dependsOn: ["P-2"] }), rowOf("P-2")], { mode: "closure", roots: ["P-1"], includeDependencies: true, depth: null }),
+    "closure-unprovable",
+  );
+  assert.deepEqual(deep.details.unprovable, [{ taskId: "P-2", depth: 1 }]);
+
+  // POSITIVE: an EXPLICIT `[]` IS a reading — the same request resolves, and says so.
+  const explicitEmpty = assertOk(
+    freezeProviderOnly([rowOf("P-1", { dependsOn: [] })], { mode: "closure", roots: ["P-1"], includeDependencies: true, depth: null }),
+  );
+  assert.deepEqual(explicitEmpty.manifest.selection.resolvedIds, ["P-1"]);
+  assert.deepEqual(taskById(explicitEmpty, "P-1").dependsOn.value, []);
+  assert.equal(explicitEmpty.manifest.complete, true);
+  assertVerified(explicitEmpty);
+
+  // POSITIVE: a DECLARED depth that stops AT the unknown node needs no edges — and says so.
+  const limited = assertOk(
+    freezeProviderOnly([rowOf("P-1", { dependsOn: ["P-2"] }), rowOf("P-2")], { mode: "closure", roots: ["P-1"], includeDependencies: true, depth: 1 }),
+  );
+  assert.deepEqual(limited.manifest.selection.resolvedIds, ["P-1", "P-2"]);
+  assert.equal(limited.manifest.complete, true);
+  assert.ok(
+    limited.manifest.diagnostics.some((d) => d.startsWith("closure-edge-unknown-at-depth-limit=1") && d.includes("P-2")),
+    `the boundary must be NAMED, not silently treated as an empty edge list: ${JSON.stringify(limited.manifest.diagnostics)}`,
+  );
+
+  // POSITIVE: `roots` mode makes no closure claim, so an unknown edge list is not a defect.
+  const rootsOnly = assertOk(freezeProviderOnly([rowOf("P-1")], { mode: "roots", roots: ["P-1"] }));
+  assert.equal(taskById(rootsOnly, "P-1").dependsOn.authority, "unknown");
+  assert.equal(rootsOnly.manifest.complete, true);
+
+  // POSITIVE (native): an ABSENT depends_on in a real task FILE is a KNOWN empty edge list.
+  const tasksDir = makeTasksDir("g3", ["T-1", "T-2"]);
+  const nativeClosure = assertOk(freeze(tasksDir, { mode: "closure", roots: ["T-1"], includeDependencies: true, depth: null }));
+  assert.deepEqual(nativeClosure.manifest.selection.resolvedIds, ["T-1"]);
+  assert.equal(nativeClosure.manifest.complete, true);
+  assertVerified(nativeClosure);
 });

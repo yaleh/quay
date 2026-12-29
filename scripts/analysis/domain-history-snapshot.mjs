@@ -32,6 +32,11 @@
 //               `evaluated-zero` are six DIFFERENT documents: an empty corpus is evaluated-zero, an
 //               unconnected family is unimported with NO count, a malformed task file is TRUNCATED
 //               with the omission counted, and the capability document still advertises NO collector;
+//   REFUTE      the three Q2 counterexamples the parent recorded — provider provenance invented as
+//               worktree/ref, an enumeration certified complete against the transport's own count,
+//               and an UNREAD `depends_on` silently expanded as an empty edge list — each with a
+//               positive control (the corrected reading) AND a detection arm (the old behaviour,
+//               re-asserted in a hash-consistent forgery, is refused by a named code);
 //   ANTIROLLBACK the legacy claims snapshot/schema/latest/default are unchanged, and the domain
 //               modules' import edges (read POSITIONALLY, comments stripped) reach neither the
 //               report service, the model host nor the plugin layer — the dependency-direction
@@ -563,6 +568,114 @@ if (!workspace) {
     else pass("COVERAGE", `empty→evaluated-zero/0; five families→unimported/null count; one malformed file→truncated/omitted=1 and complete=false; body-less provider→provider-read-failed; capability run/publish=unsupported with 0 evaluated sources`);
   } catch (err) {
     fail("COVERAGE", "COVERAGE-THREW", `${(err && err.message) || String(err)}`);
+  }
+}
+
+// ── ARM: REFUTE (the three Q2 counterexamples the parent recorded, each with a detection arm) ─
+// These are NOT new requirements: they are the provenance / provider-read-completeness / closure
+// requirements this task already carried, exercised on the inputs the earlier revision got wrong.
+// Every arm below is FALSIFIABLE: the positive reading must hold AND a forged artifact that
+// re-asserts the old behaviour must be refused by a named code.
+{
+  const problems = [];
+  const providerRow = (id, extra = {}) => ({ id, title: `${id} title`, status: "ready", labels: ["gap"], depends_on: null, goal_ac: null, body: REF_BODY, ...extra });
+  const probe = (rows, request, reading) =>
+    snapshotModule.freezeDomainHistorySnapshot({
+      root: makeTempDir("refute"),
+      provider: "github",
+      tasks: rows,
+      malformed: [],
+      carrier: null,
+      request: { ...snapshotModule.DEFAULT_SNAPSHOT_REQUEST, ...request },
+      reading,
+      tasksDir: null,
+    });
+  const codesOf = (verdict) => [...new Set(verdict.issues.map((issue) => issue.code))];
+
+  try {
+    // ① PROVIDER PROVENANCE — a provider with no filesystem surface must not be labelled
+    //    worktree/ref.
+    const frozen = probe([providerRow("PR-1")], { mode: "all-tasks" });
+    if (!frozen.ok) {
+      problems.push(`the provider-only freeze was refused (${frozen.code}: ${frozen.reason})`);
+    } else {
+      const row = frozen.snapshot.tasks[0];
+      if (row.status.carrier !== "provider-abi" || row.status.authority !== "collector" || row.status.state !== "provider") {
+        problems.push(`a provider-only status was attributed to ${JSON.stringify([row.status.authority, row.status.carrier, row.status.state])} — the Provider view-model is a DERIVED reading, never 「the working tree」`);
+      }
+      const summary = frozen.snapshot.manifest.authority.byField.find((entry) => entry.field === "status");
+      if (summary?.authority !== "collector" || summary?.carrier !== "provider-abi") problems.push(`the summary attributes status to ${JSON.stringify(summary)} while the row read it from the Provider view-model`);
+      const policy = frozen.snapshot.manifest.authority.policy?.byField?.find((entry) => entry.field === "status");
+      if (policy?.authority !== "ref" || policy?.carrier !== "merge-target-ref") problems.push(`the DECLARED policy no longer says status←ref (${JSON.stringify(policy)}) — the policy must stay visible beside the measurement`);
+      const control = snapshotModule.verifyDomainHistorySnapshot(JSON.parse(JSON.stringify(frozen.snapshot)));
+      if (control.state !== "ok") problems.push(`the provider-only artifact does not verify: ${control.issues.slice(0, 2).map((i) => i.code).join(",")}`);
+      // Detection: re-label the summary as ref and re-hash the manifest — still refused by name.
+      const forged = JSON.parse(JSON.stringify(frozen.snapshot));
+      forged.manifest.authority.byField = forged.manifest.authority.byField.map((entry) => (entry.field === "status" ? { ...entry, authority: "ref", carrier: "merge-target-ref" } : entry));
+      forged.manifestHash = snapshotModule.computeManifestHash(forged.manifest);
+      forged.snapshotId = snapshotModule.computeSnapshotId({ manifestHash: forged.manifestHash, tasks: forged.tasks });
+      const codes = codesOf(snapshotModule.verifyDomainHistorySnapshot(forged));
+      if (!codes.includes("authority-summary-disagrees-with-rows")) problems.push(`a summary claiming ref provenance over provider rows was NOT refused by name (codes: ${JSON.stringify(codes)})`);
+    }
+
+    // ② ENUMERATION — the transport's own count contradicts the rows it handed over.
+    const mismatched = probe([providerRow("PR-1")], { mode: "all-tasks" }, { pages: 1, total: 2, paged: false });
+    if (!mismatched.ok) {
+      problems.push(`the mismatched enumeration was refused outright (${mismatched.code}) — it is a READING of an incomplete corpus, not an unreadable input`);
+    } else {
+      const manifest = mismatched.snapshot.manifest;
+      if (manifest.providerRead.enumeration !== "incomplete") problems.push(`a transport reporting total=2 for 1 received row reads ${JSON.stringify(manifest.providerRead.enumeration)}`);
+      if (manifest.complete !== false) problems.push("a corpus missing a row the transport counted is advertised COMPLETE");
+      if (!manifest.diagnostics.some((d) => d.startsWith("provider-read:enumeration-incomplete") && d.includes("total=2"))) problems.push("the contradiction is not named in the diagnostics");
+      const consistent = probe([providerRow("PR-1")], { mode: "all-tasks" }, { pages: 1, total: 1, paged: false });
+      if (!consistent.ok || consistent.snapshot.manifest.complete !== true) problems.push("the CONSISTENT control (total=1, received=1) no longer reads complete — the refusal is not discriminating");
+      const unknownTotal = probe([providerRow("PR-1")], { mode: "all-tasks" }, { pages: 1, total: null, paged: false });
+      if (!unknownTotal.ok || unknownTotal.snapshot.manifest.providerRead.enumeration !== "not-reported") problems.push("an unreported total must read not-reported (neither complete nor a failure)");
+      // Detection: certify the mismatched artifact as complete, hash-consistently.
+      const forged = JSON.parse(JSON.stringify(mismatched.snapshot));
+      forged.manifest.complete = true;
+      forged.manifestHash = snapshotModule.computeManifestHash(forged.manifest);
+      forged.snapshotId = snapshotModule.computeSnapshotId({ manifestHash: forged.manifestHash, tasks: forged.tasks });
+      const codes = codesOf(snapshotModule.verifyDomainHistorySnapshot(forged));
+      if (!codes.includes("provider-read-incomplete-certified-complete")) problems.push(`a hash-consistent but incomplete corpus certified as complete was NOT refused (codes: ${JSON.stringify(codes)})`);
+    }
+
+    // ③ CLOSURE — an unread `depends_on` cannot prove a closure; a DECLARED `[]` can.
+    const unprovable = probe([providerRow("PR-1")], { mode: "closure", roots: ["PR-1"], includeDependencies: true, depth: null });
+    if (unprovable.ok || unprovable.code !== "closure-unprovable") {
+      problems.push(`closure over a row with NO readable depends_on resolved ${unprovable.ok ? `${unprovable.snapshot.tasks.length} task(s)` : unprovable.code} — 「没读到」 must not become 「没有依赖」`);
+    }
+    const explicitEmpty = probe([providerRow("PR-1", { depends_on: [] })], { mode: "closure", roots: ["PR-1"], includeDependencies: true, depth: null });
+    if (!explicitEmpty.ok) {
+      problems.push(`closure over an EXPLICIT depends_on=[] was refused (${explicitEmpty.code}) — a declared empty list IS a reading`);
+    } else if (explicitEmpty.snapshot.manifest.complete !== true || explicitEmpty.snapshot.manifest.selection.resolvedIds.length !== 1) {
+      problems.push("the explicit-empty positive control did not read as a complete one-task closure");
+    }
+    const depthLimited = probe([providerRow("PR-1", { depends_on: ["PR-2"] }), providerRow("PR-2")], { mode: "closure", roots: ["PR-1"], includeDependencies: true, depth: 1 });
+    if (!depthLimited.ok) {
+      problems.push(`a declared depth=1 closure was refused (${depthLimited.code}) — the unread edges lie OUTSIDE the requested closure`);
+    } else if (!depthLimited.snapshot.manifest.diagnostics.some((d) => d.startsWith("closure-edge-unknown-at-depth-limit=1"))) {
+      problems.push("the depth-limited closure does not NAME the node whose edges were not read");
+    }
+    // The native positive control: an absent depends_on in a real task FILE is a known empty list.
+    const nativeDir = path.join(makeTempDir("refute-native"), "tasks");
+    fs.mkdirSync(nativeDir, { recursive: true });
+    fs.writeFileSync(path.join(nativeDir, "PR-N1.md"), taskText("PR-N1", { depends_on: null }), "utf8");
+    const nativeCarrier = carrierModule.readAuthorityCarrier(nativeDir, ["PR-N1"]);
+    const native = snapshotModule.freezeDomainHistorySnapshot({
+      root: path.dirname(nativeDir),
+      provider: "native",
+      tasks: [{ id: "PR-N1", title: "PR-N1 title", status: "ready", labels: ["gap"], depends_on: null, body: REF_BODY }],
+      malformed: [],
+      carrier: nativeCarrier,
+      request: { ...snapshotModule.DEFAULT_SNAPSHOT_REQUEST, mode: "closure", roots: ["PR-N1"], includeDependencies: true, depth: null },
+      tasksDir: nativeDir,
+    });
+    if (!native.ok) problems.push(`the native file-carrier closure was refused (${native.code}) — an absent depends_on in a real task file IS a readable empty edge list`);
+    if (problems.length > 0) fail("REFUTE", "Q2-COUNTEREXAMPLE-STILL-OPEN", problems.join("; "));
+    else pass("REFUTE", "provider rows read collector/provider-abi (summary re-derived, ref-policy kept); total≠received reads incomplete/complete=false and a certified-complete forgery is refused; unread depends_on refuses closure while explicit [] and a declared depth pass");
+  } catch (err) {
+    fail("REFUTE", "REFUTE-THREW", `${(err && err.message) || String(err)}`);
   }
 }
 

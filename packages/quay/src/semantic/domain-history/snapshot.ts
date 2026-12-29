@@ -157,20 +157,28 @@ export const DEFAULT_SNAPSHOT_REQUEST: SnapshotRequest = {
 
 // ── per-field readings ───────────────────────────────────────────────────────────────────────
 
-/** Which carrier a frozen value was read from. `none` ⇔ no value was read (never a fabricated one). */
-export type FieldCarrier = "merge-target-ref" | "worktree" | "none";
+/** Which carrier a frozen value was read from. `none` ⇔ no value was read (never a fabricated one).
+ *  `provider-abi` is the Provider's own view-model on a provider that exposes NO filesystem store:
+ *  it is a DERIVED reading (`authority: collector`), ⛔ never 「the working tree」 — calling it that
+ *  invents a local file whose contents this snapshot never saw (the Q2 counterexample
+ *  `provider-view-mislabeled-as-worktree-and-ref`). */
+export type FieldCarrier = "merge-target-ref" | "worktree" | "provider-abi" | "none";
 
 /** Why a field reads the way it does. The ref states are the read-face ruling's four states, carried
- *  per FIELD instead of being collapsed into one row-level `readFrom` marker. */
+ *  per FIELD instead of being collapsed into one row-level `readFrom` marker. The `missing-in-*`
+ *  states name WHICH surface failed to carry the field — 「provider 没给」 and 「文件里没有」 are
+ *  different absences (缺值 ≠ 为空, 硬规则 6). */
 export type SnapshotFieldState =
   | "ref"
   | "worktree"
+  | "provider"
   | "absent-on-merge-target"
   | "ref-inactive"
   | "ref-not-evaluated"
   | "ref-unreadable"
   | "absent-in-ref"
-  | "missing-in-worktree";
+  | "missing-in-worktree"
+  | "missing-in-provider";
 
 export interface FieldReading<T> {
   /** The frozen value. `null` ⇔ nothing was read — ⛔ never a default (no `todo`, no `[]`). */
@@ -241,6 +249,13 @@ export interface SnapshotManifestTaskRow {
   recordHash: string;
 }
 
+/** One field's authority, as MEASURED by this freeze or as DECLARED by the authority policy. */
+export interface FieldAuthorityEntry {
+  field: string;
+  authority: FieldAuthority;
+  carrier: FieldCarrier;
+}
+
 export interface SnapshotAuthorityBlock {
   mode: SnapshotAuthorityMode;
   /** The read-face state this snapshot froze under. */
@@ -249,7 +264,14 @@ export interface SnapshotAuthorityBlock {
   /** The ref commit the ref carrier was read at. Provenance, not a clock. */
   refSha: string | null;
   reason: string | null;
-  byField: Array<{ field: string; authority: FieldAuthority; carrier: FieldCarrier }>;
+  /** The DECLARED policy: which carrier each field prefers under `mode`, independent of whether
+   *  that carrier's surface exists. This is the ruling, not a reading. */
+  policy: { mode: SnapshotAuthorityMode; byField: FieldAuthorityEntry[] };
+  /** What this freeze ACTUALLY read each field from. A provider with no filesystem surface reports
+   *  `collector`/`provider-abi`, never `worktree`/`merge-target-ref` — a policy that could not be
+   *  exercised must not be published as if it had been (Q2 counterexample
+   *  `provider-view-mislabeled-as-worktree-and-ref`). */
+  byField: FieldAuthorityEntry[];
   /** Whether the file-surface locator predicates actually RAN for this snapshot. `not-applicable`
    *  is a stated fact about the provider, never a silent pass. */
   locatorSurface: "evaluated" | "not-applicable";
@@ -268,6 +290,14 @@ export interface DomainSnapshotManifest {
     state: "paged" | "single-response" | "unknown";
     pages: number | null;
     total: number | null;
+    /** The rows the caller actually HANDED OVER. `total` is what the transport SAYS the store holds;
+     *  the pair is what makes 「数了 250 条」 and 「据说有 251 条」 a detectable contradiction rather
+     *  than two unrelated numbers (Q2 counterexample `all-tasks-provider-total-mismatch-complete`). */
+    received: number;
+    /** `consistent` ⇔ the transport's own count equals what was received; `incomplete` ⇔ they
+     *  contradict (rows are missing OR the count is not of this read); `not-reported` ⇔ no count was
+     *  given, so NOTHING is claimed. An `incomplete` enumeration can never be `complete: true`. */
+    enumeration: "consistent" | "incomplete" | "not-reported";
     diagnostics: string[];
   };
   /** Every source family's coverage; only `task` is evaluated by this collector. */
@@ -323,6 +353,7 @@ export type SnapshotRefusalCode =
   | "selection-root-absent"
   | "selection-exclusion-unknown"
   | "selection-root-excluded"
+  | "closure-unprovable"
   | "ref-mode-without-ref"
   | "locator-refused";
 
@@ -414,6 +445,15 @@ export interface StoreNode {
   id: string;
   /** `null` ⇔ the source declares no edge (NOT an empty list — 缺值 ≠ 空). */
   dependsOn: string[] | null;
+  /** Whether the store's `dependsOn` is a READING or merely the absence of one.
+   *  `known` ⇔ some carrier actually read this task's dependency list (an absent/`[]` field in a
+   *  real task file is a KNOWN empty list: the frontmatter simply declares no edges).
+   *  `unknown` ⇔ no carrier could establish it (a Provider ABI row that omits `depends_on` on a
+   *  provider with no filesystem store) — then 「没有依赖」 is NOT readable from the row, and a
+   *  closure that expands through it cannot be proven closed (Q2 counterexample
+   *  `unknown-dependencies-treated-as-empty-closure`). Omitted ⇒ derived from `dependsOn`: an
+   *  explicit array is a reading, `null` is not. */
+  dependsOnState?: "known" | "unknown";
 }
 
 export type SelectionResult =
@@ -518,11 +558,29 @@ export function resolveCorpusSelection(input: { request: SnapshotRequest; nodes:
       const maxDepth = request.depth;
       const seen = new Set<string>(roots);
       const queue: Array<{ id: string; depth: number }> = roots.map((id) => ({ id, depth: 0 }));
+      // Nodes the traversal had to expand but whose dependency list is NOT a reading. Expanding
+      // through them would turn 「没读到」 into 「没有依赖」 — the closure would be silently truncated
+      // and still certified complete
+      const unknownEdgeDepthLimited: string[] = [];
+      const unprovable: Array<{ taskId: string; depth: number }> = [];
       while (queue.length > 0) {
         const { id, depth } = queue.shift()!;
-        if (maxDepth !== null && depth >= maxDepth) continue;
         const node = byId.get(id);
+        if (maxDepth !== null && depth >= maxDepth) {
+          // The declared depth already cuts here, so an unread edge list is NOT a proof obligation…
+          if (node !== undefined && (node.dependsOnState ?? (node.dependsOn === null ? "unknown" : "known")) === "unknown") {
+            unknownEdgeDepthLimited.push(id);
+          }
+          continue;
+        }
         if (!node) continue;
+        const dependsOnState = node.dependsOnState ?? (node.dependsOn === null ? "unknown" : "known");
+        if (dependsOnState === "unknown") {
+          // …but inside the declared depth the edges are REQUIRED for the answer, and this node has
+          // no readable list: closure cannot be established, and a shorter corpus would be a lie.
+          unprovable.push({ taskId: id, depth });
+          continue;
+        }
         for (const dep of node.dependsOn ?? []) {
           if (!byId.has(dep)) {
             danglingDependencies.push({ taskId: id, dependency: dep });
@@ -540,6 +598,21 @@ export function resolveCorpusSelection(input: { request: SnapshotRequest; nodes:
           seen.add(dep);
           queue.push({ id: dep, depth: depth + 1 });
         }
+      }
+      if (unprovable.length > 0) {
+        return refuse(
+          "closure-unprovable",
+          `closure needs the dependency list of ${unprovable.length} node(s) inside the declared depth, and no carrier read one: ${unprovable
+            .slice(0, 5)
+            .map((n) => `${n.taskId}@depth=${n.depth}`)
+            .join(",")} — an unread edge list is NOT an empty one; declare a depth that stops above these nodes, exclude them, or supply a carrier that can read them`,
+          { unprovable },
+        );
+      }
+      if (unknownEdgeDepthLimited.length > 0) {
+        diagnostics.push(
+          `closure-edge-unknown-at-depth-limit=${unknownEdgeDepthLimited.length} (${unknownEdgeDepthLimited.slice(0, 3).join(",")}) — the declared depth stops at these nodes, so their unread depends_on is OUTSIDE the requested closure; ⛔ it is not reported as an empty edge set`,
+        );
       }
       candidateIds = [...seen];
     } else {
@@ -690,7 +763,10 @@ export function freezeDomainHistorySnapshot(input: FreezeInput): FreezeResult {
   }
 
   // ── selection (edges read under the SAME authority the values are frozen under) ─────────
-  const nodes: StoreNode[] = rows.map((row) => ({ id: row.id, dependsOn: chosenDependsOn(row, carrier, request.authorityMode) }));
+  const nodes: StoreNode[] = rows.map((row) => {
+    const edges = chosenDependsOn(row, carrier, request.authorityMode);
+    return { id: row.id, dependsOn: edges.value, dependsOnState: edges.state };
+  });
   const resolved = resolveCorpusSelection({ request, nodes });
   if (resolved.ok !== true) return resolved;
 
@@ -721,16 +797,22 @@ export function freezeDomainHistorySnapshot(input: FreezeInput): FreezeResult {
   // ── coverage + manifest ─────────────────────────────────────────────────────────────────
   const malformed = Array.isArray(input.malformed) ? [...input.malformed] : [];
   const sources = buildSnapshotSources({ tasks: frozenTasks, malformed, request, observedThrough });
+  const providerRead = providerReadBlock(input.reading, rows.length);
+  if (providerRead.enumeration === "incomplete") diagnostics.push(...providerRead.diagnostics.filter((d) => d.startsWith("provider-read:enumeration")));
   const carrierIncomplete = carrier !== null && carrier.state === "not-evaluated";
   const complete =
     malformed.length === 0 &&
     !carrierIncomplete &&
+    // An enumeration that contradicts the transport's OWN count is not a complete corpus: the rows
+    // it claims exist were never handed over, so NOTHING downstream can be certified over them.
+    providerRead.enumeration !== "incomplete" &&
     frozenTasks.every(
       (task) =>
         task.body.value !== null &&
         task.status.state !== "ref-unreadable" &&
         task.status.state !== "ref-not-evaluated" &&
-        task.status.state !== "missing-in-worktree",
+        task.status.state !== "missing-in-worktree" &&
+        task.status.state !== "missing-in-provider",
     );
 
   const authorityBlock: SnapshotAuthorityBlock = {
@@ -739,7 +821,12 @@ export function freezeDomainHistorySnapshot(input: FreezeInput): FreezeResult {
     ref: carrier?.ref ?? null,
     refSha: carrier?.refSha ?? null,
     reason: carrier?.reason ?? (carrier === null ? "no-carrier-surface" : null),
-    byField: authorityByField(request.authorityMode),
+    // POLICY (what `mode` declares) and MEASUREMENT (what this freeze actually read) are two
+    // different facts and are published as two blocks. When the filesystem surface is absent the
+    // measurement is `collector`/`provider-abi`, so no consumer can read "ref"/"worktree" out of a
+    // snapshot that never opened a file.
+    policy: { mode: request.authorityMode, byField: policyAuthorityByField(request.authorityMode) },
+    byField: measuredAuthorityByField(frozenTasks),
     locatorSurface: tasksDir === null ? "not-applicable" : "evaluated",
   };
 
@@ -761,7 +848,7 @@ export function freezeDomainHistorySnapshot(input: FreezeInput): FreezeResult {
     provider: input.provider,
     selection: resolved.selection,
     authority: authorityBlock,
-    providerRead: providerReadBlock(input.reading),
+    providerRead,
     sources,
     tasks: manifestTasks,
     danglingDependencies: resolved.danglingDependencies,
@@ -795,16 +882,33 @@ export function freezeDomainHistorySnapshot(input: FreezeInput): FreezeResult {
   return { ok: true, snapshot };
 }
 
-function chosenDependsOn(row: NormalizedRow, carrier: AuthorityCarrier | null, mode: SnapshotAuthorityMode): string[] | null {
+function chosenDependsOn(
+  row: NormalizedRow,
+  carrier: AuthorityCarrier | null,
+  mode: SnapshotAuthorityMode,
+): { value: string[] | null; state: "known" | "unknown" } {
+  // A FILE surface READS the field even when the file does not declare it: `depends_on: []` and an
+  // absent key are both readings of a real task file, and both mean "no edges here" (the canonical
+  // schema documents the key as optional). ⛔ That is NOT the same as a Provider row that OMITS the
+  // field with no file behind it — there the absence is 「没读到」, and the closure must not invent
+  // an empty edge list from it.
   if (mode === "ref" && carrier !== null && carrier.state === "ok") {
-    return carrier.refFiles?.[row.id]?.dependsOn ?? null;
+    const fromRef = carrier.refFiles?.[row.id];
+    if (!fromRef || fromRef.parseError !== null) return { value: null, state: "unknown" };
+    return { value: fromRef.dependsOn, state: "known" };
   }
   const worktree = carrier?.worktreeFiles?.[row.id];
-  if (worktree) return worktree.dependsOn;
-  return Array.isArray(row.abi.depends_on) ? row.abi.depends_on : null;
+  if (worktree) {
+    if (worktree.parseError !== null) return { value: null, state: "unknown" };
+    return { value: worktree.dependsOn, state: "known" };
+  }
+  if (Array.isArray(row.abi.depends_on)) return { value: row.abi.depends_on.map(String), state: "known" };
+  return { value: null, state: "unknown" };
 }
 
-function authorityByField(mode: SnapshotAuthorityMode): Array<{ field: string; authority: FieldAuthority; carrier: FieldCarrier }> {
+/** The DECLARED authority policy of one `mode` — what the ruling says each field prefers, whether or
+ *  not that carrier's surface exists for this provider. ⛔ This is NOT a reading. */
+function policyAuthorityByField(mode: SnapshotAuthorityMode): FieldAuthorityEntry[] {
   if (mode === "ref") {
     return (["status", "title", "labels", "depends_on", "goal_ac", "body"] as const).map((field) => ({
       field,
@@ -820,6 +924,37 @@ function authorityByField(mode: SnapshotAuthorityMode): Array<{ field: string; a
     { field: "goal_ac", authority: "worktree" as FieldAuthority, carrier: "worktree" as FieldCarrier },
     { field: "body", authority: "worktree" as FieldAuthority, carrier: "worktree" as FieldCarrier },
   ];
+}
+
+const AUTHORITY_FIELDS = ["status", "title", "labels", "depends_on", "goal_ac", "body"] as const;
+
+/**
+ * What THIS freeze actually read each field from — derived from the frozen rows, not from the mode.
+ *
+ * Rows in one snapshot share one surface, so agreement is the normal case; the two non-collapsing
+ * answers are named: nothing carried the field (`unknown`/`none`) and the rows DISAGREE (`mixed`).
+ * A source block that reported the policy here would describe a read that never happened.
+ */
+function measuredAuthorityByField(tasks: readonly DomainSnapshotTask[]): FieldAuthorityEntry[] {
+  const getters: Record<(typeof AUTHORITY_FIELDS)[number], (task: DomainSnapshotTask) => FieldReading<unknown>> = {
+    status: (task) => task.status,
+    title: (task) => task.title,
+    labels: (task) => task.labels,
+    depends_on: (task) => task.dependsOn,
+    goal_ac: (task) => task.goalAc,
+    body: (task) => task.body,
+  };
+  return AUTHORITY_FIELDS.map((field) => {
+    const seen = new Map<string, FieldAuthorityEntry>();
+    for (const task of tasks) {
+      const reading = getters[field](task);
+      if (reading.value === null) continue;
+      seen.set(`${reading.authority}\u0000${reading.carrier}`, { field, authority: reading.authority, carrier: reading.carrier });
+    }
+    if (seen.size === 1) return [...seen.values()][0];
+    if (seen.size === 0) return { field, authority: "unknown" as FieldAuthority, carrier: "none" as FieldCarrier };
+    return { field, authority: "mixed" as FieldAuthority, carrier: "none" as FieldCarrier };
+  });
 }
 
 function abiWorktreeFields(row: NormalizedRow): CarrierTaskFields {
@@ -842,24 +977,59 @@ function sectionHashOf(sections: readonly DomainSnapshotSection[]): string {
 }
 
 /** What the Provider transport actually did. Three states, because 「paged」 与 「一次返回全部」 are
- *  DIFFERENT coverage facts and a caller must not read the second as the first. */
-function providerReadBlock(reading: FreezeInput["reading"]): DomainSnapshotManifest["providerRead"] {
+ *  DIFFERENT coverage facts and a caller must not read the second as the first.
+ *
+ *  `received` is the number of rows the caller handed over; `total` is the number the transport
+ *  CLAIMS the read holds. They are compared HERE, on the RAW read set — ⛔ never on the post-selection
+ *  ids, because a declared exclusion legitimately shrinks the selection and would then read as a
+ *  lost row. A contradiction is `enumeration: "incomplete"` and it makes the manifest `complete:false`
+ *  (Q2 counterexample `all-tasks-provider-total-mismatch-complete`: one row frozen while the transport
+ *  said two, yet the manifest self-certified the whole filtered set). */
+function providerReadBlock(reading: FreezeInput["reading"], received: number): DomainSnapshotManifest["providerRead"] {
   if (!reading || typeof reading !== "object") {
-    return { state: "unknown", pages: null, total: null, diagnostics: ["provider-read:not-reported — the caller did not say how the store was read"] };
+    return {
+      state: "unknown",
+      pages: null,
+      total: null,
+      received,
+      enumeration: "not-reported",
+      diagnostics: ["provider-read:not-reported — the caller did not say how the store was read"],
+    };
   }
   const pages = typeof reading.pages === "number" && Number.isFinite(reading.pages) ? Math.trunc(reading.pages) : null;
   const total = typeof reading.total === "number" && Number.isFinite(reading.total) ? Math.trunc(reading.total) : null;
+  const enumeration: DomainSnapshotManifest["providerRead"]["enumeration"] = total === null ? "not-reported" : total === received ? "consistent" : "incomplete";
+  const enumerationDiagnostics = [
+    ...(enumeration === "incomplete"
+      ? [
+          `provider-read:enumeration-incomplete received=${received} total=${total} — the transport's own count and the rows it handed over DISAGREE; the missing/extra rows were never frozen, so this reading cannot be certified complete (a root/exclusion cut happens AFTER this comparison)`,
+        ]
+      : []),
+    ...(enumeration === "not-reported"
+      ? ["provider-read:total-not-reported — the transport gave no count, so none is claimed here (⛔ never treated as 0 and ⛔ never as equal)"]
+      : []),
+  ];
   if (reading.paged === true) {
-    return { state: "paged", pages, total, diagnostics: [`provider-read:paged pages=${pages ?? "unreported"}${total === null ? "" : ` total=${total}`}`] };
+    return {
+      state: "paged",
+      pages,
+      total,
+      received,
+      enumeration,
+      diagnostics: [`provider-read:paged pages=${pages ?? "unreported"}${total === null ? "" : ` total=${total}`}`, ...enumerationDiagnostics],
+    };
   }
   return {
     state: reading.paged === false ? "single-response" : "unknown",
     pages,
     total,
+    received,
+    enumeration,
     diagnostics: [
       reading.paged === false
         ? "provider-read:single-response — this Provider answered the whole filtered set in ONE response (the ABI's documented fallback); nothing was cut, but nothing was paginated either"
         : "provider-read:unclassified — the transport did not say whether it paged",
+      ...enumerationDiagnostics,
     ],
   };
 }
@@ -878,7 +1048,7 @@ function freezeTaskRow(context: FreezeTaskContext): DomainSnapshotTask {
   // The FILE parse is preferred where available: the ABI view-model flattens `labels` absent→[] and
   // `status` absent/unreadable→`todo`, and neither flattening may reach a frozen source snapshot
   // (缺值 ≠ 空; a default is not a reading).
-  const worktreeFields: CarrierTaskFields = fileFields ?? abiFields;
+  const nonRefFields: CarrierTaskFields = fileFields ?? abiFields;
   if (fileFields && fileFields.parseError === null) {
     // ⛔ `status` is NOT in this comparison: the store's read face REPLACES it with the ref's value,
     // so comparing it to the file would report the authority split itself as a projection defect.
@@ -889,9 +1059,11 @@ function freezeTaskRow(context: FreezeTaskContext): DomainSnapshotTask {
       }
     }
   }
-  if (worktreeFields.parseError) taskDiagnostics.push(`worktree-parse:${worktreeFields.parseError}`);
+  if (nonRefFields.parseError) taskDiagnostics.push(`worktree-parse:${nonRefFields.parseError}`);
   if (fileFields === null) {
-    taskDiagnostics.push("worktree:<abi-view-model> — no file carrier was supplied, so absent-vs-empty beyond depends_on/goal_ac follows the ABI projection");
+    taskDiagnostics.push(
+      "provider:<abi-view-model> — no file carrier was supplied, so this row's values are the Provider view-model (authority=collector, carrier=provider-abi); absent-vs-empty beyond an EXPLICIT depends_on/goal_ac value is NOT readable here",
+    );
   }
 
   const refFields = carrier !== null && carrier.state === "ok" ? carrier.refFiles?.[row.id] ?? null : null;
@@ -913,34 +1085,40 @@ function freezeTaskRow(context: FreezeTaskContext): DomainSnapshotTask {
     taskDiagnostics.push("provider-read-face-disagrees-with-carrier:status");
   }
 
+  // Which surface the non-ref values came from. ⛔ This is the Q2 provenance fix: a provider with no
+  // filesystem store gives us a DERIVED view-model, and labeling that `worktree`/「the working tree」
+  // would name a local file this snapshot never opened.
+  const surface: "worktree" | "provider" = fileFields === null ? "provider" : "worktree";
+
   const read = <T>(field: string, worktreeValue: T | null, refValue: T | null): FieldReading<T> => {
     // `status` PREFERS the ref even in split mode — that is the read-face ruling, and the whole
     // point of the split: a ref-authoritative field that fell back to the working tree whenever the
     // ref happened to be unreadable would resurrect the defect the ruling removed.
     const preferRef = fromRef || (field === "status" && refState !== "ref-inactive");
     const value = preferRef ? (refReadable ? refValue : null) : worktreeValue;
-    const authority: FieldAuthority = value === null ? "unknown" : preferRef ? "ref" : "worktree";
+    const authority: FieldAuthority = value === null ? "unknown" : preferRef ? "ref" : surface === "provider" ? "collector" : "worktree";
     const state: SnapshotFieldState = value !== null
-      ? authority === "ref" ? "ref" : "worktree"
+      ? authority === "ref" ? "ref" : surface === "provider" ? "provider" : "worktree"
       : preferRef
         ? refState === "ref" ? "absent-in-ref" : refState
-        : "missing-in-worktree";
+        : surface === "provider" ? "missing-in-provider" : "missing-in-worktree";
     return {
       value,
       authority,
-      carrier: value === null ? "none" : authority === "ref" ? "merge-target-ref" : "worktree",
+      carrier: value === null ? "none" : authority === "ref" ? "merge-target-ref" : surface === "provider" ? "provider-abi" : "worktree",
       state,
       hash: value === null ? null : field === "body" ? sha256Hex(String(value)) : fieldHashOf(value),
-      refVsWorktree: comparisonOf(refValue, worktreeValue, refReadable, worktreeFields.parseError === null),
+      // With no file carrier there is no SECOND side to compare against: `not-evaluated` (缺值 ≠ 不一致).
+      refVsWorktree: comparisonOf(refValue, worktreeValue, refReadable, nonRefFields.parseError === null),
     };
   };
 
-  const status = read<string>("status", worktreeFields.status, refFields?.status ?? null);
-  const title = read<string>("title", worktreeFields.title, refFields?.title ?? null);
-  const labels = read<string[]>("labels", worktreeFields.labels, refFields?.labels ?? null);
-  const dependsOn = read<string[]>("dependsOn", worktreeFields.dependsOn, refFields?.dependsOn ?? null);
-  const goalAc = read<string>("goalAc", worktreeFields.goalAc, refFields?.goalAc ?? null);
-  const body = read<string>("body", worktreeFields.body, refFields?.body ?? null);
+  const status = read<string>("status", nonRefFields.status, refFields?.status ?? null);
+  const title = read<string>("title", nonRefFields.title, refFields?.title ?? null);
+  const labels = read<string[]>("labels", nonRefFields.labels, refFields?.labels ?? null);
+  const dependsOn = read<string[]>("dependsOn", nonRefFields.dependsOn, refFields?.dependsOn ?? null);
+  const goalAc = read<string>("goalAc", nonRefFields.goalAc, refFields?.goalAc ?? null);
+  const body = read<string>("body", nonRefFields.body, refFields?.body ?? null);
 
   if (status.value === null) taskDiagnostics.push(`status:${status.state} — no status was read from its carrier; ⛔ no default (todo) is substituted`);
   if (body.value === null) taskDiagnostics.push("body:absent — the row carries no body text, so its shape is UNKNOWN rather than empty");
@@ -1117,17 +1295,25 @@ export function computeSnapshotId(input: { manifestHash: string; tasks: readonly
 
 function buildSnapshotSources(input: {
   tasks: readonly DomainSnapshotTask[];
-  malformed: readonly Array<{ file: string; error: string }>;
+  malformed: readonly { file: string; error: string }[];
   request: SnapshotRequest;
   observedThrough: string;
 }): SourceCoverage[] {
-  const authorityByFieldMap = authorityByField(input.request.authorityMode).map((entry) => ({ field: entry.field, authority: entry.authority }));
+  // MEASURED, not declared: the coverage table describes what this read produced. A provider with
+  // no filesystem surface reports `collector`, not `worktree`/`ref`.
+  const measured = measuredAuthorityByField(input.tasks);
+  const authorityByFieldMap = measured.map((entry) => ({ field: entry.field, authority: entry.authority }));
+  // The SOURCE-level authority summarises the fields that WERE read: a field nobody carried is
+  // `unknown` per field, but it does not make the whole source 「mixed」 — 「没读到」 and 「两个来源」
+  // are different facts and the per-field table above already names which is which.
+  const measuredAuthorities = new Set(measured.filter((entry) => entry.authority !== "unknown").map((entry) => entry.authority));
+  const sourceAuthority: FieldAuthority = measuredAuthorities.size === 0 ? "unknown" : measuredAuthorities.size === 1 ? [...measuredAuthorities][0] : "mixed";
   const taskCoverage: SourceCoverage =
     input.malformed.length > 0
       ? {
           source: "task",
           state: "truncated",
-          authority: input.request.authorityMode === "ref" ? "ref" : "mixed",
+          authority: input.tasks.length === 0 ? "unknown" : sourceAuthority,
           authorityByField: authorityByFieldMap,
           recordCount: input.tasks.length,
           omitted: input.malformed.length,
@@ -1140,7 +1326,7 @@ function buildSnapshotSources(input: {
       : {
           source: "task",
           state: input.tasks.length === 0 ? "evaluated-zero" : "evaluated-nonzero",
-          authority: input.request.authorityMode === "ref" ? "ref" : "mixed",
+          authority: input.tasks.length === 0 ? "unknown" : sourceAuthority,
           authorityByField: authorityByFieldMap,
           recordCount: input.tasks.length,
           omitted: null,
@@ -1446,6 +1632,29 @@ export function verifyDomainHistorySnapshot(input: unknown, options: { plan?: Re
   const PROVIDER_READ_STATES = ["paged", "single-response", "unknown"] as const;
   if (!providerRead || typeof providerRead !== "object" || !(PROVIDER_READ_STATES as readonly string[]).includes(String(providerRead.state))) {
     issues.push({ code: "provider-read-unstated", path: "manifest.providerRead", message: `providerRead.state must be one of ${JSON.stringify(PROVIDER_READ_STATES)} — how the store was read is a coverage fact, not an implicit one` });
+  } else {
+    // RE-DERIVE the enumeration from the artifact's own two numbers. ⛔ The stored label is not
+    // trusted: a transport whose count contradicted what it handed over must not be able to call
+    // itself complete by writing `enumeration: "consistent"`.
+    const received = providerRead.received;
+    const total = providerRead.total;
+    const expectedEnumeration = total === null ? "not-reported" : total === received ? "consistent" : "incomplete";
+    if (!Number.isInteger(received)) {
+      issues.push({ code: "provider-read-received-unstated", path: "manifest.providerRead.received", message: "providerRead.received must be the integer number of rows actually handed over" });
+    } else if (providerRead.enumeration !== expectedEnumeration) {
+      issues.push({
+        code: "provider-read-enumeration-mismatch",
+        path: "manifest.providerRead.enumeration",
+        message: `the transport reports total=${JSON.stringify(total)} against received=${String(received)}, which is ${JSON.stringify(expectedEnumeration)}, but the artifact names ${JSON.stringify(providerRead.enumeration)}`,
+      });
+    }
+    if (expectedEnumeration === "incomplete" && typedManifest.complete !== false) {
+      issues.push({
+        code: "provider-read-incomplete-certified-complete",
+        path: "manifest.complete",
+        message: `manifest.complete=true while the transport's count (total=${String(total)}) contradicts the ${String(received)} row(s) it handed over — a corpus with rows missing may not be certified complete`,
+      });
+    }
   }
 
   // ── selection ↔ rows ──────────────────────────────────────────────────────────────────
@@ -1595,6 +1804,33 @@ export function verifyDomainHistorySnapshot(input: unknown, options: { plan?: Re
   });
   for (const issue of projectionIssues) issues.push({ code: issue.code, path: issue.path, message: issue.message });
 
+  // ── the authority SUMMARY must BE the rows it summarizes ────────────────────────────────
+  // A summary block that names a carrier the rows did not use is the invented-provenance defect
+  // (Q2 counterexample `provider-view-mislabeled-as-worktree-and-ref`): the per-field rows are the
+  // reading, so the manifest's `byField` is RE-DERIVED here and compared.
+  {
+    const storedByField = (typedManifest.authority as unknown as Record<string, unknown> | undefined)?.byField;
+    const derived = measuredAuthorityByField(typedTasks);
+    if (canonicalJson(storedByField) !== canonicalJson(derived)) {
+      issues.push({
+        code: "authority-summary-disagrees-with-rows",
+        path: "manifest.authority.byField",
+        message: `the authority summary (${JSON.stringify(storedByField)}) is not what the frozen rows were read from (${JSON.stringify(derived)}) — a summary may not name a carrier no field used`,
+      });
+    }
+    const carrierState = (typedManifest.authority as unknown as Record<string, unknown> | undefined)?.carrierState;
+    if (carrierState === "ref-inactive") {
+      const claimsRef = derived.filter((entry) => entry.authority === "ref");
+      if (claimsRef.length > 0) {
+        issues.push({
+          code: "authority-summary-claims-inactive-ref",
+          path: "manifest.authority.byField",
+          message: `carrierState=ref-inactive (no merge-target reading) while ${claimsRef.length} field(s) are attributed to the ref: ${claimsRef.map((e) => e.field).join(",")}`,
+        });
+      }
+    }
+  }
+
   // ── the plan binding ─────────────────────────────────────────────────────────────────
   const binding = doc.planBinding as Record<string, unknown> | undefined;
   if (binding && typeof binding === "object") {
@@ -1640,12 +1876,14 @@ export function verifyDomainHistorySnapshot(input: unknown, options: { plan?: Re
 const FIELD_STATES: readonly SnapshotFieldState[] = [
   "ref",
   "worktree",
+  "provider",
   "absent-on-merge-target",
   "ref-inactive",
   "ref-not-evaluated",
   "ref-unreadable",
   "absent-in-ref",
   "missing-in-worktree",
+  "missing-in-provider",
 ];
 
 function verifySpan(value: unknown, at: string, body: string, issues: SnapshotVerificationIssue[]): void {
