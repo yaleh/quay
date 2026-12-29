@@ -2,7 +2,7 @@
 id: gap-domain-history-shared-report-runtime
 title: One report runtime with claims/domain analyzer seam and kind-isolated
   durable runs
-status: todo
+status: ready
 labels:
   - gap
   - domain-history
