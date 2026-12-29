@@ -76,11 +76,3 @@ extract — one shared argv path-flag reader
 - `tasks/gap-routine-semantic-dedup-scan-root-pintmproot-argv-dup.md`
 
 该轴仍暗,理由:改动不新增任何跨模块 import 边（两条 routine 早已 import `gate-script-base.ts`，新增的只是同一模块内的导出名；`gate-script-base.ts` 自身未新增 import），L_D/L_G 依赖图无可读 delta。
-
-## Blocker
-
-**2026-12-29T15:21:09.983Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: every line of the production carrier parses [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=plugin/test/rework-predictors.test.mjs,plugin/test/launch-settings.test.mjs]
-- run_id：wk-prod-anchor
-- session_id：d28a3520-b3c5-4826-96d8-d061c600dbcb
