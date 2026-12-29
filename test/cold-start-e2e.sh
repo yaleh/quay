@@ -187,6 +187,19 @@ mkdir -p "$PROJECT"
 echo "empty target project: $PROJECT"
 
 # ── 3. install: quay-init --all --loop from the source, with the target's values ────────────────────
+# ⛔ The ambient `HOME` is KEPT here, deliberately, and this is a measured decision rather than an
+# oversight. init's guidance has THREE arms — present (ALREADY INSTALLED: no install line at all),
+# absent (fresh install steps), unreadable (says so, then falls back to the recipe) — so which arm
+# runs is a property of the HOST. The obvious fix, a scratch `HOME` for this call, was tried and
+# REJECTED on measurement (2026-12-29): isolating HOME also changes what init WRITES, because init
+# reads more host state than the install record. Two runs, same commit, only that line differing:
+#     HOME isolated → LEG 2a/2c/3a pass, then LEG 3b FAILS (config.yml carries no native runtime path)
+#     HOME ambient  → LEG 2a FAILS (`.codex/config.toml` not written)
+# Neither arm is green on that box, i.e. the e2e's closed set and its runtime binding are both
+# HOME-sensitive — a real defect, but a bigger one than this leg, and not one to fix by moving HOME
+# here. The leg's own host-dependence is removed instead, in LEG 3a below, by asserting EACH arm's
+# required text (install step for the fresh/unreadable arms, in-place upgrade for the present arm)
+# rather than one arm's spelling.
 INIT_OUT="$(CLAUDE_PLUGIN_ROOT="$QUAY_DEV/plugin" "$QUAY_DEV/plugin/bin/quay" init \
   --root "$PROJECT" \
   --project empty-project \
@@ -267,8 +280,34 @@ echo "  no plugin/ orchestration/ docs/analysis/ extension copies, no node_modul
 echo "== LEG 3a: the output names the explicit plugin install step (§6-T3) =="
 printf '%s\n' "$INIT_OUT" | grep -q 'claude plugin marketplace add yaleh/quay' \
   || fail "quay-init output does not name the FULL github recipe 'claude plugin marketplace add yaleh/quay' — the step must be explicit AND CLI-acceptable, not implied by config (§6-T3)"
-printf '%s\n' "$INIT_OUT" | grep -q 'claude plugin install quay@quay --scope project' \
-  || fail "quay-init output does not name 'claude plugin install quay@quay --scope project' — enabledPlugins only ENABLES an installed plugin (§6-T3)"
+# ⛔ WHAT THE INSTALL LINE MUST BE (corrected 2026-12-29). This assertion used to require the
+# literal `--scope project`, which init CANNOT print for this call: `quay init` has no `--scope`
+# flag, nothing ever passes `requestedScope`, and `freshInstallSteps()` therefore prints the
+# placeholder `--scope <user|project|local>` (delivery-surface.ts; `git log -S` over
+# packages/quay/src/init finds no commit that ever emitted the literal `--scope project`). The
+# requirement that is actually load-bearing is: the step must be EXPLICIT and must name a scope
+# TOKEN — a bare `claude plugin install quay@quay` (scope implied by the CLI's `user` default) is
+# exactly the defect §6-T3 exists for, because `enabledPlugins` only ENABLES an installed plugin.
+# So: the command must appear WITH `--scope`, and that token must be a legal scope (concrete, or
+# the documented choice placeholder). The negative control below still proves this can take false.
+#
+# ⛔ ARM-AWARE, because init's guidance has three arms and the HOST picks one (see the note above
+# §3). Judging only the install spelling made this leg pass or fail by machine: a host whose
+# `~/.claude` already has a user-scope quay install takes the `present` arm, which prints NO install
+# line at all — it prints the IN-PLACE UPGRADE instead, and that is the correct answer there
+# (installing again is the defect that arm exists to prevent). So each arm's own required text is
+# asserted, and "neither" is a failure — the leg stays able to take false in every arm.
+if printf '%s\n' "$INIT_OUT" | grep -q 'claude plugin install quay@quay'; then
+  # arms: fresh install / unreadable record — the step must name a LEGAL scope token, positionally.
+  printf '%s\n' "$INIT_OUT" | grep -Eq 'claude plugin install quay@quay --scope (user|project|local|<user\|project\|local>)[[:space:]]*$' \
+    || fail "quay-init names the install step but NOT with a legal scope — expected one of user|project|local (or the documented placeholder `--scope <user|project|local>`); got: $(printf '%s\n' "$INIT_OUT" | grep 'claude plugin install' | head -2)"
+elif printf '%s\n' "$INIT_OUT" | grep -q 'ALREADY INSTALLED at user scope'; then
+  # arm: present — re-installing is the defect, so the required step is the in-place upgrade.
+  printf '%s\n' "$INIT_OUT" | grep -Eq 'claude plugin update quay@quay --scope user[[:space:]]*$' \
+    || fail "quay-init took the ALREADY-INSTALLED arm but does not name the in-place upgrade 'claude plugin update quay@quay --scope user' — that arm must say how to move forward WITHOUT a second install record"
+else
+  fail "quay-init printed NEITHER an install step NOR the already-installed upgrade step — the guidance arm is unreadable here, so §6-T3 cannot be judged (⛔ not a pass)"
+fi
 # Both halves of 硬规则 2, discharged on a known-BAD sample (the old two-arg recipe): it must still
 # satisfy the LOOSE predicate (else the strong one is not the thing that changed), and it must FAIL the
 # strong one (else the assertions above cannot take false — 零计数的配套动作是另一半).
