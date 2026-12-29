@@ -2,7 +2,7 @@
 id: gap-ac1075-in-scope-set-grows-after-filing
 title: AC-1075 在域集合在立案之后才长大：AC-1097 draft→active 使既有 needs-human 载体落红（写入面只判创建）⇒
   放宽派生输入 + 补齐该载体
-status: ready
+status: done
 labels:
   - gap
   - defect
