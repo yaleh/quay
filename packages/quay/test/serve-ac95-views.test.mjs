@@ -544,23 +544,50 @@ const RES_GATE = path.join(REPO_ROOT_AC99, "plugin", "scripts", "resource-gate.s
 const PROC_BUDGET = path.join(REPO_ROOT_AC99, "plugin", "scripts", "process-budget.sh");
 const LOOP_DRV = path.join(REPO_ROOT_AC99, "plugin", "scripts", "loop-driver-check.sh");
 
+// AC1 (gap-identity-replication-ac99-nproc-not-cgroup-quota): the failure must be ATTRIBUTABLE. The
+// pre-fix helper surfaced a bare `Command failed: bash …/process-budget.sh --json` — no status, no
+// stderr, above all no reading — so a 1-of-8 CI red could not be told apart from a JSON-shape
+// mismatch, and the actual cause (the sampler's `awk` read error) survived only in the raw CI log.
+// So: a spawn failure carries status/stdout/stderr, a parse failure carries the raw stdout, and every
+// assertion below carries the fields it judged.
 function spawnJson(cmd, args, opts = {}) {
-  const r = execFileSync(cmd, args, { encoding: "utf8", timeout: 30_000, ...opts });
-  return JSON.parse(r.trim());
+  const shown = `${cmd} ${args.join(" ")}`;
+  let stdout;
+  try {
+    stdout = execFileSync(cmd, args, { encoding: "utf8", timeout: 30_000, ...opts });
+  } catch (e) {
+    throw new Error(
+      `${shown} did not run to completion: ${e.message}\n` +
+        `  status=${e.status} signal=${e.signal}\n` +
+        `  stdout=${JSON.stringify(String(e.stdout ?? ""))}\n` +
+        `  stderr=${JSON.stringify(String(e.stderr ?? ""))}`,
+    );
+  }
+  try {
+    return JSON.parse(stdout.trim());
+  } catch (e) {
+    throw new Error(`${shown} stdout is not ONE JSON document (${e.message}):\n  stdout=${JSON.stringify(stdout)}`);
+  }
 }
 
 test("AC99 — resource-gate.sh/process-budget.sh --json are valid production JSON (nproc-derived load_threshold, AC3)", () => {
   const rg = spawnJson("bash", [RES_GATE, "--json"]);
-  assert.ok(rg.verdict === "GO" || rg.verdict === "WAIT", `verdict must be GO or WAIT, got ${rg.verdict}`);
-  assert.equal(typeof rg.nproc, "number");
+  // Every assertion below prints the fields it judged. `nproc` is the HOST online count (the
+  // load-window denominator) while `own_cpuset_cores` is the affinity-scoped one; on a cpuset-capped
+  // caller (a CI container: --cpuset-cpus=0-31) the two DIFFER, so "which nproc" is read off the
+  // message instead of being inferred from a passing assertion.
+  const rgRead = `nproc=${rg.nproc} own_cpuset_cores=${rg.own_cpuset_cores} envelope_isolated=${rg.envelope_isolated} load_threshold=${rg.load_threshold} load_over_factor=${rg.load_over_factor} verdict=${rg.verdict}`;
+  assert.ok(rg.verdict === "GO" || rg.verdict === "WAIT", `verdict must be GO or WAIT — ${rgRead}`);
+  assert.equal(typeof rg.nproc, "number", `nproc must be a number — ${rgRead}`);
   // AC3 — load_threshold is nproc × load_over_factor computed INSIDE the mechanism, never a host literal.
-  assert.equal(rg.load_threshold, Math.round(rg.nproc * rg.load_over_factor));
-  assert.equal(typeof rg.reason, "string");
+  assert.equal(rg.load_threshold, Math.round(rg.nproc * rg.load_over_factor), `load_threshold must be the mechanism's nproc × factor — ${rgRead}`);
+  assert.equal(typeof rg.reason, "string", `reason must be a string — ${rgRead}`);
 
   const pb = spawnJson("bash", [PROC_BUDGET, "--json"]);
-  assert.ok(pb.verdict === "GO" || pb.verdict === "WAIT", `verdict must be GO or WAIT, got ${pb.verdict}`);
-  assert.equal(typeof pb.total_budget, "number");
-  assert.equal(pb.available, Math.max(0, pb.total_budget - pb.in_use));
+  const pbRead = `total_budget=${pb.total_budget} in_use=${pb.in_use} available=${pb.available} verdict=${pb.verdict} liveness_source=${pb.liveness_source} sample_window_ms=${pb.sample_window_ms}`;
+  assert.ok(pb.verdict === "GO" || pb.verdict === "WAIT", `verdict must be GO or WAIT — ${pbRead}`);
+  assert.equal(typeof pb.total_budget, "number", `total_budget must be a number — ${pbRead}`);
+  assert.equal(pb.available, Math.max(0, pb.total_budget - pb.in_use), `available must be max(0, total_budget − in_use) — ${pbRead}`);
 });
 
 test("AC99 — loop-driver-check.sh --json is valid production JSON with a recognizable verdict", () => {
