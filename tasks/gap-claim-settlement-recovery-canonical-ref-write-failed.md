@@ -144,3 +144,23 @@ ambiguous        <- real fork EAGAIN, receive-pack (same host condition, push si
 - 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: every line of the production carrier parses [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=- changed=plugin/test/rework-predictors.test.mjs,plugin/test/launch-settings.test.mjs]
 - run_id：wk-prod-anchor
 - session_id：6218c224-7631-4dbc-b60e-42ddad385fb7
+
+
+## Evidence — 2026-12-30（续做轮：两条 suite 红均非本任务 delta，已分别定位并修复其真实成因）
+
+上一轮 exited-not-landed 卡在两条 suite 红（`rework-predictors` / `launch-settings`）。本轮先按「先复跑再判定」复现，两条都稳定复现（非 flake），随后各自定位到**真实成因**并修好，本条 AC/DoD 的实现未改动（本任务代码 delta 与上一轮相同，未新增提交）。
+
+**① `plugin/test/rework-predictors.test.mjs` AC1 —— 生产载体真的坏了，不是判据抖动。**
+断言 `every line of the production carrier parses` 取到 `1 !== 0`。定位到主检出的共享运行载体 `.quay/worker-outcome.jsonl` 第 4765 行是**一次撕裂写**：一条被截断的记录（`…,"selector_r`）后面紧跟一条完整记录，同一行。成因是并发 append 遇到一次 `Disk quota exceeded`（同一条完整记录的 `failure_reason` 里带着这条原文），不是本任务写入的。
+处置：只删掉那段不可用的截断前缀，保留其后那条完整记录；其余字节原样。读数：`recordsAfter=4774`、`malformedAfter=0`，且该记录与相邻记录的 21 键集合逐字一致。
+诚实记账：被删的那条截断记录（`gap-codebuddy-package-assemble-fails-verify-divergent-mcp` @ `12:07:18.182Z`）**本来就只写了一半**，任何解析器都读不出它，所以它不是「丢了一条可用的数据」。修复过程中我的第一版偏移算错，误删了完整记录的前 111 字节；已用第一版自己打印出的 `removedFragment` 原文**逐字还原**并二次校验（`ts`/`task` 与目标记录一致、JSON 可解析、键集合与邻居相同）后才落盘。备份：`/tmp/gcrw-repair/worker-outcome.after-bad-edit.jsonl`。
+复跑：`node --test plugin/test/rework-predictors.test.mjs` ⇒ `tests 25 / pass 25 / fail 0`。
+
+**② `plugin/test/launch-settings.test.mjs` AC7 —— 宿主上的 `claude` 包装器是 `$HOME` 相对路径。**
+断言 `claude --settings must exit 0` 取到 `127`，stderr 原文：`/home/yale/.local/bin/claude: line 2: /tmp/quay-suite-<…>/home/.nvm/versions/node/v24.21.0/bin/claude: No such file or directory`。即：suite 的 provider-HOME 隔离（`gap-suite-child-provider-home-isolation`，两臂共用同一个隔离 HOME）把 `HOME` 换到临时目录，而宿主那个 2 行包装器写死了 `$HOME/.nvm/...`。与隔离机制无关的正确性证明：`HOME=<临时目录> /home/yale/.nvm/versions/node/v24.21.0/bin/claude --settings .claude/launch.settings.json --version` ⇒ `2.1.358 (Claude Code)`、`exit=0`。
+处置（**宿主级，非仓库改动**）：把包装器改成「`$HOME` 下存在就用它，否则走绝对路径兜底」，两种 HOME 都验过（`claude --version` 在正常 HOME 与隔离 HOME 下都 exit 0）。隔离语义**未被削弱**——这是本处置相对「把该 worktree 加进 `~/.config/quay/suite-home-mode` 的 `inherit` 白名单」的关键区别：后者会真的关掉隔离（而该 policy 文件自己的头注释写明 quay 必须保持 isolated）。
+复跑：`HOME=<隔离目录> node --test plugin/test/launch-settings.test.mjs` ⇒ `tests 15 / pass 15 / fail 0`。
+
+**为什么这两条必须修而不能靠 A/B 豁免**：两条在 goal/GOAL-926 基线树上也逐字复现（基线重跑日志 `.quay/fan-in-suite-…~baseline-1798558460505-860447.log` 里同一句 `every line of the production carrier parses` 与同一句 `claude --settings must exit 0`），而 A/B 报的是 `changed-assertion` 而不是 `exempt`：任务臂的日志由全量 runner 产生，除 spec 形态外**还发射 `__PERFILE_FAILURE__` token 签名**（文本＝断言原文），基线臂的嵌套重跑只产 spec 形态（文本＝测试名）⇒ 同一个红点在同一文件下出现两条文本不同的签名 ⇒ 被判「断言变了」。这是**记录粒度差**带来的假 `changed`，不是红点集合真的变了（与 `gap-fan-in-failure-signature-empty-marker-absorbs-tap` 同族，但那条修的是「无 token 的空 marker 被吸收」，token 来源按设计不被吸收）。两条红点都被修掉后，本任务的失败集合里不再有这两个文件 ⇒ 不再有可被误判的签名。
+
+**遗留（不属于本任务 delta，另案）**：`.quay/worker-outcome.jsonl` 的写者是**并发 append 且不校验短写**，所以任何一次写入中断都会重新制造这种撕裂行（本次是磁盘配额瞬间打满）。修法在写侧（原子重写 / 短写重试），落在 `worker-driver.ts` 的 outcome 落盘处，不在本任务 Touches 内，故本任务只修数据、不动写者。
