@@ -3,7 +3,7 @@ id: AC-1059
 title: Every GOAL-927 acceptance arm's declared record timeoutMs must be
   calibrated to its measured cost (at most 60% of the bound), so an arm killed
   at its own bound cannot be recorded as a verdict
-status: achieved
+status: superseded
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -68,8 +68,16 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2026-12-29T18:54:03.155Z
+    from: achieved
+    to: superseded
+    actor: goal-driver
+    reason: "supersede mirror: AC-1110 is in force (active) and declares supersedes:
+      [AC-1059]"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
   at: 2026-12-24T19:52:35.929Z
+superseded-by:
+  - AC-1110
 ---
