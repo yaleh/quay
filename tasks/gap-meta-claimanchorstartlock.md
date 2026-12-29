@@ -2,7 +2,7 @@
 id: gap-meta-claimanchorstartlock
 title: "Anchor start guard wedges restarts: a stale start-lock under a takeover
   storm is never claimed, and all six kinds stay dark"
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
