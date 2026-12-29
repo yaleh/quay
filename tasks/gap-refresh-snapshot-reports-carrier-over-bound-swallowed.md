@@ -65,3 +65,11 @@ resume    按 AC1+AC3（停漏+清存量）→ AC4（硬闸，第二个提交）
 - scripts/test.sh
 - packages/quay/src/goal-preview.ts
 - tasks/gap-refresh-snapshot-reports-carrier-over-bound-swallowed.md
+
+## Blocker
+
+**2026-12-29T17:32:44.235Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：task status=ready (not done)
+- run_id：wk-prod-anchor
+- session_id：12e281f0-9163-4119-aecc-fb067572fa91

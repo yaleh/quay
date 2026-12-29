@@ -2,7 +2,7 @@
 id: gap-meta-claimanchorstartlock
 title: "Anchor start guard wedges restarts: a stale start-lock under a takeover
   storm is never claimed, and all six kinds stay dark"
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
@@ -42,13 +42,3 @@ extra: {}
 - `plugin/test/driver-anchor-start-lock.test.mjs`
 - `plugin/test/writestate-single-implementation.test.mjs`
 - `tasks/gap-meta-claimanchorstartlock.md`
-
-## Blocker
-
-**2026-12-29T16:24:47.932Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: plugin/scripts/driver-anchor.ts: renameSync count 1 ≠ allowance 0 — an inline tmp+rename appearing here is a SECOND implementation of writeJsonAtomic [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/writestate-single-implementation.test.mjs,plugin/test/writestate-single-implementation.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：4576a2bd-feb4-44f8-8c37-d578f9ed1972
-
-**2026-12-30 — 该 red 已按其自身的机制解决（非绕过）**：`writestate-single-implementation.test.mjs` 的 per-file 字面量表本就为「不是 JSON 状态写的 rename」设了一条具名 `allowWhy` 维（`task-semantic-lock` 的 stale-lock CAS 是同一形状的先例）。本任务的 `renameSync` 是 start-lock 的 **CAS 偷锁**（rename 到私有 tombstone + 核对 inode/pid + 不符则 `link` 放回），与 `writeJsonAtomic` 语义相反：值写会覆盖掉竞速 starter 刚建立的锁。故 `driver-anchor.ts` 条目改为 `renameAllowance: 1` 并附 allowWhy（`delegates` 读数仍然钉住它的 JSON 状态写走 kernel）；正/负控制未动，表仍是字面量。
