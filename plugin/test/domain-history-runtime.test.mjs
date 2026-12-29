@@ -55,6 +55,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { makeTmpDir } from "./helpers/tmp-workspace.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const FILE = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(HERE, "..", "..");
 const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
 const CLI = path.join(REPO_ROOT, "packages", "quay", "bin", "quay.ts");
@@ -76,6 +77,57 @@ const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT
 const { workspaceScopeFor } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
 
 const DOMAIN_KIND = "domain-history";
+
+// ── CHILD ENTRY: a REAL process exit in the MIDDLE of the shard loop ───────────────────────────
+// The parent re-runs THIS FILE with `QUAY_DHR_CHILD` set. The child executes the REAL
+// `executeReportRun` through the shared caller port and then EXITS THE PROCESS at a precise point:
+// an in-process seam can model an interruption, but not a GONE EXECUTOR (its pid has to really be
+// gone), which is the state recovery is actually judged on. Registered BEFORE any `test()` call, so
+// the child never registers a suite; `process.exit` inside the caller is the abrupt exit.
+if (process.env.QUAY_DHR_CHILD) {
+  const root = process.env.QUAY_DHR_ROOT;
+  const runId = process.env.QUAY_DHR_RUN;
+  const recorded = JSON.parse(fs.readFileSync(process.env.QUAY_DHR_REPLAY, "utf8"));
+  const adapter = modelAdapter({});
+  let calls = 0;
+  const answer = (request) => ({
+    claims: [],
+    text: typeof recorded[request.id] === "string" ? recorded[request.id] : JSON.stringify(recorded[request.id]),
+    usage: { actualTokens: 100 },
+    attempts: 1,
+    invocations: 1,
+    servedModel: "fake-domain-model",
+    terminal: "ok",
+  });
+  if (process.env.QUAY_DHR_CHILD === "mid-map") {
+    // The FIRST shard is answered and durably recorded; the process dies before the SECOND answer.
+    await S.executeReportRun({
+      root,
+      runId,
+      analyzerAdapters: registryOfAdapter(adapter),
+      call: async (request) => {
+        calls += 1;
+        if (calls === 2) process.exit(0);
+        return answer(request);
+      },
+    });
+  } else if (process.env.QUAY_DHR_CHILD === "mid-retry") {
+    // The FIRST attempt answers MALFORMED text (spending 100 tokens, so the runtime must retry);
+    // the process dies before the RETRY, which is the window an attempt's record has to survive.
+    await S.executeReportRun({
+      root,
+      runId,
+      analyzerAdapters: registryOfAdapter(adapter),
+      call: async () => {
+        calls += 1;
+        if (calls === 2) process.exit(0);
+        return { claims: [], text: "{this is not json", usage: { actualTokens: 100 }, attempts: 1, invocations: 1, servedModel: "fake-domain-model", terminal: "ok" };
+      },
+    });
+  }
+  process.exit(0);
+}
+
 
 // ── the isolated, configured workspace ─────────────────────────────────────────────────────
 const long = (label) => `${label}: this sentence states a real commitment and is comfortably above the extraction floor for a canonical section.`;
@@ -1118,4 +1170,136 @@ test("8b the SAME checker exits 1 when a control arm is disabled (a criterion th
   const failed = doc.arms.filter((arm) => arm.state === "fail");
   assert.equal(failed.length, 1);
   assert.equal(failed[0].arm, "CONTROL-PLAN");
+});
+
+// ══ 12. THE EXECUTED-BUDGET / DURABLE-ACCOUNTING COUNTEREXAMPLES ═══════════════════════════════
+// Each of these is an INDEPENDENTLY MEASURED counterexample against an earlier revision of this
+// branch (records /tmp/quay-q3-repaired-independent-probe-20261230.json and
+// /tmp/quay-q3-midretry-independent-probe-20261230.json), kept here so the arm can go RED again.
+
+const ACCEPTED_SMALL_BUDGET = { contextTokens: 2500, outputReserveTokens: 2000, callOverheadTokens: 900, unitOverheadTokens: 0 };
+
+function ledgerTokensOf(run) {
+  return (run.modelCalls ?? []).reduce((sum, call) => sum + (typeof call.actualTokens === "number" ? call.actualTokens : 0), 0);
+}
+
+test("12a the ACCEPTED budget reaches the CALLER REQUEST (⛔ the shipping default)", async () => {
+  const ws = fixture("accepted-budget-executed");
+  const snapshot = freezeQ2(ws);
+  const plan = acceptedAnalyzerPlan(snapshot, ACCEPTED_SMALL_BUDGET);
+  const prepared = prepareHandoff(ws, snapshot, plan);
+  assert.equal(prepared.run.phase, "queued", "the handoff was accepted and a run minted");
+  const plannedOutputs = prepared.run.analyzer.plan.shards.map((shard) => shard.estimatedOutputTokens);
+  // The accepted budget plans 1024/shard; the SHIPPING default plans 4000/shard. The two are far
+  // apart on purpose, so a request that reads the default cannot look like a request that read the
+  // accepted plan.
+  assert.deepEqual(plannedOutputs, [1_024, 1_024], "the accepted 2500/2000 budget plans 1024 output token(s) per shard");
+
+  const responses = responsesFor(prepared.run.analyzer.frozenInput.inputHash);
+  const fake = fakeCaller(responses);
+  const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, call: fake.call, analyzerAdapters: registryOfAdapter(modelAdapter({})) });
+  assert.equal(result.run.phase, "succeeded", result.error);
+  assert.deepEqual(result.run.analyzer.plan.budget, ACCEPTED_SMALL_BUDGET, "execution re-plans under the ACCEPTED budget");
+  assert.equal(fake.calls.length, 2);
+  fake.calls.forEach((call, index) => {
+    assert.equal(call.maxOutputTokens, plannedOutputs[index], "the request carries the ACCEPTED plan's shard reservation, ⛔ not the default's");
+    assert.ok(call.maxOutputTokens <= ACCEPTED_SMALL_BUDGET.contextTokens, "the request must fit INSIDE the accepted context window");
+  });
+});
+
+test("12b a cancel AFTER a known call reports that durable cost (⛔ unavailable)", async () => {
+  const ws = fixture("cancel-usage");
+  const adapter = modelAdapter({});
+  const prepared = prepareModelDomain(ws, adapter);
+  const responses = responsesFor(prepared.run.analyzer.frozenInput.inputHash);
+  const { requestCancel } = await import(mod("packages/quay/src/report/run-store/cancel-fact.ts"));
+  const fake = fakeCaller(responses, {
+    onCall: ({ index }) => {
+      if (index === 0) requestCancel(ws.root, prepared.runId, "caller-boundary cancel");
+      return null;
+    },
+  });
+  const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, call: fake.call, analyzerAdapters: registryOfAdapter(adapter) });
+
+  assert.equal(result.run.phase, "cancelled", `expected cancelled, got ${result.run.phase}: ${result.run.error}`);
+  assert.equal(fake.calls.length, 1, "the cancel is observed at the next boundary");
+  const ledgerTokens = ledgerTokensOf(result.run);
+  assert.equal(ledgerTokens, 100, "one call spent 100 token(s) and the ledger recorded them");
+  assert.equal(result.run.usage.actual, ledgerTokens, "a KNOWN durable cost may not be published as unavailable because a later phase never ran");
+  assert.equal(result.run.usage.unavailable, false);
+  assert.equal(result.run.progress.modelCalls, 1);
+  assert.doesNotMatch(String(result.run.usage.reason), /has not reached a phase that estimates tokens yet/, "the queued manifest's stale reason is not the terminal reading");
+  assert.equal(fs.existsSync(LAYOUT.analyzerReportFilePath(ws.root, prepared.runId)), false, "a cancelled run still writes no artifact");
+});
+
+test("12c a REAL process exit after one durable shard keeps the WHOLE-RUN counts cumulative on resume", async () => {
+  const ws = fixture("mid-map-recover");
+  const adapter = modelAdapter({});
+  const prepared = prepareModelDomain(ws, adapter);
+  const responses = responsesFor(prepared.run.analyzer.frozenInput.inputHash);
+  const replayFile = path.join(ws.root, ".quay", "mid-map-replay.json");
+  fs.writeFileSync(replayFile, JSON.stringify(responses), "utf8");
+
+  const child = spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", FILE], {
+    encoding: "utf8",
+    timeout: 120_000,
+    env: { ...process.env, QUAY_DHR_CHILD: "mid-map", QUAY_DHR_ROOT: ws.root, QUAY_DHR_RUN: prepared.runId, QUAY_DHR_REPLAY: replayFile },
+  });
+  assert.equal(child.status, 0, `the interrupting child must exit cleanly: ${child.stderr}`);
+
+  const interrupted = RM.readRun(ws.root, prepared.runId).run;
+  assert.equal(interrupted.phase, "running", "an abrupt exit leaves the run NON-TERMINAL");
+  assert.equal(interrupted.modelCalls.length, 1, "the first shard's call is durable");
+  assert.equal(interrupted.progress.modelCalls, 1);
+
+  const fake = fakeCaller(responses);
+  const resumed = await S.resumeReportRun({ root: ws.root, runId: prepared.runId, call: fake.call, analyzerAdapters: registryOfAdapter(adapter) });
+  assert.equal(resumed.outcome, "resumed", JSON.stringify(resumed.result?.error));
+  const run = resumed.result.run;
+  assert.equal(run.phase, "succeeded", run.error);
+  assert.equal(fake.calls.length, 1, "only the shard the interrupted execution LEFT is asked again");
+
+  const ledgerCalls = run.modelCalls.length;
+  const ledgerTokens = ledgerTokensOf(run);
+  assert.equal(ledgerCalls, 2);
+  assert.equal(ledgerTokens, 200);
+  assert.equal(run.progress.modelCalls, ledgerCalls, "progress is the WHOLE-RUN count, ⛔ not the resumed fragment");
+  assert.equal(run.usage.actual, ledgerTokens, "the resumed execution may report neither a fragment as the total nor a known cost as unavailable");
+  const artifact = RRS.readAnalyzerArtifact(ws.root, prepared.runId, A.validateDomainArtifact);
+  assert.equal(artifact.state, "ok", artifact.reason);
+  assert.equal(artifact.document.analysis.modelCalls, ledgerCalls, "the artifact's own count is the whole run's, not this execution's");
+});
+
+test("12d a FAILED attempt is durable BEFORE the retry: a mid-retry exit keeps it, and the total stays cumulative", async () => {
+  const ws = fixture("mid-retry-durable");
+  const adapter = modelAdapter({});
+  const prepared = prepareModelDomain(ws, adapter);
+  const responses = responsesFor(prepared.run.analyzer.frozenInput.inputHash);
+  const replayFile = path.join(ws.root, ".quay", "mid-retry-replay.json");
+  fs.writeFileSync(replayFile, JSON.stringify(responses), "utf8");
+
+  const child = spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", FILE], {
+    encoding: "utf8",
+    timeout: 120_000,
+    env: { ...process.env, QUAY_DHR_CHILD: "mid-retry", QUAY_DHR_ROOT: ws.root, QUAY_DHR_RUN: prepared.runId, QUAY_DHR_REPLAY: replayFile },
+  });
+  assert.equal(child.status, 0, `the interrupting child must exit cleanly: ${child.stderr}`);
+
+  const interrupted = RM.readRun(ws.root, prepared.runId).run;
+  assert.equal(interrupted.modelCalls.length, 1, "the FAILED attempt is on DISK before the retry starts (⛔ written only when the shard returns)");
+  assert.equal(interrupted.modelCalls[0].status, "failed");
+  assert.equal(interrupted.modelCalls[0].actualTokens, 100, "the tokens it already spent are recorded, not lost with the process");
+
+  const fake = fakeCaller(responses);
+  const resumed = await S.resumeReportRun({ root: ws.root, runId: prepared.runId, call: fake.call, analyzerAdapters: registryOfAdapter(adapter) });
+  assert.equal(resumed.outcome, "resumed", JSON.stringify(resumed.result?.error));
+  const run = resumed.result.run;
+  assert.equal(run.phase, "succeeded", run.error);
+
+  assert.equal(run.modelCalls.filter((call) => call.status === "failed").length, 1, "the failed attempt is never erased by recovery");
+  assert.equal(run.modelCalls.length, 3, "one failed + one retried + one untouched shard");
+  assert.equal(ledgerTokensOf(run), 300);
+  assert.equal(run.progress.modelCalls, 3, "whole-run invocations, failed attempt included");
+  assert.equal(run.usage.actual, 300);
+  assert.equal(run.usage.unavailable, false);
 });

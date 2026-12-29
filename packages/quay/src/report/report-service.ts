@@ -663,6 +663,67 @@ function estimatedTokensOf(plan: MapReducePlan): number {
 }
 
 /**
+ * The WHOLE-RUN token reading, derived from the DURABLE LEDGER (`RunManifest.modelCalls`).
+ *
+ * ⛔ NOT this execution's accumulator. A recovery execution answers only the shards the interrupted
+ * one left, and a cancel stops before the terminator — in both cases an accumulator holds a
+ * FRAGMENT, so a run that durably spent 200 tokens published 100 (recovery) or `null` carrying the
+ * stale reason 「the run has not reached a phase that estimates tokens yet」 (cancel). A known cost
+ * may not be reported as unavailable, and a fragment may not be reported as the total
+ * (independent refutation case A/usage-after-cancel and case B/mid-map-recovery).
+ *
+ * The ledger is where every attempt's reported usage was written, so the ledger IS the reading:
+ * `unknown` means an attempt that invoked and reported nothing — 「没报」 stays unavailable, ⛔ never 0.
+ * `invocations`/`attempts` are the whole-run counters (prior executions + this one).
+ */
+function analyzerLedgerUsage(run: RunManifest, reading: { estimated: number | null; invocations: number; attempts: number }): TokenReading {
+  const calls = Array.isArray(run.modelCalls) ? run.modelCalls : [];
+  let known = 0;
+  let sawKnown = false;
+  let unknown = false;
+  for (const call of calls) {
+    if (typeof call.actualTokens === "number" && Number.isFinite(call.actualTokens)) {
+      known += call.actualTokens;
+      sawKnown = true;
+    } else {
+      unknown = true;
+    }
+  }
+  if (unknown) {
+    return tokenReading({
+      actual: null,
+      estimated: reading.estimated,
+      reason: `the shared caller port answered ${reading.invocations} invocation(s) across ${reading.attempts} attempt(s); at least one reported no token usage, so the actual reading is unavailable`,
+    });
+  }
+  if (!sawKnown) {
+    return tokenReading({ actual: null, estimated: reading.estimated, reason: "no invocation reported a token reading" });
+  }
+  return tokenReading({
+    actual: known,
+    estimated: reading.estimated,
+    reason: `the shared caller port reported ${known} token(s) across ${reading.invocations} invocation(s) and ${reading.attempts} attempt(s)`,
+  });
+}
+
+/**
+ * The whole-run reading for a NON-succeeded terminal (cancel/failure), taken from the manifest's
+ * OWN analyzer block. A run that stops between shard boundaries has already durably recorded every
+ * attempt it spent, so its cost is KNOWN; a run that never invoked anything keeps the manifest's
+ * existing reading (「no call, nothing to report」 stays distinguishable from 「a known cost」).
+ */
+function analyzerRunUsageFromManifest(run: RunManifest): TokenReading {
+  const calls = Array.isArray(run.modelCalls) ? run.modelCalls : [];
+  if (calls.length === 0) return run.usage;
+  const state = run.analyzer;
+  return analyzerLedgerUsage(run, {
+    estimated: state?.plan?.estimatedTokens ?? null,
+    invocations: Math.max(0, Math.trunc(state?.shards?.invocations ?? 0)),
+    attempts: Math.max(0, Math.trunc(state?.shards?.attempts ?? 0)),
+  });
+}
+
+/**
  * Execute a prepared run over its FROZEN snapshot.
  *
  * Returns the terminal manifest; a failure/cancel is a returned reading (`phase`, `error`), not a
@@ -1333,6 +1394,10 @@ async function answerAnalyzerShard(args: {
   checkCancel: () => void;
   now: () => Date;
   run: RunManifest;
+  /** Called after EVERY recorded attempt (failed ones included), so the attempt's ledger record is
+   *  on disk BEFORE the next attempt starts. A retry is a separate spend; a kill between the two
+   *  must not erase the first. */
+  onAttempt?: (reading: { attempts: number; invocations: number }) => void;
 }): Promise<AnalyzerShardOutcome> {
   const request = args.adapter.requestFor(args.shard as unknown as AnalyzerShard, args.input);
   let attempts = 0;
@@ -1421,6 +1486,11 @@ async function answerAnalyzerShard(args: {
       if (!Array.isArray(args.run.modelCalls)) args.run.modelCalls = [];
       args.run.modelCalls.push(record);
     }
+    // PERSIST NOW, ⛔ not when the shard finally returns: the record is already on
+    // `run.modelCalls`, and the next attempt is a SEPARATE spend. Writing only after the retry
+    // loop left a killed run with `ledger=0` and no failed record, so the resumed run looked
+    // cheaper than the work it had actually done (independent companion probe, mid-retry exit).
+    args.onAttempt?.({ attempts, invocations });
 
     if (failure === null && decoded !== null && !isAnalyzerRefusal(decoded)) {
       return { payload: decoded.value.payload, digest: decoded.value.digest, attempts, invocations, actualTokens: sawUsage ? null : actualTokens };
@@ -1464,6 +1534,18 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
       startedAll,
     });
   }
+  // ── THE WHOLE-RUN COUNTERS, CARRIED ACROSS EXECUTIONS ────────────────────────────────────
+  // A recovery execution answers ONLY the shards the interrupted one left, so its own counters
+  // describe a FRAGMENT. Reporting that fragment as the run's total publishes a run that durably
+  // spent two calls as one (independent refutation case B: after a real process exit following the
+  // first durable shard, `progress.modelCalls`/`analysis.modelCalls` read 1 while the ledger held
+  // 2). The prior execution's counts are on the manifest, so the resume starts FROM them — the
+  // values are captured here, BEFORE the block is rewritten, and carried into every later write.
+  // ⛔ This is not 「把恢复后的一段读数冒充总量」: the resumed execution's OWN work stays visible as
+  // this execution's counters, and the new/reused split is never relabeled as fresh invocations.
+  const priorInvocations = context.resuming ? Math.max(0, Math.trunc(state.shards?.invocations ?? 0)) : 0;
+  const priorAttempts = context.resuming ? Math.max(0, Math.trunc(state.shards?.attempts ?? 0)) : 0;
+
   // ── WHICH FRESHLY-READ INPUT, AND THE SHARED CALLER PORT (cases A + B) ───────────────────
   // The source is the artifact the run ACCEPTED (`accepted.source`), never a guess: the Q2 snapshot
   // route feeds the approved manifest + authority/selection/coverage; the legacy route feeds the
@@ -1524,7 +1606,15 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
       },
       plan: { fingerprint: planned.fingerprint, budget: planned.budget, estimatedTokens: planned.estimatedTokens, shards: planned.shards },
       cacheIdentity: analyzerCacheIdentity(adapter, planned.fingerprint),
-      shards: { planned: planned.shards.length, replayed: 0, reused: 0 },
+      // `replayed`/`reused` describe THIS execution (an interrupted run's already-answered shards
+      // come back as `reused`, ⛔ never as replays), while `attempts`/`invocations` are WHOLE-RUN
+      // readings and therefore start from the interrupted execution's counts.
+      shards: {
+        planned: planned.shards.length,
+        replayed: 0,
+        reused: 0,
+        ...(adapter.transport.mode === "model" ? { attempts: priorAttempts, invocations: priorInvocations } : {}),
+      },
     };
     writeRun(root, run);
     finish(
@@ -1586,6 +1676,8 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
       } else {
         // THE SHARED ASYNC CALLER PORT — awaited, with bounded retries and a cancel boundary. The
         // adapter decodes the RETURNED TEXT; it never answers out of its own state (case A).
+        const attemptsBeforeShard = attempts;
+        const invocationsBeforeShard = invocations;
         const outcome = await answerAnalyzerShard({
           adapter,
           port,
@@ -1595,10 +1687,31 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
           checkCancel,
           now,
           run,
+          // ── EVERY ATTEMPT IS DURABLE BEFORE THE NEXT ONE STARTS ────────────────────────────
+          // A retry used to be written only when the shard RETURNED, so a process that died
+          // between a failed attempt and its retry left `ledger=0` on disk and the failed attempt
+          // vanished — the run then looked like it had made fewer (and cheaper) calls than it did.
+          // The record is pushed onto `run.modelCalls` before this callback, so persisting here is
+          // what makes 「已花掉的调用」 survive a kill, failed attempts included.
+          onAttempt: (shardReading) => {
+            attempts = attemptsBeforeShard + shardReading.attempts;
+            invocations = invocationsBeforeShard + shardReading.invocations;
+            run.progress.modelCalls = priorInvocations + invocations;
+            if (adapter.transport.mode === "model") {
+              run.analyzer = {
+                ...run.analyzer!,
+                shards: { ...run.analyzer!.shards, attempts: priorAttempts + attempts, invocations: priorInvocations + invocations },
+              };
+            }
+            writeRun(root, run);
+          },
         });
         answers.set(shard.shardId, outcome.payload);
-        attempts += outcome.attempts;
-        invocations += outcome.invocations;
+        // ABSOLUTE, not additive: `onAttempt` already advanced these to
+        // `before + shardReading` on every recorded attempt, and `outcome` carries the SAME
+        // shard-local totals — adding them again would count each call twice.
+        attempts = attemptsBeforeShard + outcome.attempts;
+        invocations = invocationsBeforeShard + outcome.invocations;
         if (outcome.actualTokens === null) usage.unavailable = true;
         else usage.tokens = (usage.tokens ?? 0) + outcome.actualTokens;
         writeAnalyzerShard(root, {
@@ -1624,14 +1737,16 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
           reused,
           // The attempt/invocation readings are MODEL-transport readings only: a replay's answers
           // are not caller attempts, and adding them here would make 「重放」 read as 「调用」.
-          ...(adapter.transport.mode === "model" ? { attempts, invocations } : {}),
+          // Both are WHOLE-RUN totals (prior executions + this one), so a durable write mid-recovery
+          // never shrinks a count the earlier execution had already recorded.
+          ...(adapter.transport.mode === "model" ? { attempts: priorAttempts + attempts, invocations: priorInvocations + invocations } : {}),
         },
       };
       run.progress.reusedShards = reused;
-      run.progress.modelCalls = invocations;
+      run.progress.modelCalls = priorInvocations + invocations;
       writeRun(root, run);
     }
-    const callCount = invocations;
+    const callCount = priorInvocations + invocations;
     finish(
       "map",
       mapAttempt,
@@ -1734,13 +1849,7 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
     // answered (tokens, or unavailable — ⛔ never a fabricated 0); a replay spent no invocation, so
     // it carries no actual reading at all. The two are never the same statement.
     run.usage = callCount > 0
-      ? tokenReading({
-          actual: usage.unavailable ? null : usage.tokens,
-          estimated: planned.estimatedTokens,
-          reason: usage.unavailable
-            ? `the shared caller port answered ${invocations} invocation(s) across ${attempts} attempt(s); at least one reported no token usage, so the actual reading is unavailable`
-            : `the shared caller port reported ${usage.tokens} token(s) across ${invocations} invocation(s) and ${attempts} attempt(s)`,
-        })
+      ? analyzerLedgerUsage(run, { estimated: planned.estimatedTokens, invocations: callCount, attempts: priorAttempts + attempts })
       : tokenReading({ actual: null, estimated: planned.estimatedTokens, reason: `the ${state.kind} shards were answered from recorded responses (${replayed} replayed, ${reused} reused); no model was invoked, so no usage exists` });
     run.progress.claims = 0;
     // ⛔ The GOAL-920 production carrier is a CLAIMS projection. An analyzer run records why it did
@@ -1763,9 +1872,11 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
       return { run, report: null, error: err.message, cancelled: false };
     }
     if (err instanceof ReportCancelled || message === REPORT_CANCELLED_MESSAGE) {
-      return finalise(root, run, "cancelled", { now, error: null, report: null, cancelled: true, usage: run.usage, startedAll, note: err instanceof ReportCancelled ? message : "cancellation was observed between analyzer shards" });
+      // A cancel stops the RUN, not the accounting: every attempt it spent is already on the ledger,
+      // so the terminal reading is that durable cost (case A / usage-after-cancel).
+      return finalise(root, run, "cancelled", { now, error: null, report: null, cancelled: true, usage: analyzerRunUsageFromManifest(run), startedAll, note: err instanceof ReportCancelled ? message : "cancellation was observed between analyzer shards" });
     }
-    return finalise(root, run, "failed", { now, error: message, report: null, cancelled: false, usage: run.usage, startedAll });
+    return finalise(root, run, "failed", { now, error: message, report: null, cancelled: false, usage: analyzerRunUsageFromManifest(run), startedAll });
   }
 }
 

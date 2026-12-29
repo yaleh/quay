@@ -28,6 +28,12 @@
 //   CALLER            a PRODUCTION-SHAPED adapter (implementation/transport `model`) registers and its
 //                     shards are carried by the SHARED async caller seam (`ExecuteRunOptions.call`)
 //                     with the runtime's own attempt/usage ledger — while a replay stays 0-invocation;
+//   EXECUTED-BUDGET   the ACCEPTED plan/budget reaches the CALLER REQUEST (each shard's own output
+//                     reservation, fitting inside the accepted window) — persisting a budget is not
+//                     executing it (a default-budget `requestFor` asked for 4000 where 1024 was
+//                     approved);
+//   CANCEL-USAGE      a run cancelled after an answered call publishes the DURABLE cost from its
+//                     ledger (⛔ not `unavailable`, and ⛔ not the queued manifest's stale reason);
 //   HANDOFF           the APPROVED Q2 snapshot is accepted, persisted BY CONTENT ADDRESS and executed
 //                     under the EXACT accepted plan/budget (作者/authority, selection, coverage and
 //                     spans preserved; ⛔ no legacy projection re-frozen over it);
@@ -775,6 +781,83 @@ function treeOf(root) {
     detail = null;
   }
   if (detail !== null) pass("CALLER", detail);
+}
+
+// ── EXECUTED-BUDGET: the ACCEPTED budget must REACH the caller request ───────────────────────
+// Persisting an accepted budget is not executing it. The revision this arm was added against
+// persisted 2500/2000 and then asked the caller for the SHIPPING default's 4000 tokens per shard
+// (independent refutation case A), which no manifest field reveals — only the request does.
+{
+  let detail = null;
+  try {
+    const ws = makeWorkspace("executed-budget");
+    const snapshot = freezeBoundQ2(ws);
+    const acceptedBudget = { contextTokens: 2500, outputReserveTokens: 2000, callOverheadTokens: 900, unitOverheadTokens: 0 };
+    const plan = acceptedAnalyzerPlanFor(snapshot, acceptedBudget);
+    const adapter = modelAdapterFor({});
+    const prepared = S.prepareReportRun({
+      root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace,
+      analyzerKind: DOMAIN_KIND, analyzerAdapters: registryOfModel(adapter),
+      domainHandoff: { snapshot, plan },
+    });
+    const planned = prepared.run.analyzer.plan.shards.map((shard) => shard.estimatedOutputTokens);
+    const fake = fakeCallerFor(responsesFor(prepared.run.analyzer.frozenInput.inputHash));
+    const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, call: fake.call, analyzerAdapters: registryOfModel(adapter) });
+    const problems = [];
+    if (result.run.phase !== "succeeded") problems.push(`the accepted-budget execution ended ${result.run.phase}: ${result.error}`);
+    if (stableStringifyJson(result.run.analyzer?.plan?.budget) !== stableStringifyJson(acceptedBudget)) problems.push(`execution re-planned under ${JSON.stringify(result.run.analyzer?.plan?.budget)}, not the accepted ${JSON.stringify(acceptedBudget)}`);
+    if (stableStringifyJson(planned) !== stableStringifyJson([1_024, 1_024])) problems.push(`the accepted plan reserves ${JSON.stringify(planned)} output token(s) per shard, not [1024,1024]`);
+    if (fake.calls.length !== planned.length) problems.push(`the caller was asked ${fake.calls.length} time(s) for ${planned.length} shard(s)`);
+    fake.calls.forEach((call, index) => {
+      if (call.maxOutputTokens !== planned[index]) problems.push(`request ${index} asked for maxOutputTokens=${JSON.stringify(call.maxOutputTokens)} while the ACCEPTED plan reserved ${planned[index]} — the accepted budget did not reach the request`);
+      if (!(call.maxOutputTokens <= acceptedBudget.contextTokens)) problems.push(`request ${index} asks for ${call.maxOutputTokens} output token(s), which does not fit inside the accepted context window of ${acceptedBudget.contextTokens}`);
+    });
+    if (problems.length > 0) fail("EXECUTED-BUDGET", "ACCEPTED-BUDGET-NOT-EXECUTED", problems.join("; "));
+    else detail = `accepted ${JSON.stringify(acceptedBudget)} planned ${JSON.stringify(planned)} output token(s)/shard and the CALLER was asked for exactly that (⛔ not the shipping default's 4000); execution re-planned under the accepted budget`;
+  } catch (err) {
+    fail("EXECUTED-BUDGET", "EXECUTED-BUDGET-PROBE-THREW", `${(err && err.message) || String(err)}`);
+    detail = null;
+  }
+  if (detail !== null) pass("EXECUTED-BUDGET", detail);
+}
+
+// ── CANCEL-USAGE: a cancel keeps the cost it already KNOWS ───────────────────────────────────
+// A run cancelled after one answered call has durably spent that call. The revision this arm was
+// added against reported `usage.actual=null` with the QUEUED manifest's 「not reached a phase that
+// estimates tokens yet」 reason (independent refutation case A / usage-after-cancel).
+{
+  let detail = null;
+  try {
+    const ws = makeWorkspace("cancel-usage");
+    const adapter = modelAdapterFor({});
+    const prepared = S.prepareReportRun({
+      root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace,
+      analyzerKind: DOMAIN_KIND, analyzerAdapters: registryOfModel(adapter),
+    });
+    const { requestCancel } = await load("packages/quay/src/report/run-store/cancel-fact.ts");
+    const fake = fakeCallerFor(responsesFor(prepared.run.analyzer.frozenInput.inputHash), {
+      onCall: ({ index }) => {
+        if (index === 0) requestCancel(ws.root, prepared.runId, "checker boundary cancel");
+        return null;
+      },
+    });
+    const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, call: fake.call, analyzerAdapters: registryOfModel(adapter) });
+    const ledger = Array.isArray(result.run.modelCalls) ? result.run.modelCalls : [];
+    const ledgerTokens = ledger.reduce((sum, call) => sum + (typeof call.actualTokens === "number" ? call.actualTokens : 0), 0);
+    const problems = [];
+    if (result.run.phase !== "cancelled") problems.push(`the run ended ${result.run.phase}, not cancelled`);
+    if (fake.calls.length !== 1) problems.push(`the caller was asked ${fake.calls.length} time(s); a cancel should stop it after the first`);
+    if (ledgerTokens !== 100) problems.push(`the durable ledger carries ${ledgerTokens} token(s), not the 100 the answered call reported`);
+    if (result.run.usage?.actual !== ledgerTokens) problems.push(`usage.actual=${JSON.stringify(result.run.usage?.actual)} while the ledger holds ${ledgerTokens} token(s) — a KNOWN cost was published as unavailable`);
+    if (result.run.usage?.unavailable !== false) problems.push(`usage.unavailable=${JSON.stringify(result.run.usage?.unavailable)}`);
+    if (/has not reached a phase that estimates tokens yet/.test(String(result.run.usage?.reason))) problems.push("the terminal reading carries the QUEUED manifest's stale reason");
+    if (problems.length > 0) fail("CANCEL-USAGE", "KNOWN-COST-LOST", problems.join("; "));
+    else detail = `cancel after 1 answered call: ledger ${ledgerTokens} token(s), usage.actual=${result.run.usage?.actual} unavailable=false — the durable cost survives the cancel`;
+  } catch (err) {
+    fail("CANCEL-USAGE", "CANCEL-USAGE-PROBE-THREW", `${(err && err.message) || String(err)}`);
+    detail = null;
+  }
+  if (detail !== null) pass("CANCEL-USAGE", detail);
 }
 
 // ── CONTROL-CALLER: a caller that answers NOTHING is a NAMED refusal, never a published report ─

@@ -442,6 +442,24 @@ export const DOMAIN_SHARD_ANSWER_SCHEMA = "quay-domain-history-shard-answer/v1";
 export const DOMAIN_SHARD_IDS = ["domain:sources", "domain:semantics"] as const;
 export type DomainShardId = (typeof DOMAIN_SHARD_IDS)[number];
 
+/** The planner's minimum output reservation for ONE shard. */
+const DOMAIN_SHARD_OUTPUT_FLOOR = 1_024;
+
+/**
+ * The output reservation ONE shard is planned for AND the ceiling it may ask its caller for.
+ *
+ * ONE function because these two numbers must not disagree: `plan` reserves
+ * `ceil(budget.outputReserveTokens / shards)` and `requestFor` asks for it, and a `requestFor` that
+ * read the shipping DEFAULT budget instead is exactly how an approved 2500/2000 plan still sent
+ * `maxOutputTokens=4000` to the caller (independent refutation case A). A shard that carries no
+ * planned reservation (constructed outside a plan) gets the floor — the same number `plan` would
+ * have reserved for it.
+ */
+function domainShardOutputReservation(plannedOutputTokens: number): number {
+  const planned = Number.isFinite(plannedOutputTokens) ? Math.trunc(plannedOutputTokens) : 0;
+  return Math.max(DOMAIN_SHARD_OUTPUT_FLOOR, planned);
+}
+
 export interface DomainReplayResponses {
   /** key = `domainReplayKey(inputHash, shardId)`. */
   readonly [key: string]: unknown;
@@ -611,7 +629,7 @@ export function createDomainReplayAnalyzer(options: DomainReplayOptions): Analyz
           ...base,
           promptHash: sha256Hex(prompt),
           estimatedInputTokens: estimatePromptTokens(prompt),
-          estimatedOutputTokens: Math.max(1_024, Math.ceil(budget.outputReserveTokens / DOMAIN_SHARD_IDS.length)),
+          estimatedOutputTokens: domainShardOutputReservation(Math.ceil(budget.outputReserveTokens / DOMAIN_SHARD_IDS.length)),
         };
       });
       const estimatedTokens = shards.reduce((sum, s) => sum + s.estimatedInputTokens + s.estimatedOutputTokens, 0);
@@ -634,7 +652,12 @@ export function createDomainReplayAnalyzer(options: DomainReplayOptions): Analyz
       shardId: shard.shardId,
       inputHash: input.inputHash,
       prompt: domainShardPrompt(shard, input),
-      maxOutputTokens: Math.max(1_024, Math.ceil(DOMAIN_PLANNER_BUDGET.outputReserveTokens / DOMAIN_SHARD_IDS.length)),
+      // ⛔ THE ACCEPTED PLAN'S OWN RESERVATION, never the shipping default. A handoff approved at
+      // `contextTokens=2500 / outputReserveTokens=2000` plans 1024 output tokens per shard; asking
+      // the caller for the DEFAULT budget's 4000 meant the accepted budget stopped at the manifest
+      // and never reached the actual request (independent refutation case A). `plan` and
+      // `requestFor` now read ONE reservation function, so they cannot disagree about it.
+      maxOutputTokens: domainShardOutputReservation(shard.estimatedOutputTokens),
     }),
     // ⛔ A REPLAY'S CALLER: it awaits, and it answers with the RECORDED bytes. `invocations: 0` is
     // the reading that keeps 「重放」 and 「模型调用」 apart all the way into the usage block.
