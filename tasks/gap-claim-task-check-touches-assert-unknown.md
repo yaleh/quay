@@ -1,7 +1,7 @@
 ---
 id: gap-claim-task-check-touches-assert-unknown
 title: "`AC2: --check-touches` 断言红，但失败信息不含被比较的读数"
-status: ready
+status: needs-human
 labels:
   - gap
 parent: null
@@ -205,3 +205,19 @@ exec "$REAL_GIT" "$@"
 - `plugin/test/claim-task.test.mjs`
 - `plugin/scripts/claim-task.sh`
 - `plugin/scripts/claim-task.ts`
+
+## Blocker
+
+**2026-12-29T12:06:11.228Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=merge-develop: fatal: update_ref failed for ref 'ORIG_HEAD': cannot lock ref 'ORIG_HEAD': Unable to create '/data/home/yale/work/quay/.git/worktrees/gap-claim-task-check-touches-assert-unknown/ORIG_HEAD.lock': Disk quota exceeded
+- run_id：wk-prod-anchor
+
+## Needs-Human
+
+**执行 2026-12-29T12:06:18.975Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：worker-driver 连续 3 次 exited-not-landed 未落地（重试上限）
+- 失败步/判词：step=merge-develop: fatal: update_ref failed for ref 'ORIG_HEAD': cannot lock ref 'ORIG_HEAD': Unable to create '/data/home/yale/work/quay/.git/worktrees/gap-claim-task-check-touches-assert-unknown/ORIG_HEAD.lock': Disk quota exceeded
+- run_id：wk-prod-anchor
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-claim-task-check-touches-assert-unknown-wk-prod-anchor.log
