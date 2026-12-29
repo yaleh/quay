@@ -90,6 +90,7 @@ $ node --test plugin/test/quality-gate-driver-loop-watchdog.test.mjs
 - `node --test driver-anchor / driver-anchor-declaration / driver-anchor-takeover / anchor-state-atomicity` ⇒ 29 条（28 pass / 0 fail / 1 skipped）。**这 4 个文件不在这道 scoped 门的发现集里** —— 上一轮 fan-in 的红正是「scoped 门绿而全量红」，故 `driver-anchor.ts` 的签名改动由本轮**手工**补跑覆盖
 - `registry-bare-filename-scan --check` ⇒ PASS（exit 0）
 - scoped 门 `scripts/test.sh --for-task gap-meta-stopreading --allow-thin` ⇒ exit 0，**391/391** 绿（188 个测试文件）。⚠️ 它**不含** `quality-gate-driver-loop-watchdog.test.mjs`（见上两行）
+- `worker-driver.ts --verify-run`（⛔ 不是全量 suite；它就是上一轮把本任务判成 task-introduced-red 的那台仪器）⇒ `{"exitCode":0,"classification":"green","mustFix":[],"baselineRed":[],"baselineAvailable":true}`，wallMs=83120
 - ADR-007 暗轴：本轮未新增 import 边（`driver-anchor → driver-shared` 是既有边；`driver-runtime` 少了一条 import），E 段那条 `import-graph-check` 读数（`valueSccs=0 typeSccs=0`）仍成立，且本轮 scoped 门的 early-gate 复跑了它（PASS）
 
 ## Touches
