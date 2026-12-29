@@ -28,7 +28,7 @@
 
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -347,10 +347,32 @@ test("the doc's facts block equals the module's, the lifecycle boundary is state
   for (const statement of Object.values(D.DECISION_PROPOSAL_BOUNDARY)) assert.ok(markdown.includes(statement), `the doc must carry the boundary statement verbatim: ${statement.slice(0, 50)}…`);
 
   const script = path.join(REPO_ROOT, "scripts", "analysis", "pec-011-012-agent-decision.mjs");
-  const stdout = execFileSync(process.execPath, ["--experimental-strip-types", script, "--check", "--segment", "pec-012", "--json"], { cwd: REPO_ROOT, encoding: "utf8" });
-  const result = JSON.parse(stdout);
-  assert.equal(result.verdict, "pass");
-  assert.equal(result.exitCode, 0);
+  // ⛔ TWO HONEST OUTCOMES, not one (measured 2026-12-29, red on every CI run for nine days):
+  // the segment carries a `live-sample` arm whose carrier is a REAL report from another project on
+  // the developer host (`PLANTUML_JS_ROOT`, default /home/yale/work/plantuml-js). A fresh CI
+  // checkout has no such report, so the checker answers `not-evaluated` and exits 3 — which is the
+  // CORRECT answer (硬规则 3b / its own arm states "a fixture is not a measurement"). Calling
+  // `execFileSync` threw on that exit code and turned an honest absence into a red suite.
+  // What must NOT be tolerated is an arm that FAILS, or a not-evaluated that spreads to any arm
+  // other than the live sample: those are the readings that would let a real defect through.
+  const proc = spawnSync(process.execPath, ["--experimental-strip-types", script, "--check", "--segment", "pec-012", "--json"], { cwd: REPO_ROOT, encoding: "utf8" });
+  assert.notEqual(proc.stdout.trim(), "", `the checker must print its JSON on stdout (stderr=${proc.stderr})`);
+  const result = JSON.parse(proc.stdout);
   assert.equal(result.segments.length, 1);
-  assert.ok(result.segments[0].arms.every((arm) => arm.state === "pass"), "every pec-012 arm must pass");
+  const arms = result.segments[0].arms;
+  assert.deepEqual(arms.filter((arm) => arm.state === "fail"), [], "NO pec-012 arm may FAIL — the only permitted non-pass is the live sample's absence");
+  assert.equal(proc.status, result.exitCode, "the process exit code must be the one the checker reports");
+
+  if (proc.status === 0) {
+    // The developer-host arm: the real sample was present, so the whole segment is green.
+    assert.equal(result.verdict, "pass");
+    assert.ok(arms.every((arm) => arm.state === "pass"), "every pec-012 arm must pass when the live sample exists");
+  } else {
+    // The CI arm: absence of the real sample is the ONLY licensed reason to be short of green.
+    assert.equal(proc.status, 3, `exit must be 0 (live sample present) or 3 (absent and honestly reported); got ${proc.status}`);
+    assert.equal(result.verdict, "not-evaluated");
+    const notEvaluated = arms.filter((arm) => arm.state === "not-evaluated");
+    assert.deepEqual(notEvaluated.map((arm) => arm.name), ["pec-012:live-sample"], "the live sample is the ONLY arm allowed to be not-evaluated");
+    assert.match(notEvaluated[0].detail, /no real task-history report/, `the not-evaluated arm must name its absent carrier; got: ${notEvaluated[0].detail}`);
+  }
 });

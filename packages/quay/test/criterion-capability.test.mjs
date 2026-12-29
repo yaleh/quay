@@ -224,6 +224,38 @@ test("a FILE-LIST runner (`node --test a b`) is judged on EVERY positional, in e
   assert.deepEqual(refusals(`node --test-reporter=tap ${P} ${A}`), [], "a `--test-*` option is not the runner flag");
 });
 
+test("a shell REDIRECTION target is neither a flag nor a positional — it is never an executed artifact", () => {
+  // WHY (measured 2026-12-29): AC-333's criterion ends
+  //   `node --experimental-strip-types --test "$T" > /tmp/ac333.out 2>&1 || { … tail -c 300 … }`
+  // and the `--test` file-list reading took `/tmp/ac333.out` as one of the EXECUTED files. The
+  // gate then demanded that temp file EXIST, so the same tree was judged `read-only` on a host that
+  // had it (left by an earlier run) and `not-evaluated` on a fresh CI checkout. That single
+  // environment-dependent refusal kept the AC8 production-surface "zero false positives" assertion
+  // red for nine consecutive days. A redirect operand is a file the SHELL opens — the program never
+  // sees it — so it is not evidence about what the criterion executes.
+  const root = tmpDir("criterion-capability-redirect-");
+  fs.mkdirSync(path.join(root, "plugin", "test"), { recursive: true });
+  fs.writeFileSync(path.join(root, "plugin", "test", "present.test.mjs"), "// carrier\n");
+  const P = "plugin/test/present.test.mjs";
+  const refusals = (criterion) =>
+    judgeCriterionCapability(criterion, { root, declaration: { writeCapableCommands: [], realEndpoints: [] } })
+      .reasons.filter((r) => r.rule === "uncertifiable-executed-artifact")
+      .map((r) => r.detail);
+
+  // The exact shape: a SEPARATED operand after `>`, plus the attached `2>&1` fd redirect.
+  assert.deepEqual(refusals(`node --test ${P} > /tmp/absent-probe.out 2>&1`), [], "a `> <file>` operand is not an artifact");
+  assert.deepEqual(refusals(`node --test ${P} >> /tmp/absent-probe.out`), [], "an append redirect operand is not an artifact");
+  assert.deepEqual(refusals(`node --test ${P} 2> /tmp/absent-probe.err`), [], "a numbered-fd redirect operand is not an artifact");
+  assert.deepEqual(refusals(`node --test ${P} >/tmp/absent-probe.out`), [], "an ATTACHED redirect target is not an artifact");
+  assert.deepEqual(refusals(`node --test ${P} < /tmp/absent-probe.in`), [], "an input redirect operand is not an artifact");
+
+  // ⛔ The refusal must still fire through a redirect, in BOTH positions: the redirect handling may
+  // not become a hole that hides a genuinely absent executed artifact.
+  const A = "plugin/test/absent-probe.test.mjs";
+  assert.deepEqual(refusals(`node --test ${A} > /tmp/log 2>&1`), [A], "an absent artifact BEFORE the redirect still refuses");
+  assert.deepEqual(refusals(`node --test > /tmp/log 2>&1 ${A}`), [A], "an absent artifact AFTER the redirect still refuses");
+});
+
 test("both unevaluable axes fire ⇒ reasons enumerate BOTH, code names the more specific one", () => {
   const root = mkRoot({ [PROBE]: "status: todo" });
   const j = judgeCriterionCapability(`node packages/quay/src/core/gone-module.ts && quay task check ${PROBE}`, { root });

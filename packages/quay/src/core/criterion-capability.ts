@@ -253,9 +253,18 @@ export function splitShellCommands(text: string): string[] {
       continue;
     }
     if (c === "|" || c === "&") {
-      out.push(cur);
-      cur = "";
-      if (text[i + 1] === c) i++;
+      // ⛔ `&` inside a REDIRECTION is not a command separator: `2>&1`, `>&2` and `&> file` are one
+      // command, and splitting them truncated the command's LATER positionals (measured 2026-12-29:
+      // `node --test > /tmp/log 2>&1 absent.test.mjs` lost the absent artifact entirely, so a
+      // genuinely missing executed file bought no refusal). `&&` and a bare `&` still separate.
+      const inRedirect = c === "&" && (text[i - 1] === ">" || text[i + 1] === ">");
+      if (!inRedirect) {
+        out.push(cur);
+        cur = "";
+        if (text[i + 1] === c) i++;
+        continue;
+      }
+      cur += c;
       continue;
     }
     cur += c;
@@ -329,6 +338,20 @@ const SCRIPT_EXT = /\.(mjs|cjs|js|jsx|mts|cts|ts|tsx|sh|bash|py|rb|pl|zsh)$/;
  *  substitution, a URL query… None of them names a file we could read, so none is an artifact.
  *  ⛔ This is not a spelling rule — it is "the string does not denote one file at judge time". */
 const NON_LITERAL = /[$`*?[\]{}()<>^~!]/;
+
+/** Shell REDIRECTION operator whose operand is the NEXT word (`> /tmp/log`, `2> out.txt`, `< in`).
+ *  ⛔ The operand is a file the SHELL opens — never an argument to the program — so it is not an
+ *  artifact the criterion EXECUTES. Reading it as one made the gate's verdict a function of whether
+ *  a leftover log happened to exist (measured 2026-12-29: a criterion ending
+ *  `node --test "$T" > /tmp/ac333.out 2>&1` certified `/tmp/ac333.out` as an interpreter artifact,
+ *  so the same tree judged `read-only` on a developer host that had the temp file and
+ *  `not-evaluated` on a fresh CI checkout — the AC8 production-surface "zero false positives"
+ *  assertion was red for nine days because of it). */
+const REDIRECT_OP_WITH_OPERAND = /^(?:\d+|&)?(?:>>?|<)$/;
+
+/** Shell redirection with the operand ATTACHED (`>/tmp/log`, `2>>log`, `2>&1`, `>&2`). Ignored
+ *  whole: there is no separate word to skip, and an fd target (`&1`) is not a path at all. */
+const REDIRECT_ATTACHED = /^(?:\d+|&)?(?:>>?|<)\S/;
 
 /** Can this token denote a single file path? */
 function isLiteralPathToken(text: string, quoted: boolean): boolean {
@@ -408,6 +431,14 @@ export function executedArtifacts(criterion: string): ExecutedArtifact[] {
         continue;
       }
       if (w.text === "-") break; // stdin (a pipe or a here-doc) — no external artifact
+      // ⛔ A REDIRECTION is neither a flag nor a positional: its operand is a file the shell opens
+      // (a log, a capture) and the program is never handed it. Skipping it here is what keeps a
+      // criterion's verdict from depending on a leftover temp file — see REDIRECT_OP_WITH_OPERAND.
+      if (REDIRECT_OP_WITH_OPERAND.test(w.text)) {
+        skipNext = true;
+        continue;
+      }
+      if (REDIRECT_ATTACHED.test(w.text)) continue;
       if (w.text.startsWith("-")) {
         const flag = w.text.split("=")[0];
         if (INLINE_PROGRAM_FLAGS.has(flag) && !w.text.includes("=")) skipNext = true;
