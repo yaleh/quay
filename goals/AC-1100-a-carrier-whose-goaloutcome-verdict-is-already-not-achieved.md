@@ -4,7 +4,7 @@ title: A carrier whose goalOutcome verdict is already `not-achieved` must
   declare the adjudication it was routed to and a bounded re-measurement budget,
   so a settled negative is not re-measured indefinitely in the shape of 'still
   measuring'
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');let
@@ -49,6 +49,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-29T04:34:31.354Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
