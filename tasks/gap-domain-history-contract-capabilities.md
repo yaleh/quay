@@ -48,7 +48,8 @@ Deliver the versioned, lossless Quay domain-history contract and a zero-model, m
 ### Q1 continuation (2026-12-30, refutation response) — FINAL for this task
 
 Implementation revision `47eb7a58a` (+ `5a46cd5ab`, the probe vocabulary pin), merged with `develop`
-at `3795c1832`; branch `task/gap-domain-history-contract-capabilities`; worktree
+at `3795c1832` and again at `0d405cfb7` once develop advanced to `0c7db0134` (the final tree);
+branch `task/gap-domain-history-contract-capabilities`; worktree
 `/home/yale/work/quay-worktrees/gap-domain-history-contract-capabilities`; Node v24.21.0.
 Contract v2: `quay-domain-history-report/v2` · `quay-domain-history-contract/v2` ·
 `quay-domain-history-producer/v2` · capability probe `quay-report-capabilities/v2` (the pinned
@@ -59,7 +60,7 @@ carrying a known-lossy v1 forward).
 worktree (`node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs
 && bash plugin/scripts/sync-vendor.sh --sync-dist` ⇒ exit 0) — a real build step in a private
 worktree, never a build inside a test. `node_modules/.bin/tsc --noEmit -p tsconfig.json` ⇒ 0 errors.
-Both AC commands were re-run AFTER the develop merge, on the final tree.
+Both AC commands were re-run AFTER BOTH develop merges, on the final tree (`0d405cfb7`).
 
 The three refuted scenarios are now POSITIVE arms of the shipping validator, not workarounds:
 1. `source-read-failure-state` → SOURCE_STATES now separates THREE groups: UNEVALUATED (`absent`,
