@@ -149,7 +149,7 @@ AC-977 判据文本一字未改；新增代码里没有写死任何 40-hex sha�
 
 （六）DoD5 —— 读侧观察（**记录，不认领**）
 
-`.quay/routine-last-run.json` 此刻：`throughput-ab-refresh@producer_identity` = `producerIdentity=mismatch producerSha=0b9d0143580343b52aed358a8519b751f78bfc1d`。`classifyProducerIdentity`（`plugin/scripts/throughput-ab-refresh-routine.ts:498`）只比较 `binding.sha === producer.sha`——它**从不读载体的 `root`**。后果有两半：①一次「root 分叉 ∧ sha 分叉」与一次「仅 sha 分叉」在该例程里是**同一个读数**（`producerIdentity=mismatch`），无法区分；②一次「root 分叉 ∧ sha 相同」（正是本任务 #（一）那类覆盖在生产者未变时的形态）**完全不产生读数**。本任务只记录该观察，不改该文件（它在飞任务 `gap-goal-outcome-not-achieved-disposition-budget` 的写面内）。
+`.quay/routine-last-run.json` 此刻：`throughput-ab-refresh@producer_identity` = `producerIdentity=mismatch producerSha=0b9d0143580343b52aed358a8519b751f78bfc1d`。`classifyProducerIdentity`（`plugin/scripts/throughput-ab-refresh-routine.ts:500`）只比较 `binding.sha === producer.sha`——它**从不读载体的 `root`**。后果有两半：①一次「root 分叉 ∧ sha 分叉」与一次「仅 sha 分叉」在该例程里是**同一个读数**（`producerIdentity=mismatch`），无法区分；②一次「root 分叉 ∧ sha 相同」（正是本任务 #（一）那类覆盖在生产者未变时的形态）**完全不产生读数**。本任务只记录该观察，不改该文件（它在飞任务 `gap-goal-outcome-not-achieved-disposition-budget` 的写面内）。
 
 （七）DoD6 —— 不声称「以后不会再红」
 
