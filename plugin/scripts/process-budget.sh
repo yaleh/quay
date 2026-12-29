@@ -386,7 +386,10 @@ sample_proc_stats() {
     [ -n "${pid}" ] || continue
     line=""
     { IFS= read -r line < "/proc/${pid}/stat"; } 2>/dev/null || continue
-    [ -n "${line}" ] && printf '%s\t%s\n' "${pid}" "${line}"
+    # `if` (not `[ … ] && printf`): a bare AND-list as the loop body's last command returns non-zero
+    # when the test fails, and under `set -e` that is a trap whose outcome depends on whether the loop
+    # sits in a pipeline (measured here 2026-12-29: same body aborts standalone, survives piped).
+    if [ -n "${line}" ]; then printf '%s\t%s\n' "${pid}" "${line}"; fi
   done | awk "${PROC_STAT_PARSE_AWK}"
 }
 
