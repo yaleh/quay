@@ -273,3 +273,75 @@ Three exact regression locations and bounded continuation:
 The historical **18 targeted tests passed** and **8 checker arms passed** remain true observations for their recorded candidate and narrow scope. They do **not** override this full-suite red, prove implementation landing, or establish overall acceptance. The earlier Evidence heading saying FINAL and historical checkbox interpretations are retained verbatim as history, not a superseding integration verdict. Existing AC/DoD wording and checkbox states are unchanged by this update; no new business ACs are added, and original backward-compatibility/invariant obligations remain in force. **Q1 is not done; Q2 remains blocked.** The existing Blocker is preserved; no blocker is cleared and no retry count, task status, goal binding or dependency is changed.
 
 Implementation continuation remains owned by the existing driver. The coordinator reports no live Q1 worker and no quay workers listed immediately before this request; this is attributed pre-write information, not an independent live-process observation by the ABI operator. No worker is started here. The ready-status CAS guards status only, not worker liveness or concurrent same-status body edits; these additions record compatible evidence and concrete repair Touches within the original scope, without adding ACs or dropping existing requirements.
+
+## Integration Repair Evidence (2026-12-30, this round) — the three suite reds are resolved
+
+The second attempt ended `exited-not-landed` at `step=suite` with baseline A/B **HARD RED**
+(`task-introduced-red`): `plugin/test/quay-semantic-store-replay.test.mjs`,
+`packages/quay/test/kernel-record-narrow.test.mjs` and `plugin/test/pec-graph-contract.test.mjs` were
+red on the task branch and green on develop (artifact
+`.quay/fan-in-suite-gap-domain-history-contract-capabilities~wk-prod-anchor~1798571314591-c18702.log`,
+actual error sites at lines 10798 / 11073 / 11956). All three are repaired inside the ORIGINAL Q1
+scope and inside the declared Touches — no AC was unchecked, no assertion was deleted, no
+special-case exclusion was added, and the evidence recorded above stands for its own revisions.
+
+Implementation revision `ee8ef5724`, then merged with `develop` at `abd4be38f` (branch
+`task/gap-domain-history-contract-capabilities`, worktree
+`/data/home/yale/work/quay-worktrees/gap-domain-history-contract-capabilities`, Node v24.21.0).
+
+1. **legacy `quay report` usage** (`plugin/test/quay-semantic-store-replay.test.mjs:487`) —
+   `packages/quay/src/cli/report.ts` no longer splices `capabilities` into the bracketed verb group.
+   The group keeps its ORIGINAL members and `capabilities` is documented on its own line, so the
+   legacy prefix still matches while the new verb stays advertised. Positive read:
+   `node packages/quay/bin/quay.js report archive` ⇒ exit 2, first stderr line
+   `usage: quay report <plan|run|status|cancel|show|latest|validate|preview> [...]`.
+   `node --test plugin/test/quay-semantic-store-replay.test.mjs` ⇒ **12/12 pass**.
+2. **private plain-object guard** (`packages/quay/test/kernel-record-narrow.test.mjs:253`) —
+   `semantic/domain-history/contract.ts` no longer declares `isRecord`; it imports
+   `isPlainRecord as isRecord` from `kernel/plain-record.ts` and re-exports it, so the kernel leaf
+   stays the one declaration and the guard was neither loosened nor exempted. ⇒ **7/7 pass**.
+3. **duplicate vocabulary + false-positive field shape** (`plugin/test/pec-graph-contract.test.mjs:340`) —
+   ONE home for the shared vocabulary: the new neutral leaf
+   `packages/quay/src/semantic/evidence-types.ts` DECLARES `EVIDENCE_TYPES` / `EvidenceType`;
+   `graph-contract.ts` and `domain-history/contract.ts` both import and re-export it (the old public
+   PEC constant stays on its surface; neither contract imports the other, and domain-history still
+   reaches no PEC product/integration module). `scripts/analysis/pec-002-graph-contract.mjs` now
+   judges by POSITION instead of by substring: (a) an OWNERSHIP table — every vocabulary name has
+   exactly one declaring file and any other `const|let|var <name>` is a finding, so a duplicate
+   re-introduced *inside* an allowed file is caught too; (b) `findVocabularyDeclarations` reports
+   every declaring position, so the one-home cardinality is asserted directly; (c) type members are
+   read at brace depth 0 only, so nested metadata and the sibling name `evidenceTypes` are not
+   `evidenceType`; (d) the three-word literal counts only as an ASSIGNED value outside a string;
+   (e) a member whose type is expressed THROUGH the contract
+   (`contractVersion: typeof G.GRAPH_CONTRACT_VERSION`) is a reading, not a redefinition. Added
+   arms: one cardinality test, one positive control (a second declaration **and** a locally spelled
+   graph shape ARE reported) and one negative control (nested metadata / sibling name / carrier
+   string / contract-typed consumer are NOT). The domain-history module is NOT excluded and no
+   assertion was deleted. ⇒ `plugin/test/pec-graph-contract.test.mjs` **23/23 pass** (was 20);
+   `node scripts/analysis/pec-002-graph-contract.mjs` ⇒ `verdict: pass (exit 0)`,
+   `consumer-pec003 … redefinitions=0`.
+
+Commands and readings on the merged final tree (`abd4be38f`):
+- `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs` ⇒ **exit 0**,
+  `ℹ tests 18 / pass 18 / fail 0 / skipped 0`.
+- `node scripts/analysis/domain-history-contract.mjs --check` ⇒ **exit 0**,
+  `8 pass · 0 fail · 0 not-evaluated`; `ANTIROLLBACK` now reads
+  `legacy claims default/schema/snapshot/latest unchanged; 3 domain module(s) with 8 import
+  declaration(s), none reaching the report service, the model host or the plugin layer`
+  (5 → 8 imports; the new ones are `kernel/plain-record.ts` and `semantic/evidence-types.ts`).
+- `bash scripts/test.sh --for-task gap-domain-history-contract-capabilities --allow-thin` ⇒
+  **exit 0** (the driver's own scoped gate).
+- `node --test` on the three regression files ⇒ 12/12, 7/7, 23/23 pass.
+- `node_modules/.bin/tsc --noEmit -p tsconfig.json` ⇒ 0 errors.
+- `plugin/scripts/import-graph-check.ts` ⇒ PASS (`valueSccs=0 typeSccs=0 reverseEdges=0
+  kernelChecked=true`, kernel violations 0).
+- `plugin/scripts/registry-bare-filename-scan.ts --check` ⇒ exit 0, none in the dead set.
+- `plugin/scripts/anti-drift-touches-check.ts --merge-target develop` ⇒ `ANTI-DRIFT OK — 13 actual
+  file(s), all within declared Touches (14 glob(s))`.
+
+Unchanged from the sections above: no collector, no domain-history generator, `run`/`publish` still
+advertised `unsupported`, zero domain sources advertised as evaluated, legacy claims
+default/schema/snapshot/latest untouched, and the Q1 semantic repairs (honest `read-failed`/`rotation`
+states, `truncated` keeping known items, the full THSR payload with per-item provenance) still pass.
+`dist` was rebuilt inside this worktree (the suite consumes a prebuilt bundle and refuses a stale
+one) — a real build step in a private worktree, never a build inside a test.
