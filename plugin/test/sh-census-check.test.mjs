@@ -513,17 +513,23 @@ test("AC-305 carrier liveness: this host's shell pipe STILL truncates a >64 KiB 
   // producer with the OLD exit form MUST lose bytes here; the fixed form MUST not.
   const tmpDir = fs.mkdtempSync(path.join(process.env.TMPDIR || "/tmp", "ac305-carrier-"));
   try {
-    const payload = 120000; // > one pipe buffer, so the outcome is not a race
+    const payload = 120000; // > one pipe buffer
     const exiting = writeExitingProducer(tmpDir, payload);
     const fixed = writeExitCodeProducer(tmpDir, payload);
-    const bad = await runThroughShellPipe({ cmd: process.execPath, args: [exiting, String(payload)] });
+    // ⛔ `holdStdinMs` — the premise below is about the CARRIER, not about reader scheduling.
+    // Measured 2026-12-29: without it this arm was red on 4 of 10 CI runs BECAUSE a fast consumer
+    // drains the pipe as the producer writes, every write finds space, and the full payload lands —
+    // i.e. the arm was measuring how busy the box was, while the carrier was intact. Holding the
+    // consumer's stdin briefly makes the pipe full when the producer exits, so truncation follows
+    // from the construction. The assertions themselves are unchanged.
+    const bad = await runThroughShellPipe({ cmd: process.execPath, args: [exiting, String(payload)] }, { holdStdinMs: 250 });
     assert.ok(bad.report, "the consumer report must be readable even when the payload is truncated");
     assert.equal(bad.report.parseOk, false, "a truncated payload must NOT parse — otherwise this carrier never truncates");
     assert.ok(
       bad.report.bytes < payload,
       `the carrier must still truncate the exit() form (received ${bad.report.bytes} of ~${payload}) — if it no longer does, this task's premise changed; re-measure before relaxing anything`,
     );
-    const good = await runThroughShellPipe({ cmd: process.execPath, args: [fixed, String(payload)] });
+    const good = await runThroughShellPipe({ cmd: process.execPath, args: [fixed, String(payload)] }, { holdStdinMs: 250 });
     assert.equal(good.status, 0, `the exitCode form must survive (stderr=${good.stderr})`);
     assert.equal(good.report.parseOk, true, "the exitCode form must arrive complete and parse");
     assert.ok(good.report.bytes > payload, `the exitCode form must deliver the whole payload (got ${good.report.bytes})`);

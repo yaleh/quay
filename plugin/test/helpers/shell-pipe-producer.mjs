@@ -55,9 +55,23 @@ function producerCmd({ cmd, args }) {
  * Run `producer` with its stdout on a REAL SHELL PIPE, consumed by a separate `node -e` process.
  * Returns `{ status, report, stderr }` where `report` is the consumer's `{bytes, parseOk, …}` (null
  * if even that was unreadable — deliberately distinguishable from a zero-byte report, 硬规则 3b).
+ *
+ * ── `holdStdinMs` — the CARRIER-LIVENESS arm's determinism knob (measured 2026-12-29) ────────────
+ * "a shell pipe truncates a `process.exit()` producer" is only TRUE while the pipe is still full when
+ * the producer exits. A FAST reader drains as the producer writes, each write finds space, and the
+ * whole payload lands — so the liveness arm (AC-305's premise) went red on 4 of 10 CI runs while the
+ * carrier was in fact intact, i.e. the arm was measuring reader scheduling, not the carrier.
+ * `holdStdinMs` makes the premise follow from the CONSTRUCTION instead of from luck: the consumer
+ * busy-waits before touching stdin, so the 64 KiB pipe buffer is full when the producer calls
+ * `exit()`, and the tail is dropped every run. ⛔ The assertion it guards is unchanged — the arm
+ * still fails if the carrier ever stops truncating the exit() form.
  */
-export async function runThroughShellPipe(producer) {
-  const line = `${producerCmd(producer)} 2>/dev/null | ${shellQuote(process.execPath)} -e ${shellQuote(CONSUMER_SRC)}`;
+export async function runThroughShellPipe(producer, opts = {}) {
+  const hold = Number.isFinite(opts.holdStdinMs) && opts.holdStdinMs > 0 ? Math.floor(opts.holdStdinMs) : 0;
+  const consumer = hold === 0
+    ? CONSUMER_SRC
+    : `const until=Date.now()+${hold};while(Date.now()<until){}` + CONSUMER_SRC;
+  const line = `${producerCmd(producer)} 2>/dev/null | ${shellQuote(process.execPath)} -e ${shellQuote(consumer)}`;
   const r = await spawnAsync("bash", ["-c", line], { encoding: "utf8" });
   let report = null;
   try {
