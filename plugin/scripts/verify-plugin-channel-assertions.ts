@@ -56,8 +56,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { parse as parseYaml } from "yaml";
 import { flagValue, isDirectEntry, readFileOrNull } from "./gate-script-base.ts";
 import {
+  BASELINE_AXES,
   baselineFileAbs,
-  judge as judgeRatchet,
   judgeShippedSize,
   measuredOf,
   overBaselineMessage,
@@ -70,6 +70,9 @@ import {
   type ShippedSetBaseline,
   type ShippedSetReading,
 } from "./shipped-set-rules.ts";
+// The ratchet verdict itself (semantic-dedup-scan `judge-facade-pair`): shipped-set-rules no longer
+// re-exports a one-line `judge` facade — the mechanism is judgeRatchet's, the axes are shipped-set's.
+import { judgeRatchet } from "./ratchet-baseline.ts";
 import {
   defaultRepoRoot,
   deriveReachability,
@@ -634,7 +637,7 @@ export function judgeShippedSetClean(
     return { id, state: "NOT-EVALUATED", detail: "no shipped-set baseline at plugin/shipped-set-baseline.json — the ratchet cannot be judged" };
   }
   const measured = measuredOf(reading); // the ratchet's axes: rule-excluded content present
-  const verdict = judgeRatchet(measured, baseline, baseline, null);
+  const verdict = judgeRatchet(measured, baseline, baseline, null, BASELINE_AXES);
   if (verdict.over.length > 0) {
     return { id, state: "FAIL", detail: `the installed artifact carries more dev-only content than the baseline allows — ${overBaselineMessage(measured, baseline, artifactRoot)}` };
   }

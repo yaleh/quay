@@ -35,14 +35,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync, execFileSync } from "node:child_process";
 import {
+  BASELINE_AXES,
   RULES_FILE_REL,
   BASELINE_FILE_REL,
   parseRules,
   readShippedSet,
   readBaselineFile,
   readHeadBaseline,
-  judge,
 } from "../scripts/shipped-set-rules.ts";
+// The verdict is ratchet-baseline.ts's (semantic-dedup-scan `judge-facade-pair` deleted this
+// module's one-line `judge` facade); shipped-set owns only its axis list.
+import { judgeRatchet } from "../scripts/ratchet-baseline.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -194,16 +197,16 @@ test("shipped-set F: the ratchet is shrink-only both ways and matches the commit
   assert.deepEqual(onDisk, atHead, "the working-tree baseline must equal the one git HEAD carries (a raise has to be a committed act)");
 
   // Two-way fixture: zeros are within the ceiling; one file over is not.
-  const atCeiling = judge({ files: 0, bytes: 0, shLines: 0 }, onDisk, onDisk, atHead);
+  const atCeiling = judgeRatchet({ files: 0, bytes: 0, shLines: 0 }, onDisk, onDisk, atHead, BASELINE_AXES);
   assert.deepEqual(atCeiling.over, [], "a zero reading is within the shrink-only ceiling");
   assert.deepEqual(atCeiling.baselineRaised, []);
   assert.equal(atCeiling.ok, true);
 
-  const overFiles = judge({ files: 1, bytes: 0, shLines: 0 }, onDisk, onDisk, atHead);
+  const overFiles = judgeRatchet({ files: 1, bytes: 0, shLines: 0 }, onDisk, onDisk, atHead, BASELINE_AXES);
   assert.deepEqual(overFiles.over, ["files"], "one forbidden file is over the ceiling on the files axis");
   assert.equal(overFiles.ok, false);
 
-  const raised = judge({ files: 0, bytes: 0, shLines: 0 }, { files: 1, bytes: 0, shLines: 0 }, { files: 1, bytes: 0, shLines: 0 }, atHead);
+  const raised = judgeRatchet({ files: 0, bytes: 0, shLines: 0 }, { files: 1, bytes: 0, shLines: 0 }, { files: 1, bytes: 0, shLines: 0 }, atHead, BASELINE_AXES);
   assert.deepEqual(raised.baselineRaised, ["files"], "a working-tree baseline above git HEAD's must be reported as raised");
 
   console.log(

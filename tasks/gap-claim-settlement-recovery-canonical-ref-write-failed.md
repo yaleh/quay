@@ -1,7 +1,7 @@
 ---
 id: gap-claim-settlement-recovery-canonical-ref-write-failed
 title: "`AC-1038/b` 恢复臂红：`canonical ref write failed definitively at <sha>`"
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -136,15 +136,6 @@ ambiguous        <- real fork EAGAIN, receive-pack (same host condition, push si
 - `plugin/scripts/claim-task.sh`
 - `plugin/scripts/release-task.sh`
 - `plugin/test/supersede-mirror-carrier.test.mjs`
-
-## Blocker
-
-**2026-12-29T15:35:22.554Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: every line of the production carrier parses [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=- changed=plugin/test/rework-predictors.test.mjs,plugin/test/launch-settings.test.mjs]
-- run_id：wk-prod-anchor
-- session_id：6218c224-7631-4dbc-b60e-42ddad385fb7
-
 
 ## Evidence — 2026-12-30（续做轮：两条 suite 红均非本任务 delta，已分别定位并修复其真实成因）
 

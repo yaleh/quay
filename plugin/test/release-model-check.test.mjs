@@ -19,8 +19,10 @@
 //   (d) UNREADABLE ≠ DEFAULT (hard rule 3b) — a present-but-malformed `release:` section is
 //       `not-evaluated`, ⛔ never the defaults.
 //   (e) THE TWO-LAYER COPY CANNOT DRIFT — the shipped `parseReleaseConfig` (plugin/scripts) and the
-//       product `parseReleaseConfig` (packages/quay/src) are run over one table of inputs and must
-//       agree. This is the guard for the twin reader the two-layer design requires.
+//       product `parseReleaseConfig` (packages/quay/src) must be the SAME TEXT (comments aside) AND
+//       answer identically over a generated corpus, with the exercised arm set ENUMERATED. This is
+//       the guard for the twin reader the two-layer design requires (routine `semantic-dedup-scan`
+//       finding `parse-release-config-twin`).
 //   (f) `--print-model` is the seam the shell / .mjs carriers read, so they cannot disagree with the
 //       meter about the declared model.
 //
@@ -33,10 +35,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { codeOnlyText } from "../scripts/source-text-lib.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, "..", "..");
@@ -369,11 +372,59 @@ test("line-not-stale: a local line BEHIND origin/<line> flips to FAIL while line
 });
 
 // ── (e) the two-layer copy cannot drift ─────────────────────────────────────────────────────────
+//
+// routine `semantic-dedup-scan`, finding `parse-release-config-twin` (runId
+// `semantic-dedup-scan-1798544557602`, dupKind `divergent-implementation`): the shipped judge
+// (`plugin/scripts/release-model-check.ts`) and the product judge
+// (`packages/quay/src/core/config.ts`) carried the same arm names with NON-IDENTICAL bodies, so a
+// checker and Core could answer differently about what a valid `release:` block is.
+//
+// The disposition is the PINNED-MIRROR one, not deletion (the shipped meter runs from the plugin
+// alone and cannot import the product tree, so both homes are load-bearing):
+//   ① BODY IDENTITY — comment-masked and whitespace-normalized, the two bodies are the SAME TEXT.
+//      There is no arm the two homes can disagree about, and editing one alone goes red HERE.
+//   ② AGREEMENT — a GENERATED corpus (per-key value domain × base + pairwise cross-products, ~1.7k
+//      inputs) through each module's own exported surface answers identically, and the set of
+//      distinct outcomes is ENUMERATED (硬规则 3): dropping an arm from the corpus is visible, not
+//      a silently narrower green.
+//   ③ DEFAULTS IDENTITY — the absent-key answers are module constants, invisible to any input
+//      table: `RELEASE_CONFIG_DEFAULTS` / `RELEASE_ADVANCE_VALUES` must be deepEqual.
+// NEGATIVE CONTROLS: a one-arm text mutation is DETECTED by ① (the pin can take false), while a
+// COMMENT that merely mentions an arm is NOT (position-based, 硬规则 2).
 
-test("PARITY: the shipped judge and the product judge accept/reject the SAME release: values", async () => {
-  const shipped = await import("../scripts/release-model-check.ts");
-  const product = await import(join(repoRoot, "packages", "quay", "src", "config.ts"));
-  const cases = [
+/** Both files' shared signature tail — the anchor for the body slice, so the slice is a POSITION in
+ *  code (硬规则 2) and not a text search for a phrase that a doc comment could also satisfy. */
+const JUDGE_SIGNATURE = "): { ok: true; config: ReleaseConfig } | { ok: false; reason: string } {";
+const SHIPPED_JUDGE_FILE = join(repoRoot, "plugin", "scripts", "release-model-check.ts");
+const PRODUCT_JUDGE_FILE = join(repoRoot, "packages", "quay", "src", "core", "config.ts");
+
+/** The `parseReleaseConfig` body (braces included, outer closing `}` excluded) as it sits in `file`.
+ *  The outer close is the first LINE-START `}` after the signature — nested blocks are indented. */
+function judgeBody(file) {
+  const src = readFileSync(file, "utf8");
+  const at = src.indexOf(JUDGE_SIGNATURE);
+  assert.ok(at >= 0, `signature anchor not found in ${file}`);
+  const start = at + JUDGE_SIGNATURE.length;
+  const end = src.indexOf("\n}", start);
+  assert.ok(end > start, `body end not found in ${file}`);
+  return src.slice(start, end);
+}
+
+/** Comments blanked, every whitespace run collapsed — the representation-free reading of a body. */
+const normalizeBody = (raw) => codeOnlyText(raw).replace(/\s+/g, " ").trim();
+
+/** The value domains the judge's declared keys are exercised over. Deliberately includes the
+ *  near-misses each arm exists for: blank strings (the `str()` arm), wrong scalars (the string
+ *  arm), empty and mixed arrays (the globs arms), out-of-set enum values (the advance arm). */
+const VALUE_DOMAIN = [undefined, null, "", "  ", "main", 3, true, [], {}, ["rel/*"], ["rel/*", 7], ["  "], ["a", "b"]];
+const BASE_MODEL = { line: "main", baseline: "trunk", globs: ["rel/*"], tag_prefix: "", advance: "manual" };
+const MODEL_KEYS = ["line", "baseline", "globs", "tag_prefix", "advance"];
+
+/** The generated input corpus: whole-value near-misses + every single-key perturbation + every
+ *  PAIRWISE perturbation (arms read two keys at once, e.g. presence-of-key + type-of-key) + the
+ *  unknown-key family. The hand-written cases that started this test are kept verbatim. */
+function parityCorpus() {
+  const out = [
     undefined,
     null,
     [],
@@ -389,17 +440,108 @@ test("PARITY: the shipped judge and the product judge accept/reject the SAME rel
     { line: "main", baseline: "trunk", globs: ["rel/*"], tag_prefix: "", advance: "ci", extra: 1 },
     { line: 3, baseline: "trunk" },
     { line: "main", baseline: "trunk", globs: ["rel/*", 7] },
+    BASE_MODEL,
   ];
+  for (const key of MODEL_KEYS) {
+    for (const value of VALUE_DOMAIN) out.push({ ...BASE_MODEL, [key]: value });
+  }
+  for (let i = 0; i < MODEL_KEYS.length; i++) {
+    for (let j = i + 1; j < MODEL_KEYS.length; j++) {
+      for (const a of VALUE_DOMAIN) {
+        for (const b of VALUE_DOMAIN) out.push({ ...BASE_MODEL, [MODEL_KEYS[i]]: a, [MODEL_KEYS[j]]: b });
+      }
+    }
+  }
+  for (const strayKey of ["extra", "line2", "Release"]) out.push({ ...BASE_MODEL, [strayKey]: 1 });
+  return out;
+}
+
+/** Every distinct answer the judge can give over the corpus, enumerated (硬规则 3: a count, not a
+ *  boolean). A new arm on ONE side, or a corpus that stops reaching an arm, changes this list. */
+const EXPECTED_OUTCOMES = [
+  "OK",
+  "`release:` is absent (the caller decides what absence means)",
+  "`release:` is empty — declare line/baseline/globs/tag_prefix/advance, or remove the key",
+  "`release:` must be a mapping",
+  "`release.line` must be a non-empty string",
+  "`release.baseline` must be a non-empty string",
+  "`release.globs` must be a non-empty list of branch-name glob patterns",
+  "`release.globs` entries must be non-empty strings",
+  "`release.tag_prefix` must be a string (may be empty)",
+  "`release.advance` must be one of ci|manual|none",
+  "unknown `release:` key(s): Release",
+  "unknown `release:` key(s): extra",
+  "unknown `release:` key(s): line2",
+];
+
+test("BODY IDENTITY: the shipped judge and the product judge are the SAME TEXT (comments aside)", () => {
+  const shippedBody = judgeBody(SHIPPED_JUDGE_FILE);
+  const productBody = judgeBody(PRODUCT_JUDGE_FILE);
+  const shipped = normalizeBody(shippedBody);
+  const product = normalizeBody(productBody);
+  assert.ok(shipped.length > 500, `the slice must be the whole judge, not a fragment (${shipped.length} chars)`);
+  assert.equal(
+    shipped,
+    product,
+    "the two `parseReleaseConfig` bodies have DRIFTED — edit BOTH homes (plugin/scripts/release-model-check.ts and packages/quay/src/core/config.ts) in the same commit"
+  );
+
+  // NEGATIVE CONTROL ①: a one-arm text mutation IS detected — the pin can take false.
+  const mutated = shippedBody.replace("`release:` must be a mapping", "`release:` must be a mapping (object)");
+  assert.notEqual(normalizeBody(mutated), product, "a reworded arm must be DETECTED, ⛔ never waved through");
+  const droppedArm = shippedBody.replace(/\n\s*if \(!baseline\)[^\n]*\n/, "\n");
+  assert.notEqual(normalizeBody(droppedArm), product, "a dropped arm must be DETECTED");
+
+  // NEGATIVE CONTROL ②: a COMMENT naming the same reason string must NOT count — the reading is
+  // over code positions, so annotation alone can never satisfy the pin (硬规则 2).
+  const annotated = shippedBody.replace(
+    "const r = raw as Record<string, unknown>;",
+    "// a doc comment that merely SAYS: `release:` must be a mapping\n  const r = raw as Record<string, unknown>;"
+  );
+  assert.equal(normalizeBody(annotated), product, "a comment must NOT move the reading (position-based)");
+});
+
+test("PARITY: the shipped judge and the product judge answer the SAME over a GENERATED corpus", async () => {
+  const shipped = await import("../scripts/release-model-check.ts");
+  const product = await import(join(repoRoot, "packages", "quay", "src", "config.ts"));
+  const cases = parityCorpus();
+  assert.ok(cases.length > 1000, `the corpus must stay broad (got ${cases.length} inputs)`);
+  const outcomes = new Set();
+  let disagreements = 0;
+  const first = [];
   for (const input of cases) {
     const a = shipped.parseReleaseConfig(input);
     const b = product.parseReleaseConfig(input);
-    assert.equal(a.ok, b.ok, `disagree on ok for ${JSON.stringify(input)}: shipped=${JSON.stringify(a)} product=${JSON.stringify(b)}`);
-    if (a.ok && b.ok) {
-      assert.deepEqual(a.config, b.config, `disagree on the model for ${JSON.stringify(input)}`);
-    } else {
-      assert.equal(a.reason, b.reason, `disagree on the reason for ${JSON.stringify(input)}`);
+    outcomes.add(a.ok ? "OK" : a.reason);
+    const agree = a.ok !== b.ok
+      ? false
+      : a.ok
+        ? JSON.stringify(a.config) === JSON.stringify(b.config)
+        : a.reason === b.reason;
+    if (!agree) {
+      disagreements++;
+      if (first.length < 5) first.push(`${JSON.stringify(input)} shipped=${JSON.stringify(a)} product=${JSON.stringify(b)}`);
     }
   }
+  assert.equal(disagreements, 0, `${disagreements}/${cases.length} inputs answered differently:\n  ${first.join("\n  ")}`);
+  // ENUMERATED: exactly the declared arms were exercised — a corpus that stops reaching an arm is
+  // a narrower green, so it is named here rather than passing silently.
+  assert.deepEqual([...outcomes].sort(), [...EXPECTED_OUTCOMES].sort(), "the exercised arm set changed");
+});
+
+test("DEFAULTS PARITY: the absent-key answers are one model (module constants, not inputs)", async () => {
+  const shipped = await import("../scripts/release-model-check.ts");
+  const product = await import(join(repoRoot, "packages", "quay", "src", "config.ts"));
+  assert.deepEqual(
+    { ...shipped.RELEASE_CONFIG_DEFAULTS, globs: [...shipped.RELEASE_CONFIG_DEFAULTS.globs] },
+    { ...product.RELEASE_CONFIG_DEFAULTS, globs: [...product.RELEASE_CONFIG_DEFAULTS.globs] },
+    "`RELEASE_CONFIG_DEFAULTS` diverged (the fallback a carrier applies for an ABSENT section)"
+  );
+  assert.deepEqual(
+    [...shipped.RELEASE_ADVANCE_VALUES],
+    [...product.RELEASE_ADVANCE_VALUES],
+    "`RELEASE_ADVANCE_VALUES` diverged (the enum the `advance` arm names in its message)"
+  );
 });
 
 // ── glob helpers shared by the carriers ────────────────────────────────────────────────────────
