@@ -197,6 +197,12 @@ export function contractForShape(shape: TaskShape | string): ShapeContract | nul
   return found ?? null;
 }
 
+/** Half-open `[start, end)` offsets into a body string. */
+export interface SourceSpan {
+  start: number;
+  end: number;
+}
+
 /** One `##`/`#` block: its heading text, depth, body and 0-based line position. */
 export interface SectionBlock {
   depth: number;
@@ -204,9 +210,45 @@ export interface SectionBlock {
   content: string;
   /** 0-based line index of the heading line. */
   headingLine: number;
+  /** Offsets of the heading LINE (its text, without the trailing newline) inside the authored body. */
+  headingSpan: SourceSpan;
+  /** Offsets of the block's CONTENT lines inside the authored body (`content` is this slice, with
+   *  line endings normalized — see `spanOffsets`). Empty for a heading with no content. */
+  contentSpan: SourceSpan;
 }
 
 const HEADING_RE = /^(#{1,6})[ \t]+(\S.*?)[ \t]*$/;
+
+/**
+ * Normalize a body's line endings (`\r\n`/`\r` → `\n`) while keeping a map from every NORMALIZED
+ * offset back to the AUTHORED string offset it came from.
+ *
+ * WHY A MAP AND NOT JUST THE NORMALIZED TEXT (GOAL-932 / AC-1102): the scanner must keep reading
+ * normalized text — `HEADING_RE`'s `$` cannot match a CRLF line, which is why `sectionBlocks`
+ * normalizes before scanning — but a domain-history citation has to point at the AUTHORED bytes of
+ * the frozen body, not at a re-serialized copy. Without the map, a CRLF body's spans would be off by
+ * one per preceding line, and an excerpt sliced with them would be a DIFFERENT string from the one
+ * its hash names (the failure mode 硬规则 4c describes: a criterion whose quantity does not survive
+ * the layers between production and reading). The map is additive: no existing field changes.
+ */
+export function spanOffsets(raw: string): { text: string; offsets: number[] } {
+  const source = typeof raw === "string" ? raw : "";
+  let text = "";
+  const offsets: number[] = [];
+  for (let i = 0; i < source.length; i += 1) {
+    offsets.push(i);
+    if (source[i] === "\r") {
+      // CRLF is ONE line terminator: its normalized `\n` starts at the `\r` (so a span that begins
+      // on that line still starts at the authored CR), and the `\n` half is consumed with it.
+      if (source[i + 1] === "\n") i += 1;
+      text += "\n";
+    } else {
+      text += source[i];
+    }
+  }
+  offsets.push(source.length);
+  return { text, offsets };
+}
 
 /**
  * ALL depth ≤ 2 blocks of `body`, in document order, each running until the next heading of the
@@ -223,10 +265,26 @@ const HEADING_RE = /^(#{1,6})[ \t]+(\S.*?)[ \t]*$/;
  * become "unmapped", which is a scanner artifact masquerading as a contract verdict (measured: the
  * G2 arm of quay-semantic-section-contract.test.mjs was red for exactly this). The `content` field
  * is therefore the authored body with its line endings normalized, nothing else changed.
+ *
+ * `headingSpan`/`contentSpan` are offsets into the AUTHORED (un-normalized) body, mapped back
+ * through `spanOffsets`, so a citation can be sliced out of the frozen bytes at exactly the
+ * coordinates it names. ⛔ `content` stays the NORMALIZED slice (its documented meaning is
+ * unchanged); a caller that wants authored bytes slices the body with `contentSpan`.
  */
 export function sectionBlocks(body: string): SectionBlock[] {
-  const text = (typeof body === "string" ? body : "").replace(/\r\n?/g, "\n");
+  const source = typeof body === "string" ? body : "";
+  const { text, offsets } = spanOffsets(source);
   const lines = text.split("\n");
+  const lineStarts: number[] = [];
+  let at = 0;
+  for (const line of lines) {
+    lineStarts.push(at);
+    at += line.length + 1;
+  }
+  const rawSpan = (startNorm: number, endNorm: number): SourceSpan => ({
+    start: offsets[startNorm],
+    end: offsets[endNorm],
+  });
   const blocks: SectionBlock[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -239,7 +297,16 @@ export function sectionBlocks(body: string): SectionBlock[] {
     const stopRe = new RegExp(`^#{1,${depth}}[ \\t]`);
     let j = i + 1;
     while (j < lines.length && !stopRe.test(lines[j])) j += 1;
-    blocks.push({ depth, heading: m[2], content: lines.slice(i + 1, j).join("\n"), headingLine: i });
+    const content = lines.slice(i + 1, j).join("\n");
+    const contentStart = i + 1 < lines.length ? lineStarts[i + 1] : text.length;
+    blocks.push({
+      depth,
+      heading: m[2],
+      content,
+      headingLine: i,
+      headingSpan: rawSpan(lineStarts[i], lineStarts[i] + lines[i].length),
+      contentSpan: rawSpan(contentStart, contentStart + content.length),
+    });
     i = j;
   }
   return blocks;
@@ -289,6 +356,11 @@ export interface CanonicalSection {
   order: number;
   /** Body exactly as authored. */
   content: string;
+  /** Offsets of this section's heading line inside the AUTHORED body (see `sectionBlocks`). */
+  headingSpan: SourceSpan;
+  /** Offsets of this section's content inside the AUTHORED body. `content` is the same slice with
+   *  line endings normalized; the offsets are the coordinates a citation is sliced with. */
+  contentSpan: SourceSpan;
   canonicalContent: string;
   sourceHash: string;
   nonWhitespaceChars: number;
@@ -364,6 +436,8 @@ export function scanTaskSections(body: string): SectionScan {
       canonicalHeading: slotContract.canonicalHeading,
       order: sections.length,
       content: block.content,
+      headingSpan: block.headingSpan,
+      contentSpan: block.contentSpan,
       canonicalContent,
       sourceHash: sectionSourceHash(slotContract.canonicalHeading, canonicalContent),
       nonWhitespaceChars,

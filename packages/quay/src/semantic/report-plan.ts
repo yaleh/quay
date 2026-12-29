@@ -37,10 +37,12 @@ import {
 import {
   buildTaskSemanticKeys,
   mechanicalFacts,
+  stableStringify,
   workspaceScopeFor,
   type MechanicalFacts,
   type TaskLike,
 } from "./semantic-fingerprint.ts";
+import { sha256Hex } from "../kernel/sha256.ts";
 import { DEFAULT_CANONICAL_SERVED_MODEL } from "./canonical-namespace.ts";
 import { createSemanticStore, SEMANTIC_CACHE_LAYOUT, type SemanticIndex } from "./semantic-store.ts";
 
@@ -384,3 +386,119 @@ export async function buildReportPlanViaProvider(
   const snapshot = await readTaskSnapshot(client);
   return buildReportPlanDocument({ ...snapshot, provider: providerId }, options);
 }
+
+// ── the ZERO-MODEL PLAN FINGERPRINT (GOAL-932 / AC-1102) ─────────────────────────────────────
+//
+// A domain-history snapshot freezes its SOURCE inputs; this fingerprint freezes what the PLAN
+// decided about them, so 「执行的就是被接受的那份计划」 is checkable instead of asserted. It is a
+// separate function (not a field `buildReportPlanDocument` computes) because a plan is also printed
+// for humans, and a caller that does not need the binding should not pay for it.
+//
+// ── WHAT THE FINGERPRINT COVERS, AND WHAT IT MUST NOT ───────────────────────────────────────────
+//   COVERED: the semantic content of the plan — workspace scope, model namespace, the contract's
+//     own declared versions, the provider/complete/malformed facts of the read, every shape state,
+//     every section instance (slot/occurrence/sourceHash/key/state/nonWhitespaceChars), the
+//     partition counts, and each task's mechanical facts.
+//   ⛔ NOT COVERED: `generatedAt` (a clock), `root` (a path — the same store checked out anywhere is
+//     the same analysis), `snapshot.pages` (transport), and the whole `cache` block (the extraction
+//     cache's live state; its EFFECT on decisions is already carried by each section's `state`).
+//     A mutable display preference must not move a fingerprint that gates execution (硬规则 4:
+//     an input whose value changes for reasons unrelated to the decision cannot be its binding).
+//
+// ── THREE-STATE, NEVER A BOOLEAN (硬规则 3b) ─────────────────────────────────────────────────────
+// A plan whose rows were bounded by `taskRowLimit`, or one whose reading could not be taken
+// (`evaluated:false`), has NO fingerprint. Returning a fingerprint over the rows it happens to
+// carry would make 「被截断的计划」 and 「完整计划」 share an identity — the exact collapse this
+// repo's domain contract treats as a defect.
+
+/** The fingerprint's schema id — bump when the covered projection changes (a new covered field). */
+export const REPORT_PLAN_FINGERPRINT_SCHEMA = "quay-report-plan-fingerprint/v1";
+
+/** The projection a fingerprint is the sha256 of. Exported so a READER can recompute it from the
+ *  plan it already has — a fingerprint nobody can re-derive is a declaration, not a check. */
+export function reportPlanFingerprintInput(plan: ReportPlanDocument): Record<string, unknown> {
+  const tasks = [...(plan.tasks ?? [])]
+    .sort((a, b) => (a.taskId < b.taskId ? -1 : a.taskId > b.taskId ? 1 : 0))
+    .map((row) => ({
+      taskId: row.taskId,
+      title: row.title,
+      shape: row.shape,
+      shapeState: row.shapeState,
+      sectionCount: row.sectionCount,
+      hit: row.hit,
+      miss: row.miss,
+      deferred: row.deferred,
+      tombstoned: row.tombstoned,
+      dangling: row.dangling,
+      absentSlots: [...(row.absentSlots ?? [])],
+      unmappedHeadings: [...(row.unmappedHeadings ?? [])],
+      mechanical: row.mechanical,
+      sections: (row.sections ?? []).map((section) => ({
+        slot: section.slot,
+        occurrence: section.occurrence,
+        sourceHash: section.sourceHash,
+        key: section.key,
+        state: section.state,
+        nonWhitespaceChars: section.nonWhitespaceChars,
+      })),
+    }));
+  const { tasksWithoutShape, ...shapeCounts } = plan.shapeStates;
+  return {
+    schema: REPORT_PLAN_FINGERPRINT_SCHEMA,
+    planSchema: plan.schema,
+    workspaceScope: plan.workspaceScope,
+    model: plan.model,
+    contract: plan.contract,
+    snapshot: {
+      provider: plan.snapshot.provider,
+      tasks: plan.snapshot.tasks,
+      // ⛔ NOT `pages` (transport) and NOT `malformed`'s file paths' ORDER: completeness is the
+      // semantic fact, so the malformed list is sorted by file name (two reads of one store agree).
+      complete: plan.snapshot.complete,
+      malformed: [...plan.snapshot.malformed].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0)),
+    },
+    shapeStates: {
+      ...shapeCounts,
+      tasksWithoutShape: [...tasksWithoutShape].sort((a, b) => (a.taskId < b.taskId ? -1 : a.taskId > b.taskId ? 1 : 0)),
+    },
+    sections: {
+      total: plan.sections.total,
+      hit: plan.sections.hit,
+      miss: plan.sections.miss,
+      deferred: plan.sections.deferred,
+      tombstoned: plan.sections.tombstoned,
+      dangling: plan.sections.dangling,
+      partition: plan.sections.partition,
+      bySlot: plan.sections.bySlot,
+      deferredSections: [...plan.sections.deferredSections].sort((a, b) =>
+        a.taskId !== b.taskId ? (a.taskId < b.taskId ? -1 : 1) : a.slot !== b.slot ? (a.slot < b.slot ? -1 : 1) : a.occurrence - b.occurrence,
+      ),
+    },
+    tasks,
+  };
+}
+
+export type PlanFingerprintResult =
+  | { ok: true; fingerprint: string; input: Record<string, unknown> }
+  | { ok: false; code: "plan-not-evaluated" | "plan-rows-truncated"; reason: string };
+
+/** The content address of the plan's DECISIONS — `fp:<64 hex>`, or a named refusal. */
+export function reportPlanFingerprint(plan: ReportPlanDocument): PlanFingerprintResult {
+  if (plan.evaluated !== true) {
+    return {
+      ok: false,
+      code: "plan-not-evaluated",
+      reason: `the plan could not be read (${plan.reason ?? "no reason recorded"}) — an unevaluated plan has no decisions to bind`,
+    };
+  }
+  if (typeof plan.tasksOmitted === "number" && plan.tasksOmitted > 0) {
+    return {
+      ok: false,
+      code: "plan-rows-truncated",
+      reason: `${plan.tasksOmitted} task row(s) were withheld by taskRowLimit — a bounded row list is a DISPLAY budget, so its plan may not be bound as the complete accepted plan`,
+    };
+  }
+  const input = reportPlanFingerprintInput(plan);
+  return { ok: true, fingerprint: "fp:" + sha256Hex(stableStringify(input)), input };
+}
+

@@ -486,13 +486,20 @@ if (!fs.existsSync(FIXTURE)) {
       if (forbidden.some((re) => re.test(spec))) problems.push(`${file} imports ${spec} (forbidden direction: the domain contract must not reach the report service, the model host or the plugin layer)`);
     }
   }
-  if (files.length !== 3) problems.push(`expected 3 domain modules in ${path.relative(ROOT, DOMAIN_DIR)}, found ${files.length}: ${files.join(",")}`);
+  // The CONTRACT cohort's three modules must still be present. ⛔ The count is NOT pinned: the Q2/Q3
+  // cohort adds collectors beside them by design (this task's own snapshot.ts is the first), and an
+  // exact-count assertion would make the cohort's planned growth read as this contract's regression.
+  // A DELETED contract module is still caught (by name), and the dependency-direction scan above
+  // covers every module in the directory, including the newcomers.
+  const requiredModules = ["capabilities.ts", "contract.ts", "registry.ts"];
+  const absentModules = requiredModules.filter((file) => !files.includes(file));
+  if (absentModules.length > 0) problems.push(`contract module(s) missing from ${path.relative(ROOT, DOMAIN_DIR)}: ${absentModules.join(",")} (present: ${files.join(",")})`);
   if (problems.length > 0) {
     fail("ANTIROLLBACK", "LEGACY-OR-DIRECTION-BROKEN", problems.join("; "));
   } else {
     pass(
       "ANTIROLLBACK",
-      `legacy claims default/schema/snapshot/latest unchanged; ${files.length} domain module(s) with ${importsSeen.length} import declaration(s), none reaching the report service, the model host or the plugin layer`,
+      `legacy claims default/schema/snapshot/latest unchanged; the 3 contract module(s) present among ${files.length} domain module(s) with ${importsSeen.length} import declaration(s), none reaching the report service, the model host or the plugin layer`,
     );
   }
 }

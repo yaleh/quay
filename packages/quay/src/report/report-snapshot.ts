@@ -37,6 +37,10 @@ import { sha256Hex } from "../kernel/sha256.ts";
 import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 import { stableStringify, workspaceScopeFor, type TaskLike } from "../semantic/semantic-fingerprint.ts";
 import { REPORT_LAYOUT } from "./run-store/layout.ts";
+import { isPlainRecord } from "../kernel/plain-record.ts";
+import { asStringArray, frontmatterDependsOnOrNull, parseFrontmatterCompletely } from "../kernel/frontmatter.ts";
+import { resolveReadAuthority, readTaskFilesAtRef } from "../kernel/task-read-authority.ts";
+import { FRONTMATTER_RE } from "../core/frontmatter-store-base.ts";
 
 /** The published snapshot schema id — bump on a breaking shape change. */
 export const REPORT_SNAPSHOT_SCHEMA = "quay-report-snapshot/v1";
@@ -306,5 +310,183 @@ export function diffSnapshotToTasks(frozen: FrozenSnapshot, currentTasks: readon
     removedTaskIds,
     frozenTasks: frozenById.size,
     currentTasks: currentById.size,
+  };
+}
+
+// ── AUTHORITY-AWARE CARRIER READING (GOAL-932 / AC-1102) ────────────────────────────────────────
+//
+// ── THE DEFECT THIS PREVENTS ───────────────────────────────────────────────────────────────────
+// The native store's read face (packages/quay-native/src/store.ts, the 2026-12-15 read-authority
+// ruling) serves `status` from the merge-target ref and EVERY other field (title/labels/goal_ac/
+// depends_on/body) from the working tree, marking the status provenance with `readFrom` /
+// `readFromRef`. That marker is a fact about ONE FIELD, not about the row: a consumer that reads
+// `readFrom: "merge-target:develop"` and then freezes 「this task row as of develop」 has silently
+// attributed the working tree's body to the ref. A secondary snapshot must therefore record WHERE
+// EACH FIELD CAME FROM, which is exactly what this reader makes possible and what
+// `semantic/domain-history/snapshot.ts` freezes per field.
+//
+// ── WHY IT LIVES HERE (report layer) AND NOT IN THE DOMAIN MODULE ──────────────────────────────
+// Reading the carriers needs `fs`, git plumbing (kernel `task-read-authority`) and the ONE
+// frontmatter parser (kernel) plus the ONE leading-block regex (core `frontmatter-store-base`). The
+// domain module is a sibling of the contract, which deliberately imports kernel leaves only; putting
+// a filesystem/git reader there would either duplicate the parser (硬规则 5b) or invert that
+// direction. This module is the report layer's carrier face already, so the reader is an EXTENSION
+// of it — not a parallel store, and not a second provider reader (the same `tasks/*.md` bytes the
+// native store reads, parsed by the same parser).
+//
+// ── FOUR STATES, NONE COLLAPSING (硬规则 3b) ───────────────────────────────────────────────────
+//   inactive       the workspace declares NO merge target ⇒ there is no ref carrier. Not an error:
+//                  it is the 「本工作区没有权威载体」 reading, and a snapshot must say so rather
+//                  than call the working tree "the ref".
+//   ok             the declared ref resolved and every requested id was looked up; an id MISSING
+//                  from `refFiles` is `absent-on-merge-target` (stated per id, never a fallback).
+//   not-evaluated  the ref was declared but could not be read (unresolvable, IO/git failure) ⇒
+//                  `refFiles:null` + a reason. ⛔ NEVER filled in with the working tree.
+//   (a per-file parse failure is a FOURTH reading, carried per id as `parseError`, so one broken
+//    file can neither poison the batch nor masquerade as an empty one.)
+
+/** One carrier's parse of one task file. `null` on every ABSENT field is load-bearing: a missing
+ *  `depends_on` is NOT `[]`, and a missing `labels` is NOT `[]` (硬规则 6 / 缺值 ≠ 空). */
+export interface CarrierTaskFields {
+  status: string | null;
+  title: string | null;
+  labels: string[] | null;
+  dependsOn: string[] | null;
+  goalAc: string | null;
+  body: string | null;
+  bodyHash: string | null;
+  /** Named parse failure for THIS file (`null` ⇔ parsed). Never silently emptied. */
+  parseError: string | null;
+}
+
+export interface AuthorityCarrier {
+  /** See the four states above. */
+  state: "inactive" | "ok" | "not-evaluated";
+  reason: string | null;
+  /** The declared merge-target ref name (null ⇔ inactive / not-a-git-root). */
+  ref: string | null;
+  /** The ref's resolved commit. ⛔ A REF SHA IS NOT A CLOCK and NOT a content identity for the
+   *  whole row — it names only the commit the REF carrier was read at. */
+  refSha: string | null;
+  /** The ref carrier: only ids PRESENT on the ref appear; `null` ⇔ not-evaluated. */
+  refFiles: Record<string, CarrierTaskFields> | null;
+  /** The working-tree carrier for the SAME ids, read from `tasks/<id>.md`. Always present. */
+  worktreeFiles: Record<string, CarrierTaskFields>;
+  diagnostics: string[];
+}
+
+/** Parse ONE task file's text into carrier fields. Never throws: a malformed file is a named
+ *  `parseError`, because a throw here would turn one bad file into a failed whole-store reading. */
+export function parseCarrierTaskText(raw: string): CarrierTaskFields {
+  const empty: CarrierTaskFields = {
+    status: null, title: null, labels: null, dependsOn: null, goalAc: null, body: null, bodyHash: null, parseError: null,
+  };
+  const m = FRONTMATTER_RE.exec(typeof raw === "string" ? raw : "");
+  if (!m) return { ...empty, parseError: "missing-frontmatter-block" };
+  let frontmatter: unknown;
+  try {
+    frontmatter = parseFrontmatterCompletely(m[1]);
+  } catch (err) {
+    return { ...empty, parseError: `frontmatter-unparseable: ${(err as Error)?.message ?? String(err)}` };
+  }
+  const fm = isPlainRecord(frontmatter) ? frontmatter : {};
+  const body = m[2] ?? "";
+  return {
+    status: typeof fm.status === "string" ? fm.status : null,
+    title: typeof fm.title === "string" ? fm.title : null,
+    labels: Array.isArray(fm.labels) ? asStringArray(fm.labels) : null,
+    dependsOn: frontmatterDependsOnOrNull(fm),
+    goalAc: typeof fm.goal_ac === "string" ? fm.goal_ac : null,
+    body,
+    bodyHash: sha256Hex(body),
+    parseError: null,
+  };
+}
+
+function readWorktreeCarrier(tasksDir: string, taskId: string): CarrierTaskFields {
+  const file = path.join(tasksDir, `${taskId}.md`);
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    return {
+      status: null, title: null, labels: null, dependsOn: null, goalAc: null, body: null, bodyHash: null,
+      parseError: `worktree-unreadable: ${(err as Error)?.message ?? String(err)}`,
+    };
+  }
+  return parseCarrierTaskText(raw);
+}
+
+/**
+ * Read BOTH carriers for the given ids.
+ *
+ * Cost: one batched ref read (`ls-tree` + one `cat-file`, content-addressed — kernel
+ * `readTaskFilesAtRef`) plus ONE frontmatter read per id from the working tree. The working-tree
+ * read is not redundant with the ABI rows: the ABI serves `status` FROM THE REF, so the disk status
+ * exists nowhere else, and without it 「ref 与工作树对同一字段是否一致」 is unanswerable.
+ *
+ * `tasksDir` must be the native store's task directory (the caller knows it). A non-filesystem
+ * provider has no carrier to read here — the caller passes `null` and the domain freeze records the
+ * file-surface predicates as not-applicable instead of pretending they passed.
+ */
+export function readAuthorityCarrier(tasksDir: string, taskIds: readonly string[]): AuthorityCarrier {
+  const ids = [...new Set(taskIds.map((id) => String(id)))].sort();
+  const worktreeFiles: Record<string, CarrierTaskFields> = {};
+  for (const id of ids) worktreeFiles[id] = readWorktreeCarrier(tasksDir, id);
+
+  const authority = resolveReadAuthority(tasksDir);
+  if (!authority.active) {
+    return {
+      state: "inactive",
+      reason: authority.inactiveReason,
+      ref: authority.ref,
+      refSha: null,
+      refFiles: null,
+      worktreeFiles,
+      diagnostics: [
+        `authority:no-merge-target-declared (${authority.inactiveReason ?? "inactive"}) — the working tree is the only carrier this snapshot can name`,
+      ],
+    };
+  }
+  const batch = readTaskFilesAtRef(authority);
+  if (batch.kind !== "ok") {
+    return {
+      state: "not-evaluated",
+      reason: batch.reason,
+      ref: authority.ref,
+      refSha: null,
+      refFiles: null,
+      worktreeFiles,
+      diagnostics: [
+        `authority:ref-not-evaluated (${batch.reason}) — the declared merge target could not be read; ⛔ the working tree is NOT substituted for it`,
+      ],
+    };
+  }
+  const refFiles: Record<string, CarrierTaskFields> = {};
+  for (const id of ids) {
+    const text = batch.files.get(id);
+    // Absent from the ref is an ABSENCE, not a copy of the disk row: the id simply has no ref
+    // reading (a freshly filed task, not yet propagated).
+    if (typeof text === "string") refFiles[id] = parseCarrierTaskText(text);
+  }
+  const missing = ids.filter((id) => !(id in refFiles));
+  const diagnostics = [
+    `authority:ref=${authority.ref}@${batch.refSha ?? "unknown-sha"} — read for ${Object.keys(refFiles).length}/${ids.length} id(s)`,
+  ];
+  if (missing.length > 0) {
+    diagnostics.push(`authority:absent-on-merge-target=${missing.length} (${missing.slice(0, 3).join(",")}${missing.length > 3 ? ",…" : ""})`);
+  }
+  const unparseable = ids.filter((id) => refFiles[id]?.parseError);
+  if (unparseable.length > 0) {
+    diagnostics.push(`authority:ref-parse-failed=${unparseable.length} (${unparseable.slice(0, 3).join(",")}${unparseable.length > 3 ? ",…" : ""})`);
+  }
+  return {
+    state: "ok",
+    reason: null,
+    ref: authority.ref,
+    refSha: batch.refSha,
+    refFiles,
+    worktreeFiles,
+    diagnostics,
   };
 }
