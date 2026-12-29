@@ -29,18 +29,90 @@ AssertionError: AC-1038/b the recovery must settle the crashed attempt's claim (
 
 粒度判定：separate —— 与其他各条红各自独立的测试文件与独立验收。
 
+## 判定与处置（AC1–AC3）
+
+### AC1 取假读数：消息现在带 git 自己的 stderr 与退出码
+
+同一个探针命令（`bash <WT>/.quay/gcrw-probe/matrix.sh <WT>`：每个类别一个新建 world —— bare remote + machine clone + 真实 claim，然后只注入一处写失败，再跑真实 `release-task.sh --release --json`），改前 vs 改后：
+
+改前（`local-write-fails`）：
+
+```
+verdict=remote-failure
+reason=canonical ref write failed definitively at dc85daa9c03520989bd8d7fc93a008c90493338d — the canonical entry is left in place
+```
+
+⇒ 消息里 `stderr=` 出现 **0** 次、`exit=` 出现 **0** 次（与 Finding 里 `74abce22…` 那条原文同形；那次真实事件的 stderr 从未被打印，所以无法回溯判定）。
+
+改后（同一条命令、同一个注入）：
+
+```
+verdict=local-write-failure
+reason=the canonical ledger commit could not be built locally at 79292a3700b168399bc488da6a8846ab40f313c5 (stage=hash-object exit=128 signal=none spawnError=none stderr="fatal: shim-injected object store failure") — the canonical ref was NOT written to /tmp/gcrw-m-local-write-fails/shared.git; the canonical entry is left in place
+```
+
+⇒ `stderr="…"` 与 `exit=128` 都在消息里。
+
+同一次运行里的其余类别（改前 → 改后）：
+
+| 注入 | 改前 verdict / reason | 改后 verdict / reason |
+|---|---|---|
+| `local-write-fails`（`hash-object -w` 真失败，exit 128 + 真 stderr） | `remote-failure` / `canonical ref write failed definitively at <rev> — the canonical entry is left in place` | `local-write-failure` / `…could not be built locally at <rev> (stage=hash-object exit=128 signal=none spawnError=none stderr="fatal: shim-injected object store failure")…` |
+| `no-verdict-child-killed`（git 子进程被 SIGKILL：status=null、无 stderr） | `remote-failure` / **逐字同上** | `local-write-failure` / `… (stage=hash-object exit=none signal=SIGKILL spawnError=none stderr="(empty)") …` |
+| `remote-push-definite`（push 阶段 remote 拒绝） | `remote-failure` / **逐字同上** | `remote-failure` / `canonical ref write failed definitively at <rev> (stage=push exit=128 signal=none spawnError=none stderr="fatal: unable to access 'file:///redacted/shared.git/': The requested URL returned error: 403") …` |
+| `cas-lease-contended`（真 lease 拒绝） | `cas-contended` / `release CAS missed 4 time(s) — …` | `cas-contended` / 同上 + `; last write exchange: stage=push exit=1 … stderr="error: failed to push some refs to 'shim'"` |
+
+### AC2 判别：哪些成因**能**产生这条消息，哪些被读数排除
+
+**判别命令 1（真实 git 文本 → 生产谓词干跑，硬规则 2 的「对已知为真样本干跑」）**：`node --no-warnings --experimental-strip-types <WT>/.quay/gcrw-probe/predicate-dryrun.ts`（样本逐条取自本机真实 git 输出）改前/改后输出一致：
+
+```
+contended        <- real lease rejection (git push --force-with-lease, wrong old oid)
+contended        <- real permission denial on the remote's ref lock (git update-ref in a read-only refs dir)
+ambiguous        <- real permission-only denial (git cannot chdir into the remote)
+definite-failure <- real non-repo remote (git push to a path with no repository)
+ambiguous        <- real fork EAGAIN, upload-pack (measured on this host: gap-claim-cas-ls-remote-fork-eagain)
+ambiguous        <- real fork EAGAIN, receive-pack (same host condition, push side)
+```
+
+**判别命令 2（同一 `matrix.sh`，改前读数）**：三类不同事实（本地构建真失败 / 子进程无判定 / 远端拒绝）**共用逐字同一句**；`cas-lease-contended` 另走 `cas-contended`；坏 JSON ledger 另走 `carries an undecodable ledger: claim ledger: not JSON (…)`。
+
+**结论（逐条，附「若为假则读数会不同」的对照 —— 硬规则 4 推论四）**：
+
+1. **并发 CAS 失败（假说 a1）—— 排除**。真实 lease 拒绝的分类读数是 `contended`（判别命令 1 第 1 行），实际运行输出 `cas-contended: release CAS missed 4 time(s)`（`cas-lease-contended` 行）。**若这条为真，同一命令的读数必须是 `cas-contended`，不可能是「canonical ref write failed definitively」**；实测不是 ⇒ 排除。
+2. **权限失败（假说 a2）—— 排除于写阶段**。真实权限拒绝（refs 锁不可写）分类为 `contended`，仅权限拒绝分类为 `ambiguous`；两者都走重试/协调，不产生该句话术。**若为真，读数应落在 `contended`/`ambiguous` 路径**；实测如此 ⇒ 排除（且该臂的 bare remote 是测试自己 mkdtemp 出来、属主即测试用户，权限面无来源）。
+3. **解析折叠（假说 b）—— 排除**。把 remote 上的 `ledger.json` 换成非 JSON 后实跑：`verdict=remote-failure reason=canonical ref dc45… carries an undecodable ledger: claim ledger: not JSON (Unexpected token 'o', …)`。**若 Finding 说的成因是解析折叠，读数必须是这一句**；实测是**另一句话** ⇒ 排除。
+4. **可重试的瞬时「无判定」类 —— 保留、且最可能**。两条旁证：① 该消息**不含任何 git 输出**：git 一旦跑过并失败必有 stderr（`local-write-fails` 实测如此），push 阶段 definite 则 git 到过 remote 也必有文本；只有「子进程根本没跑起来 / 没有留下判定」才会让消息里什么都没有。② 同一宿主同一时期在 `plugin/test/claim-protocol-concurrency.test.mjs` 实测到 `error: cannot fork() for git-upload-pack … Resource temporarily unavailable`（见 `tasks/gap-claim-cas-ls-remote-fork-eagain.md` 立案读数）。**对照**：若这一类为真，那么把子进程直接杀掉（等价形态：status=null、无 stderr）应当得到**与 Finding 同形**的消息 —— 实测 `no-verdict-child-killed` 改前逐字相同。**这是假说，不作结论**：本机无法在 vivo 逼出 spawn EAGAIN（`bash -c 'ulimit -u <n>; node …'` 会在 node 建线程时先崩：`Assertion failed: (0) == (uv_thread_create(…))`，因为 RLIMIT_NPROC 按 uid 计而本机 uid 常驻 5000+ 进程），所以只能以 SIGKILL 的等价形态驱动该代码路径。
+
+**直接判定**：该读数**结构上不可判别** —— 这不是「三种成因都查不到」，而是「代码把三种不同事实折叠成同一句话」。这正是 AC3 要修的根因，也是本任务唯一被**证伪性对照**钉住的结论；「无判定」只是最可能的**假说**（按硬规则 4 推论四，不以结论投递）。
+
+### AC3 处置：修根因（折叠），不新增未测量的重试
+
+`casWriteLedger` 原来把 4 种情形折成一句 `definite-failure`：本地 `hash-object`/`mktree`/`commit-tree` 失败、子进程无判定、`push` 被 definite 文案命中；并且 `gitRun` 丢掉了 `res.error`（spawn 失败）与 `res.signal`（被杀）。处置：
+
+- 新增 `gitFailure(stage, res)` + `describeGitFailure(f)`：每条失败都带 `stage exit signal spawnError stderr`；`exit=none` 表示「没有退出码」、`signal=…` 表示「进程被杀」、`spawnError=…` 表示「进程没起来」、`stderr="(empty)"` 表示「它什么也没说」。四者不再互相同形（硬规则 3/3b）。
+- 判定值分叉：本地构建失败 ⇒ **`local-write-failure`**（文案：`the canonical ledger commit could not be built locally … — the canonical ref was NOT written to <remote>`）；`push` 阶段 definite ⇒ 保持 **`remote-failure`**；`cas-contended` 追加 `last write exchange: …`（让「每次都真被拒」与「每次都没跑成」可分辨）。
+- stderr 通道的前缀也换成判定自身的名字（原来一律写 `remote-failure:`，本地失败会被念成远端失败）。
+- reclaim 路径同一原则同一处修（硬规则 5b）。
+
+**未加有界重试，理由（可证伪，硬规则 12）**：本机取不到该类发生率（上面那条 ulimit 读数），不为无发生率的机制开口子；改为**让复发自带证据** —— 复发时消息里会直接出现 `exit=none`/`spawnError=…`。触发条件写成可查：任何一次运行的 reason 出现 `stage=hash-object|mktree|commit-tree` 且 (`exit=none` 或 `spawnError=`) ⇒ 发生率 ≥1，届时再加有界重试（该类的重试是安全的：什么都还没发出去，CAS 的 expected-old-OID 仍然成立）。
+
+**回归载体（不是一次性读数）**：`plugin/test/claim-settlement-recovery.test.mjs` 新增 `AC-1038/h` 臂 —— 真实 entry point + 只注入一处失败的 git wrapper（其余调用仍经过本 run 的 remote guard，故 `AC-1038/g` 的隔离读数继续覆盖它），逐条断言三个判定值与 `stage`/`exit`/`signal`/`spawnError`/`stderr` 字段，末尾用无注入的 release 作正控制。折叠若被重新引入，该臂立刻红。
+
 ## AC
 
-- [ ] AC1 **取假读数**：把该 ref 写入失败的真实 `git` stderr（截断到合理长度）与退出码带进断言消息。改前读数：消息中不含 `stderr=` / `exit=` ⇒ 改后必须含；贴出改前/改后两条消息原文。
-- [ ] AC2 **判别**：用 AC1 带来的 stderr 与退出码判定属于「并发 CAS 失败」、「权限失败」还是「可重试的瞬时失败」（或「解析折叠」），并把判别所用的命令与读数写进任务体。该判定必须附一个**若该解释为假则读数会不同**的对照（硬规则 4 推论四）；给不出对照 ⇒ 降为假说，不作结论。
-- [ ] AC3 **处置**：判定为可重试 ⇒ 有界重试后该臂绿；判定为真失败 / 解析折叠 ⇒ 修根因（若为解析折叠，须把「读不懂」与「写失败」分成两个**不同**的判定值，而不是共用一句失败话术），并贴同一条命令修前/修后读数。
+- [x] AC1 **取假读数**：把该 ref 写入失败的真实 `git` stderr（截断到合理长度）与退出码带进断言消息。改前读数：消息中不含 `stderr=` / `exit=` ⇒ 改后必须含；贴出改前/改后两条消息原文。→ 见「AC1」：改前 `stderr=`/`exit=` 各 0 次；改后 `stage=hash-object exit=128 … stderr="fatal: shim-injected object store failure"`。
+- [x] AC2 **判别**：用 AC1 带来的 stderr 与退出码判定属于「并发 CAS 失败」、「权限失败」还是「可重试的瞬时失败」（或「解析折叠」），并把判别所用的命令与读数写进任务体。该判定必须附一个**若该解释为假则读数会不同**的对照（硬规则 4 推论四）；给不出对照 ⇒ 降为假说，不作结论。→ 见「AC2」：CAS/权限/解析折叠三条被对照**证伪**；「无判定」为**假说**并附其对照。
+- [x] AC3 **处置**：判定为可重试 ⇒ 有界重试后该臂绿；判定为真失败 / 解析折叠 ⇒ 修根因（若为解析折叠，须把「读不懂」与「写失败」分成两个**不同**的判定值，而不是共用一句失败话术），并贴同一条命令修前/修后读数。→ 见「AC3」：根因＝折叠，已拆成 `local-write-failure` / `remote-failure` 两个判定值 + 五个证据字段；同一命令改前/改后读数见 AC1 表；未加重试的理由与触发条件已写明。
 
 ## DoD
 
-- [ ] AC1 的改前/改后消息原文贴入任务体
-- [ ] AC2 的判据、命令、读数与「若为假则不同」的对照贴入任务体
-- [ ] `node --test plugin/test/claim-settlement-recovery.test.mjs` 全绿（`# fail 0`）
-- [ ] 该文件自带的注入臂仍能把它驱动成红：至少贴 `QUAY_AC1038_ARMS` 中一条（如 `settle-wrong-identity` 或 `late-unqualified`）的 exit 与失败行，证明绿不是空转
+- [x] AC1 的改前/改后消息原文贴入任务体 → 见「AC1」两段原文与对照表。
+- [x] AC2 的判据、命令、读数与「若为假则不同」的对照贴入任务体 → 见「AC2」判别命令 1/2、四条结论与各自对照。
+- [x] `node --test plugin/test/claim-settlement-recovery.test.mjs` 全绿（`# fail 0`）→ 实测 `ℹ tests 8 / ℹ pass 8 / ℹ fail 0`（含新增 `AC-1038/h`）。
+- [x] 该文件自带的注入臂仍能把它驱动成红：至少贴 `QUAY_AC1038_ARMS` 中一条（如 `settle-wrong-identity` 或 `late-unqualified`）的 exit 与失败行，证明绿不是空转 → `QUAY_AC1038_ARMS=settle-wrong-identity` ⇒ `exit=1`，`AssertionError: AC-1038/c the replacement claim must survive a stale recovery: the canonical entry changed` / `AC-1038/d a delayed settlement must not touch the newer claim: the canonical entry changed` / `AC-1038/e a late settlement removed a newer generation: the replacement marker oid changed`（3 red）；`QUAY_AC1038_ARMS=late-unqualified` ⇒ `exit=1`，同三条臂红（`… the marker oid changed`）；`QUAY_AC1038_ARMS=replay-double` ⇒ `exit=1`，`AC-1038/b crash replay applied the terminal effect twice: …`（1 red）。默认（无注入）⇒ 8/8 绿。
+
+该轴仍暗,理由:本次改动只在单文件 `plugin/scripts/claim-task.ts` 内新增失败诊断取值与消息字段（外加其载体的测试臂），未新增模块间依赖；未运行 archguard，故没有真实 L_D/L_G 读数。
 
 ## Touches
 

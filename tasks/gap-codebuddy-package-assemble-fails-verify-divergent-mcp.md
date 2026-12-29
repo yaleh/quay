@@ -167,8 +167,9 @@ AC2 判定既不是仓库态敏感缺陷、也不是装配实现缺陷 ⇒ 处�
 
 ### DoD 读数
 
-- `node --test plugin/test/codebuddy-plugin-package.test.mjs` → `ℹ tests 19` / `ℹ pass 19` / `ℹ fail 0`（本会话内多次连续复跑，见下"复跑"行）。
+- `node --test plugin/test/codebuddy-plugin-package.test.mjs` → `ℹ tests 19` / `ℹ pass 19` / `ℹ fail 0`。本会话复跑共 7 次：改动中间版 4 次 + 合并 `develop` 后的最终版 3 次（`/tmp/cbp-probe/final-{1,2,3}.txt`），每次 exit 0。
 - 下一次真实装配失败自带原因：由 AC1 的改后消息为证，且这两臂**每次运行**都把消息原文打出来（`t.diagnostic`），不是一次性贴图。
+- 与 fan-in 同一条 scoped 门：`bash scripts/test.sh --for-task gap-codebuddy-package-assemble-fails-verify-divergent-mcp --allow-thin` → `EXIT=0`，日志内 `ℹ tests 19 / ℹ pass 19 / ℹ fail 0`；`worker-driver.ts --verify-run` → `{"exitCode":0,"classification":"green","mustFix":[],"baselineAvailable":true}`。
 
 ### ADR-007 暗轴
 
@@ -186,7 +187,7 @@ AC2 判定既不是仓库态敏感缺陷、也不是装配实现缺陷 ⇒ 处�
 
 - [x] AC1 的改前/改后消息原文贴入任务体（含那次"必然失败的装配"的完整命令与输出） → Evidence/AC1（含 ENOTDIR / EACCES / 用法错三类驱动命令与逐字输出）。
 - [x] AC2 的 ≥5 次复跑读数、判别依据与"若为假则不同"的对照贴入任务体 → Evidence/AC2（6 次串行表 + 32 路并发 + D1–D4 注入表 + 取假判据）。
-- [x] `node --test plugin/test/codebuddy-plugin-package.test.mjs` 全绿（`# fail 0`），且下一次真实装配失败会自带原因（以 AC1 的改后消息为证） → `ℹ tests 19 / ℹ pass 19 / ℹ fail 0`；原因可见性由 `diagnose()` 与两臂的 `t.diagnostic` 每次运行输出。
+- [x] `node --test plugin/test/codebuddy-plugin-package.test.mjs` 全绿（`# fail 0`），且下一次真实装配失败会自带原因（以 AC1 的改后消息为证） → 最终版合并 `develop` 后连续 3 次 `ℹ tests 19 / ℹ pass 19 / ℹ fail 0`；原因可见性由 `diagnose()` 与两臂的 `t.diagnostic` 每次运行输出。
 
 ## Touches
 
