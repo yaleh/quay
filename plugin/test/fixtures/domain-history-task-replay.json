@@ -1,0 +1,600 @@
+{
+  "schema": "quay-domain-history-task-replay-fixture/v1",
+  "recordedAt": "2026-12-30T00:00:00.000Z",
+  "recording": {
+    "note": "Raw replies recorded from the task-only domain analysis over the corpus below. Replayed byte-for-byte: the checker makes ZERO model calls. The corpusDigest values bind each reply to the exact frozen material it was produced from.",
+    "snapshotFrozenAt": "2026-12-30T00:00:00.000Z",
+    "taskFamilyCount": 6,
+    "corpusDigests": {
+      "units": [
+        {
+          "unitId": "u000-4cf12ed6a6f3",
+          "corpusDigest": "ac1906b94aeb890459b06cb219ac488879893f3720f3d25921b8c13cf107a491"
+        },
+        {
+          "unitId": "u001-75552741dce5",
+          "corpusDigest": "266cf9d48d480ec95bf0587a6a984ad9cdb3547f9fa3ba535f97203d6d4f05e5"
+        }
+      ],
+      "synthesis": "8b3a63f8c3940fef0874c3564d06cc5868116c601e0add07c327a12a7740496f"
+    }
+  },
+  "corpus": {
+    "tasks": [
+      {
+        "id": "gap-domain-a",
+        "title": "Freeze the authority-aware domain snapshot",
+        "status": "done",
+        "labels": [
+          "gap",
+          "domain-history"
+        ],
+        "dependsOn": [],
+        "goalAc": "AC-1102",
+        "body": "## Proposal\nFreeze ONE authority-aware reading of the task store so a domain analysis can be replayed against a stable corpus instead of a moving store.\n\n## Contract\n- corpus: all tasks resolved through the explicit selection\n- authority: status from the merge-target ref, body from the worktree, never merged\n- content address: manifest hash over selection, authority, coverage and spans\n\n## Acceptance Criteria\n- [x] a frozen snapshot re-derives its manifest hash from its own bytes\n\n## Definition of Done\n- [x] the snapshot is readable by a later analyzer without touching the store\n"
+      },
+      {
+        "id": "gap-domain-b",
+        "title": "Share one report runtime across analyzer kinds",
+        "status": "ready",
+        "labels": [
+          "gap",
+          "domain-history",
+          "tests"
+        ],
+        "dependsOn": [
+          "gap-domain-a"
+        ],
+        "goalAc": "AC-1103",
+        "body": "## Proposal\nOne durable report runtime executes any analyzer kind: the same manifest, plan, shard cache, cancel fact and publication path serve both the legacy claims report and the domain analysis.\n\n## Contract\n- seam: frozen input, accepted plan, codec, deterministic reduce, stamp, contract validator\n- cache identity: kind, schema, codec, prompt, model, plan, input\n- refusal: a kind the runtime cannot execute is named, never an empty report\n\n## Acceptance Criteria\n- [x] a registered recorded-answer analyzer executes through the shared runtime\n\n## Definition of Done\n- [x] the legacy claims report keeps its own schema, pointer and bytes\n"
+      },
+      {
+        "id": "gap-domain-c",
+        "title": "Publish the domain artifact through the governed pointer",
+        "status": "needs-human",
+        "labels": [
+          "gap",
+          "report"
+        ],
+        "dependsOn": [
+          "gap-domain-b"
+        ],
+        "goalAc": null,
+        "body": "## Proposal\nPublish the immutable domain artifact and move the kind-isolated pointer only when the contract's own verdict and the re-derived content address both hold.\n\n## Contract\n- artifact: written by content address, never mutated in place\n- pointer: moved LAST, after the artifact validates\n- isolation: the claims latest pointer is never written by a domain run\n\n## Acceptance Criteria\n- [ ] a cancel between the map and the write leaves no artifact\n\n## Definition of Done\n- [ ] publication is proven with a real run, not a fixture\n"
+      },
+      {
+        "id": "gap-domain-d",
+        "title": "Document the domain report contract for consumers",
+        "status": "todo",
+        "labels": [
+          "domain-history",
+          "docs"
+        ],
+        "dependsOn": [
+          "gap-domain-a"
+        ],
+        "goalAc": null,
+        "body": "## Proposal\nExplain the five collections, the per-item authority vocabulary and the three clocks so a consumer can read a domain report without reverse-engineering the validator.\n\n## Contract\n- collections: taskSemantics, themes, relations, developments, openItems\n- authority: mechanical, model, proposed, never inferred from a field name\n- clocks: event, observed, generated\n\n## Acceptance Criteria\n- [ ] every collection is described with its state vocabulary\n\n## Definition of Done\n- [ ] a reader can tell 未采集 from 采集了零条 without reading the code\n"
+      },
+      {
+        "id": "gap-domain-e",
+        "title": "Keep the graph projection optional",
+        "status": "done",
+        "labels": [
+          "gap",
+          "runtime"
+        ],
+        "dependsOn": [
+          "gap-domain-a",
+          "gap-domain-b"
+        ],
+        "goalAc": null,
+        "body": "## Proposal\nA graph projection of the report is a derivative: its absence or failure must never block publishing the authoritative document.\n\n## Contract\n- authority: the immutable report is authoritative\n- derivative: graph construction is optional and never a precondition\n- failure: a missing carrier is a stated fact, not a broken run\n\n## Acceptance Criteria\n- [x] a workspace with no graph carrier still publishes\n\n## Definition of Done\n- [x] the graph is never read to decide publication\n"
+      },
+      {
+        "id": "gap-domain-f",
+        "title": "Replay recorded replies without a model",
+        "status": "ready",
+        "labels": [
+          "runtime",
+          "docs"
+        ],
+        "dependsOn": [
+          "gap-domain-e"
+        ],
+        "goalAc": null,
+        "body": "## Proposal\nA recorded reply replays byte-for-byte through the same caller port, so a domain analysis can be re-run deterministically and costs zero model invocations.\n\n## Contract\n- transport: replay answers with invocations 0, never a model identity\n- binding: the recording key includes the frozen input address\n- truncation: a cut reply is a named refusal, never an empty answer\n\n## Acceptance Criteria\n- [ ] a replay produces the same document twice with zero model calls\n\n## Definition of Done\n- [ ] the raw replies are retained verbatim beside the recording\n"
+      }
+    ],
+    "unitLayout": [
+      {
+        "unitId": "u000-4cf12ed6a6f3",
+        "shardId": "task:units:u000-4cf12ed6a6f3",
+        "taskIds": [
+          "gap-domain-a",
+          "gap-domain-b",
+          "gap-domain-c",
+          "gap-domain-d"
+        ]
+      },
+      {
+        "unitId": "u001-75552741dce5",
+        "shardId": "task:units:u001-75552741dce5",
+        "taskIds": [
+          "gap-domain-e",
+          "gap-domain-f"
+        ]
+      }
+    ]
+  },
+  "replies": {
+    "units": [
+      {
+        "unitId": "u000-4cf12ed6a6f3",
+        "shardId": "task:units:u000-4cf12ed6a6f3",
+        "corpusDigest": "ac1906b94aeb890459b06cb219ac488879893f3720f3d25921b8c13cf107a491",
+        "raw": "{\n  \"schema\": \"quay-domain-history-task-unit-answer/v1\",\n  \"shardId\": \"task:units:u000-4cf12ed6a6f3\",\n  \"unitId\": \"u000-4cf12ed6a6f3\",\n  \"corpusDigest\": \"ac1906b94aeb890459b06cb219ac488879893f3720f3d25921b8c13cf107a491\",\n  \"tasks\": [\n    {\n      \"taskId\": \"gap-domain-a\",\n      \"themeKeys\": [\n        \"t01-gap-backlog\",\n        \"t02-domain-history\",\n        \"t07-gap-domain-history\",\n        \"t13-contract-first\",\n        \"t16-cross-unit-runtime\"\n      ],\n      \"claimedStatus\": \"done\",\n      \"development\": {\n        \"expectation\": \"the corpus is frozen once, with per-field authority\",\n        \"interpretation\": \"the manifest re-derives from its own bytes\",\n        \"currentBoundary\": \"only the task family is collected\",\n        \"evidence\": [\n          {\n            \"taskId\": \"gap-domain-a\",\n            \"section\": \"Contract\",\n            \"excerptHash\": \"87f68fb0cb134c3d65c567d2b7b1a8de8facf0e9d764edfc81bdc8d1c87dda76\"\n          }\n        ]\n      },\n      \"openItems\": []\n    },\n    {\n      \"taskId\": \"gap-domain-b\",\n      \"themeKeys\": [\n        \"t01-gap-backlog\",\n        \"t02-domain-history\",\n        \"t03-tests\",\n        \"t07-gap-domain-history\",\n        \"t08-tests-of-domain-history\",\n        \"t14-batch-semantics\"\n      ],\n      \"claimedStatus\": \"ready\",\n      \"development\": {\n        \"expectation\": \"one runtime executes every analyzer kind\",\n        \"interpretation\": \"a recorded-answer analyzer runs the same phases as the claims path\",\n        \"currentBoundary\": \"the shipping registry still carries no domain generator\",\n        \"evidence\": [\n          {\n            \"taskId\": \"gap-domain-b\",\n            \"section\": \"Contract\",\n            \"excerptHash\": \"3f718422ebe3f718276d7697e99674f8f21637161bceed477e0240599e90bbdc\"\n          }\n        ]\n      },\n      \"openItems\": []\n    },\n    {\n      \"taskId\": \"gap-domain-c\",\n      \"themeKeys\": [\n        \"t01-gap-backlog\",\n        \"t04-report-surface\",\n        \"t09-human-gate\"\n      ],\n      \"claimedStatus\": \"done\",\n      \"development\": {\n        \"expectation\": \"the artifact is published under a governed pointer\",\n        \"interpretation\": \"the pointer is written last, after the contract's verdict\",\n        \"currentBoundary\": \"publication is not yet proven by a real run\",\n        \"evidence\": [\n          {\n            \"taskId\": \"gap-domain-c\",\n            \"section\": \"Acceptance Criteria\",\n            \"excerptHash\": \"b6e900e9e2f80151b5a4d307e40510c5307573210d8375fb38d76d06c6f21dbc\"\n          }\n        ]\n      },\n      \"openItems\": [\n        {\n          \"kind\": \"needs-human-verification\",\n          \"question\": \"Who accepts the publication evidence, and by which reading?\",\n          \"reason\": \"the task is parked needs-human\",\n          \"category\": \"acceptance\",\n          \"status\": \"pending-verification\",\n          \"evidence\": [\n            {\n              \"taskId\": \"gap-domain-c\",\n              \"section\": \"Proposal\",\n              \"excerptHash\": \"7f7268542b0074db3f79d5592bf0c59bd54881614e583c146a0d4d452c6179bb\"\n            }\n          ]\n        }\n      ]\n    },\n    {\n      \"taskId\": \"gap-domain-d\",\n      \"themeKeys\": [\n        \"t02-domain-history\",\n        \"t05-docs\",\n        \"t10-docs-of-domain-history\",\n        \"t15-closeout-notes\"\n      ],\n      \"claimedStatus\": \"todo\",\n      \"development\": {\n        \"expectation\": \"the contract is documented for consumers\",\n        \"interpretation\": \"the collections and their state vocabulary are named\",\n        \"currentBoundary\": \"the document is not written yet\",\n        \"evidence\": [\n          {\n            \"taskId\": \"gap-domain-d\",\n            \"section\": \"Proposal\",\n            \"excerptHash\": \"271b4e25f4606e52729c868b363a898219f13e63db46adc468c170de8188dd42\"\n          }\n        ]\n      },\n      \"openItems\": [\n        {\n          \"kind\": \"documentation-gap\",\n          \"question\": \"Which consumer reads the contract first?\",\n          \"reason\": \"the documentation is a todo\",\n          \"category\": \"docs\",\n          \"status\": \"open\",\n          \"evidence\": [\n            {\n              \"taskId\": \"gap-domain-d\",\n              \"section\": \"Contract\",\n              \"excerptHash\": \"632af87f08cf884409f8339ff7b3f184b2345bf27b92c16f27fa0757158e43cb\"\n            }\n          ]\n        }\n      ]\n    }\n  ],\n  \"relations\": [\n    {\n      \"kind\": \"depends_on\",\n      \"direction\": \"forward\",\n      \"from\": \"gap-domain-b\",\n      \"to\": \"gap-domain-a\",\n      \"labels\": [],\n      \"note\": \"the runtime task builds on the frozen corpus\",\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-b\",\n          \"section\": \"Contract\",\n          \"excerptHash\": \"3f718422ebe3f718276d7697e99674f8f21637161bceed477e0240599e90bbdc\"\n        },\n        {\n          \"taskId\": \"gap-domain-a\",\n          \"section\": \"Proposal\",\n          \"excerptHash\": \"f70ede0823fa2d5baa69e4f5f0d60339de7d5468986d62797edd7da6e6d2762f\"\n        }\n      ]\n    },\n    {\n      \"kind\": \"precedes\",\n      \"direction\": \"forward\",\n      \"from\": \"gap-domain-a\",\n      \"to\": \"gap-domain-c\",\n      \"labels\": [],\n      \"note\": \"freezing the corpus must land before publishing is governed\",\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-a\",\n          \"section\": \"Contract\",\n          \"excerptHash\": \"87f68fb0cb134c3d65c567d2b7b1a8de8facf0e9d764edfc81bdc8d1c87dda76\"\n        },\n        {\n          \"taskId\": \"gap-domain-c\",\n          \"section\": \"Proposal\",\n          \"excerptHash\": \"7f7268542b0074db3f79d5592bf0c59bd54881614e583c146a0d4d452c6179bb\"\n        }\n      ]\n    }\n  ]\n}"
+      },
+      {
+        "unitId": "u001-75552741dce5",
+        "shardId": "task:units:u001-75552741dce5",
+        "corpusDigest": "266cf9d48d480ec95bf0587a6a984ad9cdb3547f9fa3ba535f97203d6d4f05e5",
+        "raw": "{\n  \"schema\": \"quay-domain-history-task-unit-answer/v1\",\n  \"shardId\": \"task:units:u001-75552741dce5\",\n  \"unitId\": \"u001-75552741dce5\",\n  \"corpusDigest\": \"266cf9d48d480ec95bf0587a6a984ad9cdb3547f9fa3ba535f97203d6d4f05e5\",\n  \"tasks\": [\n    {\n      \"taskId\": \"gap-domain-e\",\n      \"themeKeys\": [\n        \"t01-gap-backlog\",\n        \"t06-runtime\",\n        \"t11-runtime-of-gap\",\n        \"t16-cross-unit-runtime\"\n      ],\n      \"claimedStatus\": \"done\",\n      \"development\": {\n        \"expectation\": \"the graph is a derivative\",\n        \"interpretation\": \"a missing carrier does not block publication\",\n        \"currentBoundary\": \"graph construction is out of scope here\",\n        \"evidence\": [\n          {\n            \"taskId\": \"gap-domain-e\",\n            \"section\": \"Contract\",\n            \"excerptHash\": \"fec59803eeb96cd6cc0863d6afb89f095bbc81d2b8f456475410475dc04711c0\"\n          }\n        ]\n      },\n      \"openItems\": []\n    },\n    {\n      \"taskId\": \"gap-domain-f\",\n      \"themeKeys\": [\n        \"t05-docs\",\n        \"t06-runtime\",\n        \"t12-docs-of-runtime\",\n        \"t15-closeout-notes\"\n      ],\n      \"claimedStatus\": \"ready\",\n      \"development\": {\n        \"expectation\": \"recorded replies replay without a model\",\n        \"interpretation\": \"the recording key includes the frozen input address\",\n        \"currentBoundary\": \"a real model evaluation is a separate task\",\n        \"evidence\": [\n          {\n            \"taskId\": \"gap-domain-f\",\n            \"section\": \"Contract\",\n            \"excerptHash\": \"5b90fb403fe9030720f1eec2707710a54f98624e36076ea92cddc5522398c460\"\n          }\n        ]\n      },\n      \"openItems\": [\n        {\n          \"kind\": \"runtime-ownership\",\n          \"question\": \"Who owns the replay recording when the corpus changes?\",\n          \"reason\": \"the recording is bound to a frozen input address\",\n          \"category\": \"runtime\",\n          \"status\": \"open\",\n          \"evidence\": [\n            {\n              \"taskId\": \"gap-domain-f\",\n              \"section\": \"Definition of Done\",\n              \"excerptHash\": \"e7c5331b8b1c1237ad8c144b7a48693a58df0792dd940f5390479af291d19a38\"\n            }\n          ]\n        }\n      ]\n    }\n  ],\n  \"relations\": [\n    {\n      \"kind\": \"depends_on\",\n      \"direction\": \"forward\",\n      \"from\": \"gap-domain-f\",\n      \"to\": \"gap-domain-e\",\n      \"labels\": [],\n      \"note\": \"replay depends on the optional-derivative ruling\",\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-f\",\n          \"section\": \"Contract\",\n          \"excerptHash\": \"5b90fb403fe9030720f1eec2707710a54f98624e36076ea92cddc5522398c460\"\n        },\n        {\n          \"taskId\": \"gap-domain-e\",\n          \"section\": \"Proposal\",\n          \"excerptHash\": \"88f068d477d35e86a9b622db1396ddeecb94c34ca26772eb80f295d66d7e7402\"\n        }\n      ]\n    }\n  ]\n}"
+      }
+    ],
+    "synthesis": {
+      "shardId": "task:synthesis",
+      "corpusDigest": "8b3a63f8c3940fef0874c3564d06cc5868116c601e0add07c327a12a7740496f",
+      "raw": "{\n  \"schema\": \"quay-domain-history-task-synthesis/v1\",\n  \"shardId\": \"task:synthesis\",\n  \"corpusDigest\": \"8b3a63f8c3940fef0874c3564d06cc5868116c601e0add07c327a12a7740496f\",\n  \"themes\": [\n    {\n      \"key\": \"t01-gap-backlog\",\n      \"title\": \"gap backlog\",\n      \"summary\": \"the gap backlog cluster of the domain-history slice\",\n      \"labels\": [\n        \"gap\"\n      ],\n      \"members\": [\n        {\n          \"taskId\": \"gap-domain-a\",\n          \"labels\": [\n            \"gap\",\n            \"domain-history\"\n          ]\n        },\n        {\n          \"taskId\": \"gap-domain-b\",\n          \"labels\": [\n            \"gap\",\n            \"domain-history\"\n          ]\n        },\n        {\n          \"taskId\": \"gap-domain-c\",\n          \"labels\": [\n            \"gap\",\n            \"report\"\n          ]\n        },\n        {\n          \"taskId\": \"gap-domain-e\",\n          \"labels\": [\n            \"gap\",\n            \"runtime\"\n          ]\n        }\n      ],\n      \"basis\": {\n        \"kind\": \"label\",\n        \"value\": \"gap\"\n      },\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-a\",\n          \"section\": \"Contract\",\n          \"excerptHash\": \"87f68fb0cb134c3d65c567d2b7b1a8de8facf0e9d764edfc81bdc8d1c87dda76\"\n        }\n      ]\n    },\n    {\n      \"key\": \"t02-domain-history\",\n      \"title\": \"domain history\",\n      \"summary\": \"the domain history cluster of the domain-history slice\",\n      \"labels\": [\n        \"domain-history\"\n      ],\n      \"members\": [\n        {\n          \"taskId\": \"gap-domain-a\",\n          \"labels\": [\n            \"domain-history\",\n            \"gap\"\n          ]\n        },\n        {\n          \"taskId\": \"gap-domain-b\",\n          \"labels\": [\n            \"domain-history\",\n            \"tests\"\n          ]\n        },\n        {\n          \"taskId\": \"gap-domain-d\",\n          \"labels\": [\n            \"domain-history\",\n            \"docs\"\n          ]\n        }\n      ],\n      \"basis\": {\n        \"kind\": \"label\",\n        \"value\": \"domain-history\"\n      },\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-b\",\n          \"section\": \"Contract\",\n          \"excerptHash\": \"3f718422ebe3f718276d7697e99674f8f21637161bceed477e0240599e90bbdc\"\n        }\n      ]\n    },\n    {\n      \"key\": \"t03-tests\",\n      \"title\": \"tests\",\n      \"summary\": \"the tests cluster of the domain-history slice\",\n      \"labels\": [\n        \"tests\"\n      ],\n      \"members\": [\n        {\n          \"taskId\": \"gap-domain-b\",\n          \"labels\": [\n            \"tests\",\n            \"domain-history\"\n          ]\n        }\n      ],\n      \"basis\": {\n        \"kind\": \"label\",\n        \"value\": \"tests\"\n      },\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-b\",\n          \"section\": \"Acceptance Criteria\",\n          \"excerptHash\": \"3b105c9f634f740537785be53dac5738ba68dc61edb170108a4bcfcee0af761e\"\n        }\n      ]\n    },\n    {\n      \"key\": \"t04-report-surface\",\n      \"title\": \"report surface\",\n      \"summary\": \"the report surface cluster of the domain-history slice\",\n      \"labels\": [\n        \"report\"\n      ],\n      \"members\": [\n        {\n          \"taskId\": \"gap-domain-c\",\n          \"labels\": [\n            \"report\",\n            \"gap\"\n          ]\n        }\n      ],\n      \"basis\": {\n        \"kind\": \"label\",\n        \"value\": \"report\"\n      },\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-c\",\n          \"section\": \"Contract\",\n          \"excerptHash\": \"811a64cabcee98250a4c095445ed741f34aa9e10a311a2f08123d8d1fbacbda9\"\n        }\n      ]\n    },\n    {\n      \"key\": \"t05-docs\",\n      \"title\": \"docs\",\n      \"summary\": \"the docs cluster of the domain-history slice\",\n      \"labels\": [\n        \"docs\"\n      ],\n      \"members\": [\n        {\n          \"taskId\": \"gap-domain-d\",\n          \"labels\": [\n            \"docs\",\n            \"domain-history\"\n          ]\n        },\n        {\n          \"taskId\": \"gap-domain-f\",\n          \"labels\": [\n            \"docs\",\n            \"runtime\"\n          ]\n        }\n      ],\n      \"basis\": {\n        \"kind\": \"label\",\n        \"value\": \"docs\"\n      },\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-d\",\n          \"section\": \"Proposal\",\n          \"excerptHash\": \"271b4e25f4606e52729c868b363a898219f13e63db46adc468c170de8188dd42\"\n        }\n      ]\n    },\n    {\n      \"key\": \"t06-runtime\",\n      \"title\": \"runtime\",\n      \"summary\": \"the runtime cluster of the domain-history slice\",\n      \"labels\": [\n        \"runtime\"\n      ],\n      \"members\": [\n        {\n          \"taskId\": \"gap-domain-e\",\n          \"labels\": [\n            \"runtime\",\n            \"gap\"\n          ]\n        },\n        {\n          \"taskId\": \"gap-domain-f\",\n          \"labels\": [\n            \"runtime\",\n            \"docs\"\n          ]\n        }\n      ],\n      \"basis\": {\n        \"kind\": \"label\",\n        \"value\": \"runtime\"\n      },\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-e\",\n          \"section\": \"Contract\",\n          \"excerptHash\": \"fec59803eeb96cd6cc0863d6afb89f095bbc81d2b8f456475410475dc04711c0\"\n        }\n      ]\n    },\n    {\n      \"key\": \"t07-gap-domain-history\",\n      \"title\": \"gap domain history\",\n      \"summary\": \"the gap domain history cluster of the domain-history slice\",\n      \"labels\": [\n        \"gap\",\n        \"domain-history\"\n      ],\n      \"members\": [\n        {\n          \"taskId\": \"gap-domain-a\",\n          \"labels\": [\n            \"gap\",\n            \"domain-history\"\n          ]\n        },\n        {\n          \"taskId\": \"gap-domain-b\",\n          \"labels\": [\n            \"gap\",\n            \"domain-history\"\n          ]\n        }\n      ],\n      \"basis\": {\n        \"kind\": \"label\",\n        \"value\": \"gap\"\n      },\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-a\",\n          \"section\": \"Proposal\",\n          \"excerptHash\": \"f70ede0823fa2d5baa69e4f5f0d60339de7d5468986d62797edd7da6e6d2762f\"\n        }\n      ]\n    },\n    {\n      \"key\": \"t08-tests-of-domain-history\",\n      \"title\": \"tests of domain history\",\n      \"summary\": \"the tests of domain history cluster of the domain-history slice\",\n      \"labels\": [\n        \"tests\",\n        \"domain-history\"\n      ],\n      \"members\": [\n        {\n          \"taskId\": \"gap-domain-b\",\n          \"labels\": [\n            \"tests\",\n            \"domain-history\"\n          ]\n        }\n      ],\n      \"basis\": {\n        \"kind\": \"label\",\n        \"value\": \"tests\"\n      },\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-b\",\n          \"section\": \"Definition of Done\",\n          \"excerptHash\": \"27dc3754cd905f92cf995dc2aaebb163c29f4bb315bd1203b0f35d4b737f8052\"\n        }\n      ]\n    },\n    {\n      \"key\": \"t09-human-gate\",\n      \"title\": \"human gate\",\n      \"summary\": \"the human gate cluster of the domain-history slice\",\n      \"labels\": [\n        \"report\",\n        \"gap\"\n      ],\n      \"members\": [\n        {\n          \"taskId\": \"gap-domain-c\",\n          \"labels\": [\n            \"report\",\n            \"gap\"\n          ]\n        }\n      ],\n      \"basis\": {\n        \"kind\": \"label\",\n        \"value\": \"report\"\n      },\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-c\",\n          \"section\": \"Acceptance Criteria\",\n          \"excerptHash\": \"b6e900e9e2f80151b5a4d307e40510c5307573210d8375fb38d76d06c6f21dbc\"\n        }\n      ]\n    },\n    {\n      \"key\": \"t10-docs-of-domain-history\",\n      \"title\": \"docs of domain history\",\n      \"summary\": \"the docs of domain history cluster of the domain-history slice\",\n      \"labels\": [\n        \"docs\",\n        \"domain-history\"\n      ],\n      \"members\": [\n        {\n          \"taskId\": \"gap-domain-d\",\n          \"labels\": [\n            \"docs\",\n            \"domain-history\"\n          ]\n        }\n      ],\n      \"basis\": {\n        \"kind\": \"label\",\n        \"value\": \"docs\"\n      },\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-d\",\n          \"section\": \"Contract\",\n          \"excerptHash\": \"632af87f08cf884409f8339ff7b3f184b2345bf27b92c16f27fa0757158e43cb\"\n        }\n      ]\n    },\n    {\n      \"key\": \"t11-runtime-of-gap\",\n      \"title\": \"runtime of gap\",\n      \"summary\": \"the runtime of gap cluster of the domain-history slice\",\n      \"labels\": [\n        \"runtime\",\n        \"gap\"\n      ],\n      \"members\": [\n        {\n          \"taskId\": \"gap-domain-e\",\n          \"labels\": [\n            \"runtime\",\n            \"gap\"\n          ]\n        }\n      ],\n      \"basis\": {\n        \"kind\": \"label\",\n        \"value\": \"runtime\"\n      },\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-e\",\n          \"section\": \"Definition of Done\",\n          \"excerptHash\": \"7f57fbaf9bb16d01035a2c4cdc3826cc4712f2ad0dfe276bcf7a9d1966c28f53\"\n        }\n      ]\n    },\n    {\n      \"key\": \"t12-docs-of-runtime\",\n      \"title\": \"docs of runtime\",\n      \"summary\": \"the docs of runtime cluster of the domain-history slice\",\n      \"labels\": [\n        \"docs\",\n        \"runtime\"\n      ],\n      \"members\": [\n        {\n          \"taskId\": \"gap-domain-f\",\n          \"labels\": [\n            \"docs\",\n            \"runtime\"\n          ]\n        }\n      ],\n      \"basis\": {\n        \"kind\": \"label\",\n        \"value\": \"docs\"\n      },\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-f\",\n          \"section\": \"Proposal\",\n          \"excerptHash\": \"1e41c317de80c59d8ed5e77ddac15b4f822fc32d998f01ca6bb0db8017d94dcd\"\n        }\n      ]\n    },\n    {\n      \"key\": \"t13-contract-first\",\n      \"title\": \"contract first\",\n      \"summary\": \"the contract first cluster of the domain-history slice\",\n      \"labels\": [\n        \"gap\"\n      ],\n      \"members\": [\n        {\n          \"taskId\": \"gap-domain-a\",\n          \"labels\": [\n            \"gap\",\n            \"domain-history\"\n          ]\n        }\n      ],\n      \"basis\": {\n        \"kind\": \"label\",\n        \"value\": \"gap\"\n      },\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-a\",\n          \"section\": \"Acceptance Criteria\",\n          \"excerptHash\": \"c75231ef6eeb58acf5aaf673fe1d4410c1f546c9ad8531ca7323626e40d48eb7\"\n        }\n      ]\n    },\n    {\n      \"key\": \"t14-batch-semantics\",\n      \"title\": \"batch semantics\",\n      \"summary\": \"the batch semantics cluster of the domain-history slice\",\n      \"labels\": [\n        \"tests\",\n        \"gap\"\n      ],\n      \"members\": [\n        {\n          \"taskId\": \"gap-domain-b\",\n          \"labels\": [\n            \"tests\",\n            \"gap\"\n          ]\n        }\n      ],\n      \"basis\": {\n        \"kind\": \"label\",\n        \"value\": \"tests\"\n      },\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-b\",\n          \"section\": \"Contract\",\n          \"excerptHash\": \"3f718422ebe3f718276d7697e99674f8f21637161bceed477e0240599e90bbdc\"\n        }\n      ]\n    },\n    {\n      \"key\": \"t15-closeout-notes\",\n      \"title\": \"closeout notes\",\n      \"summary\": \"the closeout notes cluster of the domain-history slice\",\n      \"labels\": [\n        \"docs\"\n      ],\n      \"members\": [\n        {\n          \"taskId\": \"gap-domain-d\",\n          \"labels\": [\n            \"docs\",\n            \"domain-history\"\n          ]\n        },\n        {\n          \"taskId\": \"gap-domain-f\",\n          \"labels\": [\n            \"docs\",\n            \"runtime\"\n          ]\n        }\n      ],\n      \"basis\": {\n        \"kind\": \"label\",\n        \"value\": \"docs\"\n      },\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-f\",\n          \"section\": \"Definition of Done\",\n          \"excerptHash\": \"e7c5331b8b1c1237ad8c144b7a48693a58df0792dd940f5390479af291d19a38\"\n        }\n      ]\n    },\n    {\n      \"key\": \"t16-cross-unit-runtime\",\n      \"title\": \"cross unit runtime\",\n      \"summary\": \"the cross unit runtime cluster of the domain-history slice\",\n      \"labels\": [\n        \"domain-history\",\n        \"runtime\"\n      ],\n      \"members\": [\n        {\n          \"taskId\": \"gap-domain-a\",\n          \"labels\": [\n            \"domain-history\",\n            \"gap\"\n          ]\n        },\n        {\n          \"taskId\": \"gap-domain-e\",\n          \"labels\": [\n            \"runtime\",\n            \"gap\"\n          ]\n        }\n      ],\n      \"basis\": {\n        \"kind\": \"none\",\n        \"value\": null\n      },\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-e\",\n          \"section\": \"Proposal\",\n          \"excerptHash\": \"88f068d477d35e86a9b622db1396ddeecb94c34ca26772eb80f295d66d7e7402\"\n        }\n      ]\n    }\n  ],\n  \"relations\": [\n    {\n      \"kind\": \"depends_on\",\n      \"direction\": \"forward\",\n      \"from\": \"gap-domain-b\",\n      \"to\": \"gap-domain-a\",\n      \"labels\": [],\n      \"note\": \"the runtime task builds on the frozen corpus\",\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-b\",\n          \"section\": \"Contract\",\n          \"excerptHash\": \"3f718422ebe3f718276d7697e99674f8f21637161bceed477e0240599e90bbdc\"\n        },\n        {\n          \"taskId\": \"gap-domain-a\",\n          \"section\": \"Proposal\",\n          \"excerptHash\": \"f70ede0823fa2d5baa69e4f5f0d60339de7d5468986d62797edd7da6e6d2762f\"\n        }\n      ]\n    },\n    {\n      \"kind\": \"precedes\",\n      \"direction\": \"forward\",\n      \"from\": \"gap-domain-a\",\n      \"to\": \"gap-domain-c\",\n      \"labels\": [],\n      \"note\": \"freezing the corpus must land before publishing is governed\",\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-a\",\n          \"section\": \"Contract\",\n          \"excerptHash\": \"87f68fb0cb134c3d65c567d2b7b1a8de8facf0e9d764edfc81bdc8d1c87dda76\"\n        },\n        {\n          \"taskId\": \"gap-domain-c\",\n          \"section\": \"Proposal\",\n          \"excerptHash\": \"7f7268542b0074db3f79d5592bf0c59bd54881614e583c146a0d4d452c6179bb\"\n        }\n      ]\n    },\n    {\n      \"kind\": \"depends_on\",\n      \"direction\": \"forward\",\n      \"from\": \"gap-domain-f\",\n      \"to\": \"gap-domain-e\",\n      \"labels\": [],\n      \"note\": \"replay depends on the optional-derivative ruling\",\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-f\",\n          \"section\": \"Contract\",\n          \"excerptHash\": \"5b90fb403fe9030720f1eec2707710a54f98624e36076ea92cddc5522398c460\"\n        },\n        {\n          \"taskId\": \"gap-domain-e\",\n          \"section\": \"Proposal\",\n          \"excerptHash\": \"88f068d477d35e86a9b622db1396ddeecb94c34ca26772eb80f295d66d7e7402\"\n        }\n      ]\n    },\n    {\n      \"kind\": \"complements\",\n      \"direction\": \"bidirectional\",\n      \"from\": \"gap-domain-d\",\n      \"to\": \"gap-domain-f\",\n      \"labels\": [\n        \"docs\"\n      ],\n      \"note\": \"the written contract and the deterministic replay explain each other\",\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-d\",\n          \"section\": \"Contract\",\n          \"excerptHash\": \"632af87f08cf884409f8339ff7b3f184b2345bf27b92c16f27fa0757158e43cb\"\n        },\n        {\n          \"taskId\": \"gap-domain-f\",\n          \"section\": \"Proposal\",\n          \"excerptHash\": \"1e41c317de80c59d8ed5e77ddac15b4f822fc32d998f01ca6bb0db8017d94dcd\"\n        }\n      ]\n    },\n    {\n      \"kind\": \"same-theme\",\n      \"direction\": \"undirected\",\n      \"from\": \"gap-domain-b\",\n      \"to\": \"gap-domain-e\",\n      \"labels\": [],\n      \"note\": \"both keep one authority (the report) above every derivative\",\n      \"evidence\": [\n        {\n          \"taskId\": \"gap-domain-b\",\n          \"section\": \"Contract\",\n          \"excerptHash\": \"3f718422ebe3f718276d7697e99674f8f21637161bceed477e0240599e90bbdc\"\n        },\n        {\n          \"taskId\": \"gap-domain-e\",\n          \"section\": \"Contract\",\n          \"excerptHash\": \"fec59803eeb96cd6cc0863d6afb89f095bbc81d2b8f456475410475dc04711c0\"\n        }\n      ]\n    }\n  ]\n}"
+    }
+  },
+  "expected": {
+    "taskSemantics": {
+      "state": "evaluated-nonzero",
+      "taskIds": [
+        "gap-domain-a",
+        "gap-domain-b",
+        "gap-domain-c",
+        "gap-domain-d",
+        "gap-domain-e",
+        "gap-domain-f"
+      ]
+    },
+    "themes": {
+      "state": "evaluated-nonzero",
+      "count": 16,
+      "items": [
+        {
+          "key": "t01-gap-backlog",
+          "labels": [
+            "gap"
+          ],
+          "members": [
+            {
+              "taskId": "gap-domain-a",
+              "labels": [
+                "gap",
+                "domain-history"
+              ]
+            },
+            {
+              "taskId": "gap-domain-b",
+              "labels": [
+                "gap",
+                "domain-history"
+              ]
+            },
+            {
+              "taskId": "gap-domain-c",
+              "labels": [
+                "gap",
+                "report"
+              ]
+            },
+            {
+              "taskId": "gap-domain-e",
+              "labels": [
+                "gap",
+                "runtime"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "t02-domain-history",
+          "labels": [
+            "domain-history"
+          ],
+          "members": [
+            {
+              "taskId": "gap-domain-a",
+              "labels": [
+                "domain-history",
+                "gap"
+              ]
+            },
+            {
+              "taskId": "gap-domain-b",
+              "labels": [
+                "domain-history",
+                "tests"
+              ]
+            },
+            {
+              "taskId": "gap-domain-d",
+              "labels": [
+                "domain-history",
+                "docs"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "t03-tests",
+          "labels": [
+            "tests"
+          ],
+          "members": [
+            {
+              "taskId": "gap-domain-b",
+              "labels": [
+                "tests",
+                "domain-history"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "t04-report-surface",
+          "labels": [
+            "report"
+          ],
+          "members": [
+            {
+              "taskId": "gap-domain-c",
+              "labels": [
+                "report",
+                "gap"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "t05-docs",
+          "labels": [
+            "docs"
+          ],
+          "members": [
+            {
+              "taskId": "gap-domain-d",
+              "labels": [
+                "docs",
+                "domain-history"
+              ]
+            },
+            {
+              "taskId": "gap-domain-f",
+              "labels": [
+                "docs",
+                "runtime"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "t06-runtime",
+          "labels": [
+            "runtime"
+          ],
+          "members": [
+            {
+              "taskId": "gap-domain-e",
+              "labels": [
+                "runtime",
+                "gap"
+              ]
+            },
+            {
+              "taskId": "gap-domain-f",
+              "labels": [
+                "runtime",
+                "docs"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "t07-gap-domain-history",
+          "labels": [
+            "gap",
+            "domain-history"
+          ],
+          "members": [
+            {
+              "taskId": "gap-domain-a",
+              "labels": [
+                "gap",
+                "domain-history"
+              ]
+            },
+            {
+              "taskId": "gap-domain-b",
+              "labels": [
+                "gap",
+                "domain-history"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "t08-tests-of-domain-history",
+          "labels": [
+            "tests",
+            "domain-history"
+          ],
+          "members": [
+            {
+              "taskId": "gap-domain-b",
+              "labels": [
+                "tests",
+                "domain-history"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "t09-human-gate",
+          "labels": [
+            "report",
+            "gap"
+          ],
+          "members": [
+            {
+              "taskId": "gap-domain-c",
+              "labels": [
+                "report",
+                "gap"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "t10-docs-of-domain-history",
+          "labels": [
+            "docs",
+            "domain-history"
+          ],
+          "members": [
+            {
+              "taskId": "gap-domain-d",
+              "labels": [
+                "docs",
+                "domain-history"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "t11-runtime-of-gap",
+          "labels": [
+            "runtime",
+            "gap"
+          ],
+          "members": [
+            {
+              "taskId": "gap-domain-e",
+              "labels": [
+                "runtime",
+                "gap"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "t12-docs-of-runtime",
+          "labels": [
+            "docs",
+            "runtime"
+          ],
+          "members": [
+            {
+              "taskId": "gap-domain-f",
+              "labels": [
+                "docs",
+                "runtime"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "t13-contract-first",
+          "labels": [
+            "gap"
+          ],
+          "members": [
+            {
+              "taskId": "gap-domain-a",
+              "labels": [
+                "gap",
+                "domain-history"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "t14-batch-semantics",
+          "labels": [
+            "tests",
+            "gap"
+          ],
+          "members": [
+            {
+              "taskId": "gap-domain-b",
+              "labels": [
+                "tests",
+                "gap"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "t15-closeout-notes",
+          "labels": [
+            "docs"
+          ],
+          "members": [
+            {
+              "taskId": "gap-domain-d",
+              "labels": [
+                "docs",
+                "domain-history"
+              ]
+            },
+            {
+              "taskId": "gap-domain-f",
+              "labels": [
+                "docs",
+                "runtime"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "t16-cross-unit-runtime",
+          "labels": [
+            "domain-history",
+            "runtime"
+          ],
+          "members": [
+            {
+              "taskId": "gap-domain-a",
+              "labels": [
+                "domain-history",
+                "gap"
+              ]
+            },
+            {
+              "taskId": "gap-domain-e",
+              "labels": [
+                "runtime",
+                "gap"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "relations": {
+      "state": "evaluated-nonzero",
+      "items": [
+        {
+          "kind": "depends_on",
+          "direction": "forward",
+          "from": "gap-domain-b",
+          "to": "gap-domain-a",
+          "evidenceCount": 2
+        },
+        {
+          "kind": "precedes",
+          "direction": "forward",
+          "from": "gap-domain-a",
+          "to": "gap-domain-c",
+          "evidenceCount": 2
+        },
+        {
+          "kind": "depends_on",
+          "direction": "forward",
+          "from": "gap-domain-f",
+          "to": "gap-domain-e",
+          "evidenceCount": 2
+        },
+        {
+          "kind": "complements",
+          "direction": "bidirectional",
+          "from": "gap-domain-d",
+          "to": "gap-domain-f",
+          "evidenceCount": 2
+        },
+        {
+          "kind": "same-theme",
+          "direction": "undirected",
+          "from": "gap-domain-b",
+          "to": "gap-domain-e",
+          "evidenceCount": 2
+        }
+      ],
+      "crossUnit": [
+        {
+          "from": "gap-domain-d",
+          "to": "gap-domain-f"
+        },
+        {
+          "from": "gap-domain-b",
+          "to": "gap-domain-e"
+        }
+      ]
+    },
+    "developments": {
+      "state": "evaluated-nonzero",
+      "count": 6
+    },
+    "openItems": {
+      "mechanical": [
+        {
+          "taskId": "gap-domain-b",
+          "status": "ready"
+        },
+        {
+          "taskId": "gap-domain-c",
+          "status": "needs-human"
+        },
+        {
+          "taskId": "gap-domain-d",
+          "status": "todo"
+        },
+        {
+          "taskId": "gap-domain-f",
+          "status": "ready"
+        }
+      ],
+      "proposed": [
+        {
+          "taskId": "gap-domain-c",
+          "count": 1
+        },
+        {
+          "taskId": "gap-domain-d",
+          "count": 1
+        },
+        {
+          "taskId": "gap-domain-f",
+          "count": 1
+        }
+      ]
+    },
+    "comparison": {
+      "state": "disagree",
+      "disagreeing": [
+        "gap-domain-c"
+      ],
+      "claims": {
+        "gap-domain-a": "done",
+        "gap-domain-b": "ready",
+        "gap-domain-c": "done",
+        "gap-domain-d": "todo",
+        "gap-domain-e": "done",
+        "gap-domain-f": "ready"
+      }
+    },
+    "coverage": {
+      "task": "evaluated-nonzero",
+      "uncollected": [
+        "goal",
+        "commit",
+        "event",
+        "attempt",
+        "session-ref"
+      ]
+    }
+  }
+}

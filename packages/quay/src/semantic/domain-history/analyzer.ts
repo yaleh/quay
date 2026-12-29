@@ -129,7 +129,37 @@ export type AnalyzerRefusalCode =
   | "handoff-plan-mismatch"
   | "handoff-reference-mismatch"
   | "handoff-protection-mismatch"
-  | "accepted-source-drift";
+  | "accepted-source-drift"
+  // ── THE TASK/THEME DOMAIN CODEC (AC-1104; `task-codec.ts`). Each code is a DIFFERENT reading of
+  //    「这条回复不能当读数」: a cut-off reply, a reply about another shard, a reply built on other
+  //    material, a citation that does not resolve, a claim that the analysis could not have made.
+  //    ⛔ None of them is a boolean and none of them degrades into an empty, successful payload.
+  | "snapshot-invalid"
+  | "snapshot-not-evaluated"
+  | "unit-not-planned"
+  | "answer-malformed-json"
+  | "answer-truncated"
+  | "answer-wrong-shard"
+  | "answer-corpus-drift"
+  | "answer-incomplete-unit"
+  | "answer-unknown-task"
+  | "answer-unknown-unit"
+  | "answer-missing-ref"
+  | "answer-unresolved-ref"
+  | "answer-cross-scope-ref"
+  | "answer-unsafe-locator"
+  | "answer-excerpt-mismatch"
+  | "answer-claims-encoding"
+  | "answer-shape-invalid"
+  | "answer-unknown-endpoint"
+  | "answer-self-relation"
+  | "answer-multi-evidence-missing"
+  | "answer-omitted-relation"
+  | "answer-fabricated-coverage"
+  | "answer-unlabelled-member"
+  | "answer-theme-basis-mismatch"
+  | "answer-duplicate-theme"
+  | "answer-empty-synthesis";
 
 export interface AnalyzerRefusal {
   ok: false;

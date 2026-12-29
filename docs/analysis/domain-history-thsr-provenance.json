@@ -1,0 +1,231 @@
+{
+  "schema": "quay-domain-history-thsr-provenance/v1",
+  "purpose": "Source -> destination ledger for Quay's OWN task/theme domain synthesis (GOAL-932 / AC-1104, task gap-domain-history-task-theme-synthesis). It records WHICH behaviour was adapted from the THSR task-history pipeline, WHERE it landed, and WHY no verbatim text was reused. scripts/analysis/domain-history-task-analysis.mjs --check validates this ledger (symbols exist, recorded source hashes still re-derive, and no source line appears verbatim in the destination files).",
+  "destination": {
+    "repository": "quay",
+    "license": "MIT",
+    "licenseFile": "LICENSE",
+    "licenseEvidence": [
+      "LICENSE line 1-3: \"MIT License / Copyright (c) 2026 Yale Huang\""
+    ],
+    "files": [
+      "packages/quay/src/semantic/domain-history/task-prompts.ts",
+      "packages/quay/src/semantic/domain-history/task-codec.ts",
+      "packages/quay/src/semantic/domain-history/task-analyzer.ts"
+    ]
+  },
+  "source": {
+    "repository": "cloudpit",
+    "path": "/home/yale/work/claudecodeui",
+    "role": "READ-ONLY reference: behaviour adapted; nothing imported, executed, configured or written at Quay runtime",
+    "license": "AGPL-3.0-or-later",
+    "licenseEvidence": [
+      "LICENSE: the GNU Affero General Public License v3 text",
+      "package.json `license` field: \"AGPL-3.0-or-later\""
+    ],
+    "declaredCopyrightHolder": "package.json `author`: \"Cloudpit Contributors\" (the repository carries no per-file copyright or SPDX header)",
+    "revisionObservedAt": "2026-12-30T07:24:47+08:00",
+    "revisionObserved": "5c1ce90aa8eef310c044b318fd26fba80f8af440",
+    "revisionNote": "The source checkout is LIVE and moved twice while this task ran (93e137bb -> 5c1ce90a). The durable binding is therefore the FILE HASHES below, not the commit id: the checker re-hashes each source file and refuses a stale ledger.",
+    "files": [
+      {
+        "path": "scripts/task-history-report.mjs",
+        "sha256": "642e39ccd2e50a97d0b6e0a4c8196e84480731989f9ee6ac68f7c076404e7a8a"
+      },
+      {
+        "path": "scripts/task-history-snapshot.mjs",
+        "sha256": "5f9e2d52f2a09c1b4a5100a56f9341cc154d0050f20f6308e444c4cf738345e4"
+      },
+      {
+        "path": "scripts/task-history-validation.mjs",
+        "sha256": "2a6407f848d93fdb5c05e81f78c214f61415b666bec2638bb57aae4b5d5995c4"
+      },
+      {
+        "path": "scripts/task-history-judgments.mjs",
+        "sha256": "71fece12aa0fb9f9cfa576f026ea33c9604f3e6d353133ee99ef551496704fc4"
+      },
+      {
+        "path": "shared/task-history/pipeline.js",
+        "sha256": "99e7051fa1ee8f182a4baffef2a1ca90f70ab0566d044f71a88810480ac6987f"
+      },
+      {
+        "path": "shared/task-history/extract-json.js",
+        "sha256": "3bebddd3b5451296cf08ea4f7e5269f2139c7038c725bb315f721860b7d2c9b0"
+      },
+      {
+        "path": "shared/task-history/response-shapes.js",
+        "sha256": "6197bb7b73dc8fca143f5fec2dcaa1c9fb4da0d960a284bd31e4111568e70892"
+      },
+      {
+        "path": "server/modules/quay-history/task-history-generation.model.ts",
+        "sha256": "b442c8352c90a0dc95753705722c70016d15da47c8ec5cf4ef96a94986ef8ddc"
+      },
+      {
+        "path": "server/modules/quay-history/task-history-generation.service.ts",
+        "sha256": "4d3cc50e33209c4bf2b5d873b778f58216b82d6bcbdbeea3e8787849fdb533f1"
+      }
+    ]
+  },
+  "licenseDetermination": {
+    "state": "incompatible-for-verbatim-text",
+    "sourceLicense": "AGPL-3.0-or-later",
+    "destinationLicense": "MIT",
+    "reason": "AGPL-3.0-or-later is a strong copyleft licence: text copied from it into an MIT-licensed tree would require the combined work to be offered under the AGPL. The two licences are therefore INCOMPATIBLE for VERBATIM reuse of source text.",
+    "notGuessedFromOwnership": true,
+    "ownershipReading": "Both repositories are developed on this host, but the source work's declared holder is \"Cloudpit Contributors\" while the destination declares \"Yale Huang\". Shared machine ownership is NOT a licence grant, so compatibility was NOT inferred from it; the determination is made from the two declared licences alone.",
+    "consequence": "NO source text is reused. Every behaviour listed in `symbols` was RE-IMPLEMENTED against Quay's own contract types and vocabulary; the ledger records the behaviour that was adapted, not a copy of an expression.",
+    "verbatimPolicy": {
+      "reusedText": "none",
+      "enforcedBy": "scripts/analysis/domain-history-task-analysis.mjs arm VERBATIM-FREE (every source line of >= 40 non-whitespace characters must be absent from the destination files; reported not-evaluated, never pass, when the source tree is unavailable)"
+    }
+  },
+  "symbols": [
+    {
+      "sourceFile": "scripts/task-history-report.mjs",
+      "sourceSymbol": "planBatches",
+      "destinationFile": "packages/quay/src/semantic/domain-history/task-prompts.ts",
+      "destinationSymbol": "planTaskUnits",
+      "disposition": "adapted",
+      "behaviourAdapted": "Sort task ids, chunk them deterministically, and name each batch by a hash of its membership so an unchanged corpus plans the same batches.",
+      "expression": "re-implemented",
+      "rationale": "Quay's shard plan must also carry the runtime's shard identity (`task:units:<unitId>`), so the unit name is a plan input, not a batch label."
+    },
+    {
+      "sourceFile": "scripts/task-history-report.mjs",
+      "sourceSymbol": "promptTask",
+      "destinationFile": "packages/quay/src/semantic/domain-history/task-prompts.ts",
+      "destinationSymbol": "promptTaskOf",
+      "disposition": "adapted",
+      "behaviourAdapted": "Print one task's frozen material (id, title, status, labels, dependsOn, sections with content hashes and capped excerpts) as prompt input.",
+      "expression": "re-implemented",
+      "rationale": "Sections come from Quay's authority-aware snapshot (per-field authority + frozen spans) instead of the source's own snapshot shape; the excerpt cap is stated per section so a decoder never mistakes a shortened quote for the cited bytes."
+    },
+    {
+      "sourceFile": "scripts/task-history-report.mjs",
+      "sourceSymbol": "buildExtractionPrompt",
+      "destinationFile": "packages/quay/src/semantic/domain-history/task-prompts.ts",
+      "destinationSymbol": "taskUnitPrompt",
+      "disposition": "adapted",
+      "behaviourAdapted": "One MAP prompt per batch: the frozen unit material plus the response shape the pass must produce.",
+      "expression": "re-implemented",
+      "rationale": "Quay's prompt carries a `corpusDigest` binding the reply to the printed material and refuses uncollected source families in words, so the codec can reject a fabricated coverage claim by name."
+    },
+    {
+      "sourceFile": "scripts/task-history-report.mjs",
+      "sourceSymbol": "buildSynthesisPrompt",
+      "destinationFile": "packages/quay/src/semantic/domain-history/task-prompts.ts",
+      "destinationSymbol": "taskSynthesisPrompt",
+      "disposition": "adapted",
+      "behaviourAdapted": "One GLOBAL pass over the corpus that can find cross-batch relationships and clusters the batches cannot see.",
+      "expression": "re-implemented",
+      "rationale": "The global prompt carries the whole corpus DIGESTED (headings + hashes, no excerpts) so it stays small as the corpus grows; the source passed the parsed extractions instead."
+    },
+    {
+      "sourceFile": "scripts/task-history-report.mjs",
+      "sourceSymbol": "validateExtractionResponse",
+      "destinationFile": "packages/quay/src/semantic/domain-history/task-codec.ts",
+      "destinationSymbol": "decodeUnitAnswer",
+      "disposition": "adapted",
+      "behaviourAdapted": "Strict per-task decode of a MAP reply: every task of the batch present once, no unknown task, development fields required, open items carry a question and a status.",
+      "expression": "re-implemented",
+      "rationale": "Quay's decode additionally resolves every citation against the frozen corpus (task/section/excerpt hash), binds the reply to the corpus digest, and refuses a cut-off reply by a DIFFERENT code than a malformed one."
+    },
+    {
+      "sourceFile": "scripts/task-history-report.mjs",
+      "sourceSymbol": "validateSynthesisResponse, validateRelations, assertPrecedesAcyclic",
+      "destinationFile": "packages/quay/src/semantic/domain-history/task-codec.ts",
+      "destinationSymbol": "decodeSynthesisAnswer",
+      "disposition": "adapted",
+      "behaviourAdapted": "Strict decode of the global reply: themes with members, relations with a closed kind set, no self-edge, no dangling endpoint, no leaderless or duplicated theme.",
+      "expression": "re-implemented",
+      "rationale": "Quay's vocabulary is the domain contract's (`direction`, `SubjectRef`, evidence spans) rather than the source's theme-key graph; the reduce rule that a unit relation must be carried forward is added here (`answer-omitted-relation`)."
+    },
+    {
+      "sourceFile": "scripts/task-history-report.mjs",
+      "sourceSymbol": "buildReport",
+      "destinationFile": "packages/quay/src/semantic/domain-history/task-analyzer.ts",
+      "destinationSymbol": "createTaskDomainAnalyzer",
+      "destinationMember": "assemble",
+      "disposition": "adapted",
+      "behaviourAdapted": "The deterministic reduce: mechanical task facts + per-task developments/open items from the map pass + themes/relations from the global pass + a mechanical comparison of the claimed status against the frozen row, with conflicts resolved in favour of the frozen record.",
+      "expression": "re-implemented",
+      "rationale": "Quay's reduce emits the domain CONTRACT's five collections (typed, state-carrying) instead of a bespoke report, and every semantic payload lives in a named field — never in a claims string."
+    },
+    {
+      "sourceFile": "shared/task-history/extract-json.js",
+      "sourceSymbol": "extractJsonObject",
+      "destinationFile": "packages/quay/src/semantic/domain-history/task-codec.ts",
+      "destinationSymbol": "extractJsonObject",
+      "disposition": "adapted",
+      "behaviourAdapted": "Find ONE JSON object in a reply: a bare object, a fenced block, or an object embedded in prose; reject arrays and non-JSON.",
+      "expression": "re-implemented",
+      "rationale": "The same narrow behaviour, written against this module's own refusal vocabulary so an unparsable reply becomes `answer-malformed-json` / `answer-truncated` rather than a thrown Error."
+    },
+    {
+      "sourceFile": "shared/task-history/response-shapes.js",
+      "sourceSymbol": "EXTRACTION_RESPONSE_SHAPE",
+      "destinationFile": "packages/quay/src/semantic/domain-history/task-prompts.ts",
+      "destinationSymbol": "taskUnitPrompt",
+      "destinationMember": "ANSWER SHAPE block",
+      "disposition": "adapted",
+      "behaviourAdapted": "A compact, human-readable description of the reply the map pass must produce.",
+      "expression": "re-implemented",
+      "rationale": "The described fields are Quay's (evidence refs carry a frozen excerpt hash; domain structure is named, never a claims array). The description is not the authority — the codec is."
+    },
+    {
+      "sourceFile": "shared/task-history/response-shapes.js",
+      "sourceSymbol": "SYNTHESIS_RESPONSE_SHAPE",
+      "destinationFile": "packages/quay/src/semantic/domain-history/task-prompts.ts",
+      "destinationSymbol": "taskSynthesisPrompt",
+      "destinationMember": "ANSWER SHAPE block",
+      "disposition": "adapted",
+      "behaviourAdapted": "A compact description of the global reply (themes with members and a mechanical basis, relations with evidence).",
+      "expression": "re-implemented",
+      "rationale": "Quay's theme carries its members' ORIGINAL label sets and a verified basis, because theme similarity alone may not merge two semantic subjects."
+    }
+  ],
+  "notAdopted": [
+    {
+      "sourceFile": "shared/task-history/pipeline.js",
+      "sourceSymbol": "the re-export seam",
+      "reason": "Quay imports nothing from the source project. Quay's own seam is `analyzer.ts` + `report/report-service.ts`; adding a second import path would create the very cross-tree dependency AC-1104 forbids."
+    },
+    {
+      "sourceFile": "server/modules/quay-history/task-history-generation.model.ts",
+      "sourceSymbol": "TaskHistoryModelPassInput / the in-process model pass",
+      "reason": "Quay's shard calls go through the SHARED report runtime's single async caller port (attempts, retry, cancel, usage). A second model host inside an analyzer is exactly what the runtime seam exists to prevent, so only the FAIL-CLOSED stance (a non-JSON or non-conforming answer is never published) was carried over — as named codec refusals."
+    },
+    {
+      "sourceFile": "server/modules/quay-history/task-history-generation.service.ts",
+      "sourceSymbol": "the generation orchestrator",
+      "reason": "The orchestrator's job (plan, call, retry, persist, publish) is the shared report runtime's job in Quay. This task registers an adapter; it does not ship a second executor."
+    },
+    {
+      "sourceFile": "scripts/task-history-validation.mjs",
+      "sourceSymbol": "validateClaims / the adjudication queue",
+      "reason": "Quay's domain contract refuses claims-based domain structure outright and has its own validator (`validateDomainReport`); a claim-adjudication queue is a consumer-side concern that this task does not adopt."
+    },
+    {
+      "sourceFile": "scripts/task-history-judgments.mjs",
+      "sourceSymbol": "mergeJudgmentStores / readJudgmentStore / writeJudgmentStore",
+      "reason": "A prior-judgment store would be a second durable state beside the report runtime's shard store. Not adopted; the runtime's shard cache plus the recording fixture are the replay carriers."
+    },
+    {
+      "sourceFile": "scripts/task-history-report.mjs",
+      "sourceSymbol": "OPEN_ITEM_CATEGORIES (the closed category list)",
+      "reason": "Not copied as a closed vocabulary: in Quay the reply's `kind`/`category` are the SOURCE's own words (verbatim, per the contract's 'original kind' rule), so a fixed list would be a second, unverifiable judgement."
+    },
+    {
+      "sourceFile": "scripts/task-history-snapshot.mjs",
+      "sourceSymbol": "the snapshot + mechanical baseline builder",
+      "reason": "Quay already owns an authority-aware snapshot (`semantic/domain-history/snapshot.ts`) with per-field authority, spans and coverage. Re-freezing through the source's builder would create a second corpus for the same store — the drift this cohort's dependency edge exists to prevent."
+    }
+  ],
+  "runtimeIndependence": {
+    "statement": "Nothing in the destination path reads, imports, configures or executes the source project at Quay runtime.",
+    "enforcedBy": [
+      "scripts/analysis/domain-history-task-analysis.mjs arm NO-CLOUDPIT: no destination file's import specifier or literal names the source tree, its packages, or its inference gateway",
+      "the destination modules import only Quay's own kernel/contract/snapshot leaves plus each other"
+    ]
+  }
+}

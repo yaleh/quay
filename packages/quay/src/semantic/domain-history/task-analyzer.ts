@@ -1,0 +1,674 @@
+// domain-history/task-analyzer.ts — Quay's OWN task/theme domain synthesis, as ONE analyzer behind
+// the shared report runtime (GOAL-932 / AC-1104; task gap-domain-history-task-theme-synthesis).
+//
+// ── WHAT THIS SHIPS, IN ONE PARAGRAPH ───────────────────────────────────────────────────────────
+// A `domain-history` analyzer adapter whose shards are planned from the APPROVED authority-aware
+// snapshot, whose prompts print that snapshot's frozen task rows (status / labels / dependsOn /
+// sections with excerpt hashes), whose answers are decoded by the strict codec in `task-codec.ts`,
+// and whose deterministic reduce produces the contract's FIVE collections plus the mechanical
+// comparison — taskSemantics, themes (many-label members), relations (original kind/direction,
+// multi-evidence), developments and openItems — with every semantic payload in a NAMED field and
+// ⛔ never in a claims string.
+//
+// ── TASK-ONLY, SAID OUT LOUD ────────────────────────────────────────────────────────────────────
+// THIS IS AN INTERIM SLICE. It reads ONE source family (`task`). `goal`, `commit`, `event`,
+// `attempt` and `session-ref` are NOT collected; their coverage rows carry `unimported` with a named
+// diagnostic and ⛔ may never be counted as `evaluated-zero`, and a task-only success cannot
+// establish GOAL-932. `TASK_ONLY_SCOPE` / `describeTaskOnlyScope()` is that statement as data, so a
+// consumer reads the boundary from the producer instead of inferring it from an absence.
+//
+// ── THE INPUT IS THE APPROVED ARTIFACT, NEVER A HASH OF IT ────────────────────────────────────
+// The adapter is CONSTRUCTED from a `DomainHistorySnapshot` (the Q2 artifact: selection, per-field
+// authority, frozen spans, coverage). `buildFrozenInput` refuses (`accepted-source-drift`) when the
+// runtime hands it a source whose `snapshotId`/`manifestHash` is not this artifact's — so the prompt
+// material can never come from a legacy projection, a re-read of a moving store, or a hash alone.
+// The artifact's own integrity is re-derived at construction (`verifyDomainHistorySnapshot`): a
+// tampered body / swapped root / relabelled authority is `snapshot-invalid`, never a corpus.
+//
+// ── WHAT THE ITEMS' AUTHORITY SAYS ────────────────────────────────────────────────────────────
+// Themes / relations / developments / open items are `proposed`: Quay's analysis of the frozen rows,
+// which the rows themselves do not assert. ⛔ They are NOT marked `model` — the contract reserves
+// that word for a payload whose COMPLETE reply this document cites, and in a REPLAY this run made
+// zero model calls (`analysis.modelCalls = 0`); calling the payload `model` would put two histories
+// of one document in the same artifact (the contract's `model-provenance-without-model-calls`). The
+// raw replies stay byte-exact in the recording fixture and in the runtime's shard store, which is
+// what makes the replay deterministic. Mechanical readings (taskSemantics, the status comparison, the
+// unfinished-task open items) are `mechanical` with NO producer — a field delta read from the source.
+//
+// ── NO SECOND EXECUTOR ───────────────────────────────────────────────────────────────────────
+// ⛔ There is no loop, no retry, no cache and no store in this file: `call` answers from the recorded
+// replies (or the caller's own port), the runtime owns attempts/cancel/recovery/publication, and the
+// report's identity is stamped the same way the reference adapter stamps it. The SHIPPING adapter
+// registry still carries no domain generator (`capabilities` still says `run: unsupported`): this
+// adapter is registered by the caller that has the approved artifact — that is the seam, not a
+// capability.
+
+import {
+  DOMAIN_HISTORY_CONTRACT_VERSION,
+  DOMAIN_HISTORY_PRODUCER_VERSION,
+  DOMAIN_HISTORY_SCHEMA,
+  canonicalJson,
+  computeReportHash,
+  domainReportIdFor,
+  validateDomainReport,
+  type DomainCollection,
+  type DomainDevelopment,
+  type DomainHistoryReport,
+  type DomainOpenItem,
+  type DomainRelation,
+  type DomainTheme,
+  type EvidenceRef,
+  type MechanicalComparison,
+  type ComparisonField,
+  type ComparisonState,
+  type DomainField,
+  type FieldAuthority,
+  type SourceCoverage,
+  type SourceKind,
+  type SubjectRef,
+  type TemporalReading,
+  type ValidationIssue,
+} from "./contract.ts";
+import { sha256Hex } from "../../kernel/sha256.ts";
+import { isPlainRecord } from "../../kernel/plain-record.ts";
+import {
+  DOMAIN_PLANNER_BUDGET,
+  buildDomainFrozenInput,
+  estimatePromptTokens,
+  fingerprintPlan,
+  isAnalyzerRefusal,
+  plannerCapacityTokens,
+  refuseAnalyzer,
+  validatePlannerBudget,
+  type AnalyzerAdapter,
+  type AnalyzerFrozenInput,
+  type AnalyzerFrozenSource,
+  type AnalyzerOk,
+  type AnalyzerPlan,
+  type AnalyzerPlannerBudget,
+  type AnalyzerRefusal,
+  type AnalyzerShard,
+  type AnalyzerShardAnswer,
+  type AnalyzerShardRequest,
+  type AnalyzerStampedIdentity,
+} from "./analyzer.ts";
+import { taskOnlyScopeReading, type TaskOnlyScopeReading as CapabilityTaskOnlyReading, type TaskOnlyScopeResult } from "./capabilities.ts";
+import {
+  DOMAIN_HISTORY_SNAPSHOT_SCHEMA,
+  snapshotTaskSemantics,
+  verifyDomainHistorySnapshot,
+  type DomainHistorySnapshot,
+  type DomainSnapshotTask,
+} from "./snapshot.ts";
+import {
+  TASK_PROMPT_VERSION,
+  TASK_SYNTHESIS_SHARD_ID,
+  buildTaskCorpus,
+  planTaskUnits,
+  taskSynthesisPrompt,
+  taskUnitPrompt,
+  unitIdOfShard,
+  type TaskCorpus,
+  type TaskUnit,
+} from "./task-prompts.ts";
+import {
+  decodeSynthesisAnswer,
+  decodeUnitAnswer,
+  checkSynthesisReduce,
+  payloadDigest,
+  taskSubject,
+  themeSubject,
+  type DecodedSynthesisAnswer,
+  type DecodedUnitAnswer,
+  type RawRelation,
+  type RawTheme,
+} from "./task-codec.ts";
+
+// ── identity of this producer ──────────────────────────────────────────────────────────────
+
+export const TASK_DOMAIN_ANALYZER_KIND = "domain-history" as const;
+export const TASK_DOMAIN_ANALYZER_REGISTRATION_ID = "analyzer/domain-history-task-replay/v1";
+/** The producer id carried on every `proposed` item this adapter emits. */
+export const TASK_DOMAIN_PRODUCER_ID = "analyzer/domain-history-task/v1";
+export const TASK_DOMAIN_CODEC_VERSION = "quay-domain-history-task-codec/v1";
+export const TASK_DOMAIN_PROMPT_VERSION = TASK_PROMPT_VERSION;
+
+/** Every family this analysis does NOT read. The list is the boundary, not a to-do: each one is a
+ *  coverage row that must stay `unimported` here (a fabricated `evaluated-zero` is refused by the
+ *  codec before it can reach a document). */
+export const TASK_ONLY_UNCOLLECTED_FAMILIES = ["goal", "commit", "event", "attempt", "session-ref"] as const;
+
+export const TASK_ONLY_SCOPE = {
+  scope: "task-only-interim",
+  /** The ONE source family this analyzer reads. */
+  evaluatedFamilies: ["task"] as SourceKind[],
+  uncollectedFamilies: [...TASK_ONLY_UNCOLLECTED_FAMILIES] as SourceKind[],
+  /** ⛔ A task-only report is NOT evidence of full GOAL-932 closure. */
+  fullGoalEstablished: false,
+} as const;
+// NB: the human-readable `reason` lives in `capabilities.ts#taskOnlyScopeReading` — the ONE place the
+// boundary sentence is written (硬规则 5b). This module carries the DATA (which families), not a
+// second copy of the prose.
+
+/** The ONE task-only declaration, built by the capability probe's own function
+ *  (`capabilities.ts#taskOnlyScopeReading`) so the analyzer and the capability surface cannot tell two
+ *  stories about the same boundary (硬规则 5b: one statement, one home). */
+export type TaskOnlyScopeReading = CapabilityTaskOnlyReading;
+
+/** A boolean discriminant does not narrow a union under this repo's tsconfig (strict:false), so a
+ *  refusal is read through a PREDICATE (the same discipline `isAnalyzerRefusal` carries for the
+ *  analyzer seam). */
+function isScopeRefusal(result: TaskOnlyScopeResult): result is Extract<TaskOnlyScopeResult, { ok: false }> {
+  return result.ok === false;
+}
+
+/** The task-only declaration AS A READING (for a CLI / capability surface). A caller may NARROW the
+ *  evaluated set, but a caller that claims another family is a NAMED refusal — ⛔ never a wider
+ *  advertisement (that is exactly how 「未采集」 would turn into a capability). */
+export function describeTaskOnlyScope(
+  claimed: { evaluatedFamilies?: readonly string[] } = {},
+): AnalyzerOk<TaskOnlyScopeReading> | AnalyzerRefusal {
+  const claimedFamilies = Array.isArray(claimed.evaluatedFamilies) ? claimed.evaluatedFamilies : TASK_ONLY_SCOPE.evaluatedFamilies;
+  for (const family of claimedFamilies) {
+    if (!TASK_ONLY_SCOPE.evaluatedFamilies.includes(family as SourceKind)) {
+      return refuseAnalyzer(
+        "answer-fabricated-coverage",
+        "task-only-scope",
+        `this analyzer reads ${JSON.stringify(TASK_ONLY_SCOPE.evaluatedFamilies)}; ${JSON.stringify(family)} is not collected here and may not be advertised as evaluated`,
+      );
+    }
+  }
+  const reading = taskOnlyScopeReading({ evaluatedFamilies: TASK_ONLY_SCOPE.evaluatedFamilies });
+  if (isScopeRefusal(reading)) {
+    return refuseAnalyzer("answer-fabricated-coverage", "task-only-scope", reading.reason);
+  }
+  return { ok: true, value: reading.reading };
+}
+
+// ── the adapter's own numbers ─────────────────────────────────────────────────────────────
+
+/** The smallest output reservation a shard is planned for (and may ask its caller for). */
+const TASK_SHARD_OUTPUT_FLOOR = 1_024;
+
+function taskShardOutputReservation(plannedOutputTokens: number, shardCount: number): number {
+  const perShard = Math.ceil((Number.isFinite(plannedOutputTokens) ? plannedOutputTokens : 0) / Math.max(1, shardCount));
+  return Math.max(TASK_SHARD_OUTPUT_FLOOR, perShard);
+}
+
+/** Recorded replies, keyed by `<inputHash>:<shardId>`. A `string` value is the COMPLETE raw reply
+ *  exactly as it was recorded (byte-for-byte replay); an object value is a reply that was recorded
+ *  parsed and is re-serialized deterministically. */
+export interface TaskDomainResponses {
+  readonly [key: string]: string | unknown;
+}
+
+export interface TaskDomainAnalyzerOptions {
+  /** The APPROVED authority-aware artifact this analysis reads. */
+  snapshot: DomainHistorySnapshot;
+  responses?: TaskDomainResponses;
+  recordedAt?: string;
+  /** How many task units one map shard carries. */
+  batchSize?: number;
+}
+
+export function taskDomainReplayKey(inputHash: string, shardId: string): string {
+  return `${inputHash}:${shardId}`;
+}
+
+// ── the analyzer ─────────────────────────────────────────────────────────────────────────
+
+export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): AnalyzerOk<AnalyzerAdapter> | AnalyzerRefusal {
+  const snapshot = options?.snapshot;
+  const verified = verifyDomainHistorySnapshot(snapshot);
+  if (verified.state === "not-evaluated") {
+    return refuseAnalyzer(
+      "snapshot-not-evaluated",
+      "task-domain-analyzer",
+      "no authority-aware snapshot was supplied — the prompt material must come from the APPROVED artifact, ⛔ never from a hash of it or a re-read of the store",
+    );
+  }
+  if (verified.state !== "ok") {
+    return refuseAnalyzer(
+      "snapshot-invalid",
+      "task-domain-analyzer",
+      `the supplied snapshot does not re-derive (${verified.issues.slice(0, 3).map((issue) => `${issue.code}@${issue.path || "<root>"}`).join(", ")}${verified.issues.length > 3 ? ", …" : ""}) — a tampered/relabelled artifact is not a corpus`,
+    );
+  }
+  const approved = verified.snapshot as DomainHistorySnapshot;
+  const observedAt: TemporalReading = approved.frozenAt && typeof approved.frozenAt === "string"
+    ? { basis: "observed", precision: "second", at: approved.frozenAt, interval: null }
+    : { basis: "observed", precision: "unknown", at: null, interval: null };
+  const corpus = buildTaskCorpus(approved, observedAt);
+  const responses = options?.responses ?? {};
+  const batchSize = Number.isInteger(options?.batchSize) && (options?.batchSize as number) > 0 ? (options?.batchSize as number) : undefined;
+  const units = planTaskUnits(corpus.tasks.map((task) => task.taskId), batchSize);
+  const tasksById = new Map<string, DomainSnapshotTask>();
+  for (const task of approved.tasks) tasksById.set(task.taskId, task);
+  const modelIdentity = `replay:${TASK_DOMAIN_ANALYZER_REGISTRATION_ID}`;
+
+  const unitOfShard = (shardId: string): TaskUnit | null => {
+    const unitId = unitIdOfShard(shardId);
+    if (unitId === null) return null;
+    return units.find((unit) => unit.unitId === unitId) ?? null;
+  };
+
+  const promptForShard = (shardId: string, inputHash: string): string => {
+    const unit = unitOfShard(shardId);
+    if (unit !== null) return taskUnitPrompt({ unit, corpus, inputHash });
+    if (shardId === TASK_SYNTHESIS_SHARD_ID) {
+      return taskSynthesisPrompt({ corpus, inputHash, units: units.map((entry) => ({ unitId: entry.unitId, taskIds: entry.taskIds })) });
+    }
+    // ⛔ An unknown shard gets a prompt that can only be refused by the codec (wrong-shard): it never
+    // produces an answer that could be read as a reading.
+    return `${JSON.stringify({ schema: "quay-domain-history-task-prompt/v1", unknownShard: shardId, inputHash }, null, 2)}\n`;
+  };
+
+  const plannedShards = (inputHash: string, budget: AnalyzerPlannerBudget): AnalyzerShard[] => {
+    const ids = units.map((unit) => unit.shardId);
+    const shardIds = [...ids, TASK_SYNTHESIS_SHARD_ID];
+    const reservation = taskShardOutputReservation(budget.outputReserveTokens, shardIds.length);
+    return shardIds.map((shardId, index) => {
+      const prompt = promptForShard(shardId, inputHash);
+      const isUnit = index < ids.length;
+      return {
+        shardId,
+        kind: isUnit ? "map" : "reduce",
+        level: isUnit ? 0 : 1,
+        inputHash,
+        promptHash: sha256Hex(prompt),
+        estimatedInputTokens: estimatePromptTokens(prompt),
+        estimatedOutputTokens: reservation,
+      };
+    });
+  };
+
+  const adapter: AnalyzerAdapter = {
+    kind: TASK_DOMAIN_ANALYZER_KIND,
+    registrationId: TASK_DOMAIN_ANALYZER_REGISTRATION_ID,
+    schema: DOMAIN_HISTORY_SCHEMA,
+    producerVersion: DOMAIN_HISTORY_PRODUCER_VERSION,
+    codecVersion: TASK_DOMAIN_CODEC_VERSION,
+    promptVersion: TASK_DOMAIN_PROMPT_VERSION,
+    implementation: "replay",
+    transport: {
+      mode: "replay",
+      reason: `the shards are answered from recorded replies (${options?.recordedAt ?? "recording instant not stated"}); zero model calls were made — a replay is NOT a model invocation`,
+    },
+    modelIdentity: () => modelIdentity,
+    buildFrozenInput: (source: AnalyzerFrozenSource) => {
+      const snapshotId = source && typeof source.snapshotId === "string" ? source.snapshotId : null;
+      const manifestHash = source && typeof source.manifestHash === "string" ? source.manifestHash : null;
+      if (snapshotId !== approved.snapshotId || manifestHash !== approved.manifestHash) {
+        return refuseAnalyzer(
+          "accepted-source-drift",
+          "task-domain-analyzer",
+          `the handed-over source is snapshot ${JSON.stringify(snapshotId)} / manifest ${JSON.stringify(manifestHash)}; this analyzer was constructed from ${JSON.stringify(approved.snapshotId)} / ${JSON.stringify(approved.manifestHash)} — the prompt material must be the APPROVED artifact, ⛔ never a projection of it`,
+        );
+      }
+      return buildDomainFrozenInput(source);
+    },
+    plan: (input: AnalyzerFrozenInput, budgetOverride?: Partial<AnalyzerPlannerBudget>) => {
+      const budget: AnalyzerPlannerBudget = { ...DOMAIN_PLANNER_BUDGET, ...(budgetOverride ?? {}) };
+      const budgetProblem = validatePlannerBudget(budget);
+      if (budgetProblem !== null) return budgetProblem;
+      const shards = plannedShards(input.inputHash, budget);
+      const capacity = plannerCapacityTokens(budget);
+      const tooBig = shards.filter((shard) => shard.estimatedInputTokens + shard.estimatedOutputTokens > capacity);
+      if (tooBig.length > 0) {
+        return refuseAnalyzer(
+          "plan-unbuildable",
+          tooBig[0].shardId,
+          `the shard needs ${tooBig[0].estimatedInputTokens + tooBig[0].estimatedOutputTokens} token(s) but the budget allows ${capacity} — a plan that does not fit is refused by name, ⛔ never truncated`,
+        );
+      }
+      const estimatedTokens = shards.reduce((sum, shard) => sum + shard.estimatedInputTokens + shard.estimatedOutputTokens, 0);
+      return { ok: true, value: { fingerprint: fingerprintPlan(input.inputHash, budget, shards), budget, estimatedTokens, shards } };
+    },
+    promptFor: (shard: AnalyzerShard, input: AnalyzerFrozenInput) => promptForShard(shard.shardId, input.inputHash),
+    requestFor: (shard: AnalyzerShard, input: AnalyzerFrozenInput): AnalyzerShardRequest => ({
+      kind: "analyzer-shard",
+      id: taskDomainReplayKey(input.inputHash, shard.shardId),
+      shardId: shard.shardId,
+      inputHash: input.inputHash,
+      prompt: promptForShard(shard.shardId, input.inputHash),
+      // ⛔ The ACCEPTED plan's own reservation, never this module's default.
+      maxOutputTokens: Math.max(TASK_SHARD_OUTPUT_FLOOR, Math.trunc(shard.estimatedOutputTokens) || 0),
+    }),
+    call: async (request: AnalyzerShardRequest): Promise<AnalyzerShardAnswer> => {
+      const recorded = Object.prototype.hasOwnProperty.call(responses, request.id) ? responses[request.id] : null;
+      if (recorded === null || recorded === undefined) {
+        return { text: null, attempts: 1, invocations: 0, reused: false, servedModel: null, terminal: "ok" };
+      }
+      // A recorded STRING is the raw reply verbatim (byte-exact replay); an object is re-serialized
+      // deterministically so a parsed recording still decodes to the same payload.
+      const text = typeof recorded === "string" ? recorded : JSON.stringify(recorded);
+      return { text, attempts: 1, invocations: 0, reused: false, servedModel: null, terminal: "ok" };
+    },
+    decode: (shard: AnalyzerShard, input: AnalyzerFrozenInput, text: string | null | undefined) => {
+      const key = taskDomainReplayKey(input.inputHash, shard.shardId);
+      if (typeof text !== "string" || text === "") {
+        return refuseAnalyzer(
+          "answer-absent",
+          key,
+          `no recorded reply exists for frozen input ${input.inputHash.slice(0, 12)}… shard ${JSON.stringify(shard.shardId)} — a run without an answer is refused by name (⛔ never an empty successful report)`,
+        );
+      }
+      const unit = unitOfShard(shard.shardId);
+      if (unit !== null) {
+        const decoded = decodeUnitAnswer({ shardId: shard.shardId, unit, corpus, text });
+        if (isAnalyzerRefusal(decoded)) return decoded;
+        return { ok: true, value: { payload: decoded.value, digest: payloadDigest(decoded.value) } };
+      }
+      if (shard.shardId === TASK_SYNTHESIS_SHARD_ID) {
+        // The reduce's cross-unit checks (omitted relations) need the OTHER shards' answers, which
+        // are not available while THIS shard is decoded — so the decode judges what it can alone and
+        // `assemble` re-judges the payload against the units it actually received.
+        const decoded = decodeSynthesisAnswer({ shardId: shard.shardId, corpus, units: [], text });
+        if (isAnalyzerRefusal(decoded)) return decoded;
+        return { ok: true, value: { payload: decoded.value, digest: payloadDigest(decoded.value) } };
+      }
+      return refuseAnalyzer("answer-wrong-shard", key, `shard ${JSON.stringify(shard.shardId)} is not part of this analyzer's plan`);
+    },
+    assemble: (input: AnalyzerFrozenInput, plan: AnalyzerPlan, answers: ReadonlyMap<string, unknown>) => {
+      const unitAnswers: DecodedUnitAnswer[] = [];
+      const byUnitId = new Map<string, DecodedUnitAnswer>();
+      for (const shard of plan.shards) {
+        const payload = answers.get(shard.shardId);
+        if (payload === undefined) {
+          return refuseAnalyzer("answer-absent", shard.shardId, `the reduce has no answer for planned shard ${JSON.stringify(shard.shardId)} — a deterministic reduce over a partial plan would publish a partial document`);
+        }
+        if (!isPlainRecord(payload)) return refuseAnalyzer("answer-shape-invalid", shard.shardId, "a shard payload must be an object");
+        const unit = unitOfShard(shard.shardId);
+        if (unit !== null) {
+          const decoded = payload as unknown as DecodedUnitAnswer;
+          if (decoded.unitId !== unit.unitId || !Array.isArray(decoded.tasks)) {
+            return refuseAnalyzer("answer-wrong-shard", shard.shardId, `the stored payload is not unit ${JSON.stringify(unit.unitId)}'s answer`);
+          }
+          unitAnswers.push(decoded);
+          byUnitId.set(decoded.unitId, decoded);
+          continue;
+        }
+        if (shard.shardId === TASK_SYNTHESIS_SHARD_ID) continue;
+        return refuseAnalyzer("unit-not-planned", shard.shardId, "the plan carries a shard this analyzer cannot place");
+      }
+      const rawSynthesis = answers.get(TASK_SYNTHESIS_SHARD_ID);
+      if (rawSynthesis === undefined) {
+        return refuseAnalyzer("answer-absent", TASK_SYNTHESIS_SHARD_ID, "the global synthesis shard was planned but not answered");
+      }
+      if (!isPlainRecord(rawSynthesis)) return refuseAnalyzer("answer-shape-invalid", TASK_SYNTHESIS_SHARD_ID, "the synthesis payload must be an object");
+      // THE REDUCE'S OWN VERDICT: re-judge the global payload against the units that were actually
+      // answered, so a dropped unit relation is `answer-omitted-relation` (⛔ never a lossy report).
+      const synthesis = rawSynthesis as unknown as DecodedSynthesisAnswer;
+      const reduceProblem = checkSynthesisReduce(synthesis, {
+        shardId: TASK_SYNTHESIS_SHARD_ID,
+        corpus,
+        units: unitAnswers.map((unit) => {
+          const planned = units.find((entry) => entry.unitId === unit.unitId);
+          return { unitId: unit.unitId, taskIds: planned ? planned.taskIds : unit.tasks.map((entry) => entry.taskId), relations: unit.relations };
+        }),
+      });
+      if (reduceProblem !== null) return reduceProblem;
+
+      // ── taskSemantics: the frozen rows, projected by the snapshot's OWN projection ─────────
+      const semanticsItems = corpus.tasks
+        .slice()
+        .sort((a, b) => (a.taskId < b.taskId ? -1 : a.taskId > b.taskId ? 1 : 0))
+        .map((task) => {
+          const frozen = tasksById.get(task.taskId);
+          if (frozen === undefined) return null;
+          return snapshotTaskSemantics(frozen, { workspaceScope: corpus.scope, observedAt });
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+
+      // ── per-task readings from the unit answers ───────────────────────────────────────────
+      const taskAnswerById = new Map<string, DecodedUnitAnswer["tasks"][number]>();
+      for (const unit of unitAnswers) for (const task of unit.tasks) taskAnswerById.set(task.taskId, task);
+
+      const themes: DomainTheme[] = synthesis.themes
+        .slice()
+        .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+        .map((theme) => taskThemeOf(theme));
+
+      const relations: DomainRelation[] = synthesis.relations
+        .slice()
+        .sort((a, b) => relationSortKey(a).localeCompare(relationSortKey(b)))
+        .map((relation, index) => taskRelationOf(relation, index, synthesis.themes, corpus));
+
+      const developments: DomainDevelopment[] = [];
+      for (const task of semanticsItems) {
+        const answer = taskAnswerById.get(task.taskId);
+        if (!answer || answer.development === null) continue;
+        developments.push({
+          developmentId: `dev:${task.taskId}:expectation`,
+          subject: taskSubject(task.taskId),
+          field: "expectation",
+          from: null,
+          to: answer.development.expectation,
+          change: "added",
+          explanation: `${answer.development.interpretation} Boundary: ${answer.development.currentBoundary}`,
+          at: observedAt,
+          evidenceType: "proposed",
+          provenance: proposedProvenance(),
+          evidence: answer.development.evidence,
+        });
+      }
+
+      const openItems: DomainOpenItem[] = [];
+      // MECHANICAL open items: a task that is not done is open, whatever a synthesis says.
+      for (const task of semanticsItems) {
+        const status = task.status.value;
+        if (status === null || status === "done") continue;
+        openItems.push({
+          openItemId: `open:mechanical:${task.taskId}`,
+          subject: taskSubject(task.taskId),
+          kind: "unfinished-task",
+          question: `Task ${task.taskId} reads ${JSON.stringify(status)}, not done; this report must not present it as completed.`,
+          reason: status,
+          category: "mechanical",
+          status: "open",
+          openedAt: { basis: "event", precision: "unknown", at: null, interval: null },
+          closedAt: null,
+          observedThrough: String(corpus.observedThrough ?? approved.frozenAt),
+          evidenceType: "mechanical",
+          provenance: { evidenceType: "mechanical", producerId: null, sourceKind: "task", rawReplyHash: null },
+          evidence: [],
+        });
+      }
+      // PROPOSED open items: what the reply raises, with the sections it cites.
+      for (const task of semanticsItems) {
+        const answer = taskAnswerById.get(task.taskId);
+        if (!answer) continue;
+        for (const [index, item] of answer.openItems.entries()) {
+          openItems.push({
+            openItemId: `open:proposed:${task.taskId}#${index}`,
+            subject: taskSubject(task.taskId),
+            kind: item.kind,
+            question: item.question,
+            reason: item.reason,
+            category: item.category,
+            status: item.status,
+            openedAt: { basis: "event", precision: "unknown", at: null, interval: null },
+            closedAt: null,
+            observedThrough: String(corpus.observedThrough ?? approved.frozenAt),
+            evidenceType: "proposed",
+            provenance: proposedProvenance(),
+            evidence: item.evidence,
+          });
+        }
+      }
+
+      const comparison = buildMechanicalComparison(semanticsItems, taskAnswerById, corpus);
+
+      const body: Record<string, unknown> = {
+        schema: DOMAIN_HISTORY_SCHEMA,
+        contractVersion: DOMAIN_HISTORY_CONTRACT_VERSION,
+        producerVersion: DOMAIN_HISTORY_PRODUCER_VERSION,
+        selection: approved.manifest.selection,
+        coverage: taskOnlyCoverage(approved.manifest.sources, corpus),
+        taskSemantics: collectionOf(semanticsItems),
+        themes: collectionOf(themes),
+        relations: collectionOf(relations),
+        developments: collectionOf(developments),
+        openItems: collectionOf(openItems),
+        comparison,
+      };
+      return { ok: true, value: body };
+    },
+    stamp: (body: unknown, identity: AnalyzerStampedIdentity) => {
+      if (!isPlainRecord(body)) return refuseAnalyzer("answer-invalid", "report-body", "the assembled body must be an object");
+      if (typeof identity.workspaceScope !== "string" || identity.workspaceScope === "") {
+        return refuseAnalyzer("input-unreadable", "identity", "the report identity carries no workspace scope");
+      }
+      const modelCalls = Number.isInteger(identity.modelCalls) && (identity.modelCalls as number) > 0 ? (identity.modelCalls as number) : 0;
+      const document: Record<string, unknown> = JSON.parse(JSON.stringify({
+        ...body,
+        identity: {
+          workspaceScope: identity.workspaceScope,
+          analysisId: identity.analysisId,
+          runId: identity.runId,
+          reportId: "",
+          sourceHash: identity.sourceHash,
+          reportHash: "",
+          observedThrough: identity.observedThrough,
+          clocks: {
+            event: { basis: "event", precision: "unknown", at: null, interval: null },
+            observed: identity.observedThrough === null
+              ? { basis: "observed", precision: "unknown", at: null, interval: null }
+              : { basis: "observed", precision: "second", at: identity.observedThrough, interval: null },
+            generated: { basis: "generated", precision: "second", at: identity.generatedAt, interval: null },
+          },
+        },
+        analysis: { kind: TASK_DOMAIN_ANALYZER_KIND, synthesis: modelCalls > 0 ? "model" : "none", modelCalls },
+      }));
+      const reportHash = computeReportHash(document as never);
+      const identityBlock = document.identity as Record<string, unknown>;
+      identityBlock.reportHash = reportHash;
+      identityBlock.reportId = domainReportIdFor(reportHash);
+      return { ok: true, value: { report: document, reportId: domainReportIdFor(reportHash), reportHash } };
+    },
+    validate: (report: unknown) => {
+      const result = validateDomainReport(report);
+      if (result.ok) return { ok: true };
+      return { ok: false, code: result.issues[0]?.code ?? "domain-report-invalid", issues: result.issues };
+    },
+  };
+  return { ok: true, value: adapter };
+}
+
+/** The adapter's default planner budget is the SHARED seam budget (⛔ a second declaration would let
+ *  the two drift); kept as a named re-export so a caller can read what the plan used. */
+export const TASK_DOMAIN_PLANNER_BUDGET: AnalyzerPlannerBudget = DOMAIN_PLANNER_BUDGET;
+
+// ── assembly helpers ────────────────────────────────────────────────────────────────────
+
+function proposedProvenance() {
+  return { evidenceType: "proposed" as const, producerId: TASK_DOMAIN_PRODUCER_ID, sourceKind: "task" as SourceKind, rawReplyHash: null };
+}
+
+function collectionOf<T>(items: T[]): DomainCollection<T> {
+  return { state: items.length === 0 ? "evaluated-zero" : "evaluated-nonzero", reason: null, items, omitted: null };
+}
+
+function relationSortKey(relation: RawRelation): string {
+  return [relation.kind, relation.fromRef, relation.toRef, relation.direction].join("\u0000");
+}
+
+function taskThemeOf(theme: RawTheme): DomainTheme {
+  return {
+    themeId: `theme:${sha256Hex(theme.key).slice(0, 16)}`,
+    title: theme.title,
+    summary: theme.summary,
+    labels: [...theme.labels],
+    members: theme.members.map((member) => ({ subject: taskSubject(member.taskId), labels: [...member.labels] })),
+    evidenceType: "proposed",
+    provenance: proposedProvenance(),
+    evidence: theme.evidence,
+  };
+}
+
+function endpointSubject(ref: string, themes: readonly RawTheme[], corpus: TaskCorpus): SubjectRef {
+  const theme = themes.find((candidate) => candidate.key === ref);
+  if (theme) return themeSubject(theme.key, theme.title);
+  const task = corpus.byId.get(ref);
+  if (task) return taskSubject(task.taskId);
+  // Unreachable: the codec resolved every endpoint before assembly. Kept as a total function.
+  return { localId: ref, state: "unresolved", subjectId: null, label: null };
+}
+
+function taskRelationOf(relation: RawRelation, index: number, themes: readonly RawTheme[], corpus: TaskCorpus): DomainRelation {
+  return {
+    relationId: `rel:${sha256Hex([relation.kind, relation.fromRef, relation.toRef, String(index)].join("|")).slice(0, 16)}`,
+    kind: relation.kind,
+    direction: relation.direction,
+    from: endpointSubject(relation.fromRef, themes, corpus),
+    to: endpointSubject(relation.toRef, themes, corpus),
+    labels: [...relation.labels],
+    note: relation.note,
+    evidenceType: "proposed",
+    provenance: proposedProvenance(),
+    evidence: relation.evidence,
+  };
+}
+
+/** The mechanical comparison this slice CAN make: each task's frozen status vs the status the reply
+ *  claims to have read. Two sides, three-valued (`agree`/`disagree`/`not-evaluated`) — a missing
+ *  claim is NOT agreement (硬规则 6). */
+function buildMechanicalComparison(
+  semantics: ReadonlyArray<{ taskId: string; status: { value: string | null; authority: string } }>,
+  answers: ReadonlyMap<string, DecodedUnitAnswer["tasks"][number]>,
+  corpus: TaskCorpus,
+): MechanicalComparison | null {
+  if (semantics.length === 0) return null;
+  const fields: ComparisonField[] = semantics.map((task) => {
+    const claimed: string | null = answers.get(task.taskId)?.claimedStatus ?? null;
+    const left: DomainField<unknown> = { value: task.status.value, authority: task.status.authority as FieldAuthority };
+    const right: DomainField<unknown> = {
+      value: claimed,
+      authority: claimed === null ? "unknown" : "collector",
+    };
+    const derived: ComparisonState = left.value === null || right.value === null
+      ? "not-evaluated"
+      : canonicalJson(left.value) === canonicalJson(right.value) ? "agree" : "disagree";
+    return { field: `status:${task.taskId}`, left, right, state: derived };
+  });
+  const overall = fields.some((entry) => entry.state === "disagree")
+    ? "disagree"
+    : fields.some((entry) => entry.state === "not-evaluated")
+      ? "not-evaluated"
+      : "agree";
+  return {
+    subject: { localId: "corpus", state: "resolved", subjectId: `corpus:${corpus.scope}`, label: null },
+    basis: "the model pass's claimedStatus per task vs the frozen task row's status (the frozen row wins)",
+    fields,
+    state: overall,
+  };
+}
+
+/** The report's coverage: the APPROVED artifact's own table, with the task-only boundary stated on
+ *  every row. ⛔ The state is never rewritten here — a family the artifact read as `unimported` stays
+ *  `unimported` (it may not be counted as evaluated-zero), and the task row keeps its own count. */
+export function taskOnlyCoverage(sources: readonly SourceCoverage[], corpus: TaskCorpus): SourceCoverage[] {
+  const rows = Array.isArray(sources) && sources.length > 0 ? sources : [];
+  return rows.map((entry) => ({
+    ...entry,
+    authorityByField: Array.isArray(entry.authorityByField) ? entry.authorityByField.map((field) => ({ ...field })) : [],
+    diagnostics: [
+      ...(Array.isArray(entry.diagnostics) ? entry.diagnostics : []),
+      entry.source === "task"
+        ? `${TASK_ONLY_SCOPE.scope}: ${TASK_DOMAIN_PRODUCER_ID} read ${corpus.tasks.length} frozen task(s); this is a TASK-ONLY reading (⛔ not full-goal evidence)`
+        : `${TASK_ONLY_SCOPE.scope}: ${TASK_DOMAIN_PRODUCER_ID} does not collect ${entry.source}; 「未采集」 is NOT \`evaluated-zero\` and ⛔ must not be counted as full-goal evidence`,
+    ],
+  }));
+}
+
+/** Where the analyzer's own identity lives, so a caller can check the registration it expects. */
+export const TASK_DOMAIN_ANALYZER = {
+  kind: TASK_DOMAIN_ANALYZER_KIND,
+  registrationId: TASK_DOMAIN_ANALYZER_REGISTRATION_ID,
+  producerId: TASK_DOMAIN_PRODUCER_ID,
+  codecVersion: TASK_DOMAIN_CODEC_VERSION,
+  promptVersion: TASK_DOMAIN_PROMPT_VERSION,
+  snapshotSchema: DOMAIN_HISTORY_SNAPSHOT_SCHEMA,
+} as const;
+
+export type { DomainHistoryReport, ValidationIssue, EvidenceRef, DecodedUnitAnswer };

@@ -1,0 +1,538 @@
+// @test-group engine
+// plugin/test/domain-history-task-analysis.test.mjs — AC-1104's WITNESS
+// (task gap-domain-history-task-theme-synthesis; GOAL-932 Q4).
+//
+// ── WHAT THIS FILE SETTLES ──────────────────────────────────────────────────────────────────────
+// Quay's own task/theme domain synthesis, exercised through the SHARING runtime and through the
+// standalone criterion. Every clause below has an arm that can be FALSE:
+//
+//   1 RUNTIME-EXECUTED   the analyzer is prepared from the APPROVED authority-aware snapshot (Q2
+//                        handoff, bound plan) and executed by the SAME `report-service.ts` the claims
+//                        analyzer uses; the artifact is read back FROM DISK and re-validated by the
+//                        contract. Its five collections, the mechanical comparison and the coverage
+//                        boundary are read from that artifact, not from a returned object.
+//   2 REPLAY-ZERO-MODEL  the recorded replies replay byte-for-byte (the caller hands the adapter the
+//                        fixture's EXACT raw text), two consecutive runs produce the same content
+//                        address, and the run reports `modelCalls: 0` with no usage — a replay is not
+//                        a model invocation.
+//   3 BAD-ANSWER-STOPS   a reply that drops a relation the map pass recorded fails the run by NAME
+//                        (`answer-omitted-relation`), publishes no artifact and moves no pointer.
+//   4 TASK-ONLY-SCOPE    the scope reading says task-only-interim with `fullGoalEstablished: false`,
+//                        the report keeps the five uncollected families `unimported` with NO count,
+//                        and the capability document still advertises no shipped domain generator
+//                        (an absence of an adapter is never advertised as presence).
+//   5 PROVENANCE-LEDGER  the licence determination and the symbol ledger exist, every mapped
+//                        destination symbol is real, and the destination carries no verbatim source
+//                        line — OR (on a host without the source checkout) the checker says so by
+//                        NAME and this file asserts that those are the ONLY not-evaluated arms.
+//   6 CHECKER-EXITS-0    `scripts/analysis/domain-history-task-analysis.mjs --check` exits 0 with
+//                        every arm pass on a host that carries the source tree.
+//   7 CHECKER-CAN-FAIL   the SAME checker exits 1 under each of its three injected control failures,
+//                        and the failing arm is the one that was injected (a criterion that cannot
+//                        fail is not a measurement).
+//
+// Run: bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs
+//      (⛔ no test spawns a model, no test invokes a build, every workspace is an isolated mkdtemp)
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { makeTmpDir } from "./helpers/tmp-workspace.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(HERE, "..", "..");
+const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
+const CHECKER = path.join(REPO_ROOT, "scripts", "analysis", "domain-history-task-analysis.mjs");
+const FIXTURE_PATH = path.join(REPO_ROOT, "plugin", "test", "fixtures", "domain-history-task-replay.json");
+const PROVENANCE_PATH = path.join(REPO_ROOT, "docs", "analysis", "domain-history-thsr-provenance.json");
+
+const SNAP = await import(mod("packages/quay/src/semantic/domain-history/snapshot.ts"));
+const TP = await import(mod("packages/quay/src/semantic/domain-history/task-prompts.ts"));
+const TC = await import(mod("packages/quay/src/semantic/domain-history/task-codec.ts"));
+const TA = await import(mod("packages/quay/src/semantic/domain-history/task-analyzer.ts"));
+const A = await import(mod("packages/quay/src/semantic/domain-history/analyzer.ts"));
+const C = await import(mod("packages/quay/src/semantic/domain-history/contract.ts"));
+const CAP = await import(mod("packages/quay/src/semantic/domain-history/capabilities.ts"));
+const S = await import(mod("packages/quay/src/report/report-service.ts"));
+const RRS = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const LP = await import(mod("packages/quay/src/report/run-store/latest-pointer.ts"));
+const RM = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
+const LAYOUT = await import(mod("packages/quay/src/report/run-store/layout.ts"));
+const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT_SCHEMA } = await import(
+  mod("packages/quay/src/semantic/section-contract.ts")
+);
+const { workspaceScopeFor } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
+
+const DOMAIN_KIND = "domain-history";
+const FIXTURE = JSON.parse(fs.readFileSync(FIXTURE_PATH, "utf8"));
+
+// ── isolated workspace + the approved artifact ─────────────────────────────────────────────
+
+function makeWorkspace(tag) {
+  const root = makeTmpDir(`q4-${tag}`);
+  fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, ".quay", "config.yml"),
+    [
+      "providers:",
+      "  native:",
+      "    enabled: true",
+      `    path: "${path.join(REPO_ROOT, "packages", "quay-native")}"`,
+      `    tasks_dir: "${path.join(root, "tasks")}"`,
+      "loop:",
+      "  merge_target: develop",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  const tasks = FIXTURE.corpus.tasks.map((task) => ({
+    id: task.id,
+    title: task.title,
+    status: task.status,
+    labels: task.labels,
+    depends_on: task.dependsOn,
+    goal_ac: task.goalAc,
+    body: task.body,
+  }));
+  const namespace = {
+    servedModel: "unassigned",
+    promptSchema: EXTRACTION_PROMPT_SCHEMA,
+    extractionContract: EXTRACTION_CONTRACT_VERSION,
+    canonicalizationVersion: CANONICALIZATION_VERSION,
+    scope: workspaceScopeFor(root),
+  };
+  return { root, tasks, namespace, tag };
+}
+
+/** Freeze the corpus through the REAL authority-aware snapshot and BIND the Q2 plan — the approved
+ *  handoff a real run is prepared from. */
+function freezeBoundQ2(workspace) {
+  const frozen = SNAP.freezeDomainHistorySnapshot({
+    root: workspace.root,
+    provider: "native",
+    tasks: workspace.tasks.map((task) => ({ ...task })),
+    malformed: [],
+    carrier: null,
+    request: { ...SNAP.DEFAULT_SNAPSHOT_REQUEST },
+    tasksDir: null,
+    now: () => new Date("2026-12-30T00:00:00.000Z"),
+  });
+  assert.equal(frozen.ok, true, `the Q2 freeze refused: ${JSON.stringify(frozen)}`);
+  const plan = SNAP.planFromFrozenSnapshot(frozen.snapshot, { root: workspace.root, now: () => new Date("2026-12-30T00:00:00.000Z") });
+  const bound = SNAP.bindPlanToSnapshot(frozen.snapshot, plan);
+  assert.equal(bound.ok, true, `the Q2 plan did not bind: ${JSON.stringify(bound)}`);
+  return bound.snapshot;
+}
+
+function rawReplies() {
+  const replies = new Map();
+  for (const unit of FIXTURE.replies.units) replies.set(unit.shardId, unit.raw);
+  replies.set(FIXTURE.replies.synthesis.shardId, FIXTURE.replies.synthesis.raw);
+  return replies;
+}
+
+/** Re-key the recorded replies to the LIVE frozen input address (the recording is `inputHash`-free;
+ *  the runtime's replay key is not — that is what stops a recording for another corpus being read as
+ *  this run's answer). */
+function responsesKeyedTo(inputHash, replies = rawReplies()) {
+  const responses = {};
+  for (const [shardId, raw] of replies) responses[TA.taskDomainReplayKey(inputHash, shardId)] = raw;
+  return responses;
+}
+
+function adapterFor(snapshot, responses) {
+  const built = TA.createTaskDomainAnalyzer({ snapshot, responses, recordedAt: FIXTURE.recordedAt });
+  assert.equal(built.ok, true, `the task analyzer refused to construct: ${JSON.stringify(built)}`);
+  return built.value;
+}
+
+function registryWith(adapter) {
+  const registry = A.createAnalyzerAdapterRegistry();
+  const registered = A.registerAnalyzerAdapter(registry, adapter);
+  assert.equal(registered.ok, true, `the adapter did not register: ${JSON.stringify(registered)}`);
+  return registry;
+}
+
+/** prepare (accepts the plan) + execute — the two calls the runtime's own callers make. */
+async function runDomain(workspace, replies = rawReplies(), options = {}) {
+  // A real caller prepares EVERY run from the SAME approved artifact (a second freeze of unchanged
+  // content is a different DOCUMENT — the Q2 binding stamps when it was bound — and the runtime
+  // refuses to overwrite an approved input, which is exactly what the next assertion is about).
+  const snapshot = options.snapshot ?? freezeBoundQ2(workspace);
+  const planAdapter = adapterFor(snapshot, {});
+  const frozen = planAdapter.buildFrozenInput(S.domainSnapshotFrozenSource(snapshot));
+  assert.equal(frozen.ok, true, `the approved input did not freeze: ${JSON.stringify(frozen)}`);
+  const plan = planAdapter.plan(frozen.value, { contextTokens: 120_000, outputReserveTokens: 16_000, callOverheadTokens: 900, unitOverheadTokens: 0 });
+  assert.equal(plan.ok, true, `the accepted plan did not build: ${JSON.stringify(plan)}`);
+  const registry = registryWith(adapterFor(snapshot, responsesKeyedTo(frozen.value.inputHash, replies)));
+  const prepared = S.prepareReportRun({
+    root: workspace.root,
+    tasks: workspace.tasks,
+    provider: "native",
+    namespace: workspace.namespace,
+    analyzerKind: DOMAIN_KIND,
+    analyzerAdapters: registry,
+    domainHandoff: {
+      snapshot,
+      plan: plan.value,
+      reference: { ref: snapshot.manifest.authority?.ref ?? null, refSha: snapshot.manifest.authority?.refSha ?? null },
+      protection: S.domainSnapshotProtection(snapshot),
+    },
+  });
+  const result = await S.executeReportRun({ root: workspace.root, runId: prepared.runId, analyzerAdapters: registry });
+  const artifact = RRS.readAnalyzerArtifact(workspace.root, prepared.runId, A.validateDomainArtifact);
+  return { snapshot, plan: plan.value, frozen: frozen.value, prepared, result, artifact, manifest: RM.readRun(workspace.root, prepared.runId).run };
+}
+
+// ══ 1. RUNTIME-EXECUTED ═════════════════════════════════════════════════════════════════════
+
+test("1a the task analyzer executes through the shared report runtime and its artifact re-derives from disk", async () => {
+  const ws = makeWorkspace("runtime");
+  const run = await runDomain(ws);
+  assert.equal(run.result.run.phase, "succeeded", `the run failed: ${run.result.error}`);
+  assert.equal(run.artifact.state, "ok", `the persisted artifact reads ${run.artifact.state}`);
+  const document = run.artifact.document;
+
+  // The artifact is the CONTRACT's document, produced by the contract's own validator.
+  assert.equal(document.schema, C.DOMAIN_HISTORY_SCHEMA);
+  assert.equal(document.contractVersion, C.DOMAIN_HISTORY_CONTRACT_VERSION);
+  assert.equal(document.producerVersion, C.DOMAIN_HISTORY_PRODUCER_VERSION);
+  assert.equal(C.validateDomainReport(document).ok, true, "the contract re-validates the persisted document");
+  assert.equal(C.computeReportHash(document), document.identity.reportHash, "the content address re-derives");
+  assert.equal(document.identity.runId, run.prepared.runId);
+  assert.equal(document.identity.workspaceScope, run.snapshot.manifest.workspaceScope);
+
+  // The runtime recorded the seam it executed: the APPROVED artifact, the accepted plan, a replay.
+  const analyzer = run.manifest.analyzer;
+  assert.equal(analyzer.kind, DOMAIN_KIND);
+  assert.equal(analyzer.transport.mode, "replay");
+  assert.equal(analyzer.accepted.source, "domain-snapshot");
+  assert.equal(analyzer.accepted.manifestHash, run.snapshot.manifestHash);
+  assert.equal(analyzer.frozenInput.inputHash, run.frozen.inputHash);
+  assert.deepEqual(analyzer.plan.shards.map((shard) => shard.kind), ["map", "map", "reduce"], "two units and one global pass");
+
+  // The five collections + the mechanical comparison, read FROM THE ARTIFACT.
+  const taskIds = document.taskSemantics.items.map((item) => item.taskId);
+  assert.deepEqual(taskIds, FIXTURE.expected.taskSemantics.taskIds);
+  assert.equal(document.themes.items.length, FIXTURE.expected.themes.count, "sixteen many-label themes");
+  assert.equal(document.relations.items.length, FIXTURE.expected.relations.items.length);
+  assert.equal(document.developments.items.length, FIXTURE.expected.developments.count);
+  const mechanical = document.openItems.items.filter((item) => item.provenance.evidenceType === "mechanical");
+  const proposed = document.openItems.items.filter((item) => item.provenance.evidenceType === "proposed");
+  assert.deepEqual(mechanical.map((item) => item.subject.subjectId).sort(), FIXTURE.expected.openItems.mechanical.map((entry) => entry.taskId).sort());
+  assert.equal(proposed.length, FIXTURE.expected.openItems.proposed.reduce((sum, entry) => sum + entry.count, 0));
+
+  // The frozen row WINS the disagreement, and the comparison is three-valued.
+  assert.equal(document.comparison.state, "disagree");
+  const disagreeing = document.comparison.fields.filter((field) => field.state === "disagree").map((field) => field.field);
+  assert.deepEqual(disagreeing, FIXTURE.expected.comparison.disagreeing.map((taskId) => `status:${taskId}`));
+  const frozenTask = document.taskSemantics.items.find((item) => item.taskId === "gap-domain-c");
+  const field = document.comparison.fields.find((candidate) => candidate.field === "status:gap-domain-c");
+  assert.equal(field.left.value, frozenTask.status.value, "the comparison's frozen side is the frozen row");
+  assert.notEqual(field.left.value, field.right.value, "the model's claim did not overwrite the record");
+
+  // Domain structure is FIRST-CLASS: no claims string anywhere in the bytes.
+  assert.equal("claims" in document, false);
+  assert.equal(JSON.stringify(document).includes('"claims"'), false);
+
+  // Every semantic payload sits in a named field.
+  for (const theme of document.themes.items) {
+    assert.ok(typeof theme.title === "string" || typeof theme.summary === "string", `theme ${theme.themeId} carries no payload`);
+    assert.ok(theme.members.length > 0);
+  }
+  for (const relation of document.relations.items) {
+    assert.equal(typeof relation.note, "string");
+    assert.ok(relation.note.length > 0);
+  }
+});
+
+test("1b the item authority distinguishes interpretation from mechanical fact", async () => {
+  const ws = makeWorkspace("authority");
+  const run = await runDomain(ws);
+  assert.equal(run.result.run.phase, "succeeded", run.result.error);
+  const document = run.artifact.document;
+  // A replay made ZERO model calls, so the document may not claim model-authored payload: the
+  // analysis says synthesis none / modelCalls 0 and no item is typed `model`.
+  assert.equal(document.analysis.synthesis, "none");
+  assert.equal(document.analysis.modelCalls, 0);
+  const modelItems = ["themes", "relations", "developments", "openItems"].flatMap((name) =>
+    document[name].items.filter((item) => item.provenance.evidenceType === "model"),
+  );
+  assert.deepEqual(modelItems, [], "a zero-model report must not carry model-typed payload");
+  // Proposed items name their producer; mechanical items name none (a field delta has no producer).
+  for (const name of ["themes", "relations", "developments"]) {
+    for (const item of document[name].items) {
+      assert.equal(item.provenance.evidenceType, "proposed", `${name} item ${JSON.stringify(item.themeId ?? item.relationId ?? item.developmentId)}`);
+      assert.equal(item.provenance.producerId, TA.TASK_DOMAIN_PRODUCER_ID);
+    }
+  }
+  for (const item of document.openItems.items.filter((entry) => entry.provenance.evidenceType === "mechanical")) {
+    assert.equal(item.provenance.producerId, null, "a mechanical reading names no producer");
+    assert.equal(item.provenance.rawReplyHash, null);
+  }
+  // taskSemantics is a mechanical PROJECTION of the frozen rows, with per-field authority.
+  for (const item of document.taskSemantics.items) {
+    assert.ok(["ref", "worktree", "collector", "mixed", "unknown"].includes(item.status.authority));
+    assert.ok(Array.isArray(item.evidence) && item.evidence.length > 0, "a task reading cites its frozen spans");
+  }
+});
+
+// ══ 2. REPLAY-ZERO-MODEL ════════════════════════════════════════════════════════════════════
+
+test("2a a recorded reply replays BYTE-FOR-BYTE through the caller port, and two runs agree", async () => {
+  const replies = rawReplies();
+  const probeWorkspace = makeWorkspace("replay-probe");
+  const snapshot = freezeBoundQ2(probeWorkspace);
+  const adapter = adapterFor(snapshot, {});
+  const frozen = adapter.buildFrozenInput(S.domainSnapshotFrozenSource(snapshot));
+  assert.equal(frozen.ok, true);
+  const plan = adapter.plan(frozen.value, { contextTokens: 120_000, outputReserveTokens: 16_000 });
+  assert.equal(plan.ok, true);
+
+  // THE CALLER PORT: the adapter answers with the fixture's EXACT bytes, and says it invoked nothing.
+  const replayed = adapterFor(snapshot, responsesKeyedTo(frozen.value.inputHash, replies));
+  for (const shard of plan.value.shards) {
+    const request = replayed.requestFor(shard, frozen.value);
+    const answer = await replayed.call(request);
+    assert.equal(answer.text, replies.get(shard.shardId), `shard ${shard.shardId} was not replayed byte-for-byte`);
+    assert.equal(answer.invocations, 0, "a replay is not a model invocation");
+    assert.equal(answer.servedModel, null, "a replay names no model");
+    const decoded = replayed.decode(shard, frozen.value, answer.text);
+    assert.equal(decoded.ok, true, `the recorded reply did not decode: ${JSON.stringify(decoded)}`);
+    assert.match(decoded.value.digest, /^[0-9a-f]{64}$/);
+  }
+
+  // TWO full runs on ONE workspace (the same scope, two run ids): the READINGS must be identical,
+  // and the second run may reuse the shards the first one wrote — both are zero-model.
+  const ws = makeWorkspace("replay-run");
+  const first = await runDomain(ws, replies);
+  const second = await runDomain(ws, replies, { snapshot: first.snapshot });
+  assert.equal(first.result.run.phase, "succeeded", first.result.error);
+  assert.equal(second.result.run.phase, "succeeded", second.result.error);
+  for (const run of [first, second]) {
+    assert.equal(run.manifest.progress.modelCalls, 0);
+    assert.equal(run.manifest.usage.actual, null, "a replay has no model usage to report");
+  }
+  assert.equal(first.manifest.analyzer.shards.replayed, 3);
+  assert.equal(first.manifest.analyzer.shards.reused, 0);
+  assert.equal(second.manifest.analyzer.shards.reused, 3, "the second run must find the shards the first one wrote");
+  // DETERMINISM, stated precisely: the identity block legitimately differs (it names the run), so the
+  // claim is that the READINGS are identical for the same recording, corpus and scope.
+  const readings = (document) => {
+    const copy = JSON.parse(JSON.stringify(document));
+    delete copy.identity;
+    return copy;
+  };
+  assert.deepEqual(readings(first.artifact.document), readings(second.artifact.document), "two replays of one recording produced different readings");
+  assert.equal(first.artifact.document.identity.workspaceScope, first.snapshot.manifest.workspaceScope);
+  assert.notEqual(first.artifact.document.identity.reportHash, second.artifact.document.identity.reportHash, "each run is its own document (the identity names the run)");
+});
+
+test("2b a reply recorded against ANOTHER corpus is refused by name", async () => {
+  const ws = makeWorkspace("corpus-drift");
+  const snapshot = freezeBoundQ2(ws);
+  const changed = FIXTURE.corpus.tasks.map((task) =>
+    task.id === "gap-domain-a" ? { ...task, body: `${task.body}\nA LATER EDIT THAT THE RECORDING NEVER SAW.\n` } : task,
+  );
+  const drifted = SNAP.freezeDomainHistorySnapshot({
+    root: ws.root,
+    provider: "native",
+    tasks: changed.map((task) => ({ id: task.id, title: task.title, status: task.status, labels: task.labels, depends_on: task.dependsOn, goal_ac: task.goalAc, body: task.body })),
+    carrier: null,
+    tasksDir: null,
+    now: () => new Date("2026-12-30T00:00:00.000Z"),
+  });
+  assert.equal(drifted.ok, true);
+  const adapter = adapterFor(drifted.snapshot, {});
+  const frozen = adapter.buildFrozenInput(S.domainSnapshotFrozenSource(drifted.snapshot));
+  assert.equal(frozen.ok, true);
+  const plan = adapter.plan(frozen.value, { contextTokens: 120_000, outputReserveTokens: 16_000 });
+  assert.equal(plan.ok, true);
+  const unit = plan.value.shards.find((shard) => shard.kind === "map");
+  const decoded = adapter.decode(unit, frozen.value, repliesFor(frozen.value.inputHash).get(unit.shardId));
+  assert.equal(decoded.ok, false);
+  assert.equal(decoded.code, "answer-corpus-drift", `the drifted corpus produced ${JSON.stringify(decoded.code)}`);
+  // The snapshot it was constructed from is untouched by the second freeze.
+  assert.notEqual(snapshot.manifestHash, drifted.snapshot.manifestHash);
+
+  function repliesFor(inputHash) {
+    return { get: (shardId) => responsesKeyedTo(inputHash)[TA.taskDomainReplayKey(inputHash, shardId)] };
+  }
+});
+
+// ══ 3. BAD-ANSWER-STOPS ═════════════════════════════════════════════════════════════════════
+
+test("3a a dropped relation fails the run by NAME and publishes nothing", async () => {
+  const ws = makeWorkspace("bad-answer");
+  const replies = rawReplies();
+  const synthesis = JSON.parse(replies.get(FIXTURE.replies.synthesis.shardId));
+  synthesis.relations = synthesis.relations.slice(1); // drop the first relation a unit recorded
+  replies.set(FIXTURE.replies.synthesis.shardId, JSON.stringify(synthesis));
+  const run = await runDomain(ws, replies);
+  assert.equal(run.result.run.phase, "failed");
+  assert.match(String(run.result.error), /^answer-omitted-relation:/, `the run failed with ${JSON.stringify(run.result.error)}`);
+  assert.equal(run.artifact.state, "absent", "an invalid synthesis published an artifact");
+  assert.equal(LP.readAnalyzerLatest(ws.root, DOMAIN_KIND).state, "absent", "an invalid synthesis moved the domain pointer");
+  assert.equal(fs.existsSync(path.join(ws.root, ".quay", "reports", "latest.json")), false, "the claims pointer was written by a domain run");
+});
+
+// ══ 4. TASK-ONLY-SCOPE ══════════════════════════════════════════════════════════════════════
+
+test("4a task-only coverage is stated, and no uncollected family is counted", async () => {
+  const ws = makeWorkspace("scope");
+  const run = await runDomain(ws);
+  assert.equal(run.result.run.phase, "succeeded", run.result.error);
+  const document = run.artifact.document;
+  const bySource = new Map(document.coverage.map((entry) => [entry.source, entry]));
+  assert.equal(bySource.get("task").state, "evaluated-nonzero");
+  assert.equal(bySource.get("task").recordCount, document.taskSemantics.items.length);
+  for (const source of ["goal", "commit", "event", "attempt", "session-ref"]) {
+    const row = bySource.get(source);
+    assert.ok(row, `coverage carries no row for ${source}`);
+    assert.equal(row.state, "unimported", `${source} reads ${row.state} — an uncollected family may not read evaluated-zero`);
+    assert.equal(row.recordCount, null, `${source} carries a count — an unread family has none`);
+    assert.ok(row.diagnostics.some((line) => line.includes("task-only-interim")), `${source} carries no task-only diagnostic`);
+  }
+
+  // The declaration says the same thing, from ONE home.
+  const scope = TA.describeTaskOnlyScope();
+  assert.equal(scope.ok, true);
+  assert.equal(scope.value.scope, "task-only-interim");
+  assert.deepEqual(scope.value.evaluatedFamilies, ["task"]);
+  assert.equal(scope.value.fullGoalEstablished, false);
+  assert.deepEqual(CAP.taskOnlyScopeReading().reading, scope.value, "the analyzer and the capability probe disagree about the boundary");
+  const widened = TA.describeTaskOnlyScope({ evaluatedFamilies: ["task", "goal"] });
+  assert.equal(widened.ok, false);
+  assert.equal(widened.code, "answer-fabricated-coverage");
+
+  // The SHIPPING capability document is unchanged: the domain generator is still not shipped.
+  const caps = CAP.buildCapabilitiesDocument();
+  assert.equal(caps.ok, true);
+  const domain = caps.document.kinds.find((kind) => kind.kind === DOMAIN_KIND);
+  assert.equal(domain.operations.find((operation) => operation.operation === "run").state, "unsupported");
+  assert.equal(A.dispatchAnalyzerAdapter(A.shippingAnalyzerAdapters(), DOMAIN_KIND).ok, false, "the SHIPPING registry must carry no domain adapter");
+});
+
+// ══ 5. PROVENANCE-LEDGER ════════════════════════════════════════════════════════════════════
+
+test("5a the provenance ledger is complete and its licence determination is stated", () => {
+  const ledger = JSON.parse(fs.readFileSync(PROVENANCE_PATH, "utf8"));
+  assert.equal(ledger.licenseDetermination.state, "incompatible-for-verbatim-text");
+  assert.equal(ledger.licenseDetermination.notGuessedFromOwnership, true);
+  assert.equal(ledger.licenseDetermination.verbatimPolicy.reusedText, "none");
+  assert.ok(ledger.source.license !== ledger.destination.license, "the two licences differ, which is why verbatim reuse was refused");
+  assert.ok(Array.isArray(ledger.symbols) && ledger.symbols.length >= 8, "the ledger names every adapted behaviour");
+  const modules = new Map([
+    ["packages/quay/src/semantic/domain-history/task-prompts.ts", TP],
+    ["packages/quay/src/semantic/domain-history/task-codec.ts", TC],
+    ["packages/quay/src/semantic/domain-history/task-analyzer.ts", TA],
+  ]);
+  for (const mapping of ledger.symbols) {
+    const module = modules.get(mapping.destinationFile);
+    assert.ok(module, `the ledger names an unknown destination file ${mapping.destinationFile}`);
+    assert.equal(mapping.disposition, "adapted");
+    assert.equal(mapping.expression, "re-implemented");
+    const names = String(mapping.destinationSymbol).split(",").map((entry) => entry.trim());
+    assert.ok(names.some((name) => name in module), `${mapping.destinationFile} exports no ${mapping.destinationSymbol}`);
+  }
+});
+
+// ══ 6. CHECKER-EXITS-0 / 7. CHECKER-CAN-FAIL ════════════════════════════════════════════════
+
+const SOURCE_DEPENDENT = new Set(["SOURCE-LEDGER", "VERBATIM-FREE"]);
+
+function runChecker(extra = []) {
+  const result = spawnSync(process.execPath, [CHECKER, "--check", "--json", ...extra], { encoding: "utf8", timeout: 240_000 });
+  let report = null;
+  try {
+    report = JSON.parse(result.stdout);
+  } catch {
+    report = null;
+  }
+  return { status: result.status, report, stderr: result.stderr };
+}
+
+test("6a the criterion passes, or names the absent source tree as the ONLY not-evaluated input", () => {
+  const run = runChecker();
+  assert.ok(run.report, `the checker produced no JSON (status ${run.status}): ${run.stderr.slice(0, 400)}`);
+  const failed = run.report.arms.filter((arm) => arm.state === "fail");
+  assert.deepEqual(failed.map((arm) => arm.arm), [], `the criterion failed: ${failed.map((arm) => arm.detail).join(" | ")}`);
+  const notEvaluated = run.report.arms.filter((arm) => arm.state === "not-evaluated");
+  for (const arm of notEvaluated) {
+    assert.ok(SOURCE_DEPENDENT.has(arm.arm), `${arm.arm} is not-evaluated for a reason other than the absent source tree: ${arm.detail}`);
+    assert.match(arm.detail, /SOURCE-TREE-ABSENT/);
+  }
+  if (notEvaluated.length === 0) {
+    assert.equal(run.status, 0, "every arm passed, so the criterion must exit 0");
+    assert.equal(run.report.verdict, "pass");
+    assert.ok(run.report.arms.length >= 12, `the criterion carries ${run.report.arms.length} arm(s)`);
+    assert.ok(run.report.arms.some((arm) => arm.arm === "REPLAY"));
+    assert.ok(run.report.arms.some((arm) => arm.arm === "ADVERSARIAL"));
+  } else {
+    assert.equal(run.status, 3, "an absent input is NOT-EVALUATED (exit 3), never a pass");
+    assert.equal(run.report.verdict, "not-evaluated");
+  }
+});
+
+test("7a each injected control failure turns its OWN arm red", () => {
+  const cases = [
+    ["citation", "CITATION"],
+    ["semantic-field", "CONTROL-SEMANTIC-FIELD"],
+    ["provenance", "PROVENANCE"],
+  ];
+  const baseline = runChecker();
+  assert.ok(baseline.report, "the baseline checker run produced no JSON");
+  const baselineFailing = new Set(baseline.report.arms.filter((arm) => arm.state === "fail").map((arm) => arm.arm));
+  for (const [injection, expectedArm] of cases) {
+    const injected = runChecker(["--inject-control-failure", injection]);
+    assert.ok(injected.report, `the ${injection} injection produced no JSON`);
+    assert.equal(injected.status, 1, `injecting ${injection} must turn the criterion red`);
+    const failing = injected.report.arms.filter((arm) => arm.state === "fail").map((arm) => arm.arm);
+    for (const arm of failing) assert.equal(arm, expectedArm, `injecting ${injection} also broke ${arm}`);
+    assert.ok(failing.includes(expectedArm), `injecting ${injection} did not break ${expectedArm}`);
+    assert.equal(failing.length, 1, `injecting ${injection} broke ${failing.length} arms: ${failing.join(", ")}`);
+    assert.equal(baselineFailing.has(expectedArm), false, `the baseline already fails ${expectedArm}`);
+  }
+});
+
+// ══ 8. LEGACY ANTI-ROLLBACK ═════════════════════════════════════════════════════════════════
+
+test("8a a domain run leaves the legacy claims schema, bytes and pointer untouched", async () => {
+  const ws = makeWorkspace("antirollback");
+  // ① the legacy claims path still produces ITS document through the same runtime.
+  const claimsPrepare = S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace });
+  assert.equal(claimsPrepare.run.analyzer.kind, "report-claims", "an omitted kind IS still the legacy claims analyzer");
+  assert.equal(claimsPrepare.run.analyzer.plan, null, "the claims path plans through mapReduce, not the analyzer seam");
+  const claims = await S.executeReportRun({ root: ws.root, runId: claimsPrepare.runId });
+  assert.equal(claims.run.phase, "succeeded", claims.error);
+  assert.equal(claims.report.schema, "quay-report/v1");
+  assert.equal(claims.report.modelSynthesis.modelCalls, 0);
+  assert.equal(RRS.computeReportId(claims.report), claims.report.reportId, "the claims content address still re-derives");
+  const claimsFile = LAYOUT.reportFilePath(ws.root, claimsPrepare.runId);
+  assert.equal(fs.existsSync(claimsFile), true, "the claims report file the anti-rollback reading needs is absent");
+  const claimsBytes = fs.readFileSync(claimsFile, "utf8");
+  const latestPath = path.join(ws.root, ".quay", "reports", "latest.json");
+  const before = fs.existsSync(latestPath) ? fs.readFileSync(latestPath, "utf8") : null;
+
+  // ② a full domain run in the SAME workspace.
+  const run = await runDomain(ws);
+  assert.equal(run.result.run.phase, "succeeded", run.result.error);
+  assert.equal(run.artifact.document.analysis.kind, "domain-history");
+  assert.notEqual(run.artifact.document.identity.reportId, claims.report.reportId, "the two kinds are two documents");
+
+  // ③ the claims carrier is byte-identical, and its pointer never moved.
+  const after = fs.existsSync(latestPath) ? fs.readFileSync(latestPath, "utf8") : null;
+  assert.equal(after, before, "a domain run moved the legacy claims latest pointer");
+  assert.equal(fs.readFileSync(claimsFile, "utf8"), claimsBytes, "a domain run rewrote the claims report bytes");
+  assert.equal(LP.readLatest(ws.root).state, "absent", "no claims pointer exists for a deterministic claims report — and the domain run did not create one");
+  // ④ the claims path still executes AFTER the domain run (no registry/pointer contamination).
+  const again = S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace });
+  const claimsAgain = await S.executeReportRun({ root: ws.root, runId: again.runId });
+  assert.equal(claimsAgain.run.phase, "succeeded", claimsAgain.error);
+  assert.equal(claimsAgain.report.schema, "quay-report/v1");
+});
