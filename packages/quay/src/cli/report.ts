@@ -6,6 +6,7 @@
 //   show      read one run's immutable report
 //   latest    the most recent SUCCEEDED report + its freshness (current/stale) against the store
 //   validate  re-derive citations/version/snapshot/freshness for a written report
+//   capabilities  ZERO-model probe: which analysis kind can do what (contract vs implemented)
 //
 // ── WHAT THIS FILE IS, AND IS NOT ──────────────────────────────────────────────────────────────
 // A THIN surface. The plan document is built by `semantic/report-plan.ts`; the run/report carriers
@@ -66,6 +67,8 @@ import { listWarmupRunIds } from "./semantic-warmup.ts";
 import { buildRunStatus, type RunStatusDocument } from "../report/report-run-store.ts";
 import { latestRunId, listRunIds, readRun } from "../report/run-store/run-manifest.ts";
 import { readCancel, requestCancel } from "../report/run-store/cancel-fact.ts";
+import { buildCapabilitiesDocument, renderCapabilitiesText } from "../semantic/domain-history/capabilities.ts";
+import { DOMAIN_HISTORY_CAPABILITIES_SCHEMA } from "../semantic/domain-history/contract.ts";
 
 export type {
   ReportPlanDocument,
@@ -525,6 +528,35 @@ export async function handleReport({ sub, flags }: CliCtx) {
   const wantJson = flags.json === true || flags.format === "json";
   const runFlag = str(flags, "run");
 
+  // `quay report capabilities [--kind <k>] [--json]` — the ZERO-MODEL capability probe
+  // (GOAL-932 / AC-1101). It resolves NO provider, reads NO store, initialises NO run and writes
+  // NOTHING: the document is built from the shipping analyzer/fact-source registries, so
+  // 「合同已定义」, 「已实现」 and 「尚未接入」 can never be conflated by this surface. A kind the
+  // caller names is ADDRESSED, not filtered (a probe that hid the other kinds could not answer
+  // 「这个 kind 可用吗」); an unknown or unregistered kind is a NAMED refusal with a nonzero exit.
+  if (sub === "capabilities") {
+    const result = buildCapabilitiesDocument({ kind: str(flags, "kind") });
+    if (!result.ok) {
+      const refusal = {
+        command: "report capabilities",
+        schema: DOMAIN_HISTORY_CAPABILITIES_SCHEMA,
+        evaluated: false,
+        refusal: result.code,
+        kind: result.kind,
+        supportedKinds: result.supportedKinds,
+        reason: result.reason,
+      };
+      if (wantJson) writeJson(refusal);
+      else process.stderr.write(`report capabilities: ${result.code}: ${result.reason}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    if (wantJson) writeJson(result.document);
+    else process.stdout.write(renderCapabilitiesText(result.document));
+    process.exitCode = 0;
+    return;
+  }
+
   if (sub === "plan") {
     emitRunResult(await runReportPlan(flags));
     return;
@@ -653,7 +685,10 @@ export async function handleReport({ sub, flags }: CliCtx) {
   }
 
   process.stderr.write(
-    "usage: quay report <plan|run|status|cancel|show|latest|validate|preview> [...]\n" +
+    "usage: quay report <plan|run|status|cancel|show|latest|validate|preview|capabilities> [...]\n" +
+      "  capabilities [--kind <analysis-kind>] [--json]\n" +
+      "            zero-model probe of what this quay can do for each analysis kind\n" +
+      "            (contract vs implemented); writes nothing, initialises no run\n" +
       "  preview   [--warmup-run <id>] [--workspace <name|path>] [--list] [--show] [--revision <id>]\n" +
       "            [--no-write] [--root <ws>] [--provider <id>] [--json]\n" +
       "  plan      [--root <ws>] [--provider <id>] [--model <namespace>] [--summary] [--rebuild] [--json]\n" +

@@ -182,6 +182,7 @@ Usage:
   quay report validate [--run <runId>] [--json] [--root <path>]
   quay report preview [--warmup-run <id>] [--workspace <name|path>] [--list] [--show]
                       [--revision <id>] [--no-write] [--root <path>] [--json]
+  quay report capabilities [--kind <analysis-kind>] [--json]
   quay semantic warmup <plan|start|status|pause|resume|cancel> [--root <path>] [--batch-size <n>] [--max-concurrency <n>] [--transport <claude-code|http-anthropic>] [--json]
   quay semantic warmup projects <plan|start|status|pause|resume|cancel> --manifest <path> [--root <path>] [--json]
 
@@ -1125,6 +1126,22 @@ Usage:
   quay report plan [--json] [--model <namespace>] [--summary] [--rebuild] [--root <path>]
   quay report run [...]      freeze the whole store ONCE and write an immutable report
   quay report status|cancel|show|latest|validate [...]
+  quay report capabilities [--kind <analysis-kind>] [--json]
+
+  \`report capabilities\` is the ZERO-MODEL, ZERO-WRITE capability probe (GOAL-932 / AC-1101): it
+  answers 「this quay can do WHAT for each analysis kind, and which parts are still only a
+  contract?」 as ONE machine-readable document, derived from the shipping analyzer and fact-source
+  registries (\`semantic/domain-history/registry.ts\`) — ⛔ never from a second, retyped capability
+  list. It resolves no provider, reads no store, initialises no run, spawns no launcher and writes
+  no latest pointer. Every source family the contract defines but ships no collector for reads
+  \`unimported\` (「存在但未接入」), which is deliberately DISTINCT from \`evaluated-zero\`
+  (「采集了，零条」) and from \`unsupported\` (「永不采集」); the \`domain-history\` kind advertises its
+  CONTRACT as implemented and its \`run\`/\`publish\` as \`unsupported\`, so a contract-valid document
+  can never be read as an implemented generator. \`--kind <k>\` ADDRESSES a kind (the document still
+  lists all of them); an unknown kind is a named nonzero refusal (\`unknown-kind\`), and a contract
+  kind nothing implements is \`unregistered-kind\` — ⛔ never an empty, successful document.
+  The analysis kinds are \`report-claims\` (the default: the legacy claims report) and
+  \`domain-history\` (this contract). Contract reference: docs/references/domain-history-contract.md
 
   \`report plan\` is the ZERO-MODEL-CALL projection of the whole task store onto the canonical
   section contract: it reads every task through the Provider ABI, splits each body into canonical
