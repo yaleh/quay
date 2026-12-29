@@ -35,6 +35,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { execFileSync } from "node:child_process";
+// The SAME YAML parser the goal store serializes with: the criteria's own text is folded to 80
+// columns, so reading it out of the file any other way would judge a paraphrase (AC-982's guard).
+import YAML from "yaml";
 import {
   buildCarrier,
   buildExperiments,
@@ -1735,6 +1738,90 @@ test("unreadable producer identity is null with a named reason", (t) => {
   assert.equal(b.reason, "producer-identity-unavailable");
   assert.equal(/^[0-9a-f]{40}$/.test(b.producerSha), false, "null must not pass AC-977's 40-hex gate");
   assert.ok(typeof b.rule === "string" && b.rule.trim().length > 0);
+  // AC-982: the READ ROOT is a fact independent of whether the read succeeded — an unreadable
+  // identity must still declare which tree was read, otherwise a consumer cannot tell "the producer
+  // is gone" from "I read the wrong tree".
+  assert.equal(path.isAbsolute(b.producerRoot), true, "producerRoot must be declared even when unreadable");
+  assert.equal(b.producerRoot, path.resolve(repo));
+});
+
+// ── the DECLARED read root (AC-982) ────────────────────────────────────────────────────────────
+//
+// AC-977 bound the producer identity but left "which tree was that sha read at?" to be inferred from
+// `root` — a carrier built in one tree and installed where another tree's consumers read it then made
+// the consumers hash a DIFFERENT file than the one the binding came from (2026-12-29: the four
+// measurement criteria read `.quay/throughput-ab.json` whose `root` was a task worktree while AC-982
+// judged it against the main checkout, so the matched arm went not-evaluated). `producerRoot` is the
+// declaration that makes the two roots independent instead of accidentally equal.
+test("producerRoot records the ABSOLUTE root producerSha was read at", (t) => {
+  const repo = mkRepo(t);
+  commitFile(repo, "README.md", "fixture\n", {
+    date: "2026-12-06T00:00:00Z",
+    subject: "init fixture",
+  });
+  const copyAbs = path.join(repo, PRODUCER_PATH);
+  fs.mkdirSync(path.dirname(copyAbs), { recursive: true });
+  fs.writeFileSync(copyAbs, "// fixture copy of the producer — read at a RELATIVE root below\n");
+  const copySha = git(repo, ["hash-object", PRODUCER_PATH]).trim();
+
+  // ⛔ The root is passed RELATIVE on purpose: recording the token the caller typed (`../tmp/x`)
+  // instead of the tree that was hashed reproduces the very defect this field exists to close —
+  // a relative `producerRoot` is only meaningful against the reader's own cwd, which is exactly the
+  // ambiguity that made the matched arm diverge.
+  const rel = path.relative(process.cwd(), repo);
+  assert.ok(rel !== "" && !path.isAbsolute(rel), `the control needs a relative root, got ${JSON.stringify(rel)}`);
+  const b = buildCarrier({ root: rel }).producerBinding;
+
+  assert.equal(path.isAbsolute(b.producerRoot), true, "producerRoot must be absolute");
+  assert.equal(b.producerRoot, path.resolve(repo), "producerRoot must name the tree the sha was read at");
+  assert.equal(b.producerSha, copySha, "the sha must come from the same root producerRoot declares");
+});
+
+// ── the four consumers agree, in their own text (AC-982 / DoD "改动同源内联") ───────────────────
+//
+// AC-968/973/974/975 each carry the producer guard INLINE (an `node -e` string, not an import), so
+// "the guard is everywhere it must be" is only true if all four texts carry it. AC-982 reads those
+// four dynamically and judges two arms; it does not read the linked-worktree arm, so this test pins
+// the SHARED BLOCK: any edit that updates three of four (or drops either arm) fails here by name.
+const GUARD_START = "const cp=require('child_process'),pa=require('path');";
+const GUARD_END = "-> re-measure before judging this carrier');process.exit(3)}";
+
+function criterionOfGoalFile(idPrefix) {
+  const dir = path.join(REPO_ROOT, "goals");
+  const file = fs.readdirSync(dir).find((f) => f.startsWith(`${idPrefix}-`) && f.endsWith(".md"));
+  assert.ok(file, `goals/${idPrefix}-*.md must exist`);
+  const raw = fs.readFileSync(path.join(dir, file), "utf8");
+  const fm = frontmatterOf(raw);
+  assert.ok(fm, `${file} must carry frontmatter`);
+  // The store serializes with `yaml`; parse with it so this test reads the criterion the GATE reads
+  // (a raw-text substring would be defeated by the serializer's 80-column folding).
+  return YAML.parse(fm).criterion;
+}
+
+test("the four measurement criteria carry the identical declared-producerRoot guard", () => {
+  const ids = ["AC-968", "AC-973", "AC-974", "AC-975"];
+  const blocks = ids.map((id) => {
+    const criterion = criterionOfGoalFile(id);
+    assert.equal(typeof criterion, "string", `${id} must carry a criterion`);
+    const at = criterion.indexOf(GUARD_START);
+    const end = criterion.indexOf(GUARD_END, at);
+    assert.ok(at >= 0 && end > at, `${id}: the producer guard must be inline (start=${at}, end=${end})`);
+    const block = criterion.slice(at, end + GUARD_END.length);
+    // The three vocabulary arms the block must keep: the declared read root, the linked-worktree
+    // rejection (its OWN token), and the stale-producer rejection (unchanged text).
+    assert.ok(block.includes("pb.producerRoot"), `${id}: the guard must resolve at producerBinding.producerRoot`);
+    assert.ok(block.includes("branch-scoped carrier root"), `${id}: the linked-worktree arm must be present`);
+    assert.ok(block.includes("LINKED WORKTREE"), `${id}: the linked-worktree arm must name what it found`);
+    assert.ok(
+      block.includes("produced by plugin/scripts/throughput-ab.ts@"),
+      `${id}: the stale-producer arm must be preserved`,
+    );
+    return block;
+  });
+  // ⛔ One source, four copies: an edit that lands in fewer than four files is the drift this pins.
+  for (let i = 1; i < blocks.length; i++) {
+    assert.equal(blocks[i], blocks[0], `${ids[i]}'s guard differs from ${ids[0]}'s — the four consumers must agree`);
+  }
 });
 
 // ── write guard (task gap-meta-throughput-ab-refresh) ────────────────────────────────────────────
@@ -1867,6 +1954,114 @@ test("write mode refuses to overwrite an incumbent it could not parse (never a s
     true,
     "--force is the explicit override for the unreadable arm too",
   );
+});
+
+// ── destination ownership (AC-977, gap-goal918-canonical-carrier-install-guard) ─────────────────
+//
+// The arms above judge WHETHER a fresh document may replace an incumbent. These judge WHERE it is
+// being installed. The defect they pin: a measurement taken INSIDE a task worktree is internally
+// self-consistent — `doc.root` really is that worktree, `producerBinding.producerSha` really is that
+// worktree's blob — so it passed every arm above and still poisoned the canonical
+// `<X>/.quay/throughput-ab.json`, which then advertised a producer that exists on no production
+// branch. THREE states, never two (硬规则 3b):
+//   (d1) root names another workspace   ⇒ carrier-root-does-not-own-destination
+//   (d2) root IS the destination's own  ⇒ allowed, reason null
+//   (d3) root missing/unusable          ⇒ carrier-root-unreadable (⛔ NOT "no comparison ⇒ allow")
+// (d1) also carries the AC4 control: the SAME call with `{force:true}` is allowed + `overrode:true`,
+// which is how the refusal is attributed to THIS criterion rather than to a neighbouring arm.
+
+/** `<workspace>/.quay/throughput-ab.json` — the canonical carrier shape the ownership axis applies
+ *  to. (`--out /tmp/scratch.json` deliberately makes no workspace claim and is left alone.) */
+function mkDestination(t, prefix = "quay-carrier-dest-") {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const out = path.join(workspace, ".quay", "throughput-ab.json");
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  return { workspace, out };
+}
+
+test("judgeCarrierWrite refuses a carrier whose root does not own the destination", (t) => {
+  const { workspace, out } = mkDestination(t);
+  const foreignWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), "quay-carrier-foreign-"));
+  t.after(() => fs.rmSync(foreignWorkspace, { recursive: true, force: true }));
+
+  // AC3 pins this literal: it is what the CLI prints on stderr, so it must be the exported token
+  // and not merely a discordant local string (the import is the single 口径).
+  assert.equal(WRITE_REFUSAL.rootDoesNotOwnDestination, "carrier-root-does-not-own-destination");
+
+  const verdict = judgeCarrierWrite(out, { evaluated: true, root: foreignWorkspace });
+  assert.equal(verdict.allowed, false, "a carrier measured at another root must not land on this one");
+  assert.equal(verdict.reason, WRITE_REFUSAL.rootDoesNotOwnDestination);
+  assert.equal(verdict.forced, false);
+  assert.equal(verdict.overrode, false);
+  assert.ok(
+    verdict.detail.includes(foreignWorkspace),
+    `the refusal names the root the carrier WAS measured at; detail=${verdict.detail}`,
+  );
+  assert.ok(
+    verdict.detail.includes(path.basename(workspace)),
+    `the refusal names the destination workspace; detail=${verdict.detail}`,
+  );
+  assert.equal(fs.existsSync(out), false, "judging never writes — there is nothing to roll back");
+
+  // AC4: the SAME mismatched document is ALLOWED under --force and says it overrode something ⇒ the
+  // refusal above came from this criterion, not from a parse failure or a neighbour arm.
+  const forced = judgeCarrierWrite(out, { evaluated: true, root: foreignWorkspace }, { force: true });
+  assert.equal(forced.allowed, true, "--force is the operator's override for the destination arm too");
+  assert.equal(forced.overrode, true, "an override that actually overrode is announced, not silent");
+  assert.equal(forced.reason, null);
+  assert.equal(fs.existsSync(out), false, "still nothing written — the override belongs to main's write path");
+});
+
+test("judgeCarrierWrite allows a carrier whose root owns the destination", (t) => {
+  const { workspace, out } = mkDestination(t);
+
+  const verdict = judgeCarrierWrite(out, { evaluated: true, root: workspace });
+  assert.equal(verdict.allowed, true, "the workspace's own measurement must still be writable");
+  assert.equal(verdict.reason, null);
+  assert.equal(verdict.forced, false);
+  assert.equal(verdict.overrode, false);
+
+  // The same answer for the SAME document once a readable incumbent exists: the ownership axis does
+  // not turn into a refusal just because the path is occupied.
+  fs.writeFileSync(out, JSON.stringify({ evaluated: true }));
+  const withIncumbent = judgeCarrierWrite(out, { evaluated: true, root: workspace });
+  assert.equal(withIncumbent.allowed, true);
+  assert.equal(withIncumbent.reason, null);
+  assert.equal(withIncumbent.incumbentEvaluated, true, "the incumbent arm ran — this is not a short-circuit");
+});
+
+test("judgeCarrierWrite reports an unreadable carrier root as its own named state", (t) => {
+  const { out } = mkDestination(t);
+
+  assert.equal(WRITE_REFUSAL.rootUnreadable, "carrier-root-unreadable");
+  // 硬规则 3b: "could not read a root" is its OWN value — distinct from "read a root, it is foreign"
+  // and from the incumbent-downgrade refusal. Sharing any of those shapes would let an unreadable
+  // root pass as a verdict it is not.
+  const tokens = new Set([
+    WRITE_REFUSAL.rootUnreadable,
+    WRITE_REFUSAL.rootDoesNotOwnDestination,
+    WRITE_REFUSAL.wouldDowngradeEvaluated,
+  ]);
+  assert.equal(tokens.size, 3, "the three states must not collapse onto one another");
+
+  const unreadableDocs = [
+    ["missing", { evaluated: true }],
+    ["a non-string", { evaluated: true, root: 42 }],
+    ["an empty string", { evaluated: true, root: "  " }],
+    ["a relative path", { evaluated: true, root: "relative/workspace" }],
+  ];
+  for (const [label, doc] of unreadableDocs) {
+    const verdict = judgeCarrierWrite(out, doc);
+    assert.equal(verdict.allowed, false, `a root that is ${label} must not be treated as owning anything`);
+    assert.equal(verdict.reason, WRITE_REFUSAL.rootUnreadable, `root that is ${label} gets its own named state`);
+    assert.notEqual(verdict.reason, WRITE_REFUSAL.rootDoesNotOwnDestination, "unreadable is not 'mismatched'");
+  }
+  assert.equal(fs.existsSync(out), false, "no unreadable-root state reaches a write");
+
+  const forced = judgeCarrierWrite(out, { evaluated: true }, { force: true });
+  assert.equal(forced.allowed, true, "--force overrides every refusal arm of this guard uniformly");
+  assert.equal(forced.overrode, true);
 });
 
 // ── effective capacity (AC-983) ────────────────────────────────────────────────────────────────

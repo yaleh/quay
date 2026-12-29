@@ -115,6 +115,19 @@ function guardrailsBlock({ breach, evaluated = true }) {
 const BOOTSTRAP = { evaluated: true, ciLow: -0.76, ciHigh: 0.03, pointEstimate: -0.36 };
 const BASELINE_RATE = 1.611111;
 
+/** The WORKSPACE this checkout belongs to — the tree that owns the shared `.git`. In the main
+ *  checkout that is `REPO_ROOT` itself; in a task/branch worktree it is the tree the worktree links
+ *  back to. A carrier's declared `root` must name a workspace, never a linked worktree: a reading
+ *  scoped to a branch worktree is not a workspace measurement, and the four shipped measurement
+ *  criteria refuse such a carrier BY NAME (`branch-scoped carrier root`, AC-982). Declaring
+ *  `REPO_ROOT` here made this fixture green only where the suite happened to run in the main
+ *  checkout, and red in every task worktree — the fixture must not depend on where it runs. */
+const WORKSPACE_ROOT = path.dirname(
+  execFileSync("git", ["-C", REPO_ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
+    encoding: "utf8",
+  }).trim(),
+);
+
 /** The real blob id of the producer, so the SHIPPED AC-973 criterion's producer-binding clause is
  *  satisfied by THIS checkout (⛔ not stubbed: a stubbed binding makes AC-973 exit 3, and a criterion
  *  that never reaches its verdict reds this whole file for the wrong reason). */
@@ -141,8 +154,17 @@ function carrierDoc({ breach, guardrailsEvaluated = true, contradictedAchieved =
   return {
     schema: "quay.goal918-throughput-ab",
     evaluated: true,
-    root: REPO_ROOT,
-    producerBinding: { producerPath: "plugin/scripts/throughput-ab.ts", producerSha: producerSha() },
+    // Scoped to the WORKSPACE (AC-982): a carrier that declares a linked worktree as its root is a
+    // branch-scoped reading, and the criteria refuse it instead of judging it. The producer identity
+    // is then read where it was actually measured — this checkout — which is exactly what the
+    // declared `producerRoot` exists for (without it the criteria would hash the workspace's copy,
+    // a different blob on any branch worktree).
+    root: WORKSPACE_ROOT,
+    producerBinding: {
+      producerPath: "plugin/scripts/throughput-ab.ts",
+      producerSha: producerSha(),
+      producerRoot: REPO_ROOT,
+    },
     candidate: { evaluated: true, windowStart: WINDOW.start, windowEnd: WINDOW.end },
     guardrails,
     goalOutcome,

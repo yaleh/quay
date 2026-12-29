@@ -38,12 +38,16 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  buildGoalOutcomeDispositionFact,
   buildThroughputAbRefreshRoutine,
+  CARRIER_DISPOSITION_RECONCILE_PRODUCER,
   CARRIER_REL,
   CARRIER_SCHEMA,
   evaluateThroughputAbForceDue,
+  GOAL_OUTCOME_DISPOSITION_FACT,
   PRODUCER_REL,
   ROUTINE_NAME,
+  readThroughputAbCarrier,
   readThroughputAbRefreshConfig,
 } from "../scripts/throughput-ab-refresh-routine.ts";
 import { QUALITY_CONTROL_STATE_REL, runResidentQualityGateLoop } from "../scripts/quality-gate-driver.ts";
@@ -176,7 +180,7 @@ function refreshRoutine(root, producer) {
  *  Counting them as rounds would make "four rounds ran" unreadable, so they are filtered HERE by
  *  their declared `kind` — ⛔ not by the absence of a field, which an older round record could also
  *  lack. */
-async function runRounds(root, routines, { maxRounds = 1, roundLogFile } = {}) {
+async function runRounds(root, routines, { maxRounds = 1, roundLogFile, reconcileCarrierDisposition } = {}) {
   const log = roundLogFile ?? path.join(root, "quality-round.jsonl");
   const code = await runResidentQualityGateLoop({
     root,
@@ -189,6 +193,7 @@ async function runRounds(root, routines, { maxRounds = 1, roundLogFile } = {}) {
     routines,
     controlStateRel: QUALITY_CONTROL_STATE_REL,
     routineWatchdogMs: 60_000,
+    ...(reconcileCarrierDisposition === undefined ? {} : { reconcileCarrierDisposition }),
   });
   assert.equal(code, 0, "the loop must exit 0");
   return fs.readFileSync(log, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l))
@@ -358,4 +363,75 @@ test("AC4 可观测 — forceDueRoutines 在场：无强制项 [] / 有失配 [t
   const src = fs.readFileSync(MODULE_PATH, "utf8");
   assert.match(src, /forceDueRoutines: \[\.\.\.forceDueRoutines\]/, "record builder emits the field");
   assert.match(src, /forceDueUnevaluated: \[\.\.\.forceDueUnevaluated\]/, "record builder emits the un-evaluated state");
+});
+// ── AC(2) 逐轮对账：便宜、且不新增写者 ──────────────────────────────────────────────────────────
+//
+// tasks/gap-goal-outcome-disposition-tied-to-routine-cadence AC2：处置记录从「例程的返回值」改成
+// 「轮装配处的一次对账」之后，**对账本身**不许让机制变贵或变宽：⛔ 不 spawn producer、⛔ 不写载体。
+// 本臂把这两条做成读数，而不是靠读代码相信：
+//   • 生产者 fixture 记录每一次 spawn ⇒ 对账那一轮必须是 **0 次**（例程本身也因间隔未到没被调用，
+//     所以任何 spawn 都只可能来自对账）；
+//   • 载体的**字节**与 **mtimeNs** 在对账前后逐字相同 ⇒ 对账是纯读；
+//   • 同时它真的产出了处置（否则「零 spawn、零写入」在一个空转的臂上也成立 —— 硬规则 2 的另一半）。
+
+test("AC(2) 逐轮对账：零 producer spawn、载体字节与 mtimeNs 不变，产物与例程同一个 builder", async () => {
+  const ws = identityWorkspace("qg-reconcile-cheap-");
+  const producer = makeProducer(ws.root);
+  const windowEnd = iso(10 * 60_000);
+  // 已评估的 goal 级结论；`notMet: []` 与 fixture 里空的 goal 集合匹配 ⇒ ⑤d 不强制调用例程
+  // （否则例程会自己发出这条处置，「对账零 spawn」就不再是被测对象）。
+  writeCarrier(ws.root, carrierDoc(windowEnd, {
+    producerBinding: binding(ws.identitySha),
+    goalOutcome: { evaluated: true, goal: "GOAL-918", verdict: "not-achieved", notMet: [], guardrailViolations: [], contradictedAchieved: [] },
+  }));
+  writeDurableWindow(ws.root, { [ROUTINE_NAME]: Date.now() - 60_000 });
+
+  // 对账前的载体读数：字节 + 纳秒 mtime（毫秒级在快机器上可能相同 ⇒ 用 mtimeNs 才能取假）。
+  const beforeBytes = fs.readFileSync(carrierPath(ws.root));
+  const beforeMtimeNs = fs.statSync(carrierPath(ws.root), { bigint: true }).mtimeNs;
+
+  const recs = await runRounds(ws.root, [refreshRoutine(ws.root, producer)], { reconcileCarrierDisposition: true });
+  assert.equal(recs.length, 1, "once ⇒ 恰好一条轮记录");
+
+  // ① 便宜：零 spawn（这一轮例程没被调用，所以任何 spawn 都来自对账）。
+  assert.equal(spawnLog(producer.logFile).length, 0, "对账 ⛔ 不 spawn producer");
+  assert.equal(factOf(recs[0]), undefined, "例程这一轮也没被调用（间隔未到）—— 上面那条因此只可能归因于对账");
+
+  // ② 不写载体：字节与 mtimeNs 逐字不变（例程仍是载体的唯一写者）。
+  assert.deepEqual(fs.readFileSync(carrierPath(ws.root)), beforeBytes, "载体字节对账前后必须逐字相同");
+  assert.equal(
+    fs.statSync(carrierPath(ws.root), { bigint: true }).mtimeNs,
+    beforeMtimeNs,
+    "载体 mtimeNs 对账前后必须相同（⛔ 连一次 rewrite 都没有）",
+  );
+
+  // ③ 它真的干了活：轮记录点名本次对账，且处置是一条 `recorded`、逐字取自这份载体。
+  assert.deepEqual(recs[0].carrierDispositionReconcile, {
+    evaluated: true,
+    emitted: true,
+    reason: "carrier-newer",
+    carrierWindowEnd: windowEnd,
+    lastDispositionWindowEnd: null,
+    lastDispositionTs: null,
+  }, "末条 disposition 不存在（这份 fixture 没有历史行）⇒ 现在就要处置，且读数点名这一点");
+  const emitted = (recs[0].facts ?? []).find((f) => f.name === GOAL_OUTCOME_DISPOSITION_FACT);
+  assert.ok(emitted, "轮记录带对账产出的处置");
+  assert.equal(emitted.value.disposition, "recorded");
+  assert.equal(emitted.value.goal, "GOAL-918");
+  assert.equal(emitted.value.verdict, "not-achieved", "verdict 逐字取自载体");
+  assert.equal(emitted.value.carrierWindowEnd, windowEnd);
+
+  // ④ 同一个 builder（⛔ 第二份处置词表）：对同一份载体、同一个 reader 造出来的就是同一个 value。
+  assert.deepEqual(
+    emitted.value,
+    buildGoalOutcomeDispositionFact(ws.root, readThroughputAbCarrier(ws.root)).value,
+    "对账复用例程的 readThroughputAbCarrier + buildGoalOutcomeDispositionFact",
+  );
+
+  // ⑤ 两条载体路径并存：轮到末仍写一条完整轮记录，且即时记录点名的是**对账器**（⛔ 不冒称例程跑过）。
+  const rows = fs.readFileSync(path.join(ws.root, "quality-round.jsonl"), "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+  const immediate = rows.filter((r) => r.kind === "immediate-fact");
+  assert.equal(immediate.length, 1, "恰好一条即时记录");
+  assert.equal(immediate[0].routine, CARRIER_DISPOSITION_RECONCILE_PRODUCER, "即时记录点名对账器，⛔ 不冒称 throughput-ab-refresh");
+  assert.deepEqual(immediate[0].facts.map((f) => f.name), [GOAL_OUTCOME_DISPOSITION_FACT], "只落点名的 Fact");
 });

@@ -1267,6 +1267,179 @@ export function buildGoalOutcomeDispositionFact(root: string, carrier: CarrierRe
   );
 }
 
+// ── PER-ROUND RECONCILIATION: "the carrier is newer than the last disposition ⇒ dispose NOW" ────
+// TARGET (tasks/gap-goal-outcome-disposition-tied-to-routine-cadence; production reading
+// 2026-12-29T02:26:49Z, main checkout): the disposition above is emitted from THIS routine's
+// `run()` return value ⇒ it exists only on rounds in which the routine is INVOKED, and the routine's
+// cadence is `DEFAULT_INTERVAL_MINUTES` (120m). The carrier, however, is written by TWO paths that
+// do NOT go through the routine:
+//   ① a carrier produced elsewhere is COPIED into `<root>/.quay/throughput-ab.json`;
+//   ② the producer is run DIRECTLY: `throughput-ab.ts --root <root> --out <root>/.quay/throughput-ab.json`.
+// Measured that day: the carrier's window ended 01:56:28Z and the next 32 quality rounds
+// (`pid=2563257`, ≈1/min) carried ZERO `goal-outcome-disposition` rows, while the next routine
+// invocation was ≈2h away (last attempt 00:50:20Z + 120m) ⇒ AC-988 read exit 1 for up to 2h per
+// swapped-in carrier. The defect is NOT a record that lags its window — all 353 historical
+// dispositions satisfy `ts >= carrierWindowEnd` — it is that a window that arrived by another path
+// has NO DISPOSER.
+//
+// ⇒ THE TRIGGER IS THE FACT "a carrier newer than the last disposition is on disk", ⛔ not the
+// routine's 2h tick. The quality driver's round assembly calls `reconcileGoalOutcomeDisposition`
+// ONCE PER ROUND: it reads the carrier, reads the LAST disposition out of the round log's TAIL, and
+// answers `shouldEmit`. It ⛔ spawns nothing, ⛔ writes no carrier (the routine stays the carrier's
+// ONLY writer), ⛔ adds no vocabulary: the Fact it hands back is built by
+// `buildGoalOutcomeDispositionFact` (the ONE builder) from a `readThroughputAbCarrier` read (the ONE
+// reader), so the two records cannot drift.
+//
+// COST (AC2's "cheap"): one carrier read (≈175KB JSON in production) + one TAIL read of the round
+// log per round — ⛔ never the whole multi-MB log, ⛔ never a producer spawn. Measured line cost
+// 62MB/113,973 lines ⇒ ≈544B/line ⇒ 1MiB ≈ 1,800 records of headroom.
+export const CARRIER_DISPOSITION_RECONCILE_PRODUCER = "carrier-disposition-reconcile";
+
+/** How much of the round log's TAIL is scanned for the last disposition. See the COST note above. */
+export const DISPOSITION_TAIL_SCAN_BYTES = 1 << 20;
+
+/** What the tail scan found. `found:false` is its OWN state (⛔ not "the carrier is disposed"):
+ *  it means the scanned tail carries no disposition row at all, which is exactly the state in which
+ *  the reconciliation MUST emit (the alternative would be a silent no-op that looks like "already
+ *  disposed" — hard rule 3b). */
+export interface LastGoalOutcomeDispositionReading {
+  found: boolean;
+  /** The last disposition record's own `ts` (when the row was appended), null ⇔ not found. */
+  ts: string | null;
+  /** The carrier window that record DISPOSES OF (`value.carrierWindowEnd`), null ⇔ not found, or a
+   *  refusal row that carried no window (e.g. `no-carrier`). */
+  carrierWindowEnd: string | null;
+  /** Bytes actually read — the cost reading, so "we scanned the tail" is measurable, not asserted. */
+  scannedBytes: number;
+}
+
+/** Read the LAST `goal-outcome-disposition` row out of a round log's tail. Pure read; never throws
+ *  (a missing/unreadable log is `found:false`). */
+export function readLastGoalOutcomeDisposition(
+  file: string,
+  tailBytes: number = DISPOSITION_TAIL_SCAN_BYTES,
+): LastGoalOutcomeDispositionReading {
+  const none = { found: false, ts: null, carrierWindowEnd: null, scannedBytes: 0 } as const;
+  let fd: number;
+  try {
+    fd = fs.openSync(file, "r");
+  } catch {
+    return { ...none };
+  }
+  try {
+    const size = fs.fstatSync(fd).size;
+    const start = Math.max(0, size - Math.max(1, tailBytes));
+    const len = size - start;
+    if (len <= 0) return { ...none };
+    const buf = Buffer.allocUnsafe(len);
+    fs.readSync(fd, buf, 0, len, start);
+    const lines = buf.toString("utf8").split("\n");
+    // A scan that started mid-file begins with (at most) a PARTIAL record ⇒ drop it. At byte 0 the
+    // first line is whole, so dropping it would hide the oldest row for no reason.
+    if (start > 0) lines.shift();
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const line = lines[i];
+      // Cheap pre-filter (the log is large): the name appears in a disposition row and nowhere else
+      // in a round carrier. A row that MENTIONS the name without carrying the Fact is skipped by the
+      // parsed check below, ⛔ not accepted on the string match (hard rule 2: judge by position).
+      if (line.indexOf(GOAL_OUTCOME_DISPOSITION_FACT) < 0) continue;
+      let rec: Record<string, unknown>;
+      try {
+        rec = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      const facts = Array.isArray(rec?.facts) ? (rec.facts as unknown[]) : [];
+      const fact = facts.find(
+        (f): f is { name: string; value?: { carrierWindowEnd?: unknown } } =>
+          !!f && typeof f === "object" && (f as { name?: unknown }).name === GOAL_OUTCOME_DISPOSITION_FACT,
+      );
+      if (!fact) continue;
+      const windowEnd = fact.value?.carrierWindowEnd;
+      return {
+        found: true,
+        ts: typeof rec.ts === "string" ? rec.ts : null,
+        carrierWindowEnd: typeof windowEnd === "string" ? windowEnd : null,
+        scannedBytes: len,
+      };
+    }
+    return { found: false, ts: null, carrierWindowEnd: null, scannedBytes: len };
+  } catch {
+    return { ...none };
+  } finally {
+    try { fs.closeSync(fd); } catch { /* read-only fd; a close failure cannot change the reading */ }
+  }
+}
+
+/** Why the reconciliation did or did not emit. Enumerated — ⛔ not a boolean, because "there is
+ *  nothing to dispose of", "it is already disposed of" and "a new window needs a record" are three
+ *  different operational facts (hard rules 3/3b). */
+export type CarrierDispositionReconcileReason =
+  /** No readable carrier (`readThroughputAbCarrier` state ≠ ok): nothing to place a disposition on. */
+  | "carrier-not-measured"
+  /** The last disposition already describes this window (or a newer one) — nothing to do. */
+  | "already-disposed"
+  /** The carrier is newer than the last disposition ⇒ `fact` must be emitted now. */
+  | "carrier-newer";
+
+export interface CarrierDispositionReconcileReading {
+  /** Was the question ANSWERED? `false` ⇔ the carrier could not be read, so "already disposed" was
+   *  NOT established (硬规则 3b: an unreadable input must never report the shape of a pass). */
+  evaluated: boolean;
+  /** Should the caller emit `fact` this round? */
+  shouldEmit: boolean;
+  reason: CarrierDispositionReconcileReason;
+  /** `candidate.windowEnd` of the carrier read for this decision (null ⇔ no readable carrier). */
+  carrierWindowEnd: string | null;
+  /** The last disposition's window end (null ⇔ none found in the tail, or that row carried none). */
+  lastDispositionWindowEnd: string | null;
+  /** The last disposition's own `ts` — so "how old is the record that says this carrier is disposed"
+   *  is readable next to the decision. */
+  lastDispositionTs: string | null;
+  /** The Fact to emit — non-null ⇔ `shouldEmit`. Built by the routine's ONE builder. */
+  fact: Fact<GoalOutcomeDispositionValue> | null;
+}
+
+/** One per-round reconciliation pass: "is the carrier on disk newer than the last disposition?".
+ *
+ *  ⛔ It never runs the producer, never writes the carrier, and never invents a disposition state:
+ *  a readable carrier is handed to `buildGoalOutcomeDispositionFact` verbatim (including its six
+ *  named refusal states), and an unreadable carrier emits NOTHING (`evaluated:false`) — the routine's
+ *  own six-state record is what reports carrier readability.
+ *
+ *  The caller decides WHEN (once per round) and whether the mechanism is on (`enabled:false` = the
+ *  kill switch ⇒ the caller must not call this at all; see `runResidentQualityGateLoop`). */
+export function reconcileGoalOutcomeDisposition(args: {
+  root: string;
+  /** The round log the last disposition is read from — the SAME file the caller appends to. */
+  roundLogFile: string;
+  tailBytes?: number;
+}): CarrierDispositionReconcileReading {
+  const carrier = readThroughputAbCarrier(args.root);
+  const last = readLastGoalOutcomeDisposition(args.roundLogFile, args.tailBytes);
+  const common = {
+    carrierWindowEnd: carrier.state === "ok" ? carrier.windowEnd : null,
+    lastDispositionWindowEnd: last.carrierWindowEnd,
+    lastDispositionTs: last.ts,
+  };
+  if (carrier.state !== "ok" || carrier.windowEndMs === null) {
+    return { ...common, evaluated: false, shouldEmit: false, reason: "carrier-not-measured", fact: null };
+  }
+  const lastMs = last.carrierWindowEnd === null ? NaN : Date.parse(last.carrierWindowEnd);
+  if (Number.isFinite(lastMs) && lastMs >= carrier.windowEndMs) {
+    return { ...common, evaluated: true, shouldEmit: false, reason: "already-disposed", fact: null };
+  }
+  return {
+    ...common,
+    evaluated: true,
+    shouldEmit: true,
+    reason: "carrier-newer",
+    // The SAME builder the routine calls — one disposition vocabulary, one record shape. The carrier
+    // read above is passed through (⛔ not re-read): the record describes exactly the bytes judged.
+    fact: buildGoalOutcomeDispositionFact(args.root, carrier),
+  };
+}
+
 // ── the round ────────────────────────────────────────────────────────────────────────────────────
 export interface ThroughputAbRefreshFactValue {
   mode: "throughput-ab-refresh-round";

@@ -4296,6 +4296,15 @@ export interface CarrierOptions {
 export interface ProducerBinding {
   producerPath: string;
   producerSha: string | null;
+  /** AC-982: the ABSOLUTE root `producerSha` was read at (`git -C <producerRoot> hash-object`).
+   *  The carrier also publishes the (possibly different) `root` the measurement was scoped to — a
+   *  carrier built in one tree can be installed where another tree's consumers read it, so "which
+   *  tree does the producer identity belong to" must be DECLARED, never inferred from where the
+   *  carrier happens to lie. Consumers resolve the on-disk producer at
+   *  `producerBinding.producerRoot ?? root` (an older carrier without this key keeps the old
+   *  behaviour). ⛔ Written even when the identity is unreadable: it names the root that was read,
+   *  which is a fact independent of whether that read succeeded. */
+  producerRoot: string;
   /** `null` when bound; the named token when the identity could not be read. */
   reason: ReasonToken | null;
   rule: string;
@@ -4304,10 +4313,15 @@ export interface ProducerBinding {
 /** Read this run's producer identity from the carrier's own `root`. Never throws: an absent file, an
  *  unusable git, or a non-blob answer all become `null` + the named reason, with the block intact. */
 function buildProducerBinding(root: string): ProducerBinding {
+  // ⛔ The recorded root and the root the sha is read AT are one value, resolved once: recording
+  // `root` verbatim while hashing a resolved path (or reading a different tree than the one
+  // published) would make the binding name a tree it never measured — the exact divergence AC-982
+  // is about, one layer down.
+  const producerRoot = path.resolve(root);
   let producerSha: string | null = null;
   let reason: ReasonToken | null = null;
   try {
-    const out = execFileSync("git", ["-C", root, "hash-object", PRODUCER_REL], {
+    const out = execFileSync("git", ["-C", producerRoot, "hash-object", PRODUCER_REL], {
       encoding: "utf8",
       // git's fatal message for a missing path is noise here: the unreadable state is carried by
       // `producerSha:null + reason`, not by a stderr line a caller may not be reading.
@@ -4321,11 +4335,14 @@ function buildProducerBinding(root: string): ProducerBinding {
   return {
     producerPath: PRODUCER_REL,
     producerSha,
+    producerRoot,
     reason,
     rule:
-      "producerSha is read from <root>/" + PRODUCER_REL + " by `git hash-object` at each build; " +
-      "it is the blob identity of the source that wrote this carrier, not a constant — a carrier " +
-      "whose producer changed since it was written must not read as current",
+      "producerSha is read from <producerRoot>/" + PRODUCER_REL + " by `git hash-object` at each " +
+      "build; it is the blob identity of the source that wrote this carrier, not a constant — a " +
+      "carrier whose producer changed since it was written must not read as current, and a consumer " +
+      "must resolve that producer at producerRoot (the declared read root), not at whichever tree " +
+      "the carrier lies in",
   };
 }
 
@@ -4866,10 +4883,30 @@ function readArtifactComplexityBuckets(artifactPath: string): unknown[] {
 //                                                 must not share a shape with "safe to replace")
 //   * `--force`                                 ⇒ the operator's explicit override; the write happens
 //                                                 and says so on stderr.
+//
+// ── DESTINATION OWNERSHIP (AC-977, gap-goal918-canonical-carrier-install-guard) ─────────────────
+// The invariants above judge WHETHER the fresh document may replace the incumbent's bytes. None of
+// them judge WHERE it is being installed, and that is a separate axis with a separate failure: a
+// measurement run inside a task worktree is INTERNALLY self-consistent (its `producerBinding` sha
+// really is that worktree's blob, `doc.root` really is that worktree), so it passed every check
+// here and was still wrong the moment it landed on the CANONICAL `<root>/.quay/throughput-ab.json`
+// — the canonical workspace then advertises a reading produced by a producer that exists on no
+// production branch, and AC-977's criterion goes red for a reason no writer was responsible for.
+// So when — and only when — `--out` has the canonical carrier's shape `<X>/.quay/throughput-ab.json`,
+// the document's own `root` must BE the workspace `X`:
+//   * `root` matches `X` (both `realpath`'d)      ⇒ this axis has no objection, fall through
+//   * `root` names a DIFFERENT workspace          ⇒ REFUSE `carrier-root-does-not-own-destination`
+//   * `root` missing / not a string / not absolute ⇒ REFUSE `carrier-root-unreadable`
+// ⛔ Three values, not two: "read a root and it does not own this destination" must never share a
+// shape with "there was no readable root to compare" (硬规则 3b) — and neither may be spelled as
+// "compare nothing, therefore allow". `--force` overrides all three, exactly like the arms above.
+// `--out /tmp/scratch.json` has no workspace claim to check, so this axis stays silent there.
 
 export const WRITE_REFUSAL = {
   wouldDowngradeEvaluated: "write-refused-would-downgrade-evaluated-carrier",
   incumbentUnreadable: "write-refused-incumbent-carrier-unreadable",
+  rootDoesNotOwnDestination: "carrier-root-does-not-own-destination",
+  rootUnreadable: "carrier-root-unreadable",
 } as const;
 export type WriteRefusalToken = (typeof WRITE_REFUSAL)[keyof typeof WRITE_REFUSAL];
 
@@ -4885,15 +4922,103 @@ export interface WriteGuardVerdict {
   overrode: boolean;
 }
 
+/** The workspace that owns a canonical carrier destination — `<X>/.quay/throughput-ab.json` ⇒ `X`.
+ *  Returns `null` for any other `--out` shape: a scratch artifact makes no workspace claim, so the
+ *  ownership axis has no opinion about it. */
+function canonicalDestinationRoot(outPath: string): string | null {
+  const out = path.resolve(outPath);
+  if (path.basename(out) !== "throughput-ab.json") return null;
+  const quayDir = path.dirname(out);
+  if (path.basename(quayDir) !== ".quay") return null;
+  return path.dirname(quayDir);
+}
+
+/** A directory's canonical (symlink-free) absolute form, WITHOUT requiring it to exist: the longest
+ *  existing ancestor is `realpath`'d and the not-yet-created tail is appended verbatim. Both sides of
+ *  the ownership comparison go through this, so (a) a symlinked destination path cannot smuggle a
+ *  foreign root past the check, and (b) two spellings of the SAME directory (`/home/x` vs a
+ *  `realpath`'d `/data/home/x`, say) compare equal instead of being refused as strangers. */
+function canonicalDirForm(p: string): string {
+  const abs = path.resolve(p);
+  const tail: string[] = [];
+  let head = abs;
+  for (;;) {
+    let real: string;
+    try {
+      real = fs.realpathSync(head);
+    } catch {
+      const parent = path.dirname(head);
+      if (parent === head) return abs; // no existing ancestor at all — the lexical form is all we have
+      tail.push(path.basename(head));
+      head = parent;
+      continue;
+    }
+    return tail.length ? path.join(real, ...tail.reverse()) : real;
+  }
+}
+
 /** Judge ONE write of `doc` onto `outPath`. Pure except for reading the incumbent's bytes — never
  *  writes, so a refusal leaves the carrier byte-identical by construction (the criterion asserts
  *  this byte-for-byte). */
 export function judgeCarrierWrite(
   outPath: string,
-  doc: { evaluated?: unknown; reason?: unknown },
+  doc: { evaluated?: unknown; reason?: unknown; root?: unknown },
   opts: { force?: boolean } = {},
 ): WriteGuardVerdict {
   const forced = opts.force === true;
+  // Destination ownership runs FIRST: it is a property of the document vs. the path, independent of
+  // whether an incumbent happens to exist (the observed defect installed a foreign-root carrier onto
+  // a path with no incumbent at all).
+  const destinationRoot = canonicalDestinationRoot(outPath);
+  if (destinationRoot !== null) {
+    const destination = canonicalDirForm(destinationRoot);
+    const rawRoot = doc?.root;
+    if (typeof rawRoot !== "string" || rawRoot.trim() === "" || !path.isAbsolute(rawRoot)) {
+      const detail =
+        `the carrier's root is unreadable (${JSON.stringify(rawRoot ?? null)} — expected an absolute path) ` +
+        `so it cannot be proved to own the destination ${destination}`;
+      return forced
+        ? {
+            allowed: true,
+            reason: null,
+            detail: `--force: installing a carrier whose root is UNREADABLE onto ${destination} — ${detail}`,
+            incumbentEvaluated: null,
+            forced,
+            overrode: true,
+          }
+        : {
+            allowed: false,
+            reason: WRITE_REFUSAL.rootUnreadable,
+            detail: `${detail}; refusing to install a carrier of unknown provenance — rerun with --force to override`,
+            incumbentEvaluated: null,
+            forced,
+            overrode: false,
+          };
+    }
+    const carrierRoot = canonicalDirForm(rawRoot);
+    if (carrierRoot !== destination) {
+      const detail =
+        `the carrier was measured at root ${carrierRoot} but the destination ${destination} belongs to another ` +
+        `workspace; a reading produced elsewhere (e.g. inside a task worktree) must not become a workspace's own carrier`;
+      return forced
+        ? {
+            allowed: true,
+            reason: null,
+            detail: `--force: installing a carrier measured at ${carrierRoot} onto ${destination} — ${detail}`,
+            incumbentEvaluated: null,
+            forced,
+            overrode: true,
+          }
+        : {
+            allowed: false,
+            reason: WRITE_REFUSAL.rootDoesNotOwnDestination,
+            detail: `${detail} — refusing; the carrier's bytes are unchanged. Re-measure with --root ${destination}, or rerun with --force to override`,
+            incumbentEvaluated: null,
+            forced,
+            overrode: false,
+          };
+    }
+  }
   if (!fs.existsSync(outPath)) {
     return {
       allowed: true,
