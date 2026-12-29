@@ -90,18 +90,20 @@ ambiguous        <- real fork EAGAIN, receive-pack (same host condition, push si
 
 `casWriteLedger` 原来把 4 种情形折成一句 `definite-failure`：本地 `hash-object`/`mktree`/`commit-tree` 失败、子进程无判定、`push` 被 definite 文案命中；并且 `gitRun` 丢掉了 `res.error`（spawn 失败）与 `res.signal`（被杀）。处置：
 
-- 新增 `gitFailure(stage, res)` + `describeGitFailure(f)`：每条失败都带 `stage exit signal spawnError stderr`；`exit=none` 表示「没有退出码」、`signal=…` 表示「进程被杀」、`spawnError=…` 表示「进程没起来」、`stderr="(empty)"` 表示「它什么也没说」。四者不再互相同形（硬规则 3/3b）。
+- 新增 `gitFailure(stage, res)` + `describeGitFailure(f)`：每条失败都带 `stage exit signal spawnError stderr`；`exit=none` 表示「没有退出码」、`signal=…` 表示「进程被杀」、`spawnError=…` 表示「进程没起来」、`stderr="(empty)"` 表示「它什么也没说」，stderr 取第一条非空行并截断到 300 字符。四者不再互相同形（硬规则 3/3b）。
 - 判定值分叉：本地构建失败 ⇒ **`local-write-failure`**（文案：`the canonical ledger commit could not be built locally … — the canonical ref was NOT written to <remote>`）；`push` 阶段 definite ⇒ 保持 **`remote-failure`**；`cas-contended` 追加 `last write exchange: …`（让「每次都真被拒」与「每次都没跑成」可分辨）。
 - stderr 通道的前缀也换成判定自身的名字（原来一律写 `remote-failure:`，本地失败会被念成远端失败）。
 - reclaim 路径同一原则同一处修（硬规则 5b）。
 
 **未加有界重试，理由（可证伪，硬规则 12）**：本机取不到该类发生率（上面那条 ulimit 读数），不为无发生率的机制开口子；改为**让复发自带证据** —— 复发时消息里会直接出现 `exit=none`/`spawnError=…`。触发条件写成可查：任何一次运行的 reason 出现 `stage=hash-object|mktree|commit-tree` 且 (`exit=none` 或 `spawnError=`) ⇒ 发生率 ≥1，届时再加有界重试（该类的重试是安全的：什么都还没发出去，CAS 的 expected-old-OID 仍然成立）。
 
-**回归载体（不是一次性读数）**：`plugin/test/claim-settlement-recovery.test.mjs` 新增 `AC-1038/h` 臂 —— 真实 entry point + 只注入一处失败的 git wrapper（其余调用仍经过本 run 的 remote guard，故 `AC-1038/g` 的隔离读数继续覆盖它），逐条断言三个判定值与 `stage`/`exit`/`signal`/`spawnError`/`stderr` 字段，末尾用无注入的 release 作正控制。折叠若被重新引入，该臂立刻红。
+**回归载体（不是一次性读数）**：`plugin/test/claim-settlement-recovery.test.mjs` 新增 `AC-1038/h` 臂 —— 真实 entry point + 只注入一处失败的 git wrapper（其余调用仍经过本 run 的 remote guard，故 `AC-1038/g` 的隔离读数继续覆盖它），在 **release 与 reclaim 两条载体**上逐条断言三个判定值与 `stage`/`exit`/`signal`/`spawnError`/`stderr` 字段，末尾用无注入的 release 作正控制。折叠若被重新引入，该臂立刻红。
+
+**载体自己先咬到的一件事（负控制可复现）**：第一版只给 `release` 接了诊断、reclaim 的 `cas-contended` 出口引用了同一状态变量，但该变量只在 `releaseMain` 里声明 ⇒ reclaim 的失败路径是未声明变量赋值，实测 `ReferenceError: lastWriteFailure is not defined`（`claim-task.ts:1739`）。这类分支**平时不被任何臂走到**（成功路径不触发，绿着的 verify-run 也就看不见）。补上声明后绿；负控制：把该修复 stash 掉重跑同一条断言，逐字复现该 ReferenceError ⇒ 新臂咬得住，不是空转。
 
 ## AC
 
-- [x] AC1 **取假读数**：把该 ref 写入失败的真实 `git` stderr（截断到合理长度）与退出码带进断言消息。改前读数：消息中不含 `stderr=` / `exit=` ⇒ 改后必须含；贴出改前/改后两条消息原文。→ 见「AC1」：改前 `stderr=`/`exit=` 各 0 次；改后 `stage=hash-object exit=128 … stderr="fatal: shim-injected object store failure"`。
+- [x] AC1 **取假读数**：把该 ref 写入失败的真实 `git` stderr（截断到合理长度）与退出码带进断言消息。改前读数：消息中不含 `stderr=` / `exit=` ⇒ 改后必须含；贴出改前/改后两条消息原文。→ 见「AC1」：改前 `stderr=`/`exit=` 各 0 次；改后 `stage=hash-object exit=128 … stderr="fatal: shim-injected object store failure"`（stderr 取第一条非空行、截断 300 字符）。
 - [x] AC2 **判别**：用 AC1 带来的 stderr 与退出码判定属于「并发 CAS 失败」、「权限失败」还是「可重试的瞬时失败」（或「解析折叠」），并把判别所用的命令与读数写进任务体。该判定必须附一个**若该解释为假则读数会不同**的对照（硬规则 4 推论四）；给不出对照 ⇒ 降为假说，不作结论。→ 见「AC2」：CAS/权限/解析折叠三条被对照**证伪**；「无判定」为**假说**并附其对照。
 - [x] AC3 **处置**：判定为可重试 ⇒ 有界重试后该臂绿；判定为真失败 / 解析折叠 ⇒ 修根因（若为解析折叠，须把「读不懂」与「写失败」分成两个**不同**的判定值，而不是共用一句失败话术），并贴同一条命令修前/修后读数。→ 见「AC3」：根因＝折叠，已拆成 `local-write-failure` / `remote-failure` 两个判定值 + 五个证据字段；同一命令改前/改后读数见 AC1 表；未加重试的理由与触发条件已写明。
 
