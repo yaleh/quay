@@ -72,3 +72,39 @@ develop 基线已经连续 **3** 次求值非 clean（起点 `2026-12-29T14:44:5
 
 ## ADR-007 dark-axis record
 - L_D import-graph（develop + 修复提交，`plugin/scripts/import-graph-check.ts --json`）: valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 (files=882 edges=2866)
+
+## 收尾读数（本会话实跑，逐条可复跑）
+
+树 = develop `a293494d` + 修复 `1f60bd55a`（`git merge develop` 已做，非 ff 无冲突）。
+
+- **scoped 门（真跑，green）**：`bash <wt>/scripts/test.sh --for-task gap-develop-baseline-fix-20261229t1444z --allow-thin`
+  ⇒ `ℹ tests 40 / pass 40 / fail 0 / skipped 0 / todo 0`，日志里 `✖` 命中 **0**。
+- **verify-run / verify-rerun**：`--verify-run` ⇒ `exitCode:0 classification:"green" mustFix:[] baselineRed:[] baselineAvailable:true`；
+  `--verify-rerun` ⇒ `state:"nothing-to-rerun"`（must-fix 为空）。
+- **anti-drift Touches**：`ANTI-DRIFT OK — 2 actual file(s), all within declared Touches (3 glob(s))`。
+- **registry-bare-filename-scan --check**：`PASS … none in dead set (after=15)`，exit 0（⛔ 非 exit 3 not-evaluated）。
+- **flip 闸** `fan-in-ac-completion-gate.ts --json` ⇒ `status:"pass-external"`（1/3 勾，剩余 2 项均为（待外部））。
+- ⚠️ **新 worktree 的 dist 坑（给下一个 worker）**：`dispatch-worktree-setup.sh` 只铺 `node_modules` + `.worktreeinclude`
+  （config.yml / vendor dist），**不含 `packages/*/dist`** ⇒ `scripts/test.sh` 直接 `PREBUILT_DIST_MISSING` exit 3
+  （首轮 `--verify-run` 因此落成 `not-evaluated / no-failing-lines-in-suite-log`）。正确做法是用 fan-in step 5.7 的同一个机件：
+  `ensurePrebuiltDist({worktree, root})`（`plugin/scripts/worker-fan-in.ts`）⇒ 本树实测 `source:"fresh-build" buildDistMs:679`。
+
+## Sibling scan（硬规则 5b：修完一处，在同一载体里查同类的其它适用点）
+
+- **AC7 族**（外部 CLI `spawnSync` + 只认 ENOENT 的「不可达」判定）：`grep -rn 'code === "ENOENT"' plugin/test/*.mjs`
+  ⇒ **11 命中 / 6 文件**，逐条读过：除 `launch-settings.test.mjs:302,323` 外全部是 **fs 读文件**的 ENOENT
+  （文件缺席本身就是被测对象）⇒ 同类只有这一处外部二进制形态。
+  另查 `spawnSync("claude"|"gh"|"codex"|"agy")` ⇒ **5 命中**：`launch-settings`（已修）+ `codex-plugin-package.test.mjs:176`
+  （`probe.status === 0` 判可用性 ⇒ 127 自然落进「不可用」分支，跳过而非假红，**形态不同、无需改**）。
+- **零残行族**（对**生产** append-only 载体断言 malformed === 0）：`grep -rn 'malformedLines|corruptLines|malformed_lines' plugin/test/*.mjs`
+  ⇒ **58 命中 / 15 文件**，再按「是否解析生产载体」交叉过滤：用 `mainCheckoutRoot` 找生产载体的测试共 **10** 个，
+  其中带 malformed 断言的只有 `rework-predictors`（本处，已重锚）与 `design-evolution-readings:1302`（断言对象是**测试自建 fixture** 的 `mixed`，值恒为 1）
+  ⇒ **对生产载体断言绝对零残行的只有这一处**，无第二个兄弟。
+
+## 未做（诚实边界）
+
+- 未去 **修复写者** `worker-driver.ts:appendOutcomeToFile` 的「残片拼接」隐患（`driver-runtime.ts:419` 的 dispatch-wake
+  追加路径已有先例：追加前若 tail 无换行先补一个 `\n`）。理由：①本次两条红都不由它造成（残行已落在 git 之外的盘上，
+  写者修好也不会让 malformed 变 0 —— 残片本身就是不可避免的，故判据必须容忍它，这才是本任务的承重改动）；
+  ②它不在本任务 Touches 内，扩面改动 5600 行 load-bearing 文件的收益/风险不划算。⇒ 记为后续候选（写者补换行可以避免
+  「B 被 A 的残片吞掉」，是真实但独立的一条改进）。
