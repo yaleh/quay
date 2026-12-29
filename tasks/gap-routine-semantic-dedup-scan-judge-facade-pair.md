@@ -105,3 +105,10 @@ $ grep -rc 'return judgeRatchet(measured, baseline, worktree, head, BASELINE_AXE
 - `plugin/test/shipped-set.test.mjs`
 - `plugin/test/ratchet-baseline.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-judge-facade-pair.md`
+
+## Blocker
+
+**2026-12-29T14:58:26.741Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: every line of the production carrier parses [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=plugin/test/rework-predictors.test.mjs,plugin/test/launch-settings.test.mjs]
+- run_id：wk-prod-anchor
