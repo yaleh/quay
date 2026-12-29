@@ -887,43 +887,212 @@ function takeoverRecordFile(root: string): string {
 // ⛔ The lock is NOT the anchor's liveness proof — `anchor.pid` + `pidAlive` remain the authoritative
 // pair (and the guard above still runs). This closes ONLY the simultaneous-start race; a stale lock
 // left by a crashed starter is stolen once its holder is dead, so it can never wedge a restart.
+//
+// ── THE SECOND DEFECT (tasks/gap-meta-claimanchorstartlock) ────────────────────────────────────────
+// The first version of this claim had TWO ways to turn a dead-holder lock into a permanent wedge, and
+// the live host hit both at once (2026-12-29 — `drivers.meta` running=false staleSecs=13062 while the
+// other five kinds read 12-60s; `.quay/anchor.log` shows every replacement start refusing with
+// `another anchor is racing for this root` for 2h50m, i.e. `reason==="contended"`):
+//   ① TORN READ. `openSync("wx")` then `writeSync(<pid>)` is NOT atomic: between the create and the
+//      write the file exists and is EMPTY. A concurrent starter read that empty file, called it
+//      "no holder" (= stale), `rm`'d it and retried — deleting the winner's just-taken lock. Every
+//      starter in a storm did that to every other one.
+//   ② RETRY-ONCE LIVELOCK. "Stale ⇒ clear it and retry ONCE, then refuse as contended" is sound only
+//      when the cleared lock is the one you judged. Under N simultaneous starters each clear is
+//      immediately followed by someone else's create, so the single retry loses the race, and the
+//      answer is a REFUSAL that looks like "someone else is running" (硬规则 3b: 与「有活着的 anchor」
+//      同形) while in fact NOBODY is running.
+// The fix keeps the same single lock file and the same contract (exactly one winner, losers refuse by
+// NAME), and removes both mechanisms:
+//   • the pid travels WITH the name — create via `link(2)` of a pre-written temp file, so a lock file
+//     that exists always has content (no torn-read window). Filesystems without hard links fall back
+//     to `O_EXCL`+write, and then "empty" is treated as *not-yet-written*, never as *ownerless*.
+//   • a stale lock is stolen by ONE atomic `rename(2)` to a private tombstone, and the stealer then
+//     verifies the thing it moved is the very object it judged stale (inode + content). A mismatch
+//     means it displaced a fresher lock, and it puts that lock back instead of deleting it.
+//   • the loop is bounded but generous (default 64 rounds): each round either wins or names a LIVE
+//     holder, so `contended` is no longer the normal answer to a storm — it is reserved for a lock
+//     that keeps flipping between non-live contents for the whole budget (a genuinely broken root).
+// ⚠️ 残余窗口（诚实记录，⛔ 不假装没有）：steal 的「移走」与「放回」不是同一个原子步。若 A 判定 stale
+// 之后、A 的 `rename` 之前，B 恰好完成了自己的 steal+create，A 移走的就是 B 那份活锁；此时若又有 Q
+// 在 A 的「移走→放回」之间成功 create，A 的放回拿到 EEXIST，B 与 Q 会各自认为自己持锁。要出现它，
+// 需要两个 starter 把整个 steal+create 塞进另一个 starter 的读→rename 的微秒级空档，且第三个 starter
+// 再塞进 rename→link 的空档——比本函数要防的双派发窄一个数量级，且属「两个 anchor 同时起来」的那类
+// 事故，仍有上层 `anchor.pid` 硬闸兜。可在有 `renameat2(RENAME_NOREPLACE)` 绑定的平台上彻底消除。
 export const ANCHOR_START_LOCK_REL = ".quay/anchor-start.lock";
 
 export function anchorStartLockFile(root: string): string {
   return path.join(root, ANCHOR_START_LOCK_REL);
 }
 
-/** Try to become THE starter for `root`. Returns `{ ok, holder, reason }` — `reason` is
- *  `"held"` (a live holder), `"contended"` (stale lock stolen twice, still not ours), or
- *  `"unwritable"` (the lock cannot be created at all, e.g. a read-only root). */
+/** 一次 claim 的判据上界（create/steal 轮数）。
+ *  ⚠️ 它不是「等多久」的旋钮：在下面的协议里每一轮要么赢、要么点名一个**活着**的 holder，
+ *  故 2 轮已足够正确性；这个预算只是让「路径被反复换成无主内容」的坏盘不至于无限自旋（硬规则 4
+ *  推论二：给的是真上界，不是「本机等价于无限制」的字面值）。 */
+export function anchorStartClaimAttempts(): number {
+  const raw = Number(process.env.QUAY_ANCHOR_START_LOCK_ATTEMPTS ?? "");
+  return Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : 64;
+}
+
+export type AnchorStartClaim =
+  | { ok: true; holder: number }
+  /** `held` = a LIVE holder (pid named); `contended` = the lock kept changing to non-live content
+   *  for the whole bounded budget (never a normal storm outcome after this fix); `unwritable` = the
+   *  root cannot take part at all (missing dir / read-only / no write permission). */
+  | { ok: false; holder: number | null; reason: "held" | "contended" | "unwritable" };
+
+/** 同步睡 ms（`Atomics.wait` 在一个永不 notify 的 SharedArrayBuffer 上；同 driver-runtime 的写法）。 */
+function sleepSync(ms: number): void {
+  if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** 锁文件在一次 `open(2)` 下的快照。`pid: null` = 文件存在但读不出 pid（写了一半的残留 / 手改）。
+ *  ⛔ 它与「无主」不是一回事：`null` 只说明**没有可信的持有者读数**，删不删由调用方按协议判。 */
+interface LockSnapshot {
+  pid: number | null;
+  ino: number;
+}
+type LockRead =
+  | { state: "absent" }
+  | { state: "unreadable" }
+  | { state: "present"; snap: LockSnapshot };
+
+function readLockSnapshot(file: string): LockRead {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(file, "r");
+    const st = fs.fstatSync(fd);
+    const raw = fs.readFileSync(fd, "utf8").trim();
+    return { state: "present", snap: { pid: /^\d+$/.test(raw) ? Number(raw) : null, ino: st.ino } };
+  } catch (e) {
+    return (e as { code?: string } | null)?.code === "ENOENT" ? { state: "absent" } : { state: "unreadable" };
+  } finally {
+    if (fd !== null) { try { fs.closeSync(fd); } catch { /* already gone */ } }
+  }
+}
+
+/** 建立锁：内容先落在私有临时文件里，再用 `link(2)` 把它挂到锁名上。
+ *  WHY：`open(wx)` + `write` 有一个「名字已在、内容还没写」的窗口，并发读方看到空文件（见头注释 ①）。
+ *  `link` 与 `open(wx)` 一样是"存在则不成功"的原子创建，但名字一出现内容就已经完整。
+ *  @returns `true` = 本进程成为 holder；`false` = 锁已存在（别人的）。 */
+function createLockAtomically(file: string, pid: number): boolean {
+  const tmp = `${file}.new.${pid}.${process.hrtime.bigint().toString(36)}`;
+  fs.writeFileSync(tmp, `${pid}\n`, "utf8");
+  try {
+    fs.linkSync(tmp, file);
+    return true;
+  } catch (e) {
+    const code = (e as { code?: string } | null)?.code;
+    if (code === "EEXIST") return false;
+    if (code === "EPERM" || code === "ENOTSUP" || code === "ENOSYS" || code === "EXDEV") {
+      // 无硬链接的文件系统：退回 O_EXCL + 立即写入。此时头注释 ① 的窗口**存在**——故读方必须把
+      // 「空」当作「尚未写完」而不是「无主」（`claimAnchorStartLock` 的空内容分支就是这么做的）。
+      let fd: number | null = null;
+      try {
+        fd = fs.openSync(file, "wx");
+        fs.writeSync(fd, `${pid}\n`);
+        return true;
+      } catch (e2) {
+        if ((e2 as { code?: string } | null)?.code === "EEXIST") return false;
+        throw e2;
+      } finally {
+        if (fd !== null) { try { fs.closeSync(fd); } catch { /* already gone */ } }
+      }
+    }
+    throw e;
+  } finally {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* best effort */ }
+  }
+}
+
+type StealOutcome =
+  /** 移走的正是刚判死的那个对象，锁名现已空出 ⇒ 下一轮 create。 */
+  | "stolen"
+  /** 锁名已不在（别人先移走/释放了）⇒ 下一轮重读。 */
+  | "raced"
+  /** 移走的是**更新的**一份锁（别人在我们读→移之间换过代）⇒ 已尝试放回原处并让位。 */
+  | "displaced";
+
+/** 原子地偷走一份判为 stale 的锁：`rename` 到私有 tombstone，再核对 tombstone 就是刚快照的那个对象。
+ *  ⛔ 不能像旧实现那样 `rm(file)`：`rm` 按**路径**删，而路径在「读」与「删」之间可能已被别人换成了
+ *  一份刚建立、pid 活着的锁 —— 那样删掉的是别人的声明，正是本次事故里所有 starter 互相踩踏的形态。 */
+function stealLockAtomically(file: string, stale: LockSnapshot, selfPid: number): StealOutcome {
+  const tomb = `${file}.stale.${selfPid}.${process.hrtime.bigint().toString(36)}`;
+  try {
+    fs.renameSync(file, tomb);
+  } catch (e) {
+    if ((e as { code?: string } | null)?.code === "ENOENT") return "raced";
+    throw e;
+  }
+  let movedIno = -1;
+  let movedPid: number | null = null;
+  try {
+    movedIno = fs.statSync(tomb).ino;
+    const raw = fs.readFileSync(tomb, "utf8").trim();
+    movedPid = /^\d+$/.test(raw) ? Number(raw) : null;
+  } catch { /* 读不到 ⇒ 按「不是那个对象」处理，走放回 */ }
+  if (movedIno === stale.ino && movedPid === stale.pid) {
+    try { fs.rmSync(tomb, { force: true }); } catch { /* best effort */ }
+    return "stolen";
+  }
+  // 放回**先于**任何后续动作（硬规则 7 的同源：不要等「后面再补」——「后面」= 别人已经在这个空档里
+  // create 成功了）。`link` 是"不存在才建立"，故绝不会覆盖别人此刻的锁；代价是若空档已被占用，
+  // 恢复做不到（头注释的残余窗口），此时我们仍然让位（⛔ 不自称持有）。
+  try { fs.linkSync(tomb, file); } catch { /* 空档已被别人占用 */ }
+  try { fs.rmSync(tomb, { force: true }); } catch { /* best effort */ }
+  return "displaced";
+}
+
+/** Try to become THE starter for `root`. Exactly one starter can return `ok:true`; every other one
+ *  either names a LIVE holder (`held`, with its pid) or reports a genuinely unusable root
+ *  (`unwritable`) — a dead holder's lock can never answer "someone else is racing" (see the header
+ *  comment's ① ② and `anchorStartClaimAttempts`). */
 export function claimAnchorStartLock(
   root: string,
   selfPid: number = process.pid,
   isAlive: (pid: number) => boolean = pidAlive,
-): { ok: boolean; holder: number | null; reason?: "held" | "contended" | "unwritable" } {
+): AnchorStartClaim {
   const file = anchorStartLockFile(root);
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const attempts = anchorStartClaimAttempts();
+  let lastHolder: number | null = null;
+  let emptySightings = 0;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    // 第一轮不睡（正常路径零代价）；被抢/被换代之后才让一小步，避免 N 个 starter 以同一节拍互相踩。
+    if (attempt > 0) sleepSync(2);
+    let created: boolean;
     try {
-      const fd = fs.openSync(file, "wx"); // O_CREAT|O_EXCL — atomic
-      fs.writeSync(fd, `${selfPid}\n`);
-      fs.closeSync(fd);
-      return { ok: true, holder: selfPid };
-    } catch (e) {
-      const code = (e as { code?: string } | null)?.code;
-      if (code !== "EEXIST") return { ok: false, holder: null, reason: "unwritable" };
-      let holder: number | null = null;
-      try {
-        const raw = fs.readFileSync(file, "utf8").trim();
-        if (/^\d+$/.test(raw)) holder = Number(raw);
-      } catch { holder = null; }
-      if (holder !== null && holder !== selfPid && isAlive(holder)) return { ok: false, holder, reason: "held" };
-      // Stale (dead holder, or an unreadable/torn lock) ⇒ clear it and retry ONCE. Only once: a
-      // second failure means someone else is actively winning the race, and the answer then is
-      // "refuse", never an unbounded spin.
-      try { fs.rmSync(file, { force: true }); } catch { /* someone else may have removed it */ }
+      created = createLockAtomically(file, selfPid);
+    } catch {
+      return { ok: false, holder: null, reason: "unwritable" };
+    }
+    if (created) return { ok: true, holder: selfPid };
+
+    const read = readLockSnapshot(file);
+    if (read.state === "unreadable") return { ok: false, holder: null, reason: "unwritable" };
+    if (read.state === "absent") continue; // released / moved away under us ⇒ retry now
+    const { snap } = read;
+    if (snap.pid !== null) {
+      lastHolder = snap.pid;
+      if (snap.pid !== selfPid && isAlive(snap.pid)) return { ok: false, holder: snap.pid, reason: "held" };
+    } else if (++emptySightings === 1) {
+      // 首次看到「有名字、没内容」：这既可能是崩溃残留，也可能是**此刻正在写**的一次 create
+      // （无硬链接文件系统上的 `O_EXCL`+write 回退路径）。先让一整轮再看——⛔ 不在第一眼就判死，
+      // 否则就把 ① 的形态从「读方判死」搬进了「偷锁方判死」。
+      continue;
+    }
+    // Stale by one of three readings: the recorded holder is dead; the lock carries our own pid from
+    // an earlier failed start of this process; or there is no readable pid at all (torn leftover from
+    // an older kernel, verified by a second sighting above). All three are cleared the SAME atomic
+    // way, and "this round did not win" is never an answer — every outcome loops back to a re-read.
+    try {
+      stealLockAtomically(file, snap, selfPid);
+    } catch {
+      return { ok: false, holder: null, reason: "unwritable" };
     }
   }
-  return { ok: false, holder: null, reason: "contended" };
+  // Exhausted the budget: the lock kept flipping between non-live contents. `holder` carries the last
+  // pid actually observed (null = never saw a readable one) — ⛔ 不把它说成 `held`：那个 pid 已判死。
+  return { ok: false, holder: lastHolder, reason: "contended" };
 }
 
 /** Release the start claim — ONLY if we are the holder (a stale-claim steal by another process must
@@ -1137,11 +1306,23 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   // window because it is a plain write, not an exclusive create. A separate lockfile taken with
   // `O_EXCL` is the atomic half: exactly one starter wins, the loser REFUSES BY NAME (holder pid in
   // the log) instead of silently coexisting.
+  //
+  // ⚠️ 日志必须**分因**（硬规则 3b）：`contended`（锁在整段预算里反复被换成无主内容）与 `unwritable`
+  //    （这个 root 根本建不出锁：只读/无权限/目录不在）都不是「有另一个 anchor 在跑」，而旧文案把三者
+  //    压成同一句 "is racing for this root" —— 2026-12-29 那 2h50m 里，六个 kind 全暗的现场读起来
+  //    正好像「有活着的 anchor」，实际上没有。故 `reason` 与 `holder` 逐字进日志。
   const claim = claimAnchorStartLock(opts.root);
   if (!claim.ok) {
+    const why =
+      claim.reason === "held" ? `another anchor is live (pid=${claim.holder})`
+      : claim.reason === "contended"
+        ? `the start lock could not be claimed in ${anchorStartClaimAttempts()} rounds — it kept changing to a ` +
+          `non-live holder${claim.holder === null ? "" : ` (last seen pid=${claim.holder})`}; NO anchor is running`
+        : `the start lock is UNWRITABLE (${anchorStartLockFile(opts.root)} cannot be created — read-only root / ` +
+          `missing dir / no permission)`;
     log(
-      `${ts()} anchor: another anchor ${claim.reason === "held" ? `is live (pid=${claim.holder})` : "is racing for"} this root ` +
-      `(lock ${anchorStartLockFile(opts.root)}, me=${process.pid}) — REFUSING to start (double-dispatch guard)`,
+      `${ts()} anchor: ${why} — root ${opts.root} ` +
+      `(lock ${anchorStartLockFile(opts.root)}, me=${process.pid}, reason=${claim.reason}) — REFUSING to start (double-dispatch guard)`,
     );
     return 1;
   }

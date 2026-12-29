@@ -2,7 +2,7 @@
 id: gap-codebuddy-package-assemble-fails-verify-divergent-mcp
 title: "`verify: a divergent package-root .mcp.json reds` 红在「the repo's own
   package must assemble」"
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -194,16 +194,3 @@ AC2 判定既不是仓库态敏感缺陷、也不是装配实现缺陷 ⇒ 处�
 - `tasks/gap-codebuddy-package-assemble-fails-verify-divergent-mcp.md`
 - `plugin/test/codebuddy-plugin-package.test.mjs`
 - `plugin/scripts/codebuddy-plugin-package.ts`
-
-## Blocker
-
-**2026-12-29T14:45:00.048Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: every line of the production carrier parses [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=plugin/test/rework-predictors.test.mjs,plugin/test/launch-settings.test.mjs]
-- run_id：wk-prod-anchor
-
-**2026-12-30 续做轮 —— 上述两条 suite 红是 develop 基线红，已由 develop 修复并合入（不属本任务 delta）**
-
-- `plugin/test/rework-predictors.test.mjs`（`every line of the production carrier parses`：生产载体 `.quay/worker-outcome.jsonl` 有 1 行历史撕裂残片）与 `plugin/test/launch-settings.test.mjs`（AC7：suite 隔离 HOME 下 `claude` shim 的 nvm 目标不存在 ⇒ exit 127 被当成「settings 被拒」）在原 develop 上即为红；develop 提交 `1f60bd55a`（gap-develop-baseline-fix-20261229t1444z）已把两者重锚（parse-rate ≥99% / 127 归为 NOT-EVALUATED），本分支合入该提交（merge `24e12a924`）后逐文件复跑：rework-predictors `ℹ tests 25 / pass 25 / fail 0`；launch-settings `ℹ tests 15 / pass 15 / fail 0`。合入后载体实测 `total 4775 malformed 0`。
-- 本任务 delta 未触及这两个文件：`anti-drift-touches-check --merge-target develop` → `ANTI-DRIFT OK — 2 actual file(s), all within declared Touches`。
-- 合并带来 `PREBUILT_DIST_STALE`（develop 更新了 `packages/quay/src/semantic/graph/*.ts`），按 runner 指名的命令重建 dist 后跑本任务 scoped 门：`bash scripts/test.sh --for-task … --allow-thin` → `EXIT=0`，`ℹ tests 19 / ℹ pass 19 / ℹ fail 0`；`registry-bare-filename-scan --check` → PASS (exit 0)。
