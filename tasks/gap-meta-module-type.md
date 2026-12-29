@@ -2,7 +2,7 @@
 id: gap-meta-module-type
 title: Declare the module type for plugin/ scripts so node stops emitting
   MODULE_TYPELESS_PACKAGE_JSON into every consumer's parsed output
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
