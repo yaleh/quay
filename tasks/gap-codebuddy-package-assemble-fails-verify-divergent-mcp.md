@@ -197,8 +197,7 @@ AC2 判定既不是仓库态敏感缺陷、也不是装配实现缺陷 ⇒ 处�
 
 ## Blocker
 
-**2026-12-29T12:06:03.069Z — worker 未落地（exited-not-landed）**
+**2026-12-29T14:45:00.048Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=merge-develop: fatal: update_ref failed for ref 'ORIG_HEAD': cannot lock ref 'ORIG_HEAD': Unable to create '/data/home/yale/work/quay/.git/worktrees/gap-codebuddy-package-assemble-fails-verify-divergent-mcp/ORIG_HEAD.lock': Disk quota exceeded
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: every line of the production carrier parses [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=plugin/test/rework-predictors.test.mjs,plugin/test/launch-settings.test.mjs]
 - run_id：wk-prod-anchor
-- session_id：adb24fd9-9bc7-4076-b218-8755c944153e

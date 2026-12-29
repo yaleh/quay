@@ -40,7 +40,7 @@ extract — one shared argv path-flag reader
 ## Disposition
 **修掉（extract 落地）。不是「已有机制在管」——事实上没有任何机制在读这两个 flag。**
 
-1. **新共享读取器**：`plugin/scripts/gate-script-base.ts` 新增 `pathFlag(argv, name) = flagValue(argv, name)` 后 `path.resolve`，缺席 ⇒ `undefined`。它不自带默认值，与既有 `resolveRoot(rootArg, defaultRoot)` 分工：
+1. **共享读取器**：`plugin/scripts/gate-script-base.ts` 新增 `pathFlag(argv, name) = flagValue(argv, name)` 后 `path.resolve`，缺席 ⇒ `undefined`。它不自带默认值，与既有 `resolveRoot(rootArg, defaultRoot)` 分工：
    `--root` 走 `resolveRoot(flagValue(argv, "--root"))`（缺席 ⇒ cwd），`--pin-tmp` 走 `pathFlag(argv, "--pin-tmp")`（缺席 ⇒ 未给）。
    **为什么不是「一个带默认值的函数」**：合并后返回类型对每个调用点都退化成 `string | undefined`，包括那些没有 root 就不成立的调用点——那正是 硬规则 3b 的形态。
 2. **两条 routine 的 `main()` 现在逐字相同地读两个 flag**（`discovery-method-routine.ts` 与 `open-semantic-discovery-routine.ts`）：
@@ -58,20 +58,29 @@ extract — one shared argv path-flag reader
    - **负控制**：把 `open-semantic-discovery-routine.ts` 的 `--pin-tmp` 改回旧 IIFE ⇒ `fail 2`（「不得按 index 解析」+「两条必须同形」双双变红），改回后复绿 ⇒ ratchet 能咬。
    - 行为未回退：`plugin/test/discovery-method-routine.test.mjs` ⇒ `60/60`；`plugin/test/open-semantic-discovery-routine.test.mjs` ⇒ `132/132`（两者都真跑 `--once --root …` CLI）。
    - 端到端读法：从 worktree 内以相对 `--root probe-root` 跑两条 CLI，输出的 `root` 均为解析后的绝对路径（`…/.quay/tmp-argv-probe/probe-root`）。
+7. **Touches 注记更正（本次实跑发现）**：`gate-script-base.ts` 那一条的括号注记原写作「新共享读取器 …」，而 `select-static-checks-for-touches.ts` 的 `fullWidthNewScriptPaths` 把插件脚本行首的 `（新…）` 读作**新建文件**标记 ⇒ 要求 Touches 同时授权 `plugin/scripts/capability-catalog-declarations.json`，scoped 静态闸以 `touches-missing-registration` 直接拒绝（`selection FAILED`）。**该文件并非新建**（只在既有模块内加一个导出名），故改的是注记措辞（「共享读取器 …」），不是给一个不存在的注册动作开放授权。
 
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `root-pintmproot-argv-dup`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1798544557602`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `root-pintmproot-argv-dup`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1798544557602`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
 - `plugin/scripts/discovery-method-routine.ts`
 - `plugin/scripts/open-semantic-discovery-routine.ts`
-- `plugin/scripts/gate-script-base.ts`（新共享读取器 `pathFlag` 的唯一家 —— finding 的 requested action 就是「one shared argv path-flag reader」，它必须落在一个共享模块里）
+- `plugin/scripts/gate-script-base.ts`（共享读取器 `pathFlag` 的唯一家 —— finding 的 requested action 就是「one shared argv path-flag reader」，它必须落在一个共享模块里）
 - `plugin/test/gate-script-base.test.mjs`（读取规则 + ratchet）
 - `tasks/gap-routine-semantic-dedup-scan-root-pintmproot-argv-dup.md`
 
 该轴仍暗,理由:改动不新增任何跨模块 import 边（两条 routine 早已 import `gate-script-base.ts`，新增的只是同一模块内的导出名；`gate-script-base.ts` 自身未新增 import），L_D/L_G 依赖图无可读 delta。
+
+## Blocker
+
+**2026-12-29T15:21:09.983Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: every line of the production carrier parses [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=plugin/test/rework-predictors.test.mjs,plugin/test/launch-settings.test.mjs]
+- run_id：wk-prod-anchor
+- session_id：d28a3520-b3c5-4826-96d8-d061c600dbcb

@@ -305,8 +305,28 @@ test("AC7 — the settings file loads cleanly under claude --settings (no valida
   //      而 CI 装的那版与 contributor 本地那版可能不同 ⇒ 判据不稳且不反映 contributor 环境；
   //   ② 装了它并不能增强本仓库的回归防护，只是把「claude 当前版本的 schema 长什么样」钉进 CI。
   // 关键：**只在二进制缺席时** NOT-EVALUATE；二进制在场却拒绝 settings 仍须红（回归防护保留）。
-  if (r.error && r.error.code === "ENOENT") {
-    t.skip("claude 不在 PATH（非本仓库工具链依赖）——NOT-EVALUATED：无被测对象，不伪装成通过");
+  //
+  // 🔴 2026-12-29 修复（gap-develop-baseline-fix-20261229t1444z）：上面的 ENOENT 分支只认得
+  // 「PATH 上没有这个命令」这一种缺席形态，漏掉了本仓库**实际运行时**的那一种——suite 在**隔离
+  // HOME** 下跑（`full-suite-runner.ts` 的 `suiteHomeEnv`：HOME 改指 /tmp/quay-*-home，PATH 不动）。
+  // 于是 `/home/yale/.local/bin/claude` 这个 shim **在场**，而它第 2 行按 `$HOME/.nvm/.../bin/claude`
+  // 解析目标 ⇒ 目标不存在 ⇒ **exit 127 + `No such file or directory`**；`spawnSync` 的 `r.error`
+  // 为 null（不是 ENOENT），旧分支不触发 ⇒ 判据把「这台机器上够不着 claude」记成「settings 校验
+  // 失败」= 红。实测形态（`.quay/fan-in-suite-*.log`，2026-12-29 三次连续求值逐字相同）：
+  //   `claude --settings must exit 0: /home/yale/.local/bin/claude: line 2:
+  //    /tmp/quay-fanin-rerun-home-…/.nvm/versions/node/v24.21.0/bin/claude: No such file or directory`
+  // ⇒ 这不是 flake、是**确定性误判**：被重跑/基线求值的每一个 case 都在同一隔离 HOME 下 ⇒ 永远 127。
+  //   epistemics（硬规则 3b）：**够不着**（无被测对象）与**不合格**（settings 被拒）不得同形。
+  //   127 是 shell 的「命令/目标不可执行」保留码，settings 被拒走的是 claude 自己的非零退出；
+  //   再叠一条 stderr 形状（not found / No such file）确认，避免把真实非零退出吞成 skip。
+  const unrunnable =
+    (r.error && r.error.code === "ENOENT") ||
+    (r.status === 127 && /No such file or directory|not found/i.test(r.stderr ?? ""));
+  if (unrunnable) {
+    t.skip(
+      `claude 在本环境不可执行（${r.status === 127 ? "exit 127：launcher 目标不可达（隔离 HOME 下 nvm 路径失效）" : "PATH 上无该命令"}）`
+        + "——NOT-EVALUATED：无被测对象，不伪装成通过",
+    );
     return;
   }
   assert.equal(r.status, 0, `claude --settings must exit 0:\n${r.stderr}`);
