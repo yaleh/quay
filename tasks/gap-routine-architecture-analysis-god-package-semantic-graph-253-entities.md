@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-package-semantic-graph-253-entities
 title: "architecture-analysis: CONTEXT EARNED INLINE: graph-store imports
   nothing inside the package, so the internal graph-store -> claim-residual ->
   decision-proposal chain is a forward "
-status: ready
+status: done
 labels:
   - gap
   - routine-filed

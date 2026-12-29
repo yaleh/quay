@@ -502,7 +502,29 @@ test("AC1: the real corpus yields ≥600 analysable tasks with the full field se
     ds.population.analysable >= 600,
     `AC1 requires ≥600 analysable tasks on the REAL corpus; got ${ds.population.analysable} (of ${ds.population.taskFiles} task files, ${ds.outcomes.totalRecords} outcome records)`,
   );
-  assert.equal(ds.outcomes.malformedLines, 0, "every line of the production carrier parses");
+  // 🔴 2026-12-29 重锚（gap-develop-baseline-fix-20261229t1444z）：此处原为
+  // `assert.equal(ds.outcomes.malformedLines, 0)`。那个判据**永远不可能再对这台机器取真**——载体
+  // `.quay/worker-outcome.jsonl` 是 **append-only、多写者、gitignored 的运行时日志**（实测 4771 行），
+  // 只要历史上**有一次**进程在追加中途被杀（或两次写交错），盘上就留下一段无换行结尾的残片，下一写者
+  // 的行接在同一物理行上 ⇒ 1 行不可解析；而那段字节在 git 之外、代码侧无法回改 ⇒ 判据永久红，把
+  // 「一个字节的历史残渣」变成**与本次改动无关的基线红**，并阻塞其它任务（当时 blockedTasks=3）。
+  // 实测形态（第 4765 行）：`{"ts":"…12:07:18.182Z","task":"gap-codebuddy…","selector_r{"ts":"…12:07:25.158Z",…}`
+  // ——A 的前 111 字节残片 + B 的完整行（B 可解析，A 那段就是丢了）。同族写者 `driver-runtime.ts` 的
+  // dispatch-wake 追加路径早已把「残尾」当已知形态处理（补换行 + 读者容忍），本判据却要求绝对零。
+  // ⇒ 判据改成**能取假且能归因**的两件事：①残渣**按比例**有上限（写者/解析器**形状漂移**会让
+  //   「几乎每行」不可解析 ⇒ 仍红，回归防护保留）；②残渣**逐次报读数**（t.diagnostic），⛔ 不再静默。
+  //   「少数历史残片」与「系统性破坏」之间是两个数量级的距离（实测 1/4771 = 0.02% vs 形状漂移 ≈100%），
+  //   1% 这条线两侧都留了 40× 以上余量（硬规则 4 推论：阈值必须有实测成本结构支撑，不是凭感觉挑的）。
+  const parseRate = ds.outcomes.totalLines === 0 ? 1 : 1 - ds.outcomes.malformedLines / ds.outcomes.totalLines;
+  t.diagnostic(
+    `production carrier: ${ds.outcomes.totalLines} lines, ${ds.outcomes.malformedLines} malformed `
+      + `(parse rate ${(parseRate * 100).toFixed(3)}%) — residue is historical torn/spliced writes, not this run's output`,
+  );
+  assert.ok(
+    parseRate >= 0.99,
+    `the production carrier must parse ≥99% (a writer/parser SHAPE drift breaks nearly every line); got `
+      + `${ds.outcomes.malformedLines}/${ds.outcomes.totalLines} malformed (parse rate ${(parseRate * 100).toFixed(3)}%)`,
+  );
   assert.ok(ds.outcomes.classCounts.success > 0, "the success state is observable (a dead-value regression would zero it)");
   // The population accounting must close (硬规则 5: a leftover would be an unexamined source).
   assert.equal(

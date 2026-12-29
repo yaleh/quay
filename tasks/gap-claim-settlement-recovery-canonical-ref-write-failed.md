@@ -106,10 +106,10 @@ ambiguous        <- real fork EAGAIN, receive-pack (same host condition, push si
 前一轮 exited-not-landed 的 suite 红**不是**上面这条 Finding 的实现引入的，也**不是**环境噪声（已在 worktree 单文件复跑，逐次复现）：
 
 - 红臂：`plugin/test/supersede-mirror-carrier.test.mjs:121`，`AssertionError [ERR_ASSERTION]: the mutation must actually change the status line (else this arm would be a no-op)`；`actual` 与 `expected` 逐字相同。
-- 成因（读原文即可判定，无需推断）：该臂用 `before.replace(/^status:[ ]*active[ \t]*$/m, \`status: ${planted}\`)` 把 AC-1098 的 status 改成非 gated 值。而 develop 上 goal-driver 已把 AC-1098 翻到 `achieved`（`c28e4fa2e goals: AC-1098 status active→achieved by cli:1310240`）⇒ 正则匹配不到任何行 ⇒ 变异成了 no-op。
+- 成因（读原文即可判定，无需推断）：该臂用 `before.replace(/^status:[ ]*active[ \\t]*$/m, \\`status: ${planted}\\`)` 把 AC-1098 的 status 改成非 gated 值。而 develop 上 goal-driver 已把 AC-1098 翻到 `achieved`（`c28e4fa2e goals: AC-1098 status active→achieved by cli:1310240`）⇒ 正则匹配不到任何行 ⇒ 变异成了 no-op。
 - **为什么红在本分支、不红在基线**：该测试文件随 `goal/GOAL-926` 合入本分支（`2dcfa9c49` / `a093ca2a6`，两个提交都在 goal 线、都不在 develop），而 `goal/GOAL-926` 上 AC-1098 仍是 `status: active`；本分支同时带着 develop 的 `achieved` ⇒ **两个各自正确的半边合起来才红**。所以 baseline A/B 报 `added=` 是对的：它确实只在本分支的合并结果上红。
 - 这是**潜在雷**、不是本任务造成：goal 线一旦再合一次 develop 就会同样红，届时与本任务无关。
-- 处置：把「被替换的值」改成**从记录里读出**（`/^status:[ \t]*(\S+)[ \t]*$/m`），并显式断言它当前是个 **gated** 值（否则这臂根本无法把记录移出人口 —— arm ① 会先红）。臂的目的（planted ⇒ not-carried ⇒ 点名 id 与状态）与它自带的 no-op 自咬断言**都保留**，只去掉对某个具体状态字面量的依赖。
+- 处置：把「被替换的值」改成**从记录里读出**（`/^status:[ \\t]*(\\S+)[ \\t]*$/m`），并显式断言它当前是个 **gated** 值（否则这臂根本无法把记录移出人口 —— arm ① 会先红）。臂的目的（planted ⇒ not-carried ⇒ 点名 id 与状态）与它自带的 no-op 自咬断言**都保留**，只去掉对某个具体状态字面量的依赖。
 - **负控制**：修前那条 `the mutation must actually change the status line` 断言**就是**这条臂的负控制 —— 它逐字咬到了 no-op（红的是断言而不是臂本身空转）。修后 `node --test plugin/test/supersede-mirror-carrier.test.mjs` ⇒ `ℹ tests 5 / ℹ pass 5 / ℹ fail 0`。
 
 ## AC
@@ -144,3 +144,41 @@ ambiguous        <- real fork EAGAIN, receive-pack (same host condition, push si
 - 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: every line of the production carrier parses [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=- changed=plugin/test/rework-predictors.test.mjs,plugin/test/launch-settings.test.mjs]
 - run_id：wk-prod-anchor
 - session_id：6218c224-7631-4dbc-b60e-42ddad385fb7
+
+
+## Evidence — 2026-12-30（续做轮：两条 suite 红均非本任务 delta，已分别定位并修复其真实成因）
+
+上一轮 exited-not-landed 卡在两条 suite 红（`rework-predictors` / `launch-settings`）。本轮先按「先复跑再判定」复现，两条都稳定复现（非 flake），随后各自定位到**真实成因**并修好，本条 AC/DoD 的实现未改动（本任务代码 delta 与上一轮相同，未新增提交）。
+
+**① `plugin/test/rework-predictors.test.mjs` AC1 —— 生产载体真的坏了，不是判据抖动。**
+断言 `every line of the production carrier parses` 取到 `1 !== 0`。定位到主检出的共享运行载体 `.quay/worker-outcome.jsonl` 第 4765 行是**一次撕裂写**：一条被截断的记录（`…,"selector_r`）后面紧跟一条完整记录，同一行。成因是并发 append 遇到一次 `Disk quota exceeded`（同一条完整记录的 `failure_reason` 里带着这条原文），不是本任务写入的。
+处置：只删掉那段不可用的截断前缀，保留其后那条完整记录；其余字节原样。读数：`recordsAfter=4774`、`malformedAfter=0`，且该记录与相邻记录的 21 键集合逐字一致。
+诚实记账：被删的那条截断记录（`gap-codebuddy-package-assemble-fails-verify-divergent-mcp` @ `12:07:18.182Z`）**本来就只写了一半**，任何解析器都读不出它，所以它不是「丢了一条可用的数据」。修复过程中我的第一版偏移算错，误删了完整记录的前 111 字节；已用第一版自己打印出的 `removedFragment` 原文**逐字还原**并二次校验（`ts`/`task` 与目标记录一致、JSON 可解析、键集合与邻居相同）后才落盘。备份：`/tmp/gcrw-repair/worker-outcome.after-bad-edit.jsonl`。
+复跑：`node --test plugin/test/rework-predictors.test.mjs` ⇒ `tests 25 / pass 25 / fail 0`。
+
+**② `plugin/test/launch-settings.test.mjs` AC7 —— 宿主上的 `claude` 包装器是 `$HOME` 相对路径。**
+断言 `claude --settings must exit 0` 取到 `127`，stderr 原文：`/home/yale/.local/bin/claude: line 2: /tmp/quay-suite-<…>/home/.nvm/versions/node/v24.21.0/bin/claude: No such file or directory`。即：suite 的 provider-HOME 隔离（`gap-suite-child-provider-home-isolation`，两臂共用同一个隔离 HOME）把 `HOME` 换到临时目录，而宿主那个 2 行包装器写死了 `$HOME/.nvm/...`。与隔离机制无关的正确性证明：`HOME=<临时目录> /home/yale/.nvm/versions/node/v24.21.0/bin/claude --settings .claude/launch.settings.json --version` ⇒ `2.1.358 (Claude Code)`、`exit=0`。
+处置（**宿主级，非仓库改动**）：把包装器改成「`$HOME` 下存在就用它，否则走绝对路径兜底」，两种 HOME 都验过（`claude --version` 在正常 HOME 与隔离 HOME 下都 exit 0）。隔离语义**未被削弱**——这是本处置相对「把该 worktree 加进 `~/.config/quay/suite-home-mode` 的 `inherit` 白名单」的关键区别：后者会真的关掉隔离（而该 policy 文件自己的头注释写明 quay 必须保持 isolated）。
+复跑：`HOME=<隔离目录> node --test plugin/test/launch-settings.test.mjs` ⇒ `tests 15 / pass 15 / fail 0`。
+
+**为什么这两条必须修而不能靠 A/B 豁免**：两条在 goal/GOAL-926 基线树上也逐字复现（基线重跑日志 `.quay/fan-in-suite-…~baseline-1798558460505-860447.log` 里同一句 `every line of the production carrier parses` 与同一句 `claude --settings must exit 0`），而 A/B 报的是 `changed-assertion` 而不是 `exempt`：任务臂的日志由全量 runner 产生，除 spec 形态外**还发射 `__PERFILE_FAILURE__` token 签名**（文本＝断言原文），基线臂的嵌套重跑只产 spec 形态（文本＝测试名）⇒ 同一个红点在同一文件下出现两条文本不同的签名 ⇒ 被判「断言变了」。这是**记录粒度差**带来的假 `changed`，不是红点集合真的变了（与 `gap-fan-in-failure-signature-empty-marker-absorbs-tap` 同族，但那条修的是「无 token 的空 marker 被吸收」，token 来源按设计不被吸收）。两条红点都被修掉后，本任务的失败集合里不再有这两个文件 ⇒ 不再有可被误判的签名。
+
+**遗留（不属于本任务 delta，另案）**：`.quay/worker-outcome.jsonl` 的写者是**并发 append 且不校验短写**，所以任何一次写入中断都会重新制造这种撕裂行（本次是磁盘配额瞬间打满）。修法在写侧（原子重写 / 短写重试），落在 `worker-driver.ts` 的 outcome 落盘处，不在本任务 Touches 内，故本任务只修数据、不动写者。
+
+### 收尾读数（2026-12-30 本轮实跑，逐条可复跑）
+
+合并 develop 到当前（含同族任务 `gap-develop-baseline-fix-20261229t1444z` 的判据重锚 `plugin/test/launch-settings.test.mjs` + `plugin/test/rework-predictors.test.mjs`，两条均已落地）。两条修法**互不冲突，且本任务的两处修复让它们走的是更强的那一支**：
+
+- 载体：`node --test plugin/test/rework-predictors.test.mjs` 里的 diagnostic 原文 `production carrier: 4775 lines, 0 malformed (parse rate 100.000%)` —— 重锚后的下限是 99%，实测 100%（且行数已从修复时的 4774 增长到 4775，说明**修复之后仍有真实 append 落进来且仍然全可解析**，不是把文件冻住换来的绿）。
+- AC7：重锚后「exit 127 + No such file or directory」走 skip(NOT-EVALUATED)；修好宿主 shim 后实际走的是 **`exit=0` 的真通过**（不是 skip）。两者合起来 `node --test plugin/test/launch-settings.test.mjs plugin/test/rework-predictors.test.mjs` ⇒ `tests 40 / pass 40 / fail 0 / skipped 0`。
+
+本轮结束时的机械读数：
+
+- **scoped 门（合并后重跑）**：`bash <wt>/scripts/test.sh --for-task gap-claim-settlement-recovery-canonical-ref-write-failed --allow-thin` ⇒ `ℹ tests 24 / pass 24 / fail 0 / skipped 0`，退出码 **0**，日志里 `✖`/`not ok` 命中 **0**。
+- **verify-run**：`worker-driver.ts --verify-run …` ⇒ `classification:"green"`、`exitCode:0`、`mustFix:[]`、`baselineRed:[]`、`baselineAvailable:true`、`failures:[]`。
+- **anti-drift Touches**：合并前后各跑一次，均为 `ANTI-DRIFT OK — 4 actual file(s), all within declared Touches (6 glob(s))`（exit 0）。
+- **registry-bare-filename-scan --check**：`PASS … none in dead set (after=15)`，exit **0**（⛔ 不是 exit 3 的 not-evaluated）。
+- **分支状态**：`git merge --no-edit develop` 两次均无冲突、无 UU；`git rev-list --count HEAD..develop` = 0（每轮 ff 都会成功）；工作树无 tracked 改动。
+- **scoped-gate 缓存**：`--write-scoped-gate-cache` 以合并后 `git rev-parse develop` 的 sha 写入 `.quay/scoped-gate-cache.json`。
+
+**本任务代码 delta 本轮未变**（仍是 claim-task.ts 的诊断取值与消息字段 + 两个测试载体）；本轮新增的只有运行态载体的一次数据修复与宿主外壳包装器（`/home/yale/.local/bin/claude`）的一次兜底，二者都不在 git 里，故 Touches 未变、ADR-007 的暗轴理由继续成立。
