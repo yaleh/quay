@@ -59,10 +59,47 @@ import {
 /** Repo-relative location of the carrier, under the same `.quay/` the ledger lives in. */
 export const GOAL_AC_COST_CALIBRATION_REL = path.join(".quay", "goal-ac-cost-calibration.json");
 
-/** The kill predicate — THE definition, shared by the carrier's producer and (via the same regex
- *  in prose) the AC-1087 criterion: a `not-evaluated` verdict whose reason names a bound kill or a
- *  spawn failure. Kept as one exported constant so the carrier and the criterion cannot drift. */
-export const GOAL_AC_COST_KILL_REASON_RE = /timeout|SIGKILL|spawn/i;
+/** The two `payload.cause` values that mean "a bound ended this criterion": `timeout` (killed at
+ *  its own deadline) and `spawn` (the run never got a process to run). The PRODUCER writes this
+ *  field (`verdictFromAcceptance` in `acceptance-runner.ts`), so whenever it is present the kill is
+ *  decided STRUCTURALLY, never by reading prose. Every other cause — `capability`, `unparsable`,
+ *  `not-runnable`, `declared` — is a `not-evaluated` that did NOT die at a bound; `capability` in
+ *  particular is refused BEFORE execution (⛔ a refusal is not a kill: that conflation is exactly
+ *  the defect this predicate closes, one field over from the verdict it already fixed). */
+export const GOAL_AC_COST_KILL_CAUSES: readonly string[] = ["timeout", "spawn"];
+
+/** The kill predicate for the rows that carry NO `payload.cause` — the ledger's older history. The
+ *  carrier folds the FULL ledger (that is its whole value), so pre-`cause` rows are permanent
+ *  residents and this fallback can never be retired.
+ *
+ *  ⛔ HEAD-ANCHORED, NEVER A SUBSTRING SCAN over the free text (硬规则 2 — 按位置判定). The
+ *  substring form this replaces was `/timeout|SIGKILL|spawn/i` tested against the WHOLE message, and
+ *  it decided by keyword: a capability refusal whose ARTIFACT NAME happens to contain `timeoutms`
+ *  (live instance AC-1112 via `plugin/test/goal-ac-timeoutms-admission.test.mjs`) was folded as a
+ *  gate-bound kill — and `killCount` is monotone, so the false entry was permanent; meanwhile a real
+ *  kill whose message says `timed out` matched nothing. A kill is what the message says FIRST, in
+ *  the producer's own vocabulary:
+ *    · `not-evaluated (timeout): acceptance timed out after 60000ms (killed) — …`
+ *    · `not-evaluated (spawn): acceptance failed (exit null, signal SIGKILL) — …`
+ *    · `gate spawn error: spawn timeout after 75000ms (SIGKILL)` — the pre-prefix shape;
+ *  whereas a refusal's head is its stable CODE (`criterion-capability-unevaluable: …`), so any kill
+ *  token it carries inside an artifact path or a proof quote can never reach this predicate.
+ *
+ *  Kept as one exported constant (paired with `isGoalAcCostKill`, the one predicate) so the carrier
+ *  and the AC-1087 criterion cannot drift. */
+export const GOAL_AC_COST_KILL_REASON_RE =
+  /^(?:not-evaluated\s*\(\s*(?:timeout|spawn)\s*\)|gate spawn error\b|acceptance timed out\b|spawn (?:error|failed|failure)\b)/i;
+
+/** THE kill predicate — one definition, used by the carrier's producer (and re-exported by the
+ *  AC-1087 checker, so the criterion reads the same one). See the two constants above for why it is
+ *  cause-first and head-anchored. */
+export function isGoalAcCostKill(row: GoalLedgerRow): boolean {
+  if (String(row.verdict ?? "") !== "not-evaluated") return false;
+  const p = (row.payload && typeof row.payload === "object" ? row.payload : {}) as Record<string, unknown>;
+  const cause = typeof p.cause === "string" ? p.cause.trim() : "";
+  if (cause !== "") return GOAL_AC_COST_KILL_CAUSES.includes(cause);
+  return GOAL_AC_COST_KILL_REASON_RE.test(typeof p.reason === "string" ? p.reason : "");
+}
 
 /** How many bytes one rebuild folds before checkpointing `ledgerBytesScanned`. Small enough that a
  *  kill loses seconds of work, large enough that a 309MB ledger costs ~39 carrier writes. */
@@ -280,7 +317,10 @@ export function writeAcCostCalibration(goalDir: string, cal: GoalAcCostCalibrati
  *  The three readings are the AC-1087 criterion's own, unchanged:
  *    · the DURATION is `payload.durationMs` and only when it is a finite number (an event without
  *      one is "not measured" — ⛔ never a 0);
- *    · the KILL is `verdict:"not-evaluated"` + a timeout/SIGKILL/spawn reason;
+ *    · the KILL is `verdict:"not-evaluated"` AND `isGoalAcCostKill` says so — the producer's own
+ *      `payload.cause` when the row carries one (`timeout`/`spawn`), else the head-anchored reason
+ *      for pre-`cause` rows. ⛔ Never a substring scan: a refusal that names an artifact containing
+ *      a kill token is not a kill, and `killCount` is monotone, so a mis-fold is permanent;
  *    · the DECLARATION is whatever `timeoutMs` was in force when the row was folded (the ledger
  *      does not carry it, so the caller supplies it — see `openAcCostCalibration`).
  *  ⛔ Monotone: `maxDurationMs` never shrinks and `killCount` never resets, so folding the same
@@ -297,7 +337,7 @@ export function applyGoalEventToCalibration(
   const p = (row.payload && typeof row.payload === "object" ? row.payload : {}) as Record<string, unknown>;
   const duration = Number.isFinite(p.durationMs) ? (p.durationMs as number) : null;
   const reason = typeof p.reason === "string" ? p.reason : "";
-  const killed = String(row.verdict ?? "") === "not-evaluated" && GOAL_AC_COST_KILL_REASON_RE.test(reason);
+  const killed = isGoalAcCostKill(row);
   if (duration === null && !killed) return; // nothing this carrier measures — ⛔ don't create an entry
   // ⛔ The EVENT's own timestamp, not the fold time: a cold rebuild folds the whole history in
   // seconds, so stamping rows with "now" would report a 2026-09 kill as having happened during the
