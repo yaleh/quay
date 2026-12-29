@@ -70,7 +70,7 @@ extract — one shared argv path-flag reader
 ## Touches
 - `plugin/scripts/discovery-method-routine.ts`
 - `plugin/scripts/open-semantic-discovery-routine.ts`
-- `plugin/scripts/gate-script-base.ts`（新共享读取器 `pathFlag` 的唯一家 —— finding 的 requested action 就是「one shared argv path-flag reader」，它必须落在一个共享模块里）
+- `plugin/scripts/gate-script-base.ts`（共享读取器 `pathFlag` 的唯一家 —— finding 的 requested action 就是「one shared argv path-flag reader」，它必须落在一个共享模块里）
 - `plugin/test/gate-script-base.test.mjs`（读取规则 + ratchet）
 - `tasks/gap-routine-semantic-dedup-scan-root-pintmproot-argv-dup.md`
 
