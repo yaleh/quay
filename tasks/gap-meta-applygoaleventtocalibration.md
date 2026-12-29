@@ -2,7 +2,7 @@
 id: gap-meta-applygoaleventtocalibration
 title: A criterion refused before execution must not be folded into the cost
   carrier as a gate-bound kill
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
