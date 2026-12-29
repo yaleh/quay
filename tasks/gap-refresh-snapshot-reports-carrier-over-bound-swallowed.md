@@ -45,10 +45,11 @@ resume    按 AC1+AC3（停漏+清存量）→ AC4（硬闸，第二个提交）
 - [ ] AC4 信号不再被吞（第二个提交）：`scripts/test.sh` 对 refresh 的 **exit 3（超界）**必须判失败/显式红，并与「refresh 不可执行」分道；负控制：refresh 缺失或 exit 2 时仍只 WARNING（否则基础设施故障会变成红）。两态都贴。提交说明写明「闸门生效前 14 个 worktree 已通过 AC3 达标」。
 - [ ] AC5 第二站点（硬规则 5b）：对同一策略在全仓 grep，贴命中清单与条数；`packages/quay/src/goal-preview.ts` 的 `PREVIEW_SNAPSHOT_SKIP_DIRS` 必须处理——同批修，或另立任务并在此写明理由。`goal-GOAL-926` 实测 9035 MiB 即为 goal 侧中招的证据。另记一条观察（不要求本任务修）：`coldstart/**/.quay/reports/**` 是嵌套副本树（实测 232 文件 / 11.42 MiB allocated，含 `previews/prev:<sha>.json`），而 `reports/runs/**` 这类相对 `.quay/` 的 glob 覆盖不到嵌套树；若要彻底需另加排除项，本任务只记录、不处理。
 - [ ] AC6 口径钉死（防止后人再误算）：把 reflink/quota 判据落进测试或文档——64 MiB 版本、退出码 0 = 「reflink 满额计费、hardlink≈0」；并在脚本注释里钉死「体积门用 du = 上界；`quota -v` blocks = 直接量；⛔ 不得用 reflink 折扣报节省」。
+- [ ] AC7 Touches 注记语义显式化，⛔ 不得静默丢路径（硬规则 5b：同一处缺陷成簇）：用真解析器做全仓 census（`parseTouchEntries`，⛔ 不用正则），贴基线——立案实测 1755 个文件 / 10021 条条目中 **89 条解析不掉** = ①**64 条「路径 + 尾随注记」**（注记起始符：中文「或…」61 条、横线注记 3 条；涉及 50 个文件）+ ②**25 条非路径散文条目**（14 个文件）。据此择一并写明理由：(a) 只剥离横线注记；(b) 解析器接受 `A 或 B` 并返回两条候选路径；(c) 把既有 64 条规范化为独立路径。⛔ 只做「剥离」而把「或」后面的备选路径丢掉是**错误修法**（Touches 会少声明一个真实允许触碰的文件）。负控制两态都要贴——两条样本文件均真实存在且有历史（221 / 62 个提交），instrument 现报 `landed=0`，恰好证明注记被并入了路径：① `plugin/scripts/capability-catalog-declarations.json — 仅当…`（横线型，在 done 任务 `gap-worktree-quay-snapshot-copies-multi-gb-ledgers` 的 Touches 里）；② `plugin/scripts/slot-refill.ts 或派发脚本`（「或」型，在任务 `gap-b3-arbitration-inflight-vs-backlog` 的 Touches 里）。修后二者都必须 `landed>0`，且「或」型的**两条候选路径都不得丢失**（保留两条或显式报错，不许静默留一）。既有 `stripTouchAnnotation` 规则不得回归（裸路径、`path (new)` 括号注释、反引号残尾），`plugin/test/touches-parser-*.test.mjs` 保持绿。②的 25 条散文条目**不要求本任务修**，但必须在证据里列出清单并注明归属（另立或接受）。
 
 ## Definition of Done
 
-- AC1–AC6 全部满足，每条带可复现读数；AC1/AC3 先落，AC4 作为第二个提交（提交说明含「闸门生效前 14 个 worktree 已通过 AC3 达标」）。
+- AC1–AC7 全部满足，每条带可复现读数；AC1/AC3 先落，AC4 作为第二个提交（提交说明含「闸门生效前 14 个 worktree 已通过 AC3 达标」）。
 - 真实生产读数：一次真实 fan-in suite 日志里不再出现 `SNAPSHOT OVER BOUND`；至少一个真实 worktree 的 `snapshot_bytes` ≤ `bound`，贴改前/改后数字（⛔ 只贴 fixture 数字不算）。
 - 节省一律用 `quota_blocks_kib` 报，并注明扣除了同期 reaper 删除的 worktree；⛔ 不得用 du 或 reflink 口径报节省。
 - 主仓 `.quay/reports` 的 retention（保留最近 N 份 runs/snapshots）是**另立任务**，不在本次节省内，且必须在任务正文里点名这条边界。
@@ -58,6 +59,9 @@ resume    按 AC1+AC3（停漏+清存量）→ AC4（硬闸，第二个提交）
 
 - plugin/scripts/refresh-worktree-quay.sh
 - plugin/test/refresh-worktree-quay.test.mjs
+- plugin/scripts/touches-parser.ts
+- packages/quay/src/domain/touches-annotation.ts
+- plugin/test/touches-parser-rules-a.test.mjs
 - scripts/test.sh
 - packages/quay/src/goal-preview.ts
 - tasks/gap-refresh-snapshot-reports-carrier-over-bound-swallowed.md
