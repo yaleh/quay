@@ -123,3 +123,11 @@ ambiguous        <- real fork EAGAIN, receive-pack (same host condition, push si
 - `plugin/scripts/claim-task.ts`
 - `plugin/scripts/claim-task.sh`
 - `plugin/scripts/release-task.sh`
+
+## Blocker
+
+**2026-12-29T11:40:31.609Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the mutation must actually change the status line (else this arm would be a no-op) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=plugin/test/supersede-mirror-carrier.test.mjs,plugin/test/supersede-mirror-carrier.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：6dd40cf6-14f7-4746-8388-bc0fa872b733
