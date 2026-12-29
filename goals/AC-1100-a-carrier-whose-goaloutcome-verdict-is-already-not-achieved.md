@@ -4,7 +4,7 @@ title: A carrier whose goalOutcome verdict is already `not-achieved` must
   declare the adjudication it was routed to and a bounded re-measurement budget,
   so a settled negative is not re-measured indefinitely in the shape of 'still
   measuring'
-status: draft
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');let
@@ -42,4 +42,15 @@ origin: timeSeries goal:AC-968:verdict / AC-973 / AC-974 / AC-975 each read
   pendingAdjudication.draftGoalId=GOAL-922. AC-992 already established a
   bounded-holding rule for verdict `continue`; it was never extended to
   `not-achieved`, so the settled verdict is governed by nothing.
+activatedAt: 2026-12-29T00:50:02.417Z
+statusLog:
+  - at: 2026-12-29T00:50:02.417Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-29T00:50:02.417Z
 ---
