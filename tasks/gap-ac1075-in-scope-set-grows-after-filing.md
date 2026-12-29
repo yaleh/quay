@@ -302,10 +302,3 @@ $ node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touche
 ANTI-DRIFT OK: task gap-ac1075-in-scope-set-grows-after-filing — 3 actual file(s), all within declared Touches (5 glob(s))
 ANTIDRIFT_EXIT=0
 ```
-
-## Blocker
-
-**2026-12-28T23:53:41.609Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 0/11，剩余未勾 11）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
