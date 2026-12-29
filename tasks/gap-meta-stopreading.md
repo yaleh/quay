@@ -3,7 +3,7 @@ id: gap-meta-stopreading
 title: A goal round cut at a stop boundary must record WHAT requested the stop,
   so a round that never reaches flips/gapSpawn is attributable instead of
   reading as an idle loop
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
