@@ -70,7 +70,7 @@ REAL LANDING（DIR-026 Reading A）：不是「有闸了」也不是「单测绿
 - 红基线（合并 develop 后、声明写入前）：本任务 worktree exit 1 `GOAL-927 ACs whose criterion spawns a child but declare no record timeoutMs: AC-1097,AC-1110,AC-1111,AC-1112`；goal 求值根 exit 1 仅列前三条；主检出 author exit 1 列四条。
 - 声明写入后本任务 worktree：`{"checked":10,"missing":0}`，exit 0。
 - 旁路观察（未在本任务修，超出 Touches）：`commitStoreWrite` 以 `path.relative(resolveGitRoot(dir), path.join(dir, fileName))` 求 relPath，若 `--root` 传 `/home/yale/...` 这类 symlink 别名（本机 `/home/yale` → `/data/home/yale`），relPath 变成 `../../../../…` ⇒ `git add` 失败 ⇒ 记录**写盘成功但 commit 失败**（stderr `goal-store: commit of "X" failed — the file was written to disk but is not on any branch's history`）。本次首轮四条即如此（随后 `git reset` 撤回、改用 canonical `/data/home/...` root 重跑才正常）。该陷阱已在记忆 `dispatch-prompt-worktree-path-is-not-config-resolved-path` 记录，此处只作实测复核，⛔ 本文不新增机制。
-- 轴读数：该轴仍暗,理由:本条只改 goals/ 记录字段并以四臂 CLI 证伪，未改任何 import/依赖结构，未运行 archguard 读数。
+- 该轴仍暗,理由:本轮只把既有写面闸（同一函数、同一谓词）传播到交付树并为四条 goals 记录补声明，未新增模块或依赖边，也未运行 archguard ⇒ L_D/L_G 本轮无新读数。
 
 ## Touches
 
@@ -82,3 +82,11 @@ REAL LANDING（DIR-026 Reading A）：不是「有闸了」也不是「单测绿
 - packages/quay/src/core/goal-store-types.ts
 - packages/quay/test/goal-store-timeout-budget-guard.test.mjs
 - tasks/gap-ac1064-spawn-deadline-refusal-not-in-writing-tree.md
+
+## Blocker
+
+**2026-12-29T22:55:26.604Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
+- run_id：wk-prod-anchor
+- session_id：ece61ca9-b3f2-4a24-9c7e-21584b29143e
