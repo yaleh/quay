@@ -4,7 +4,7 @@ title: GOAL-932 充分性 insufficient（在域 AC 0 条）跨 judge+look 周期
   draft 且九条 criterion 载体今日树中全不解析（能力闸
   uncertifiable-executed-artifact），而退出条件①从未写明「必须进入在域集合」⇒ 提 option (b)：退出条件①补过渡义务
   + 追加「可判定性前置」段，⛔ 不新增 AC
-status: todo
+status: needs-human
 labels:
   - gap
   - goal-sufficiency
