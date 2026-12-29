@@ -3,13 +3,13 @@
 // (task gap-domain-history-contract-capabilities; GOAL-932 Q1).
 //
 // ── WHAT THIS FILE SETTLES ──────────────────────────────────────────────────────────────────────
-// The committed contract claims six things. Each has an arm here that can be FALSE:
+// The committed contract claims the things below. Each has an arm here that can be FALSE:
 //   1. the representative document is LOSSLESS — 16 many-label themes, multi-label members,
-//      original relation kinds/directions, multi-evidence refs, unresolved lineage, all six
-//      per-source states, three clocks — and it round-trips byte-identically;
+//      original relation kinds/directions, multi-evidence refs, unresolved lineage, three clocks —
+//      and it round-trips byte-identically;
 //   2. `absent` and `evaluated-zero` are DIFFERENT documents (different canonical bytes) and a
 //      relabel from one to the other is refused by name (this is the defect the contract exists for);
-//   3. every state in the contract's vocabulary is accepted in its own shape and refused in every
+//   3. every state in the EIGHT-value vocabulary is accepted in its own shape and refused in every
 //      other (coverage counts, collection reasons, interval flags, development/comparison derivation);
 //   4. the capability probe is ZERO-MODEL and ZERO-WRITE — proven by a SUBPROCESS run whose PATH holds
 //      ONLY sentinel binaries (claude/git/bash/sh/node/quay-launch.sh) that would leave markers if
@@ -17,7 +17,12 @@
 //   5. the probe's machine fields come FROM the contract/registry modules (an injected registry
 //      changes the advertisement), so a hardcoded capability table would fail this file;
 //   6. the registration seam refuses duplicate/unknown/malformed registrations and dispatches a leaf
-//      DEFINED IN THIS FILE — no central conditional edit is needed to add a source family.
+//      DEFINED IN THIS FILE — no central conditional edit is needed to add a source family;
+//   7. the THREE readings an earlier candidate could not represent ARE representable — a read that
+//      was attempted and refused (`read-failed` / `rotation`), a PARTIAL reading that keeps its items
+//      (`truncated`), and the real THSR payload (theme title/summary, relation note, development
+//      explanation, open-item question/reason/category/status, per-item mechanical|model|proposed
+//      with a byte-checkable raw-reply binding) — each paired with the refusal its forgery earns.
 //
 // ── WHY THE SUBPROCESS ARM IS THE EVIDENCE, NOT THE DOCUMENT'S OWN CLAIM ──────────────────────
 // `sideEffects: {modelCalls:"none", …}` is a declaration; a declaration structurally cannot be false
@@ -85,6 +90,7 @@ function minimalReport() {
         authority: "unknown",
         authorityByField: [],
         recordCount: null,
+        omitted: null,
         observedThrough: null,
         diagnostics: ["the task collector ships in a later cohort task"],
       },
@@ -140,8 +146,20 @@ function evidenceRef(evidenceId = "ev-1", ref = "quay-001", excerpt = "a cited s
   };
 }
 
+/** A MECHANICAL provenance block: a field delta read from the source — no producer, no reply. */
+const mechanical = (sourceKind = "task") => ({ evidenceType: "mechanical", producerId: null, sourceKind, rawReplyHash: null });
+
 function themeRecord(themeId = "theme-01") {
-  return { themeId, labels: ["alpha", "beta"], members: [{ subject: subject(), labels: ["alpha", "beta", "gamma"] }], evidence: [] };
+  return {
+    themeId,
+    title: null,
+    summary: null,
+    labels: ["alpha", "beta"],
+    members: [{ subject: subject(), labels: ["alpha", "beta", "gamma"] }],
+    evidenceType: "mechanical",
+    provenance: mechanical(),
+    evidence: [],
+  };
 }
 
 // A report that HAS taken a reading: evaluated collection + cutoff, so invariants about
@@ -155,6 +173,7 @@ function evaluatedReport() {
       authority: "mixed",
       authorityByField: [{ field: "status", authority: "ref" }, { field: "body", authority: "worktree" }],
       recordCount: 1,
+      omitted: null,
       observedThrough: OBSERVED_THROUGH,
       diagnostics: ["1 of 1 resolved id read"],
     },
@@ -177,6 +196,9 @@ function relationRecord() {
     from: subject("subj/quay-001", "task:quay-001"),
     to: { localId: "subj/external", state: "unresolved", subjectId: null, label: "upstream" },
     labels: ["uses"],
+    note: null,
+    evidenceType: "mechanical",
+    provenance: mechanical(),
     evidence: [evidenceRef("ev-1"), evidenceRef("ev-2", "quay-002", "a second, independent citation")],
   };
 }
@@ -189,7 +211,10 @@ function developmentRecord() {
     from: "todo",
     to: "ready",
     change: "changed",
+    explanation: null,
     at: { basis: "event", precision: "day", at: "2026-12-20", interval: null },
+    evidenceType: "mechanical",
+    provenance: mechanical(),
     evidence: [evidenceRef()],
   };
 }
@@ -199,9 +224,15 @@ function openItemRecord() {
     openItemId: "open-1",
     subject: { localId: "subj/external", state: "unresolved", subjectId: null, label: "upstream" },
     kind: "unresolved-lineage",
+    question: null,
+    reason: null,
+    category: null,
+    status: null,
     openedAt: { basis: "observed", precision: "day", at: "2026-12-10", interval: null },
     closedAt: null,
     observedThrough: OBSERVED_THROUGH,
+    evidenceType: "mechanical",
+    provenance: mechanical(),
     evidence: [evidenceRef()],
   };
 }
@@ -304,35 +335,52 @@ test("absent relations and evaluated-zero relations are DIFFERENT documents and 
   assertRefused(resealed(inventedReason), "collection-state-mismatch", "evaluated-zero carrying a reason");
 });
 
-// ── 4. the six-state vocabulary cannot collapse ─────────────────────────────────────────────
-test("all six source states are accepted in their own shape and refused in every other", () => {
+// ── 4. the eight-state vocabulary cannot collapse ───────────────────────────────────────────
+test("every source state is accepted in its own shape, and the states cannot be relabelled into each other", () => {
   const base = evaluatedReport();
+  assert.deepEqual([...C.SOURCE_STATES], [
+    "absent",
+    "unsupported",
+    "unimported",
+    "read-failed",
+    "rotation",
+    "truncated",
+    "evaluated-zero",
+    "evaluated-nonzero",
+  ]);
 
   const collectionVariants = [
     { state: "absent", reason: "the source is not there", items: [], omitted: null },
     { state: "unsupported", reason: "Quay never collects this family", items: [], omitted: null },
     { state: "unimported", reason: "the collector ships later", items: [], omitted: null },
-    { state: "truncated", reason: "stopped at the declared depth", items: [], omitted: 4 },
+    { state: "read-failed", reason: "EACCES reading the attempt log", items: [], omitted: null },
+    { state: "rotation", reason: "the event window rotated out at 2026-12-01", items: [], omitted: null },
+    // A PARTIAL reading KEEPS what it read: items are allowed (and expected) when truncated.
+    { state: "truncated", reason: "stopped at the declared depth", items: [themeRecord()], omitted: 4 },
+    { state: "truncated", reason: "stopped before the first shard produced anything", items: [], omitted: 4 },
     { state: "evaluated-zero", reason: null, items: [], omitted: null },
     { state: "evaluated-nonzero", reason: null, items: [themeRecord()], omitted: null },
   ];
   for (const variant of collectionVariants) {
     const document = clone(base);
     document.themes = variant;
-    assertAccepted(document, `themes in state ${variant.state}`);
+    assertAccepted(document, `themes in state ${variant.state} with ${variant.items.length} item(s)`);
   }
 
   const coverageVariants = [
-    { state: "absent", recordCount: null, diagnostics: ["no such source in this workspace"] },
-    { state: "unsupported", recordCount: null, diagnostics: ["never collected by Quay"] },
-    { state: "unimported", recordCount: null, diagnostics: ["collector not written yet"] },
-    { state: "truncated", recordCount: null, diagnostics: ["read stopped at depth 2"] },
-    { state: "evaluated-zero", recordCount: 0, diagnostics: ["read it; it holds nothing"] },
-    { state: "evaluated-nonzero", recordCount: 2, diagnostics: ["read 2 records"] },
+    { state: "absent", recordCount: null, omitted: null, diagnostics: ["no such source in this workspace"] },
+    { state: "unsupported", recordCount: null, omitted: null, diagnostics: ["never collected by Quay"] },
+    { state: "unimported", recordCount: null, omitted: null, diagnostics: ["collector not written yet"] },
+    { state: "read-failed", recordCount: null, omitted: null, diagnostics: ["EACCES reading .quay/worker-attempts.jsonl"] },
+    { state: "rotation", recordCount: null, omitted: null, diagnostics: ["the rotated segment is gone"] },
+    { state: "truncated", recordCount: 2, omitted: 5, diagnostics: ["read 2 of 7; stopped at the declared depth"] },
+    { state: "truncated", recordCount: 0, omitted: 5, diagnostics: ["read nothing before the guard tripped; 5 remain"] },
+    { state: "evaluated-zero", recordCount: 0, omitted: null, diagnostics: ["read it; it holds nothing"] },
+    { state: "evaluated-nonzero", recordCount: 2, omitted: null, diagnostics: ["read 2 records"] },
   ];
-  // The varied source is `goal` (which no evidence cites): a source read as `absent` has no bytes
+  // The varied source is `goal` (which no evidence cites): a source that was NEVER read has no bytes
   // to cite, so the state arm must not point existing citations at it — that contradiction has its
-  // own arm below (`evidence-cites-absent-source`).
+  // own arms below (`evidence-cites-absent-source` / `evidence-cites-unread-source`).
   for (const variant of coverageVariants) {
     const document = clone(base);
     document.coverage = [
@@ -347,6 +395,28 @@ test("all six source states are accepted in their own shape and refused in every
     ];
     assertAccepted(document, `coverage in state ${variant.state}`);
   }
+
+  // A read FAILURE is not a zero reading: it may not carry a count — not even 0.
+  const readFailedWithZero = clone(base);
+  readFailedWithZero.coverage = [
+    base.coverage[0],
+    { source: "goal", state: "read-failed", authority: "collector", authorityByField: [], recordCount: 0, omitted: null, observedThrough: null, diagnostics: ["EACCES"] },
+  ];
+  assertRefused(readFailedWithZero, "coverage-state-mismatch", "read-failed with recordCount 0");
+
+  // A partial reading keeps its retained count; discarding it is not representable any more.
+  const truncatedWithoutCount = clone(base);
+  truncatedWithoutCount.coverage = [
+    base.coverage[0],
+    { source: "goal", state: "truncated", authority: "collector", authorityByField: [], recordCount: null, omitted: 5, observedThrough: OBSERVED_THROUGH, diagnostics: ["read 2 of 7"] },
+  ];
+  assertRefused(truncatedWithoutCount, "coverage-state-mismatch", "truncated coverage with the retained count thrown away");
+
+  const truncatedKeepsItems = base.themes;
+  assert.ok(truncatedKeepsItems.items.length > 0);
+  const truncatedRelabelledZero = clone(base);
+  truncatedRelabelledZero.themes = { state: "evaluated-zero", reason: "truncated, keep the items", items: base.themes.items, omitted: null };
+  assertRefused(truncatedRelabelledZero, "collection-state-mismatch", "a partial reading relabelled as an evaluated zero");
 
   // The collapses, each named.
   const zeroWithNullCount = clone(base);
@@ -383,6 +453,120 @@ test("all six source states are accepted in their own shape and refused in every
   const disagreeingCutoff = clone(base);
   disagreeingCutoff.identity.observedThrough = "2026-12-28T00:00:00Z";
   assertRefused(disagreeingCutoff, "observed-through-mismatch", "identity cutoff != observed clock");
+});
+
+// ── 4b. the three readings the FIRST candidate could not represent (Q1 continuation) ─────────
+// An independent refutation found all three scenarios below UNREPRESENTABLE on the first candidate:
+// a collector that tried and was refused had no state; a truncated reading was forced to throw its
+// items away; and the real THSR payload (theme title/summary, relation note, development
+// explanation, open-item question/reason/category/status, per-item authority) had no field. Each is
+// now a POSITIVE arm of the shipping validator — and each keeps its negative controls.
+test("honest read-failure, partial truncation and the full THSR payload are representable, and cannot be faked", () => {
+  const bundle = JSON.parse(fixtureRaw);
+
+  // ── (1) an attempted read that was REFUSED, and a source whose window rotated away ─────────
+  const readFailed = bundle.cases["coverage-read-failed-and-rotation"].document;
+  assertAccepted(readFailed, "read-failed + rotation coverage");
+  const failed = readFailed.coverage.find((entry) => entry.state === "read-failed");
+  assert.ok(failed, "the case must carry a read-failed reading");
+  assert.equal(failed.recordCount, null, "a refused read carries NO count (⛔ not 0)");
+  assert.match(failed.diagnostics.join(" "), /EACCES|permission/i);
+  const rotated = readFailed.coverage.find((entry) => entry.state === "rotation");
+  assert.ok(rotated && rotated.recordCount === null, "a rotated-out window is an unread source too");
+  // ⛔ The refusal is NOT 「没有这一族」: relabelling it as `absent` keeps validation happy (absent is
+  // a legal reading) but produces DIFFERENT bytes — so a consumer can tell the collector ran and
+  // was refused from a source that was never there.
+  const relabelled = clone(readFailed);
+  relabelled.coverage.find((entry) => entry.state === "read-failed").state = "absent";
+  assertAccepted(relabelled, "absent is itself a legal reading");
+  assert.notEqual(canonical(relabelled.coverage), canonical(readFailed.coverage), "refusal and absence must not be the same bytes");
+  // …and a refusal that reports a zero count is refused by name.
+  const failedWithZero = clone(readFailed);
+  failedWithZero.coverage.find((entry) => entry.state === "read-failed").recordCount = 0;
+  assertRefused(resealed(failedWithZero), "coverage-state-mismatch", "a refused read carrying 0 records");
+  // …nor may a report CITE a source it could not read.
+  const unreadEvidence = evidenceRef("ev-attempt-1", "attempt/0007", "a sentence quoted from an attempt log nobody could open");
+  unreadEvidence.locator.source = "attempt";
+  const citingDoc = clone(readFailed);
+  citingDoc.openItems = { state: "evaluated-nonzero", reason: null, omitted: null, items: [{ ...openItemRecord(), evidence: [unreadEvidence] }] };
+  assertRefused(resealed(citingDoc), "evidence-cites-unread-source", "evidence citing a source that was never read");
+
+  // ── (2) a PARTIAL reading KEEPS what it read ──────────────────────────────────────────────
+  const truncated = bundle.cases["truncated-retains-known-items"].document;
+  assertAccepted(truncated, "truncated collections retaining their items");
+  assert.equal(truncated.themes.state, "truncated");
+  assert.equal(truncated.themes.items.length, 3, "the three themes the collector DID read must survive");
+  assert.equal(truncated.themes.omitted, 2);
+  assert.equal(truncated.coverage[0].state, "truncated");
+  assert.equal(truncated.coverage[0].recordCount, 3, "coverage keeps the RETAINED count (⛔ not null)");
+  assert.equal(truncated.coverage[0].omitted, 4);
+  const silent = clone(truncated);
+  silent.themes = { state: "truncated", reason: "stopped", items: truncated.themes.items, omitted: null };
+  assertRefused(silent, "truncated-without-omission", "a truncation that does not say what it dropped");
+  const unevaluatedWithItems = clone(truncated);
+  unevaluatedWithItems.themes = { state: "read-failed", reason: "EACCES", items: truncated.themes.items, omitted: null };
+  assertRefused(unevaluatedWithItems, "collection-state-mismatch", "an UNREAD collection carrying items (the truncation exemption is not a hole)");
+
+  // ── (3) the real THSR semantic payload, per-item authority and the replay binding ──────────
+  const payloadDoc = bundle.cases["representative-thsr-model-payload"].document;
+  assertAccepted(payloadDoc, "the THSR semantic payload");
+  const modelTheme = payloadDoc.themes.items[0];
+  assert.equal(modelTheme.evidenceType, "model");
+  assert.ok(modelTheme.title && modelTheme.summary, "a model theme carries its title AND summary");
+  const modelRelation = payloadDoc.relations.items[0];
+  assert.equal(modelRelation.evidenceType, "model");
+  assert.ok(modelRelation.note, "a model relation states its interpretation");
+  assert.equal(modelRelation.kind, "plantuml.arrow|left-to-right", "provenance never rewrites the ORIGINAL kind");
+  assert.equal(modelRelation.direction, "reverse", "…nor the original direction");
+  const proposedDevelopment = payloadDoc.developments.items[0];
+  assert.equal(proposedDevelopment.evidenceType, "proposed");
+  assert.ok(proposedDevelopment.explanation, "a proposed development explains what the change meant");
+  const modelOpenItem = payloadDoc.openItems.items[0];
+  assert.ok(modelOpenItem.question && modelOpenItem.reason && modelOpenItem.category && modelOpenItem.status,
+    "an open item keeps question/reason/category/status as its own fields");
+  for (const item of [modelTheme, modelRelation, modelOpenItem]) {
+    const replyHash = item.provenance.rawReplyHash;
+    const citedSpan = item.evidence.flatMap((ref) => ref.spans).find((span) => span.rawHash === replyHash);
+    assert.ok(citedSpan, "every model item cites the COMPLETE raw reply by the hash its provenance binds");
+    assert.ok(citedSpan.excerpt, "…and carries the reply TEXT, so the payload can be replayed");
+    assert.equal(sha256Hex(citedSpan.excerpt), replyHash, "the cited excerpt IS the raw reply (byte-checkable)");
+  }
+  // Losslessness across the documented round trip: every payload field survives byte-identically.
+  const once = canonical(payloadDoc);
+  const parsed = C.parseDomainReport(once);
+  assert.equal(parsed.ok, true, parsed.ok ? "" : JSON.stringify(parsed.issues));
+  assert.equal(canonical(parsed.value), once, "canonical → parse → canonical must be byte-identical");
+  assert.equal(parsed.value.themes.items[0].title, modelTheme.title);
+  assert.equal(parsed.value.themes.items[0].summary, modelTheme.summary);
+  assert.equal(parsed.value.relations.items[0].note, modelRelation.note);
+  assert.equal(parsed.value.developments.items[0].explanation, proposedDevelopment.explanation);
+  assert.deepEqual(
+    [parsed.value.openItems.items[0].question, parsed.value.openItems.items[0].reason, parsed.value.openItems.items[0].category, parsed.value.openItems.items[0].status],
+    [modelOpenItem.question, modelOpenItem.reason, modelOpenItem.category, modelOpenItem.status],
+  );
+  assert.deepEqual(parsed.value.themes.items[0].provenance, modelTheme.provenance);
+
+  // Negative controls: the payload cannot be fabricated, mislabelled or silently dropped.
+  const badAuthority = clone(payloadDoc);
+  badAuthority.themes.items[0].evidenceType = "inferred";
+  assertRefused(badAuthority, "evidence-type-unknown", "an authority outside mechanical|model|proposed");
+  const mechanicalWithReply = clone(payloadDoc);
+  mechanicalWithReply.themes.items[0].evidenceType = "mechanical";
+  mechanicalWithReply.themes.items[0].provenance = { evidenceType: "mechanical", producerId: null, sourceKind: "attempt", rawReplyHash: modelTheme.provenance.rawReplyHash };
+  assertRefused(mechanicalWithReply, "provenance-mismatch", "a mechanical item binding a producer reply");
+  const emptyClaim = clone(payloadDoc);
+  emptyClaim.themes.items[0].title = null;
+  emptyClaim.themes.items[0].summary = null;
+  assertRefused(emptyClaim, "theme-payload-missing", "a model theme that names nothing");
+  const unreplayable = clone(payloadDoc);
+  unreplayable.themes.items[0].evidence = [evidenceRef()];
+  assertRefused(unreplayable, "raw-reply-not-cited", "a model theme that does not cite its raw reply");
+  const zeroModel = clone(payloadDoc);
+  zeroModel.analysis = { kind: "domain-history", synthesis: "none", modelCalls: 0 };
+  assertRefused(zeroModel, "model-provenance-without-model-calls", "model payload in a zero-model report");
+  const dropped = clone(payloadDoc);
+  delete dropped.relations.items[0].note;
+  assertRefused(dropped, "missing-field", "a payload field that was silently DROPPED is not an unlisted extra — it is a missing required slot");
 });
 
 // ── 5. clocks: basis × precision are orthogonal; intervals are readings ─────────────────────
@@ -520,7 +704,7 @@ test("evidence locators are workspace-scoped, cannot escape the workspace, and e
   const absentSource = clone(base);
   absentSource.coverage = [
     ...absentSource.coverage,
-    { source: "session-ref", state: "absent", authority: "unknown", authorityByField: [], recordCount: null, observedThrough: null, diagnostics: ["no session refs here"] },
+    { source: "session-ref", state: "absent", authority: "unknown", authorityByField: [], recordCount: null, omitted: null, observedThrough: null, diagnostics: ["no session refs here"] },
   ];
   absentSource.relations.items[0].evidence[0].locator.source = "session-ref";
   assertRefused(absentSource, "evidence-cites-absent-source", "evidence citing an absent source");
@@ -802,6 +986,7 @@ test("registry: an externally defined leaf dispatches without a central conditio
       source: "commit",
       state: "unimported",
       recordCount: null,
+      omitted: null,
       diagnostics: [`the test leaf was asked for scope ${input.workspaceScope}`],
       records: [],
     }),
@@ -847,6 +1032,57 @@ test("registry: an externally defined leaf dispatches without a central conditio
   assert.equal(lie.ok, false);
   assert.equal(lie.code, "reading-invalid");
   assert.match(lie.reason, /NO records|records/);
+
+  // ── a leaf that REFUSES to read reports a refusal, not a zero ─────────────────────────────
+  const refusedLeaf = REG.createFactSourceRegistry();
+  REG.registerFactSource(refusedLeaf, {
+    source: "attempt",
+    registrationId: "test/attempt-refused/v1",
+    state: "read-failed",
+    collect: () => ({ source: "attempt", state: "read-failed", recordCount: null, omitted: null, diagnostics: ["EACCES reading .quay/worker-attempts.jsonl"], records: [] }),
+  });
+  const refused = REG.dispatchFactSource(refusedLeaf, "attempt", { workspaceScope: "ws:test", analysisId: "analysis/test", sourceHash: null, resolvedIds: [] });
+  assert.equal(refused.ok, true, refused.ok ? "" : `${refused.code}: ${refused.reason}`);
+  assert.equal(refused.reading.state, "read-failed");
+  assert.equal(refused.reading.recordCount, null, "a refused read has no count");
+  // A leaf trying to report a refusal with a zero count is refused by NAME.
+  const disguised = REG.validateFactSourceReading({ source: "attempt" }, { source: "attempt", state: "read-failed", recordCount: 0, omitted: null, diagnostics: ["EACCES"], records: [] });
+  assert.equal(disguised.ok, false);
+  assert.equal(disguised.code, "reading-invalid");
+  assert.match(disguised.reason, /recordCount=null/);
+
+  // ── a PARTIAL reading keeps its records ───────────────────────────────────────────────────
+  const partialLeaf = { source: "event", registrationId: "test/event-partial/v1", state: "truncated" };
+  const kept = REG.validateFactSourceReading(partialLeaf, {
+    source: "event",
+    state: "truncated",
+    recordCount: 2,
+    omitted: 5,
+    diagnostics: ["read 2 of 7 events before the page bound"],
+    records: [{ eventId: "e-1" }, { eventId: "e-2" }],
+  });
+  assert.equal(kept.ok, true, kept.ok ? "" : `${kept.code}: ${kept.reason}`);
+  assert.equal(kept.reading.records.length, 2, "the records the leaf DID read are returned, not discarded");
+  const threwAway = REG.validateFactSourceReading(partialLeaf, {
+    source: "event",
+    state: "truncated",
+    recordCount: 0,
+    omitted: 5,
+    diagnostics: ["read 2 of 7 but dropped them"],
+    records: [],
+  });
+  assert.equal(threwAway.ok, true, "a truncation that truly read nothing is expressible as count 0");
+  const miscounted = REG.validateFactSourceReading(partialLeaf, {
+    source: "event",
+    state: "truncated",
+    recordCount: 3,
+    omitted: 5,
+    diagnostics: ["counted wrong"],
+    records: [{ eventId: "e-1" }, { eventId: "e-2" }],
+  });
+  assert.equal(miscounted.ok, false);
+  assert.equal(miscounted.code, "reading-invalid");
+  assert.match(miscounted.reason, /KEEPS|disagrees/);
 });
 
 // ── 15. the capability document is DERIVED ─────────────────────────────────────────────────
@@ -856,7 +1092,7 @@ test("capabilities are derived from the registries: an injected registration cha
     source: "commit",
     registrationId: "test/commit-leaf/v1",
     state: "unimported",
-    collect: () => ({ source: "commit", state: "unimported", recordCount: null, diagnostics: ["test leaf"], records: [] }),
+    collect: () => ({ source: "commit", state: "unimported", recordCount: null, omitted: null, diagnostics: ["test leaf"], records: [] }),
   });
   const derived = CAP.buildCapabilitiesDocument({ factSources });
   assert.equal(derived.ok, true, derived.ok ? "" : `${derived.code}: ${derived.reason}`);

@@ -14,6 +14,13 @@
 //   FIXTURE       every case in plugin/test/fixtures/domain-history-contract.json is evaluated by
 //                 the shipping evaluator against its OWN declared expectation (a valid case must be
 //                 accepted; an invalid case must be refused with the EXACT code it names);
+//   REFUTATION    the three readings an earlier candidate could NOT represent are representable
+//                 now and still falsifiable: an attempted-but-refused read (`read-failed` /
+//                 `rotation`), a PARTIAL reading that keeps its items (`truncated`), and the real
+//                 THSR payload (theme title/summary · relation note · development explanation ·
+//                 open-item question/reason/category/status · per-item mechanical|model|proposed
+//                 with a byte-checkable raw-reply binding); each positive is paired with the named
+//                 refusal its forgery earns;
 //   DOCS          both fenced examples in docs/references/domain-history-contract.md are validated
 //                 by shipping code, and the capabilities example must EQUAL the current shipping
 //                 document field-by-field (so a stale doc example is a red criterion);
@@ -113,7 +120,7 @@ const REQUIRED = [
       producerVersion: contract.DOMAIN_HISTORY_PRODUCER_VERSION,
       analysis: { kind: "domain-history", synthesis: "none", modelCalls: 0 },
       selection: { mode: "all-tasks", roots: [], closure: null, resolvedIds: [], exclusions: [], displayWindow: null },
-      coverage: [{ source: "task", state: "unimported", authority: "unknown", authorityByField: [], recordCount: null, observedThrough: null, diagnostics: ["probe"] }],
+      coverage: [{ source: "task", state: "unimported", authority: "unknown", authorityByField: [], recordCount: null, omitted: null, observedThrough: null, diagnostics: ["probe"] }],
       taskSemantics: { state: "unimported", reason: "probe", items: [], omitted: null },
       themes: { state: "unimported", reason: "probe", items: [], omitted: null },
       relations: { state: "unimported", reason: "probe", items: [], omitted: null },
@@ -200,6 +207,109 @@ if (!fs.existsSync(FIXTURE)) {
           );
         }
       }
+    }
+  }
+}
+
+// ── ARM: REFUTATION — the three readings the FIRST candidate could not represent ───────────
+{
+  const clone = (value) => JSON.parse(JSON.stringify(value));
+  const codesOf = (value) => {
+    const result = contract.validateDomainReport(value);
+    return result.ok ? [] : result.issues.map((i) => i.code);
+  };
+  const checks = [];
+  const need = (name, ok, detail) => checks.push({ name, ok, detail: ok ? "" : detail });
+  const caseOf = (name) => fixture?.cases?.[name]?.document;
+  const readFailedDoc = caseOf("coverage-read-failed-and-rotation");
+  const truncatedDoc = caseOf("truncated-retains-known-items");
+  const payloadDoc = caseOf("representative-thsr-model-payload");
+  if (!readFailedDoc || !truncatedDoc || !payloadDoc) {
+    notEvaluated("REFUTATION", "REFUTATION-BASE-ABSENT", "one of coverage-read-failed-and-rotation / truncated-retains-known-items / representative-thsr-model-payload is missing from the fixture bundle — the three scenarios cannot be judged");
+  } else {
+    // ── (1) an attempted read that was refused is representable, and is not a zero ──────────
+    need("read-failed + rotation accepted", contract.validateDomainReport(readFailedDoc).ok === true, codesOf(readFailedDoc).join(","));
+    const failed = readFailedDoc.coverage.find((entry) => entry.state === "read-failed");
+    const rotated = readFailedDoc.coverage.find((entry) => entry.state === "rotation");
+    need("the refusal carries no count", Boolean(failed) && failed.recordCount === null, JSON.stringify(failed?.recordCount));
+    need("the rotated window is its own state", Boolean(rotated) && rotated.recordCount === null, JSON.stringify(rotated?.state));
+    const disguised = clone(readFailedDoc);
+    disguised.coverage.find((entry) => entry.state === "read-failed").recordCount = 0;
+    const disguisedCodes = codesOf(contract.sealReportIdentity(disguised));
+    need("a refusal reporting zero records is refused BY NAME", disguisedCodes.includes("coverage-state-mismatch"), JSON.stringify(disguisedCodes.slice(0, 4)));
+
+    // ── (2) a PARTIAL reading keeps what it read ──────────────────────────────────────────
+    need("truncated report accepted", contract.validateDomainReport(truncatedDoc).ok === true, codesOf(truncatedDoc).join(","));
+    need("truncated keeps its three themes", truncatedDoc.themes.state === "truncated" && truncatedDoc.themes.items.length === 3, `state=${truncatedDoc.themes.state} items=${truncatedDoc.themes.items.length}`);
+    need(
+      "truncation states both the retained count and the omission",
+      truncatedDoc.themes.omitted === 2 && truncatedDoc.coverage[0].recordCount === 3 && truncatedDoc.coverage[0].omitted === 4,
+      `themes.omitted=${truncatedDoc.themes.omitted} coverage=${truncatedDoc.coverage[0].recordCount}/${truncatedDoc.coverage[0].omitted}`,
+    );
+    const silentTruncation = clone(truncatedDoc);
+    silentTruncation.themes = { ...silentTruncation.themes, omitted: null };
+    const silentCodes = codesOf(contract.sealReportIdentity(silentTruncation));
+    need("a truncation with no omission is refused", silentCodes.includes("truncated-without-omission"), JSON.stringify(silentCodes.slice(0, 4)));
+
+    // ── (3) the real THSR payload, per-item authority and the replay binding ──────────────
+    need("THSR payload accepted", contract.validateDomainReport(payloadDoc).ok === true, codesOf(payloadDoc).join(","));
+    const theme0 = payloadDoc.themes.items[0];
+    const relation0 = payloadDoc.relations.items[0];
+    const development0 = payloadDoc.developments.items[0];
+    const openItem0 = payloadDoc.openItems.items[0];
+    need("theme title + summary preserved under model authority", Boolean(theme0?.title) && Boolean(theme0?.summary) && theme0.evidenceType === "model", JSON.stringify(theme0));
+    need(
+      "relation keeps its original kind/direction AND its note",
+      Boolean(relation0?.note) && relation0.kind === "plantuml.arrow|left-to-right" && relation0.direction === "reverse",
+      JSON.stringify({ kind: relation0?.kind, direction: relation0?.direction, note: relation0?.note }),
+    );
+    need("development keeps its explanation", Boolean(development0?.explanation), JSON.stringify(development0?.explanation));
+    need(
+      "open item keeps question/reason/category/status",
+      [openItem0?.question, openItem0?.reason, openItem0?.category, openItem0?.status].every((v) => typeof v === "string" && v.length > 0),
+      JSON.stringify(openItem0),
+    );
+    const replayBound = [theme0, relation0, openItem0].every((item) =>
+      item.evidence.some((ref) => ref.spans.some((span) => span.rawHash === item.provenance.rawReplyHash && typeof span.excerpt === "string" && span.excerpt.length > 0)));
+    need("every model item cites its COMPLETE raw reply", replayBound, "a model item's provenance hash is not bound to a cited span carrying the text");
+    const roundTrip = contract.parseDomainReport(contract.canonicalDomainReport(payloadDoc));
+    need(
+      "the payload survives the canonical round trip",
+      roundTrip.ok && contract.canonicalDomainReport(roundTrip.value) === contract.canonicalDomainReport(payloadDoc) && roundTrip.value.themes.items[0].title === theme0.title,
+      roundTrip.ok ? "the payload changed across the round trip" : JSON.stringify(roundTrip.issues.slice(0, 4)),
+    );
+    const forgeries = [
+      ["an authority outside the vocabulary", (doc) => { doc.themes.items[0].evidenceType = "inferred"; }, "evidence-type-unknown"],
+      ["a mechanical item binding a producer reply", (doc) => {
+        doc.themes.items[0].evidenceType = "mechanical";
+        doc.themes.items[0].provenance = { evidenceType: "mechanical", producerId: null, sourceKind: "attempt", rawReplyHash: doc.themes.items[0].evidence[0].spans[0].rawHash };
+      }, "provenance-mismatch"],
+      ["a model theme that names nothing", (doc) => { doc.themes.items[0].title = null; doc.themes.items[0].summary = null; }, "theme-payload-missing"],
+      ["a model claim whose reply is not cited", (doc) => {
+        doc.themes.items[0].evidence = [{
+          evidenceId: "ev-hash-only",
+          locator: { workspaceScope: doc.identity.workspaceScope, source: "task", ref: "quay-001", selector: null },
+          spans: [{ start: 0, end: 4, rawHash: "a".repeat(64), excerpt: null, excerptHash: null }],
+          observedAt: { basis: "observed", precision: "second", at: "2026-12-29T00:00:00Z", interval: null },
+        }];
+      }, "raw-reply-not-cited"],
+      ["model payload inside a zero-model report", (doc) => { doc.analysis = { kind: "domain-history", synthesis: "none", modelCalls: 0 }; }, "model-provenance-without-model-calls"],
+      ["a dropped payload slot", (doc) => { delete doc.relations.items[0].note; }, "missing-field"],
+    ];
+    for (const [label, mutate, code] of forgeries) {
+      const forged = clone(payloadDoc);
+      mutate(forged);
+      const codes = codesOf(contract.sealReportIdentity(forged));
+      need(`${label} is refused`, codes.includes(code), `${JSON.stringify(code)} missing from ${JSON.stringify(codes.slice(0, 5))}`);
+    }
+    const failing = checks.filter((check) => !check.ok);
+    if (failing.length > 0) {
+      fail("REFUTATION", "REFUTATION-SCENARIO-UNREPRESENTABLE", failing.map((f) => `${f.name}: ${f.detail}`).join("; "));
+    } else {
+      pass(
+        "REFUTATION",
+        `${checks.length} check(s): read-failed/rotation representable (count stays null), truncated keeps ${truncatedDoc.themes.items.length} items + omitted ${truncatedDoc.themes.omitted}, THSR payload keeps title/summary/note/explanation/question/reason/category/status with ${forgeries.length} named forgeries refused`,
+      );
     }
   }
 }

@@ -26,17 +26,45 @@
 // optional DERIVATIVE and never a precondition for publication.
 //
 // ── THE STATES THAT MUST NEVER COLLAPSE (硬规则 3 / 3b) ───────────────────────────────────────
-//   SOURCE_STATES = absent | unsupported | unimported | truncated | evaluated-zero | evaluated-nonzero
+//   SOURCE_STATES = absent | unsupported | unimported | read-failed | rotation
+//                 | truncated | evaluated-zero | evaluated-nonzero
 //
-// They are six values on purpose. The defect this vocabulary exists to stop is the single most
-// common one in an analysis product: 「no relations were found」 and 「relations were never
-// collected」 printing the same `[]`. Consequences enforced below:
-//   · `evaluated-zero` REQUIRES `recordCount === 0`; `evaluated-nonzero` requires `recordCount > 0`;
-//   · every non-evaluated state REQUIRES `recordCount === null` (⛔ never `0` — a zero count is a
+// Eight values, in THREE groups that mean three different things:
+//   UNEVALUATED (absent, unsupported, unimported, read-failed, rotation) — NO measurement was
+//       taken. `recordCount: null`, no items, a named reason/diagnostic. `read-failed` says a
+//       registered collector TRIED and could not read its source (permission denied, I/O error):
+//       it is not 「没有这一族」 (absent) and not 「采集器未接入」 (unimported), and ⛔ it may not be
+//       reported as a zero count. `rotation` says the source's own history window rotated the
+//       material out of reach.
+//   PARTIAL (truncated) — a measurement WAS taken and then stopped: the records read are KEPT
+//       (items are not discarded) and `omitted > 0` states how many were not. A partial reading
+//       that throws away what it read is a LOSSY reading, which is exactly the defect this
+//       contract exists to prevent — so `truncated` is NOT in the empty-collection group.
+//   EVALUATED (evaluated-zero, evaluated-nonzero) — a COMPLETE measurement: `evaluated-zero`
+//       REQUIRES `recordCount === 0`, `evaluated-nonzero` requires `recordCount > 0`.
+// Consequences enforced below:
+//   · every UNEVALUATED state REQUIRES `recordCount === null` (⛔ never `0` — a zero count is a
 //     measurement and an absent source is not one) plus a named diagnostic;
-//   · `truncated` REQUIRES `omitted > 0` (a truncation with nothing omitted is not truncated);
-//   · a report that evaluated ANYTHING must name `identity.observedThrough` — an evaluated reading
-//     without an observation cutoff cannot be re-read later.
+//   · every UNEVALUATED collection carries NO items; a `truncated` collection carries NO `omitted`
+//     other than a positive count, and keeps whatever it read;
+//   · a report that read ANYTHING (evaluated or truncated) must name `identity.observedThrough` —
+//     a reading without an observation cutoff cannot be re-read later.
+//
+// ── PER-ITEM AUTHORITY: mechanical ≠ model ≠ proposed (Plan 2/4) ──────────────────────────────
+// Every semantic item (relation, theme, development, open item) carries an `evidenceType` AND a
+// `provenance` block. This is what makes the document LOSSLESS rather than merely reduced:
+//   · `mechanical` — the payload is a field delta read from the source; no producer, no reply.
+//   · `model`      — the payload was decoded from a model reply. The COMPLETE raw reply is bound
+//                    by `provenance.rawReplyHash` and must be CITED by an evidence span whose
+//                    `rawHash` equals it and which carries the reply text (`excerpt`), so the
+//                    payload can be replayed byte-for-byte. A report with model items must declare
+//                    `analysis.modelCalls > 0` — a zero-model report cannot carry model payload.
+//   · `proposed`   — Quay's own proposal (the source does not assert it); it names its producer and
+//                    has no reply.
+// The semantic payload itself is kept in NAMED FIELDS (a theme's `title`/`summary`, an open item's
+// `question`/`reason`/`category`/`status`, a development's `explanation`, a relation's `note`) —
+// ⛔ never encoded into `labels`, `kind` or a claims string, where it would be unqueryable. A
+// model/proposed item that carries NO payload is refused by name: 「模型说的」 with nothing said.
 //
 // ── THREE CLOCKS, TWO ORTHOGONAL AXES (Plan 3) ──────────────────────────────────────────────────
 // A temporal reading carries (a) WHICH clock it came from — `basis`: `event` (when the world did it),
@@ -74,17 +102,23 @@ import { stableStringify } from "../semantic-fingerprint.ts";
 
 // ── identity of the contract itself ───────────────────────────────────────────────────────────
 
-/** The domain-history REPORT document schema. Bump on ANY breaking shape change. */
-export const DOMAIN_HISTORY_SCHEMA = "quay-domain-history-report/v1";
+/** The domain-history REPORT document schema. Bump on ANY breaking shape change.
+ *  v2: per-item semantic payload + provenance (`evidenceType`), `read-failed`/`rotation` source
+ *  states, and partial (`truncated`) collections that KEEP what they read. */
+export const DOMAIN_HISTORY_SCHEMA = "quay-domain-history-report/v2";
 
-/** The validation SEMANTICS version (what each state means, which invariants must hold). */
-export const DOMAIN_HISTORY_CONTRACT_VERSION = "quay-domain-history-contract/v1";
+/** The validation SEMANTICS version (what each state means, which invariants must hold).
+ *  v2: `truncated` is a PARTIAL measurement (retains items) instead of an empty one; a read
+ *  failure has its own state; model payload must be replayable and may not appear in a
+ *  zero-model report. */
+export const DOMAIN_HISTORY_CONTRACT_VERSION = "quay-domain-history-contract/v2";
 
 /** The producer that wrote the document — part of the reading, so a replay can name who wrote it. */
-export const DOMAIN_HISTORY_PRODUCER_VERSION = "quay-domain-history-producer/v1";
+export const DOMAIN_HISTORY_PRODUCER_VERSION = "quay-domain-history-producer/v2";
 
-/** The zero-model capability probe's document schema (`quay report capabilities --json`). */
-export const DOMAIN_HISTORY_CAPABILITIES_SCHEMA = "quay-report-capabilities/v1";
+/** The zero-model capability probe's document schema (`quay report capabilities --json`).
+ *  v2: the contract block advertises the per-item `evidenceTypes` vocabulary too. */
+export const DOMAIN_HISTORY_CAPABILITIES_SCHEMA = "quay-report-capabilities/v2";
 
 /** The committed representative fixture bundle's schema (`plugin/test/fixtures/...`). */
 export const DOMAIN_HISTORY_FIXTURE_SCHEMA = "quay-domain-history-fixture/v1";
@@ -109,21 +143,31 @@ export const DEFAULT_ANALYSIS_KIND: AnalysisKind = "report-claims";
 export const SOURCE_KINDS = ["task", "goal", "commit", "event", "attempt", "session-ref"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 
-/** The six per-source states. See the header: these do not collapse. */
+/** The eight per-source states. See the header: these do not collapse. */
 export const SOURCE_STATES = [
   "absent",
   "unsupported",
   "unimported",
+  "read-failed",
+  "rotation",
   "truncated",
   "evaluated-zero",
   "evaluated-nonzero",
 ] as const;
 export type SourceState = (typeof SOURCE_STATES)[number];
 
-/** The two states that mean "a measurement was taken". */
+/** The two states that mean "a COMPLETE measurement was taken". */
 export const EVALUATED_STATES = ["evaluated-zero", "evaluated-nonzero"] as const;
-/** The four states that mean "no measurement was taken" — each names WHY (diagnostic required). */
-export const NON_EVALUATED_STATES = ["absent", "unsupported", "unimported", "truncated"] as const;
+/** The states that mean "NO measurement was taken" — each names WHY (diagnostic required).
+ *  `read-failed` is the collector-that-could-not-read case; `rotation` is the source-window-went-
+ *  out-of-reach case. Neither is `absent`, and ⛔ neither carries a zero count. */
+export const UNEVALUATED_STATES = ["absent", "unsupported", "unimported", "read-failed", "rotation"] as const;
+/** The PARTIAL measurement: records WERE read, and the rest is declared omitted. Items are kept. */
+export const PARTIAL_STATES = ["truncated"] as const;
+
+/** How one item's semantic payload was produced. See the header's per-item authority block. */
+export const EVIDENCE_TYPES = ["mechanical", "model", "proposed"] as const;
+export type EvidenceType = (typeof EVIDENCE_TYPES)[number];
 
 /** WHERE a field's value came from. `ref` (a committed merge-target ref) and `worktree` (the working
  *  copy) are DIFFERENT authorities and are never merged into one "task row" blob. `collector` is a
@@ -261,10 +305,30 @@ export interface SubjectRef {
   label: string | null;
 }
 
-/** A collection whose EMPTY-ness carries a state. See the header's six-state rule. */
+/** HOW one item's semantic payload was produced, and the frozen reply it can be replayed from. */
+export interface ItemProvenance {
+  /** `mechanical` (a field delta read from the source) · `model` (decoded from a model reply) ·
+   *  `proposed` (Quay's own proposal — the source does not assert it). */
+  evidenceType: EvidenceType;
+  /** The producer registration that produced the payload. Required for `model`/`proposed`;
+   *  ⛔ `null` for `mechanical` (a field delta has no producer to name). */
+  producerId: string | null;
+  /** The source FAMILY the payload's raw material came from. */
+  sourceKind: SourceKind;
+  /** sha256 of the COMPLETE raw producer reply the payload was decoded from. Required for `model`;
+   *  ⛔ `null` otherwise. A model item must CITE this reply (an evidence span whose `rawHash`
+   *  equals it and whose `excerpt` carries the text), so the payload is replayable. */
+  rawReplyHash: string | null;
+}
+
+/** A collection whose EMPTY-ness carries a state. See the header's state rules.
+ *  · UNEVALUATED states  ⇒ no items, `reason` names WHY, `omitted` null;
+ *  · `truncated`         ⇒ items ARE retained (the partial reading is not discarded), `reason`
+ *                          names what stopped the read, `omitted > 0`;
+ *  · EVALUATED states    ⇒ items follow from the count rule, `reason`/`omitted` null. */
 export interface DomainCollection<T> {
   state: SourceState;
-  /** Non-null ⇔ `state` is one of the four non-evaluated states; names WHY nothing was collected. */
+  /** Non-null ⇔ the state is NOT evaluated (an evaluated collection carries no reason). */
   reason: string | null;
   items: T[];
   /** How many records the source held but the collector did not include (⇔ `truncated`). */
@@ -281,6 +345,11 @@ export interface DomainRelation {
   to: SubjectRef;
   /** The source's own labels on this relation, verbatim (may be empty). */
   labels: string[];
+  /** The model's/proposer's interpretation of this relation, verbatim. Required when the relation
+   *  was not read mechanically (a non-mechanical relation with no note says nothing). */
+  note: string | null;
+  evidenceType: EvidenceType;
+  provenance: ItemProvenance;
   evidence: EvidenceRef[];
 }
 
@@ -294,12 +363,18 @@ export interface ThemeMember {
 
 export interface DomainTheme {
   themeId: string;
+  /** The theme's semantic payload, verbatim (model/proposed themes MUST carry a title or a
+   *  summary — 「模型命名的主题」 with no name is an empty claim). */
+  title: string | null;
+  summary: string | null;
   labels: string[];
   members: ThemeMember[];
+  evidenceType: EvidenceType;
+  provenance: ItemProvenance;
   evidence: EvidenceRef[];
 }
 
-/** One mechanical development: a field moved from `from` to `to`, at a clocked instant. */
+/** One development: a field moved from `from` to `to`, at a clocked instant, optionally explained. */
 export interface DomainDevelopment {
   developmentId: string;
   subject: SubjectRef;
@@ -307,7 +382,12 @@ export interface DomainDevelopment {
   from: string | null;
   to: string | null;
   change: DevelopmentChange;
+  /** WHAT the change meant, in the producer's own words (required for model/proposed
+   *  developments; ⛔ never folded into `field`/`from`/`to`). */
+  explanation: string | null;
   at: TemporalReading;
+  evidenceType: EvidenceType;
+  provenance: ItemProvenance;
   evidence: EvidenceRef[];
 }
 
@@ -316,9 +396,17 @@ export interface DomainOpenItem {
   openItemId: string;
   subject: SubjectRef;
   kind: string;
+  /** The source's own question, reason, category and status, verbatim (⛔ never merged into `kind`).
+   *  A model/proposed open item MUST carry its `question` — an open item nobody can state is not one. */
+  question: string | null;
+  reason: string | null;
+  category: string | null;
+  status: string | null;
   openedAt: TemporalReading;
   closedAt: TemporalReading | null;
   observedThrough: string;
+  evidenceType: EvidenceType;
+  provenance: ItemProvenance;
   evidence: EvidenceRef[];
 }
 
@@ -374,10 +462,15 @@ export interface SourceCoverage {
   authority: FieldAuthority;
   /** Field-level authority inside this source (e.g. `status`→ref, `body`→worktree). */
   authorityByField: Array<{ field: string; authority: FieldAuthority }>;
-  /** Present ⇔ an evaluated state (`0` for evaluated-zero, `> 0` for evaluated-nonzero). */
+  /** The records RETAINED by this reading: `0`/`> 0` for the evaluated states, `>= 0` for
+   *  `truncated`, ⛔ `null` for every UNEVALUATED state (未采集 不得携带计数值). */
   recordCount: number | null;
+  /** How many records this reading KNOWS it did not include (⇔ `truncated`, and then `> 0`). */
+  omitted: number | null;
+  /** The observation cutoff of THIS source's reading. Required whenever something was read
+   *  (evaluated or truncated): a reading that does not name its cutoff cannot be re-read. */
   observedThrough: string | null;
-  /** Named facts about this reading (required for every non-evaluated state). */
+  /** Named facts about this reading (required for every non-complete state). */
   diagnostics: string[];
 }
 
@@ -507,6 +600,8 @@ export interface CapabilityDocument {
     contractVersion: string;
     sourceKinds: readonly string[];
     sourceStates: readonly string[];
+    /** The per-item authority vocabulary (mechanical | model | proposed). */
+    evidenceTypes: readonly string[];
     fieldAuthorities: readonly string[];
     clockBases: readonly string[];
     clockPrecisions: readonly string[];
@@ -806,9 +901,10 @@ const COLLECTION_KEYS = ["state", "reason", "items", "omitted"] as const;
 /**
  * Validate one state-carrying collection.
  *
- * `validateItem` is the item validator; the collection-level invariants are the SIX-STATE rule from
- * the header, and they are checked here ONCE so no collection can grow its own private reading of
- * what `evaluated-zero` means.
+ * `validateItem` is the item validator; the collection-level invariants are the three-GROUP state
+ * rule from the header (unread: no items · partial/truncated: keeps its items + `omitted > 0` ·
+ * evaluated: count follows), and they are checked here ONCE so no collection can grow its own
+ * private reading of what `evaluated-zero` — or `truncated` — means.
  */
 function validateCollection<T>(
   value: unknown,
@@ -845,18 +941,23 @@ function validateCollection<T>(
     if (reason !== null) issue(issues, "collection-state-mismatch", `${path}.reason`, "an EVALUATED collection carries reason=null (a reason describes why nothing was collected)");
     if (omitted !== null) issue(issues, "collection-state-mismatch", `${path}.omitted`, "an EVALUATED collection carries omitted=null (omission count belongs to truncated)");
   } else if (stateOk) {
+    // Every NON-evaluated state names WHY. ⛔ An evaluated collection never carries a reason.
     if (!isNonEmptyString(reason)) {
       issue(issues, "collection-state-missing-reason", `${path}.reason`, `state=${state} requires a named reason — 「没有收集」 must say WHY`);
     }
-    if (count !== 0) {
-      issue(issues, "collection-state-mismatch", `${path}.items`, `state=${state} requires an EMPTY items array (got ${count}) — non-evaluated and evaluated are different documents, not the same document with a flag`);
-    }
     if (state === "truncated") {
+      // A PARTIAL reading: what was read is KEPT (items are allowed, and expected), and the
+      // omission is stated. Discarding known items to satisfy an "empty" rule is a lossy reading.
       if (typeof omitted !== "number" || !Number.isInteger(omitted) || omitted <= 0) {
         issue(issues, "truncated-without-omission", `${path}.omitted`, "state=truncated requires omitted > 0 — a truncation that omitted nothing is not a truncation");
       }
-    } else if (omitted !== null) {
-      issue(issues, "collection-state-mismatch", `${path}.omitted`, `state=${state} carries omitted=null (only truncated counts omissions)`);
+    } else {
+      if (count !== 0) {
+        issue(issues, "collection-state-mismatch", `${path}.items`, `state=${state} requires an EMPTY items array (got ${count}) — UNEVALUATED and evaluated are different documents, not the same document with a flag`);
+      }
+      if (omitted !== null) {
+        issue(issues, "collection-state-mismatch", `${path}.omitted`, `state=${state} carries omitted=null (only truncated counts omissions)`);
+      }
     }
   }
   return value as unknown as DomainCollection<T>;
@@ -864,14 +965,15 @@ function validateCollection<T>(
 
 // ── collection items ────────────────────────────────────────────────────────────────────────
 
-const RELATION_KEYS = ["relationId", "kind", "direction", "from", "to", "labels", "evidence"] as const;
-const THEME_KEYS = ["themeId", "labels", "members", "evidence"] as const;
+const RELATION_KEYS = ["relationId", "kind", "direction", "from", "to", "labels", "note", "evidenceType", "provenance", "evidence"] as const;
+const THEME_KEYS = ["themeId", "title", "summary", "labels", "members", "evidenceType", "provenance", "evidence"] as const;
 const THEME_MEMBER_KEYS = ["subject", "labels"] as const;
-const DEVELOPMENT_KEYS = ["developmentId", "subject", "field", "from", "to", "change", "at", "evidence"] as const;
-const OPEN_ITEM_KEYS = ["openItemId", "subject", "kind", "openedAt", "closedAt", "observedThrough", "evidence"] as const;
+const DEVELOPMENT_KEYS = ["developmentId", "subject", "field", "from", "to", "change", "explanation", "at", "evidenceType", "provenance", "evidence"] as const;
+const OPEN_ITEM_KEYS = ["openItemId", "subject", "kind", "question", "reason", "category", "status", "openedAt", "closedAt", "observedThrough", "evidenceType", "provenance", "evidence"] as const;
 const TASK_SEMANTICS_KEYS = ["taskId", "subject", "status", "labels", "bodyHash", "sections", "evidence"] as const;
 const TASK_SECTION_KEYS = ["slot", "heading", "state", "contentHash"] as const;
 const FIELD_KEYS = ["value", "authority"] as const;
+const ITEM_PROVENANCE_KEYS = ["evidenceType", "producerId", "sourceKind", "rawReplyHash"] as const;
 
 function validateDomainField(
   value: unknown,
@@ -902,6 +1004,79 @@ function validateStringArray(value: unknown, path: string, issues: ValidationIss
   }
 }
 
+/**
+ * Validate one item's PER-ITEM AUTHORITY: the item-level `evidenceType` must agree with its
+ * `provenance`, a `model`/`proposed` item must actually CARRY a payload (otherwise 「模型说的」 with
+ * nothing said), and a `model` item must cite the COMPLETE raw reply it was decoded from (a span
+ * whose `rawHash` equals `provenance.rawReplyHash` and whose `excerpt` carries the text) — that
+ * citation is what makes the payload replayable instead of merely asserted.
+ */
+function validateSemanticItem(
+  value: Record<string, unknown>,
+  path: string,
+  issues: ValidationIssue[],
+  payloadFields: readonly string[],
+  payloadCode: string,
+  payloadMessage: string,
+): void {
+  checkClosedEnum(value.evidenceType, EVIDENCE_TYPES, "evidence-type-unknown", `${path}.evidenceType`, issues);
+  const provenance = validateProvenance(value.provenance, `${path}.provenance`, issues);
+  if (provenance && isNonEmptyString(provenance.evidenceType) && value.evidenceType !== provenance.evidenceType) {
+    issue(issues, "provenance-mismatch", `${path}.evidenceType`, `evidenceType ${JSON.stringify(value.evidenceType)} != provenance.evidenceType ${JSON.stringify(provenance.evidenceType)} — one item has ONE authority`);
+  }
+  const type = value.evidenceType;
+  if (type === "model" || type === "proposed") {
+    const carried = payloadFields.some((field) => isNonEmptyString(value[field]));
+    if (!carried) issue(issues, payloadCode, path, payloadMessage);
+  }
+  if (type === "model" && provenance && isSha256Hex(provenance.rawReplyHash)) {
+    const evidence = Array.isArray(value.evidence) ? value.evidence : [];
+    const cited = evidence.some((ref) =>
+      isRecord(ref) && Array.isArray(ref.spans) && ref.spans.some((span) =>
+        isRecord(span) && span.rawHash === provenance.rawReplyHash && isNonEmptyString(span.excerpt)));
+    if (!cited) {
+      issue(issues, "raw-reply-not-cited", `${path}.provenance.rawReplyHash`, "a MODEL item must cite its COMPLETE raw reply — one evidence span whose rawHash equals rawReplyHash and whose excerpt carries the reply text — otherwise the payload cannot be replayed");
+    }
+  }
+}
+
+function validateProvenance(value: unknown, path: string, issues: ValidationIssue[]): ItemProvenance | null {
+  if (!isRecord(value)) {
+    issue(issues, "wrong-type", path, "a provenance block must be an object {evidenceType, producerId, sourceKind, rawReplyHash}");
+    return null;
+  }
+  checkClosedKeys(value, ITEM_PROVENANCE_KEYS, path, issues);
+  checkClosedEnum(value.evidenceType, EVIDENCE_TYPES, "evidence-type-unknown", `${path}.evidenceType`, issues);
+  checkClosedEnum(value.sourceKind, SOURCE_KINDS, "unknown-source", `${path}.sourceKind`, issues);
+  if (value.producerId !== null && !isNonEmptyString(value.producerId)) {
+    issue(issues, "wrong-type", `${path}.producerId`, "producerId must be a non-empty string or null");
+  }
+  if (value.rawReplyHash !== null && !isSha256Hex(value.rawReplyHash)) {
+    issue(issues, "hash-malformed", `${path}.rawReplyHash`, "rawReplyHash must be 64 lowercase hex characters (the sha256 of the COMPLETE raw reply)");
+  }
+  const type = value.evidenceType;
+  if (type === "mechanical") {
+    if (value.producerId !== null) issue(issues, "provenance-mismatch", `${path}.producerId`, "a MECHANICAL reading names no producer — the field delta read from the source IS the reading");
+    if (value.rawReplyHash !== null) issue(issues, "provenance-mismatch", `${path}.rawReplyHash`, "a MECHANICAL reading has no producer reply to replay, so it may not bind one");
+  } else if (type === "model") {
+    if (!isNonEmptyString(value.producerId)) issue(issues, "model-provenance-incomplete", `${path}.producerId`, "a MODEL reading names the producer/synthesis registration that wrote it");
+    if (!isSha256Hex(value.rawReplyHash)) issue(issues, "model-provenance-incomplete", `${path}.rawReplyHash`, "a MODEL reading binds the COMPLETE raw reply by sha256 — an unbound model claim cannot be replayed");
+  } else if (type === "proposed") {
+    if (!isNonEmptyString(value.producerId)) issue(issues, "provenance-mismatch", `${path}.producerId`, "a PROPOSED reading names who proposed it");
+    if (value.rawReplyHash !== null) issue(issues, "provenance-mismatch", `${path}.rawReplyHash`, "a PROPOSED reading is not decoded from a producer reply, so it binds none");
+  }
+  return value as unknown as ItemProvenance;
+}
+
+/** A nullable semantic text field: absent (`null`) or a non-empty string. `""` is neither. */
+function validateNullableText(value: unknown, path: string, issues: ValidationIssue[], what: string): void {
+  if (value === undefined) {
+    issue(issues, "missing-field", path, `${what} is required (null when the source carries none) — the field set is CLOSED, so a semantic slot is never simply absent`);
+  } else if (value !== null && !isNonEmptyString(value)) {
+    issue(issues, "wrong-type", path, `${what} must be a non-empty string or null (⛔ an empty string is not 「没有」)`);
+  }
+}
+
 export function validateRelationItem(value: unknown, path: string, scope: string | null, issues: ValidationIssue[]): DomainRelation | null {
   if (!isRecord(value)) {
     issue(issues, "wrong-type", path, "a relation must be an object");
@@ -914,6 +1089,8 @@ export function validateRelationItem(value: unknown, path: string, scope: string
   validateSubject(value.from, `${path}.from`, issues);
   validateSubject(value.to, `${path}.to`, issues);
   validateStringArray(value.labels, `${path}.labels`, issues);
+  validateNullableText(value.note, `${path}.note`, issues, "note");
+  validateSemanticItem(value, path, issues, ["note"], "relation-payload-missing", "a MODEL/PROPOSED relation must state its interpretation in `note` — ⛔ an inferred relation with nothing stated is an empty claim");
   validateEvidenceList(value.evidence, `${path}.evidence`, scope, issues, 1);
   return value as unknown as DomainRelation;
 }
@@ -925,6 +1102,9 @@ export function validateThemeItem(value: unknown, path: string, scope: string | 
   }
   checkClosedKeys(value, THEME_KEYS, path, issues);
   if (!isNonEmptyString(value.themeId)) issue(issues, "missing-field", `${path}.themeId`, "themeId is required");
+  validateNullableText(value.title, `${path}.title`, issues, "title");
+  validateNullableText(value.summary, `${path}.summary`, issues, "summary");
+  validateSemanticItem(value, path, issues, ["title", "summary"], "theme-payload-missing", "a MODEL/PROPOSED theme must carry a `title` or a `summary` — a theme with no name is an empty claim (⛔ and it may not be smuggled into `labels`)");
   if (!Array.isArray(value.labels) || value.labels.length === 0) {
     issue(issues, "theme-labels-missing", `${path}.labels`, "a theme carries at least one label (a label cluster with no label is not a theme)");
   } else {
@@ -980,6 +1160,8 @@ export function validateDevelopmentItem(value: unknown, path: string, scope: str
       }
     }
   }
+  validateNullableText(value.explanation, `${path}.explanation`, issues, "explanation");
+  validateSemanticItem(value, path, issues, ["explanation"], "development-payload-missing", "a MODEL/PROPOSED development must say WHAT the change meant in `explanation` — a machine delta with no interpretation is a mechanical item, and must be labelled `mechanical`");
   validateTemporal(value.at, `${path}.at`, issues);
   validateEvidenceList(value.evidence, `${path}.evidence`, scope, issues, 0);
   return value as unknown as DomainDevelopment;
@@ -994,6 +1176,11 @@ export function validateOpenItemItem(value: unknown, path: string, scope: string
   if (!isNonEmptyString(value.openItemId)) issue(issues, "missing-field", `${path}.openItemId`, "openItemId is required");
   validateSubject(value.subject, `${path}.subject`, issues);
   if (!isNonEmptyString(value.kind)) issue(issues, "missing-field", `${path}.kind`, "kind is required (the source's ORIGINAL kind)");
+  validateNullableText(value.question, `${path}.question`, issues, "question");
+  validateNullableText(value.reason, `${path}.reason`, issues, "reason");
+  validateNullableText(value.category, `${path}.category`, issues, "category");
+  validateNullableText(value.status, `${path}.status`, issues, "status");
+  validateSemanticItem(value, path, issues, ["question"], "open-item-payload-missing", "a MODEL/PROPOSED open item must state the `question` it raises — an open item nobody can put into words is an empty claim (⛔ and it may not be smuggled into `kind`)");
   validateTemporal(value.openedAt, `${path}.openedAt`, issues);
   if (value.closedAt !== null) {
     const closed = validateTemporal(value.closedAt, `${path}.closedAt`, issues);
@@ -1187,7 +1374,7 @@ export function validateCorpusSelection(value: unknown, path: string, issues: Va
   return value as unknown as CorpusSelection;
 }
 
-const COVERAGE_KEYS = ["source", "state", "authority", "authorityByField", "recordCount", "observedThrough", "diagnostics"] as const;
+const COVERAGE_KEYS = ["source", "state", "authority", "authorityByField", "recordCount", "omitted", "observedThrough", "diagnostics"] as const;
 const AUTHORITY_FIELD_KEYS = ["field", "authority"] as const;
 
 export function validateSourceCoverage(value: unknown, path: string, issues: ValidationIssue[]): SourceCoverage | null {
@@ -1223,20 +1410,44 @@ export function validateSourceCoverage(value: unknown, path: string, issues: Val
   if (stateOk) {
     const state = value.state as SourceState;
     const count = value.recordCount;
+    const omitted = value.omitted;
     const diagnostics = Array.isArray(value.diagnostics) ? (value.diagnostics as string[]) : [];
     if (state === "evaluated-zero") {
       if (count !== 0) issue(issues, "coverage-state-mismatch", `${path}.recordCount`, `state=evaluated-zero requires recordCount === 0 (got ${JSON.stringify(count)}) — a zero record count IS the measurement`);
+      if (omitted !== null) issue(issues, "coverage-state-mismatch", `${path}.omitted`, "an EVALUATED reading omitted nothing (omitted belongs to truncated)");
     } else if (state === "evaluated-nonzero") {
       if (typeof count !== "number" || !Number.isInteger(count) || count <= 0) {
         issue(issues, "coverage-state-mismatch", `${path}.recordCount`, `state=evaluated-nonzero requires a positive integer recordCount (got ${JSON.stringify(count)})`);
       }
+      if (omitted !== null) issue(issues, "coverage-state-mismatch", `${path}.omitted`, "an EVALUATED reading omitted nothing (omitted belongs to truncated)");
+    } else if (state === "truncated") {
+      // A PARTIAL reading: the records ARE retained, and the omission is stated. The old rule
+      // (`recordCount: null`) discarded the honest count of what the collector actually read.
+      if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
+        issue(issues, "coverage-state-mismatch", `${path}.recordCount`, `state=truncated requires the integer count of RETAINED records (got ${JSON.stringify(count)}) — a partial reading keeps what it read`);
+      }
+      if (typeof omitted !== "number" || !Number.isInteger(omitted) || omitted <= 0) {
+        issue(issues, "truncated-without-omission", `${path}.omitted`, "state=truncated requires omitted > 0 — a truncation that omitted nothing is not a truncation");
+      }
+      if (diagnostics.length === 0) {
+        issue(issues, "coverage-state-missing-diagnostic", `${path}.diagnostics`, "state=truncated requires at least one named diagnostic (what stopped the read)");
+      }
     } else {
+      // UNEVALUATED: no measurement was taken, so NO count — especially not `0`.
       if (count !== null) {
         issue(issues, "coverage-state-mismatch", `${path}.recordCount`, `state=${state} requires recordCount=null (got ${JSON.stringify(count)}) — 未被测量 的源 不得携带一个计数值，尤其不得是 0`);
+      }
+      if (omitted !== null) {
+        issue(issues, "coverage-state-mismatch", `${path}.omitted`, `state=${state} carries omitted=null (only truncated counts omissions)`);
       }
       if (diagnostics.length === 0) {
         issue(issues, "coverage-state-missing-diagnostic", `${path}.diagnostics`, `state=${state} requires at least one named diagnostic — 「没有数据」 must say WHY`);
       }
+    }
+    // A source that READ something (completely or partially) must name the cutoff it read to.
+    const readSomething = (EVALUATED_STATES as readonly string[]).includes(state) || state === "truncated";
+    if (readSomething && !isFullIsoInstant(value.observedThrough)) {
+      issue(issues, "coverage-observed-through-missing", `${path}.observedThrough`, `state=${state} read the source, so this coverage entry MUST name the instant it was entitled to read to`);
     }
   }
   return value as unknown as SourceCoverage;
@@ -1377,6 +1588,23 @@ export function validateDomainReport(input: unknown): ValidationResult<DomainHis
 
   if (input.comparison !== null) validateMechanicalComparison(input.comparison, "comparison", issues);
 
+  // ── per-item MODEL authority must agree with the analysis it claims (Plan 2/4) ─────────────
+  // A zero-model report cannot contain model-authored payload: the payload's provenance and the
+  // analysis block would state two different histories of the same document.
+  const modelItems: string[] = [];
+  for (const [name, collection] of Object.entries(collections)) {
+    if (!collection || !Array.isArray(collection.items)) continue;
+    collection.items.forEach((item, i) => {
+      if (isRecord(item) && isRecord(item.provenance) && item.provenance.evidenceType === "model") modelItems.push(`${name}.items[${i}]`);
+    });
+  }
+  if (modelItems.length > 0) {
+    const calls = isRecord(input.analysis) ? input.analysis.modelCalls : null;
+    if (typeof calls !== "number" || calls <= 0) {
+      issue(issues, "model-provenance-without-model-calls", "analysis.modelCalls", `${modelItems.length} item(s) carry MODEL provenance (${modelItems.slice(0, 3).join(", ")}${modelItems.length > 3 ? ", …" : ""}) but the analysis declares modelCalls=${JSON.stringify(calls)} — a zero-model report cannot carry model payload`);
+    }
+  }
+
   // ── cross-field invariants (a reading cannot be true in one place and false in another) ────
   const coverageEntries = Array.isArray(input.coverage) ? (input.coverage as unknown[]).filter(isRecord) : [];
   const evaluatedSources = coverageEntries.filter((c) => typeof c.state === "string" && (EVALUATED_STATES as readonly string[]).includes(c.state));
@@ -1427,10 +1655,13 @@ export function validateDomainReport(input: unknown): ValidationResult<DomainHis
     });
   }
   for (const ref of referenced) {
+    const citedState = coverageStateBySource.get(ref.source);
     if (!coverageStateBySource.has(ref.source)) {
       issue(issues, "coverage-missing-for-source", ref.path, `evidence cites source ${JSON.stringify(ref.source)} but coverage has no entry for it — a citation must sit inside an assessed source`);
-    } else if (coverageStateBySource.get(ref.source) === "absent") {
+    } else if (citedState === "absent") {
       issue(issues, "evidence-cites-absent-source", ref.path, `evidence cites source ${JSON.stringify(ref.source)} whose coverage reads \`absent\` — a source that is not there has no bytes to cite`);
+    } else if (typeof citedState === "string" && (UNEVALUATED_STATES as readonly string[]).includes(citedState)) {
+      issue(issues, "evidence-cites-unread-source", ref.path, `evidence cites source ${JSON.stringify(ref.source)} whose coverage reads ${JSON.stringify(citedState)} — a source that was never READ (${citedState}) has no bytes to cite; only evaluated or truncated readings carry bytes`);
     }
   }
 
@@ -1523,6 +1754,7 @@ const CAPABILITY_CONTRACT_KEYS = [
   "contractVersion",
   "sourceKinds",
   "sourceStates",
+  "evidenceTypes",
   "fieldAuthorities",
   "clockBases",
   "clockPrecisions",
@@ -1625,7 +1857,7 @@ export function validateCapabilitiesDocument(input: unknown): ValidationResult<C
     issue(issues, "wrong-type", "contract", "the contract block must be an object");
   } else {
     checkClosedKeys(input.contract, CAPABILITY_CONTRACT_KEYS, "contract", issues);
-    for (const listKey of ["sourceKinds", "sourceStates", "fieldAuthorities", "clockBases", "clockPrecisions", "relationDirections", "selectionModes", "collections", "comparisonStates", "cursorStates"] as const) {
+    for (const listKey of ["sourceKinds", "sourceStates", "evidenceTypes", "fieldAuthorities", "clockBases", "clockPrecisions", "relationDirections", "selectionModes", "collections", "comparisonStates", "cursorStates"] as const) {
       const value = input.contract[listKey];
       if (!Array.isArray(value) || value.length === 0 || value.some((v) => typeof v !== "string")) {
         issue(issues, "wrong-type", `contract.${listKey}`, `contract.${listKey} must be a non-empty string array (read from the contract module, ⛔ not retyped)`);
@@ -1751,6 +1983,7 @@ export function describeDomainContract(): CapabilityDocument["contract"] {
     contractVersion: DOMAIN_HISTORY_CONTRACT_VERSION,
     sourceKinds: SOURCE_KINDS,
     sourceStates: SOURCE_STATES,
+    evidenceTypes: EVIDENCE_TYPES,
     fieldAuthorities: FIELD_AUTHORITIES,
     clockBases: CLOCK_BASES,
     clockPrecisions: CLOCK_PRECISIONS,

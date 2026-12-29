@@ -53,14 +53,19 @@ export interface FactSourceInput {
   resolvedIds: string[];
 }
 
-/** ONE reading from one source family. The four non-evaluated states carry `recordCount: null`
- *  (see `validateFactSourceReading`), so a leaf cannot return 0 for 「没采集」. */
+/** ONE reading from one source family. The UNEVALUATED states (`absent`, `unsupported`,
+ *  `unimported`, `read-failed`, `rotation`) carry `recordCount: null` (see
+ *  `validateFactSourceReading`), so a leaf cannot return 0 for 「没采集」; `truncated` DOES carry the
+ *  count of the records it read and keeps them. */
 export interface FactSourceReading {
   source: SourceKind;
   state: SourceState;
+  /** Retained records: `null` for UNEVALUATED states, an integer (`>= 0` when truncated) otherwise. */
   recordCount: number | null;
+  /** How many records the leaf knows it did not include (⇔ `truncated`, then `> 0`). */
+  omitted: number | null;
   diagnostics: string[];
-  /** The items read (contract-shaped). Empty for every non-evaluated state. */
+  /** The items read (contract-shaped). Empty for every UNEVALUATED state; KEPT when truncated. */
   records: unknown[];
 }
 
@@ -146,9 +151,10 @@ export function registerFactSource(registry: FactSourceRegistry, registration: u
 }
 
 /**
- * Validate a leaf's reading against the two invariants the contract cannot afford to lose:
- *   1. the six-state rule (`evaluated-zero` ⇒ count 0 ∧ no records; `evaluated-nonzero` ⇒ count > 0;
- *      any non-evaluated state ⇒ `recordCount === null` ∧ a named diagnostic ∧ NO records);
+ * Validate a leaf's reading against the invariants the contract cannot afford to lose:
+ *   1. the state rule — `evaluated-zero` ⇒ count 0 ∧ no records; `evaluated-nonzero` ⇒ count > 0;
+ *      `truncated` ⇒ the records ARE returned, `recordCount` equals them, `omitted > 0`;
+ *      every UNEVALUATED state ⇒ `recordCount === null` ∧ a named diagnostic ∧ NO records;
  *   2. the reading's `source` equals the registration's `source` (a leaf may not answer as another
  *      family — that would make the coverage table lie about where the data came from).
  */
@@ -167,15 +173,23 @@ export function validateFactSourceReading(
   if (!Array.isArray(candidate.diagnostics) || candidate.diagnostics.some((d) => typeof d !== "string")) return refuseReading("diagnostics must be an array of strings");
   const state = candidate.state;
   const count = candidate.recordCount;
+  const omitted = candidate.omitted;
   const records = candidate.records.length;
   if ((EVALUATED_STATES as readonly string[]).includes(state)) {
     if (typeof count !== "number" || !Number.isInteger(count) || count < 0) return refuseReading(`state=${state} requires an integer recordCount (got ${JSON.stringify(count)})`);
     if (state === "evaluated-zero" && count !== 0) return refuseReading("state=evaluated-zero requires recordCount === 0");
     if (state === "evaluated-nonzero" && count <= 0) return refuseReading("state=evaluated-nonzero requires recordCount > 0");
     if (records !== count) return refuseReading(`recordCount (${count}) disagrees with the number of records read (${records}) — the count IS the reading`);
+    if (omitted !== null) return refuseReading("an EVALUATED reading omitted nothing (omitted belongs to truncated)");
+  } else if (state === "truncated") {
+    if (typeof count !== "number" || !Number.isInteger(count) || count < 0) return refuseReading(`state=truncated requires the integer count of RETAINED records (got ${JSON.stringify(count)})`);
+    if (records !== count) return refuseReading(`recordCount (${count}) disagrees with the number of records returned (${records}) — a partial reading KEEPS what it read`);
+    if (typeof omitted !== "number" || !Number.isInteger(omitted) || omitted <= 0) return refuseReading("state=truncated requires omitted > 0 — what was not read must be counted");
+    if (candidate.diagnostics.length === 0) return refuseReading("state=truncated requires at least one named diagnostic (what stopped the read)");
   } else {
     if (count !== null) return refuseReading(`state=${state} requires recordCount=null (got ${JSON.stringify(count)}) — 未采集 不得携带一个计数值`);
-    if (records !== 0) return refuseReading(`state=${state} requires NO records (got ${records}) — a non-evaluated source read nothing`);
+    if (omitted !== null) return refuseReading(`state=${state} carries omitted=null (only truncated counts omissions)`);
+    if (records !== 0) return refuseReading(`state=${state} requires NO records (got ${records}) — an UNEVALUATED source read nothing`);
     if (candidate.diagnostics.length === 0) return refuseReading(`state=${state} requires at least one named diagnostic`);
   }
   return { ok: true, reading: candidate as FactSourceReading };
