@@ -230,6 +230,12 @@ import {
   readGoalOutcomeInvalidation,
   type GoalOutcomeInvalidationReading,
 } from "../../packages/quay/src/core/goal-outcome-invalidation.ts";
+// The ONE "plain object, recognised without coercion" narrowing (kernel leaf, semantic-dedup-scan
+// finding `asrecord-pair`). Imported, ⛔ never re-spelled inline: AC-1100's incumbent-block read below
+// needs exactly this question answered, and a second copy of the three-conjunct body would be a second
+// home for it — which `packages/quay/test/kernel-record-narrow.test.mjs` ①a reds on, wherever the copy
+// sits (a module-level declaration OR an inline use, since the finding's predicate is byte-identical).
+import { recordOrNull } from "../../packages/quay/src/kernel/plain-record.ts";
 
 /** The routine's name — ONE key in `.quay/routine-last-run.json` (shared map; names never collide). */
 export const ROUTINE_NAME = "throughput-ab-refresh";
@@ -1548,11 +1554,11 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
   //     forcing it; the block is `{}` when the carrier is unreadable, which reads as `absent` (the
   //     named state that does NOT block — a pre-AC-1100 carrier must stay rebuildable).
   const incumbentBlock = carrier.carrier?.goalOutcome;
-  const dispositionBudget = readCarrierDispositionBudget(
-    incumbentBlock !== null && typeof incumbentBlock === "object" && !Array.isArray(incumbentBlock)
-      ? (incumbentBlock as Record<string, unknown>)
-      : {},
-  );
+  // `recordOrNull` is the leaf's answer to "is this a plain record" — ⛔ no second spelling of the
+  // guard here. The `?? {}` is THIS call site's `absent` contract (readCarrierDispositionBudget reads
+  // `dispositionBudget` off a `{}` block as the named `absent` state), ⛔ not the leaf's: the leaf
+  // never coerces and never defaults.
+  const dispositionBudget = readCarrierDispositionBudget(recordOrNull(incumbentBlock) ?? {});
   const withInvalidation: ThroughputAbRefreshFactValue = {
     ...withGoalOutcome,
     goalOutcomeInvalidation: invalidation.state,
