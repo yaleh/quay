@@ -3,7 +3,7 @@ id: AC-1099
 title: The AC→task ownership reading must also cover a DRAFT AC that declares
   `supersedes` on an achieved AC, so a needs-human carrier holding that
   disposition declares its goal_ac instead of reading as 'nobody owns this AC'
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: |-
@@ -55,6 +55,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-28T23:57:39.891Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
