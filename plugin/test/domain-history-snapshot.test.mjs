@@ -284,8 +284,11 @@ test("A4 a display window is carried but never filters; a clock never moves the 
   assert.ok(windowed.manifest.display.diagnostics.some((d) => d.includes("affectsCorpus=false")));
   assert.ok(!windowed.manifest.diagnostics.some((d) => d.startsWith("display-window:")), "display facts must not sit among the corpus diagnostics");
 
-  const early = assertOk(freeze(tasksDir, { mode: "all-tasks", now: () => new Date("2026-01-01T00:00:00Z") }));
-  const late = assertOk(freeze(tasksDir, { mode: "all-tasks", now: () => new Date("2026-06-01T00:00:00Z") }));
+  // `now` is a TOP-LEVEL freeze option (the clock is not part of the request/presentation shape),
+  // so it goes through `extra` — putting it in `request` would leave the injected clock unused and
+  // this arm would compare two readings of the same wall-clock millisecond.
+  const early = assertOk(freeze(tasksDir, { mode: "all-tasks" }, { now: () => new Date("2026-01-01T00:00:00Z") }));
+  const late = assertOk(freeze(tasksDir, { mode: "all-tasks" }, { now: () => new Date("2026-06-01T00:00:00Z") }));
   assert.equal(late.snapshotId, early.snapshotId, "re-freezing an unchanged store at a later instant is the SAME input");
   assert.notEqual(late.manifest.observedThrough, early.manifest.observedThrough, "…while the observation instant is still recorded");
   assertVerified(late);
