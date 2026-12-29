@@ -15,6 +15,7 @@
 //   scripts/test.sh plugin/test/suite-driver.test.mjs
 
 import { test } from "node:test";
+import { FIXTURE_SUITE_SILENCE_MS } from "./helpers/fixture-silence-budget.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -165,7 +166,7 @@ test("AC3: 活着但无输出 ≥N 秒 ⇒ 自动判挂死 → SIGKILL + outcome
   const r = await spawnSuiteAndWait({
     slotBase, slotLib: SLOT_LIB,
     suiteCommand: ["bash", "-c", "echo start; sleep 60"],   // 有输出后静默 60s（远超 silenceMs）
-    logFile, silenceMs: 500,
+    logFile, silenceMs: FIXTURE_SUITE_SILENCE_MS,
   });
   try {
     assert.equal(r.outcome, "hung");
@@ -188,7 +189,7 @@ test("AC3: 有持续输出 ⇒ 不误判挂死（静默看门狗只对真静默�
   const r = await spawnSuiteAndWait({
     slotBase, slotLib: SLOT_LIB,
     suiteCommand: ["bash", "-c", "for i in 1 2 3 4 5; do echo tick$i; sleep 0.3; done; exit 0"],
-    logFile, silenceMs: 500,
+    logFile, silenceMs: FIXTURE_SUITE_SILENCE_MS,
   });
   try {
     assert.equal(r.outcome, "done");
@@ -361,7 +362,7 @@ test("P0-1 负控制 — 取槽后真静默仍判挂死（看门狗未被关掉�
   const r = await spawnSuiteAndWait({
     slotBase, slotLib: SLOT_LIB,
     suiteCommand: ["bash", "-c", "echo start; sleep 60"],
-    logFile, silenceMs: 500,
+    logFile, silenceMs: FIXTURE_SUITE_SILENCE_MS,
   });
   try {
     assert.equal(r.outcome, "hung", "运行期静默仍必须判挂死（否则看门狗被关掉了）");

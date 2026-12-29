@@ -32,6 +32,7 @@
 //   bash scripts/test.sh --for-task gap-goal-branch-done-means-landed-on-merge-target
 
 import { test } from "node:test";
+import { FIXTURE_SUITE_SILENCE_MS } from "./helpers/fixture-silence-budget.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -152,7 +153,7 @@ function fanInOpts(fx, runId, mergeTarget, overrides = {}) {
     scriptsDir: path.join(REPO, "plugin", "scripts"),
     slotBase: fx.slotBase,
     slotLib: SLOT_LIB,
-    silenceMs: 500,
+    silenceMs: FIXTURE_SUITE_SILENCE_MS,
     ffMergeModule: FF_MERGE_MODULE,
     suiteCapture: fx.capture,
     suiteLogFile: path.join(fx.base, "suite.log"),

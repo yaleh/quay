@@ -25,6 +25,7 @@
 //   bash scripts/test.sh --for-task gap-develop-red-set-writer --allow-thin
 
 import { test } from "node:test";
+import { FIXTURE_SUITE_SILENCE_MS } from "./helpers/fixture-silence-budget.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -373,7 +374,7 @@ test("AC3/AC4 (e2e) — a REAL fan-in observes develop's red set, and only the d
     scriptsDir: path.join(REPO, "plugin", "scripts"),
     slotBase: fx.slotBase,
     slotLib: SLOT_LIB,
-    silenceMs: 500,
+    silenceMs: FIXTURE_SUITE_SILENCE_MS,
     ffMergeModule: FF_MERGE_MODULE,
     suiteCapture: fx.capture,
     suiteLogFile: path.join(fx.base, "suite.log"),
@@ -445,7 +446,7 @@ test("AC3 (e2e, the REACHABILITY case) — the recorded red files are re-asked o
     scriptsDir: path.join(REPO, "plugin", "scripts"),
     slotBase: fx.slotBase,
     slotLib: SLOT_LIB,
-    silenceMs: 500,
+    silenceMs: FIXTURE_SUITE_SILENCE_MS,
     ffMergeModule: FF_MERGE_MODULE,
     suiteCapture: fx.capture,
     suiteLogFile: path.join(fx.base, "suite.log"),
@@ -494,7 +495,7 @@ test("AC2 (e2e) — a suite red with NO failing test line reports `no-task-side-
     const r = await runMechanicalFanIn({
       task, worktree: fx.worktree, root: fx.repo, runId: `devredset-e2e-${tag}`, mergeTarget: "develop",
       forceSuite: true, scriptsDir: path.join(REPO, "plugin", "scripts"),
-      slotBase: fx.slotBase, slotLib: SLOT_LIB, silenceMs: 500, ffMergeModule: FF_MERGE_MODULE,
+      slotBase: fx.slotBase, slotLib: SLOT_LIB, silenceMs: FIXTURE_SUITE_SILENCE_MS, ffMergeModule: FF_MERGE_MODULE,
       suiteCapture: fx.capture, suiteLogFile: path.join(fx.base, "suite.log"),
       suiteCommand,
       baselineProvisionCommand: null,
@@ -944,7 +945,7 @@ async function fanInWithCarrier(tag, carrier, extra = {}) {
     scriptsDir: path.join(REPO, "plugin", "scripts"),
     slotBase: fx.slotBase,
     slotLib: SLOT_LIB,
-    silenceMs: 500,
+    silenceMs: FIXTURE_SUITE_SILENCE_MS,
     ffMergeModule: FF_MERGE_MODULE,
     suiteCapture: fx.capture,
     suiteLogFile: path.join(fx.base, "suite.log"),
@@ -1021,7 +1022,7 @@ test("AC2 — a not-evaluated carrier's LAST-KNOWN reds are still re-asked on de
       scriptsDir: path.join(REPO, "plugin", "scripts"),
       slotBase: fx.slotBase,
       slotLib: SLOT_LIB,
-      silenceMs: 500,
+      silenceMs: FIXTURE_SUITE_SILENCE_MS,
       ffMergeModule: FF_MERGE_MODULE,
       suiteCapture: fx.capture,
       suiteLogFile: path.join(fx.base, "suite.log"),

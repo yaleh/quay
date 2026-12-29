@@ -15,6 +15,7 @@
 // content + per-run file), AC2 (REAL cgroup negative control through the runner), AC5 (the falsification
 // controls: dropping OOMPolicy ⇒ the scope TERMs; single-slot evidence ⇒ overwrite).
 import { test } from "node:test";
+import { FIXTURE_SUITE_SILENCE_MS } from "./helpers/fixture-silence-budget.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -1342,7 +1343,7 @@ test("AC2/AC3/AC4 — a recovery rung reads the log ITS OWN argv names (⛔ not 
   };
 
   const runRung = (argv, logFile) =>
-    spawnSuiteAndWait({ slotBase: m.slotBase, slotLib: SLOT_LIB, suiteCommand: argv, logFile, silenceMs: 500 });
+    spawnSuiteAndWait({ slotBase: m.slotBase, slotLib: SLOT_LIB, suiteCommand: argv, logFile, silenceMs: FIXTURE_SUITE_SILENCE_MS });
 
   // ── ① 修复前（负控制）────────────────────────────────────────────────────────────────────────────
   // 逐字 = 本任务基线 c94783e0e 的 `recoverySuiteCommand`（`return [...base, "--lane-count", String(n)];`）：
