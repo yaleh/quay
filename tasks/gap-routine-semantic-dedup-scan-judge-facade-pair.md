@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-judge-facade-pair
 title: "semantic-dedup-scan: Both bodies are exactly `return
   judgeRatchet(measured, baseline, worktree, head, BASELINE_AXES);` — a one-line
   facade over the already-single-homed `judgeRatch"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
