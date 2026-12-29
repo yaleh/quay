@@ -117,6 +117,8 @@ VERDICT: {"kind":"exempt","unchanged":2,"uncompared":[{"file":"plugin/test/rewor
 
 - 判词的人读面也带这条读数：`baseline-red` trace 增 `uncomparedText`，`baseline-red-exempt` 的 reason 点明
   「N 个文件级红点的文本基线侧不提供 ⇒ 按测试级对上、**文本没比**」（硬规则 3b：`0` 是评估过的零）。
+- 退出前的 fan-in 前置门自检（本轮实跑）：`anti-drift-touches-check` ⇒ `ANTI-DRIFT OK … 9 actual file(s), all within declared Touches (10 glob(s))`；
+  `fan-in-ts-typecheck-gate` ⇒ `ADMITTED (exit 0)`（无 new/moved .ts）；`registry-bare-filename-scan --check` ⇒ `PASS … none in dead set (after=15)`。
 
 ## 相邻缺陷（同轮发现，⛔ 不在本任务处置范围，留给管理者立案）
 
@@ -145,7 +147,9 @@ VERDICT: {"kind":"exempt","unchanged":2,"uncompared":[{"file":"plugin/test/rewor
 
 ## DoD
 - [x] 上面的判据实跑通过
-  - scoped gate（`bash scripts/test.sh --for-task gap-routine-semantic-dedup-scan-judge-facade-pair --allow-thin`）：`exit 0`，`ℹ tests 93` / `ℹ pass 93` / `ℹ fail 0` / `cancelled 0`（含 scoped static checks 全 PASS；dist 因合并 develop 新源码而 `PREBUILT_DIST_STALE`(exit 3) 时先按 test.sh 自print 的命令重建 dist 再跑，⛔ 不把 exit 3 当绿）。
+  - scoped gate（`bash scripts/test.sh --for-task gap-routine-semantic-dedup-scan-judge-facade-pair --allow-thin`）**末次**读数：`exit 0`，`ℹ tests 150` / `ℹ pass 150` / `ℹ fail 0` / `cancelled 0`（`FAIL` 行 0；含 scoped static checks 全 PASS）。同一命令的**上一版树**读数是 `ℹ tests 93`（差异来自合并 develop 新增的 `plugin/test/semantic-graph-string-array.test.mjs`，⛔ 不是判据放宽）。
+  - dist 前提：合并 develop 的新 `.ts` 后 `scripts/test.sh` 会以 `PREBUILT_DIST_STALE`(exit 3) 早退 ⇒ 按它自print 的命令重建 dist（`node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist`）再跑，⛔ 不把 exit 3 当绿。
+  - 另：`for d in packages/*/; do npx tsc --noEmit -p "$d"; done` ⇒ `exit 0`（本文件是 `.ts` 改动，⛔ 只靠 scoped 测试不足以覆盖类型面）。
 - [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
   - 探针只写了 `.quay/routine-findings.jsonl` 的记录与本任务；修复由派发链（worker 会话 + task 分支）执行。
 - [x] 本轮新增的机制修复自带负控（⛔ 不是「加一条总是为真的判据」）
