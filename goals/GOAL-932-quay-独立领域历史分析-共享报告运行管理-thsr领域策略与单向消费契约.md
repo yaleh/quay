@@ -1,10 +1,17 @@
 ---
 id: GOAL-932
 title: Quay 独立领域历史分析：共享报告运行管理、THSR领域策略与单向消费契约
-status: draft
+status: active
 kind: goal
 origin: 本会话用户2026-12-30直接批准按Q1合同→Q2–Q4
   task-only→Q5–Q7完整域→Q8真实评估→Q9发布执行，并要求正式查重/空闲ID检查/写后ABI读回。Cloudpit单向依赖Quay；本Goal不把peer转述当授权，不操作Cloudpit任务。
+activatedAt: 2026-12-29T17:52:43.572Z
+statusLog:
+  - at: 2026-12-29T17:52:43.572Z
+    from: draft
+    to: active
+    actor: goal-cli
+    reason: ""
 ---
 ## 命题
 
