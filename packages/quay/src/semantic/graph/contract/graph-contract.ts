@@ -36,6 +36,17 @@
 // directions, so adding a code without documenting it (or documenting one that no longer exists)
 // turns the checker red.
 
+// `mechanical | model | proposed` is ONE vocabulary shared with the domain-history contract, so it
+// is DECLARED once in the neutral leaf and imported here — not re-typed. This module keeps it on its
+// public surface by re-export (`G.EVIDENCE_TYPES` / `G.EvidenceType` are unchanged for every
+// consumer), while PEC-002's AC4 scanner can still tell a re-export from a second declaration: the
+// leaf is `EVIDENCE_TYPES`'s one home, and a `const EVIDENCE_TYPES` anywhere else is a finding.
+import { EVIDENCE_TYPES } from "../../evidence-types.ts";
+import type { EvidenceType } from "../../evidence-types.ts";
+
+export { EVIDENCE_TYPES };
+export type { EvidenceType };
+
 // ── VERSION ────────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -128,9 +139,11 @@ export type RelationKind = (typeof GRAPH_RELATION_KINDS)[number];
  * a `mechanical` edge may be re-derived and trusted, a `model` edge is an inference that must be
  * shown with its evidence, and a `proposed` edge is a hypothesis that must never be rendered as a
  * fact (PEC-007's 正反证据 split, PEC-008's projection filter).
+ *
+ * The vocabulary itself is DECLARED in `semantic/evidence-types.ts` (one home, shared with the
+ * domain-history contract) and re-exported at the top of this file — this position documents it and
+ * never re-spells it. `scripts/analysis/pec-002-graph-contract.mjs` refuses a second literal.
  */
-export const EVIDENCE_TYPES = ["mechanical", "model", "proposed"] as const;
-export type EvidenceType = (typeof EVIDENCE_TYPES)[number];
 
 /** What kind of carrier an `EvidenceRef` points at. Each kind has its own required locator parts
  *  (see `EVIDENCE_LOCATOR_SPECS`) so a consumer knows how to re-read it. */

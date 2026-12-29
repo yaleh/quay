@@ -97,8 +97,15 @@
 //   `DOMAIN_HISTORY_PRODUCER_VERSION`   the producer that wrote the document (reproducibility).
 // A reader refuses a document whose schema/contract it does not know (named, never "best effort").
 
+import { isPlainRecord as isRecord } from "../../kernel/plain-record.ts";
 import { sha256Hex } from "../../kernel/sha256.ts";
+import { EVIDENCE_TYPES } from "../evidence-types.ts";
+import type { EvidenceType } from "../evidence-types.ts";
 import { stableStringify } from "../semantic-fingerprint.ts";
+
+export { isRecord };
+export { EVIDENCE_TYPES };
+export type { EvidenceType };
 
 // ── identity of the contract itself ───────────────────────────────────────────────────────────
 
@@ -165,9 +172,11 @@ export const UNEVALUATED_STATES = ["absent", "unsupported", "unimported", "read-
 /** The PARTIAL measurement: records WERE read, and the rest is declared omitted. Items are kept. */
 export const PARTIAL_STATES = ["truncated"] as const;
 
-/** How one item's semantic payload was produced. See the header's per-item authority block. */
-export const EVIDENCE_TYPES = ["mechanical", "model", "proposed"] as const;
-export type EvidenceType = (typeof EVIDENCE_TYPES)[number];
+/** How one item's semantic payload was produced. See the header's per-item authority block.
+ *  The vocabulary is NOT declared here: `mechanical | model | proposed` is shared with PEC-002's graph
+ *  contract, so it is declared once in the neutral `semantic/evidence-types.ts` leaf and both
+ *  contracts import it. Re-exported on this module's surface for the consumers that already read
+ *  `C.EVIDENCE_TYPES` / `C.EvidenceType`. */
 
 /** WHERE a field's value came from. `ref` (a committed merge-target ref) and `worktree` (the working
  *  copy) are DIFFERENT authorities and are never merged into one "task row" blob. `collector` is a
@@ -630,10 +639,10 @@ export type ValidationResult<T> =
   | { ok: false; value: null; issues: ValidationIssue[] };
 
 // ── primitives ──────────────────────────────────────────────────────────────────────────────
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+// `isRecord` is the kernel's plain-object narrowing (`kernel/plain-record.ts`), imported and
+// re-exported above — NOT re-declared. Its three halves (`!== null`, `typeof "object"`,
+// `!Array.isArray`) are load-bearing and already have exactly one home; a private copy here is the
+// `asrecord-pair` duplication that `packages/quay/test/kernel-record-narrow.test.mjs` refuses.
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";

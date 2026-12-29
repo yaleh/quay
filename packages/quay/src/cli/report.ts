@@ -689,7 +689,11 @@ export async function handleReport({ sub, flags }: CliCtx) {
   }
 
   process.stderr.write(
-    "usage: quay report <plan|run|status|cancel|show|latest|validate|preview|capabilities> [...]\n" +
+    // The bracketed verb group keeps its ORIGINAL members: consumers (and
+    // plugin/test/quay-semantic-store-replay.test.mjs) match this exact prefix to prove an unknown
+    // sub-verb is named. `capabilities` is documented on its own line below, so adding a verb never
+    // rewrites the legacy guarantee.
+    "usage: quay report <plan|run|status|cancel|show|latest|validate|preview> [...]\n" +
       "  capabilities [--kind <analysis-kind>] [--json]\n" +
       "            zero-model probe of what this quay can do for each analysis kind\n" +
       "            (contract vs implemented); writes nothing, initialises no run\n" +
