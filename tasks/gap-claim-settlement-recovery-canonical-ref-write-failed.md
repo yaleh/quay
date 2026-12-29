@@ -139,9 +139,8 @@ ambiguous        <- real fork EAGAIN, receive-pack (same host condition, push si
 
 ## Blocker
 
-**2026-12-29T11:40:31.609Z — worker 未落地（exited-not-landed）**
+**2026-12-29T15:35:22.554Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the mutation must actually change the status line (else this arm would be a no-op) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=plugin/test/supersede-mirror-carrier.test.mjs,plugin/test/supersede-mirror-carrier.test.mjs changed=-]
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: every line of the production carrier parses [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=- changed=plugin/test/rework-predictors.test.mjs,plugin/test/launch-settings.test.mjs]
 - run_id：wk-prod-anchor
-- session_id：6dd40cf6-14f7-4746-8388-bc0fa872b733
-- 已处置 → 见「融合红」小节：该红与上面 Finding 的实现无关，是 `active` 字面量与 develop 的 `achieved` 状态融合所致；已在 `plugin/test/supersede-mirror-carrier.test.mjs` 修掉并留负控制。
+- session_id：6218c224-7631-4dbc-b60e-42ddad385fb7
