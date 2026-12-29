@@ -34,14 +34,14 @@ Extend the existing report-service with a bounded analyzer seam at input buildin
 
 ## Acceptance Criteria
 
-- [x] `bash scripts/test.sh plugin/test/domain-history-runtime.test.mjs` exits 0; the same production runtime executes legacy claims and a registered domain replay analyzer, persists frozen plan/budgets/provenance, rejects unknown/unimplemented kinds and proves schema/kind/model/prompt/input cache isolation by changed-input controls.
+- [ ] `bash scripts/test.sh plugin/test/domain-history-runtime.test.mjs` exits 0; the same production runtime executes legacy claims and a registered domain replay analyzer, persists frozen plan/budgets/provenance, rejects unknown/unimplemented kinds and proves schema/kind/model/prompt/input cache isolation by changed-input controls.
 - [x] `bash scripts/test.sh plugin/test/domain-history-runtime.test.mjs` exits 0; real isolated detached subprocess tests obtain the durable run ID before completion, disconnect the caller without cancelling, observe explicit cancel at documented boundaries, exercise interrupted recovery, and require fresh IDs after failed/cancelled terminals.
 - [x] `bash scripts/test.sh plugin/test/domain-history-runtime.test.mjs` exits 0; golden anti-rollback cases verify old default claims schema, payload semantics/bytes where previously stable, latest eligibility/pointer and direct transport. Domain success/failure/cancel never changes the legacy latest, and malformed domain output or unavailable graph never becomes fake success/failure respectively.
 - [x] `node scripts/analysis/domain-history-runtime.mjs --check` exits 0 only after actual shared-runtime replay execution and persisted-artifact semantic checks; corrupt manifest/plan/cache-key/report and missing-implementation controls each yield named nonpass.
 
 ## Definition of Done
 
-- [x] Evidence records actual shared-service executions, durable IDs, frozen plan hashes, cache hit versus invocation counts, cancel/recovery terminals, default-claims comparison and exact command exits. No second runtime or background driver is introduced.
+- [ ] Evidence records actual shared-service executions, durable IDs, frozen plan hashes, cache hit versus invocation counts, cancel/recovery terminals, default-claims comparison and exact command exits. No second runtime or background driver is introduced.
 - [x] node:test cases run only through scripts/test.sh in isolated configured workspaces; detached children are bounded/reaped, tests make no live model calls and never invoke builds. The final implementation and checker, not a declared marker, satisfy all ACs.
 - [x] Shipping behavior is internally consistent when synthesis is not yet implemented: unsupported is explicit and cannot publish an empty domain artifact. Record dependency-direction and old-row preservation checks; do not modify external repo files or old goal/task records.
 
@@ -88,3 +88,17 @@ Create todo only; drivers choose readiness from the exact dependency chain. This
 - 未落地原因：task status=ready (not done)
 - run_id：wk-prod-anchor
 - session_id：a6d9db22-ad8e-43be-b31e-2c6673b54460
+
+## Independent Runtime Refutation Evidence
+
+2026-12-30 — Parent independently measured counterexamples against candidate `7e3335cd4` / implementation `db67a4b42`; supplied record: `/tmp/quay-q3-independent-refutation-20261230.json`. Each case used a fresh configured isolated temporary workspace; controls passed and fixtures were removed. Supported legacy prepare produced a queued run plus snapshot; replay registration and default/custom pure plans succeeded; real Q2 freeze/verify succeeded. No model calls, builds or code edits. Cloudpit peer technical review corroborates A/B/C as original Q3 scope, not authorization or a new requirement.
+
+A — `analyzer.ts:91,152-180,214-215; report-service.ts:1043-1093,1182`: implementation allows only legacy-claims/replay and transport none/replay; actualModel-shaped registration is refused (`unimplemented-kind`). Domain execute ignores existing async `options.call`/`ModelCaller`, synchronously decodes recorded answers and hardcodes no-model usage. Original shared transport requires a common async caller port exercised with a test fake for attempts/retry/usage/cancel/resume; pure synchronous decoding after returned text is fine. No production generator, real model call or shipping domain registration belongs in Q3.
+
+B — `report-service.ts:72-92,195-221; analyzer.ts:128-180`: prepare accepts raw tasks, not Q2 snapshot/acceptedPlan/budget; unconditional legacy freeze delivers `quay-report-snapshot/v1` without domain manifest/authority/selection/coverage/spans and invokes `adapter.plan` without budget. Valid accepted custom 12000/2000 planning differs from persisted default 60000/8000. Original accepted handoff needs explicit approved artifact/plan/reference plus protection inputs and binding, not ignored arbitrary extra fields; preserve exact budgets through prepare→disk readback→fake-async execute→status/artifact and retain legacy compatibility.
+
+Within B, `analyzer.ts:459-489`: contextTokens=100/outputReserveTokens=8000 incorrectly returns ok with 4202/4152 tokens per shard because capacity adds context+reserve. Existing planner semantics put reserve INSIDE total context; impossible budgets require named refusal and boundary/recovery checks against accepted protection values, not a new arbitrary threshold.
+
+C — `report-service.ts:195-207`: snapshot write at 201 precedes kind resolution at 206. Unknown and shipping-unsupported kinds each leave snapshot JSON but no run despite named refusal; the checker only checks zero manifests. Validate before snapshot/run/artifact/latest writes and check complete directory deltas, without GC/deleting others' inputs; legitimately owned plan artifacts have a separate contract.
+
+Disposition: historical 17-test/13-checker greens remain recorded as replay-only mechanics, not proof of A/B/C or complete Q3. Only contradicted existing AC1 and DoD1 are unchecked; wording and all other boxes remain unchanged. These are original user-approved shared transport, Q2 accepted-plan/budget and named-refusal obligations, not added ACs. Q3 is not done; Q4 remains blocked. Q4 THSR prompt/codec/semantic-generator work remains Q4. This edit changes no code, tests, model, lifecycle or retry configuration.
