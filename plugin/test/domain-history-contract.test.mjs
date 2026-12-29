@@ -463,6 +463,9 @@ test("every source state is accepted in its own shape, and the states cannot be 
 // now a POSITIVE arm of the shipping validator — and each keeps its negative controls.
 test("honest read-failure, partial truncation and the full THSR payload are representable, and cannot be faked", () => {
   const bundle = JSON.parse(fixtureRaw);
+  // The per-item authority vocabulary is the contract's, not the fixture's: pin it here so a
+  // silent widening/narrowing of `evidenceType` reds this arm.
+  assert.deepEqual([...C.EVIDENCE_TYPES], ["mechanical", "model", "proposed"]);
 
   // ── (1) an attempted read that was REFUSED, and a source whose window rotated away ─────────
   const readFailed = bundle.cases["coverage-read-failed-and-rotation"].document;
@@ -910,6 +913,7 @@ test("capability probe (subprocess): zero model/launcher calls, no run or latest
   // Machine fields come from the contract module, not from a retyped table.
   const surface = C.describeDomainContract();
   assert.deepEqual(document.contract.sourceStates, surface.sourceStates);
+  assert.deepEqual(document.contract.evidenceTypes, surface.evidenceTypes);
   assert.deepEqual(document.contract.sourceKinds, surface.sourceKinds);
   assert.deepEqual(document.contract.fieldAuthorities, surface.fieldAuthorities);
   assert.deepEqual(document.contract.clockBases, surface.clockBases);
