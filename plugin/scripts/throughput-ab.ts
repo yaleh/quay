@@ -4560,10 +4560,30 @@ function readArtifactComplexityBuckets(artifactPath: string): unknown[] {
 //                                                 must not share a shape with "safe to replace")
 //   * `--force`                                 ⇒ the operator's explicit override; the write happens
 //                                                 and says so on stderr.
+//
+// ── DESTINATION OWNERSHIP (AC-977, gap-goal918-canonical-carrier-install-guard) ─────────────────
+// The invariants above judge WHETHER the fresh document may replace the incumbent's bytes. None of
+// them judge WHERE it is being installed, and that is a separate axis with a separate failure: a
+// measurement run inside a task worktree is INTERNALLY self-consistent (its `producerBinding` sha
+// really is that worktree's blob, `doc.root` really is that worktree), so it passed every check
+// here and was still wrong the moment it landed on the CANONICAL `<root>/.quay/throughput-ab.json`
+// — the canonical workspace then advertises a reading produced by a producer that exists on no
+// production branch, and AC-977's criterion goes red for a reason no writer was responsible for.
+// So when — and only when — `--out` has the canonical carrier's shape `<X>/.quay/throughput-ab.json`,
+// the document's own `root` must BE the workspace `X`:
+//   * `root` matches `X` (both `realpath`'d)      ⇒ this axis has no objection, fall through
+//   * `root` names a DIFFERENT workspace          ⇒ REFUSE `carrier-root-does-not-own-destination`
+//   * `root` missing / not a string / not absolute ⇒ REFUSE `carrier-root-unreadable`
+// ⛔ Three values, not two: "read a root and it does not own this destination" must never share a
+// shape with "there was no readable root to compare" (硬规则 3b) — and neither may be spelled as
+// "compare nothing, therefore allow". `--force` overrides all three, exactly like the arms above.
+// `--out /tmp/scratch.json` has no workspace claim to check, so this axis stays silent there.
 
 export const WRITE_REFUSAL = {
   wouldDowngradeEvaluated: "write-refused-would-downgrade-evaluated-carrier",
   incumbentUnreadable: "write-refused-incumbent-carrier-unreadable",
+  rootDoesNotOwnDestination: "carrier-root-does-not-own-destination",
+  rootUnreadable: "carrier-root-unreadable",
 } as const;
 export type WriteRefusalToken = (typeof WRITE_REFUSAL)[keyof typeof WRITE_REFUSAL];
 
@@ -4579,15 +4599,103 @@ export interface WriteGuardVerdict {
   overrode: boolean;
 }
 
+/** The workspace that owns a canonical carrier destination — `<X>/.quay/throughput-ab.json` ⇒ `X`.
+ *  Returns `null` for any other `--out` shape: a scratch artifact makes no workspace claim, so the
+ *  ownership axis has no opinion about it. */
+function canonicalDestinationRoot(outPath: string): string | null {
+  const out = path.resolve(outPath);
+  if (path.basename(out) !== "throughput-ab.json") return null;
+  const quayDir = path.dirname(out);
+  if (path.basename(quayDir) !== ".quay") return null;
+  return path.dirname(quayDir);
+}
+
+/** A directory's canonical (symlink-free) absolute form, WITHOUT requiring it to exist: the longest
+ *  existing ancestor is `realpath`'d and the not-yet-created tail is appended verbatim. Both sides of
+ *  the ownership comparison go through this, so (a) a symlinked destination path cannot smuggle a
+ *  foreign root past the check, and (b) two spellings of the SAME directory (`/home/x` vs a
+ *  `realpath`'d `/data/home/x`, say) compare equal instead of being refused as strangers. */
+function canonicalDirForm(p: string): string {
+  const abs = path.resolve(p);
+  const tail: string[] = [];
+  let head = abs;
+  for (;;) {
+    let real: string;
+    try {
+      real = fs.realpathSync(head);
+    } catch {
+      const parent = path.dirname(head);
+      if (parent === head) return abs; // no existing ancestor at all — the lexical form is all we have
+      tail.push(path.basename(head));
+      head = parent;
+      continue;
+    }
+    return tail.length ? path.join(real, ...tail.reverse()) : real;
+  }
+}
+
 /** Judge ONE write of `doc` onto `outPath`. Pure except for reading the incumbent's bytes — never
  *  writes, so a refusal leaves the carrier byte-identical by construction (the criterion asserts
  *  this byte-for-byte). */
 export function judgeCarrierWrite(
   outPath: string,
-  doc: { evaluated?: unknown; reason?: unknown },
+  doc: { evaluated?: unknown; reason?: unknown; root?: unknown },
   opts: { force?: boolean } = {},
 ): WriteGuardVerdict {
   const forced = opts.force === true;
+  // Destination ownership runs FIRST: it is a property of the document vs. the path, independent of
+  // whether an incumbent happens to exist (the observed defect installed a foreign-root carrier onto
+  // a path with no incumbent at all).
+  const destinationRoot = canonicalDestinationRoot(outPath);
+  if (destinationRoot !== null) {
+    const destination = canonicalDirForm(destinationRoot);
+    const rawRoot = doc?.root;
+    if (typeof rawRoot !== "string" || rawRoot.trim() === "" || !path.isAbsolute(rawRoot)) {
+      const detail =
+        `the carrier's root is unreadable (${JSON.stringify(rawRoot ?? null)} — expected an absolute path) ` +
+        `so it cannot be proved to own the destination ${destination}`;
+      return forced
+        ? {
+            allowed: true,
+            reason: null,
+            detail: `--force: installing a carrier whose root is UNREADABLE onto ${destination} — ${detail}`,
+            incumbentEvaluated: null,
+            forced,
+            overrode: true,
+          }
+        : {
+            allowed: false,
+            reason: WRITE_REFUSAL.rootUnreadable,
+            detail: `${detail}; refusing to install a carrier of unknown provenance — rerun with --force to override`,
+            incumbentEvaluated: null,
+            forced,
+            overrode: false,
+          };
+    }
+    const carrierRoot = canonicalDirForm(rawRoot);
+    if (carrierRoot !== destination) {
+      const detail =
+        `the carrier was measured at root ${carrierRoot} but the destination ${destination} belongs to another ` +
+        `workspace; a reading produced elsewhere (e.g. inside a task worktree) must not become a workspace's own carrier`;
+      return forced
+        ? {
+            allowed: true,
+            reason: null,
+            detail: `--force: installing a carrier measured at ${carrierRoot} onto ${destination} — ${detail}`,
+            incumbentEvaluated: null,
+            forced,
+            overrode: true,
+          }
+        : {
+            allowed: false,
+            reason: WRITE_REFUSAL.rootDoesNotOwnDestination,
+            detail: `${detail} — refusing; the carrier's bytes are unchanged. Re-measure with --root ${destination}, or rerun with --force to override`,
+            incumbentEvaluated: null,
+            forced,
+            overrode: false,
+          };
+    }
+  }
   if (!fs.existsSync(outPath)) {
     return {
       allowed: true,
