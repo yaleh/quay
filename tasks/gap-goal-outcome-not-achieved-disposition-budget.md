@@ -2,7 +2,7 @@
 id: gap-goal-outcome-not-achieved-disposition-budget
 title: goalOutcome 的 not-achieved 必须点名裁定它的 draft GOAL 并携带 (consecutiveRounds,
   maxConsecutiveRounds) 有界重测预算（AC-1100 现在就是红的）
-status: todo
+status: ready
 labels:
   - gap
   - defect
