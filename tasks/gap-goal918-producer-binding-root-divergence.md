@@ -79,6 +79,7 @@ gate 事件同证：`2026-12-29T01:29:20Z` 与 `01:41:53Z` 两次 fail，reason 
 
 - plugin/scripts/throughput-ab.ts
 - plugin/test/throughput-ab.test.mjs
+- plugin/test/goal-outcome-contradicted-achieved.test.mjs
 - goals/AC-968-goal-918-的主指标必须在生产载体上被测量-完整验收后-landed-tasks-h-的-a-b-读数-boots.md
 - goals/AC-973-goal-918-的护栏必须在与主指标同一生产载体上被读出-首次落地率-worker-rounds-per-task-p.md
 - goals/AC-974-goal-918-的退出条件-点估计至少-10-必须由两臂重算-相对提升-10-且与载体自带-claim-对账-而不只判.md
@@ -161,11 +162,31 @@ before（主检出，改变之前）：
 - `git diff develop -- plugin/scripts/throughput-ab.ts | grep judgeCarrierWrite` ⇒ 空（写侧未动，未重做 `root≠目的地` 判据）。
 - `git diff develop --stat -- 'goals/AC-982*'` ⇒ 空（AC-982 判据文本未改）。
 
+### 落地前复验（2026-12-29T03:4xZ，merge develop 14 提交之后）
+
+第一次 fan-in 的 suite 红，**不是**本任务判据的失败，而是同一守卫在一条 develop 夹具上的正确行为：
+
+- 红：`plugin/test/goal-outcome-contradicted-achieved.test.mjs` 的 `(d)`/`(d2)`/`(e)` 三条 ⇒ `premise: the reading was measured (AC-973: not-evaluated (declared): acceptance failed (exit 3) — carrier not evaluated — branch-scoped carrier root: this carrier declares root="/home/yale/work/quay-worktrees/gap-goal918-producer-binding-root-divergence" …)`。
+- 成因：该文件的 `carrierDoc()` 把载体自述 `root` 写成 `REPO_ROOT`（= **本次运行所在的检出**）。在任务 worktree 里跑，那就是一个 linked worktree ⇒ 步骤 3 的新臂按 `branch-scoped carrier root` 拒绝。**即夹具自己制造了本次事故的载体形状**，而它此前只因 suite 恰好在主检出跑才绿 —— 与「恢复面靠载体恰好躺在 canonical 路径」是同一个依赖。
+- 修法（同源，不是放宽守卫）：`carrierDoc()` 改为 `root: WORKSPACE_ROOT`（`git -C REPO_ROOT rev-parse --path-format=absolute --git-common-dir` 的父目录 = 该检出所属的工作区；主检出下等于 `REPO_ROOT`），并用本任务新增的声明字段把身份读根独立出来：`producerBinding.producerRoot: REPO_ROOT`。判据文本、断言、两臂语义**一字未改**；改的是「载体自述哪个根」这件事实。
+- 读数（同一 worktree，修复后）：`node --test plugin/test/goal-outcome-contradicted-achieved.test.mjs` ⇒ `# pass 8 / # fail 0`。
+
+复验读数（eval root 已随 develop 前进；sha 因此与上文 0b9d0143 不同，非矛盾）：
+
+- eval root 生产者：`git -C /data/home/yale/work/quay hash-object plugin/scripts/throughput-ab.ts` ⇒ `1fbfe799f0db7de7180dca7386342ef33dd86b0f`（主检出头 `03ee4575e`）。
+- 复验前载体：`{"root":"/data/home/yale/work/quay","producerRoot":null（键缺失）, "sha":"1fbfe799f0db7de7180dca7386342ef33dd86b0f","generatedAt":"2026-12-29T03:35:45.962Z"}`。
+- 重测 M3（分支代码 / eval root 作 `--root`）⇒ exit 0，stdout `throughput-ab: evaluated baseline=1.611111 candidateLanded=452 candidate=1.1452282003832612 ciLow=-0.7831649445401219 guardrails=violated capacity=comparable (slotHoursRatio=5.130243055555556) …`；载体 `generatedAt="2026-12-29T03:41:27.765Z"`、`readAt="2026-12-29T03:40:52.193Z"`、`root="/data/home/yale/work/quay"`、`producerBinding={producerSha:"1fbfe799f0db…", producerRoot:"/data/home/yale/work/quay", reason:null}`、`evaluated=true`。
+- AC1 复验：`goal gate AC-982 --root /data/home/yale/work/quay` ⇒ **exit 0 / verdict=pass / reason `acceptance passed (exit 0)`**（timestamp `2026-12-29T03:41:44.045Z`，evaluationRoot `/data/home/yale/work/quay`，durationMs `7619.74`）。
+- AC2 复验（sha=40 个 0）：四条各 **exit 3**，首行 stderr 逐字 `carrier not evaluated — produced by plugin/scripts/throughput-ab.ts@000000000000 but the producer on disk is 1fbfe799f0db -> re-measure before judging this carrier`。
+- AC3 复验（`root=<本任务 worktree>`，`producerSha=1fbfe799f0db…` 真值）：四条各 **exit 3**，首行 stderr 逐字 `carrier not evaluated — branch-scoped carrier root: this carrier declares root="/data/home/yale/work/quay-worktrees/gap-goal918-producer-binding-root-divergence" which is a LINKED WORKTREE (git-dir "/data/home/yale/work/quay/.git/worktrees/gap-goal918-producer-binding-root-divergence" != git-common-dir "/data/home/yale/work/quay/.git"), i.e. a branch-scoped reading, not a workspace measurement -> re-measure at the workspace root before judging this carrier`。
+- AC4 复验：`jq -r '.producerBinding.producerRoot'` ⇒ `/data/home/yale/work/quay`；`--test-name-pattern 'producerRoot'` 的那两条测试 ⇒ `# pass 2 / # fail 0`。
+- AC5 复验：`node --test plugin/test/throughput-ab.test.mjs` ⇒ `# pass 76 / # fail 0`（merge develop 后 test 数由 73 增至 76）。
+
 ### DoD 补充读数
 
 - **同源内联**：四条 criterion 的守卫块逐字相同；新测试 `the four measurement criteria carry the identical declared-producerRoot guard` 用 `yaml` 解析四条记录（与 goal store 同一个序列化器）抽出守卫块并两两比对，同时要求块内含 `pb.producerRoot` / `branch-scoped carrier root` / `LINKED WORKTREE` / `produced by plugin/scripts/throughput-ab.ts@` —— 任一条丢新臂、丢守卫或只改三条，这条测试就红。
-- **与写侧邻任务不重复**：`gap-goal918-canonical-carrier-install-guard` 此刻仍是 `ready`，没有做过 canonical 重测 ⇒ 本任务的 M1/M2 是这次重测的记录（不是重做它的判据）。本任务未改 `judgeCarrierWrite`、未改 AC-977 判据文本。
-- **恢复 ≠ 修复**：M1/M2 只让载体**当下**自洽（`root == producerRoot == eval root`，`producerSha` == 主检出 blob）。下一次「在 worktree 里产出 → 装进 canonical 路径」仍会产生同一形状的载体；承担它的是步骤 3 的具名拒绝（AC3 的实跑读数：同样一份 carrier 在修前 exit 1、修后 exit 3），**不是**这次重测。另：M2 之后本任务一落到 develop，主检出的 producer blob 就会变，canonical 载体的 `producerSha` 随之变旧 —— 这是「恢复」的一次性本质，refresh routine 会按 `producerIdentityForcesRemeasure` 重测；而 AC-982 的 matched 臂那时仍绿，因为它按 `producerRoot`（= eval root）解析，不再看载体躺在哪。
+- **与写侧邻任务不重复**：`gap-goal918-canonical-carrier-install-guard` 已按 develop 落地（`b7f5adb8e throughput-ab: refuse a carrier whose root does not own its destination`），本任务 merge develop 后**未改** `judgeCarrierWrite`、未改 AC-977 判据文本（`git diff develop -- plugin/scripts/throughput-ab.ts | grep judgeCarrierWrite` 空）；M1/M2/M3 是该任务之外的一次性 canonical 重测记录。
+- **恢复 ≠ 修复**：M1/M2/M3 只让载体**当下**自洽（`root == producerRoot == eval root`，`producerSha` == 主检出 blob）。下一次「在 worktree 里产出 → 装进 canonical 路径」仍会产生同一形状的载体；承担它的是步骤 3 的具名拒绝（AC3 的实跑读数：同样一份 carrier 在修前 exit 1、修后 exit 3），**不是**这次重测。另：本任务一落到 develop，主检出的 producer blob 就会变（`1fbfe799f` → 落地点），canonical 载体的 `producerSha` 随之变旧 —— 这是「恢复」的一次性本质，refresh routine 会按 `producerIdentityForcesRemeasure` 重测；而 AC-982 的 matched 臂那时仍绿，因为它按 `producerRoot`（= eval root）解析，不再看载体躺在哪。
 - **ADR-007 暗轴（一条声明，不是读数）**：
   - L_D 该轴仍暗,理由: 本任务只改四条判据的内联守卫文本与 `producerBinding` 的一个声明字段（无新增模块依赖、无拆分/合并任何 god-package），本轮未运行 archguard 的 L_D/L_G 探针，故没有本任务的 L_D 读数。
 
@@ -174,5 +195,6 @@ before（主检出，改变之前）：
 **2026-12-29T02:57:01.910Z — worker 未落地（exited-not-landed）**
 
 - 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: premise: the reading was measured (AC-973: not-evaluated (declared): acceptance failed (exit 3) — carrier not evaluated — branch-scoped carrier root: this carrier declares root="/data/home/yale/work/quay-worktrees/gap-goal918-producer-binding-root-divergence" which is a LINKED WORKTREE (git-dir "/data/home/yale/work/quay/.git/worktrees/gap-goal918-producer-binding-root-divergence" != git-common-dir "/data/home/yale/work/quay/.git"), i.e. a branch-scoped reading, not a workspace measurement -> re-measure at the workspace root before judgi) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/goal-outcome-contradicted-achieved.test.mjs,plugin/test/goal-outcome-contradicted-achieved.test.mjs,plugin/test/goal-outcome-contradicted-achieved.test.mjs,plugin/test/goal-outcome-contradicted-achieved.test.mjs changed=-]
+- 处理：该红是 develop 夹具 `carrierDoc()` 把载体 `root` 写成「当前检出」造成的（在 linked worktree 里即触发本任务的具名拒绝）；已在同一会话内改为声明工作区根 + `producerRoot`，`.quay` 之外无其它改动。见 Evidence「落地前复验」。
 - run_id：wk-prod-anchor
 - session_id：ef5334b0-3c42-413c-87e3-9365d60a0fce
