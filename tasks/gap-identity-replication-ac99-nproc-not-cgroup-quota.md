@@ -2,7 +2,7 @@
 id: gap-identity-replication-ac99-nproc-not-cgroup-quota
 title: "`AC99` 红：`resource-gate.sh`/`process-budget.sh --json` 的
   `load_threshold` 读宿主 nproc 而非 cgroup 配额"
-status: todo
+status: ready
 labels:
   - gap
 parent: null
