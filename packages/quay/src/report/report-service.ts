@@ -25,15 +25,42 @@
 import { createSemanticStore } from "../semantic/semantic-store.ts";
 import type { TaskLike } from "../semantic/semantic-fingerprint.ts";
 import path from "node:path";
-import { freezeTaskReading, readFrozenSnapshot, writeFrozenSnapshot, REPORT_LAYOUT, type FrozenSnapshot } from "./report-snapshot.ts";
+import { freezeTaskReading, readFrozenSnapshot, sha256Hex, writeFrozenSnapshot, REPORT_LAYOUT, type FrozenSnapshot } from "./report-snapshot.ts";
 import { planMapReduce, type MapReducePlan, type PlannerBudget } from "./report-planner.ts";
 import { buildReportUnits, deterministicExecute, executeWithModel, REPORT_CANCELLED_MESSAGE, verifyClaims, type BuiltUnits, type CitationVerification, type ModelCall, type ReportCoverage, type ReportItem, type ReportTaskRow, type SectionItem } from "./report-map-reduce.ts";
-import { assessLatestEligibility, computeReportId, readReport, writeReport, type ReportDocument } from "./report-run-store.ts";
+import { assessLatestEligibility, computeReportId, readReport, writeAnalyzerArtifact, writeReport, type ReportDocument } from "./report-run-store.ts";
 import { makeRunId, createRunManifest, readRun, reportRunProvenance, writeRun } from "./run-store/run-manifest.ts";
 import { danglingStartedPhase, executorAlive, resumedFromPhaseOf } from "./run-store/run-recovery.ts";
 import { isCancelRequested } from "./run-store/cancel-fact.ts";
-import { writeLatest } from "./run-store/latest-pointer.ts";
-import { DETERMINISTIC_SYNTHESIS, RUN_STEPS, emptyProgress, tokenReading, type ContractVersions, type ModelCallRecord, type RunManifest, type RunRecovery, type RunStep, type SynthesisPlan, type TokenReading } from "./run-store/types.ts";
+import { writeAnalyzerLatest, writeLatest } from "./run-store/latest-pointer.ts";
+import { analyzerShardCacheKey, readAnalyzerShard, writeAnalyzerShard, ANALYZER_SHARD_SCHEMA, type AnalyzerShardIdentity } from "./run-store/model-shards.ts";
+import { analyzerReportFilePath } from "./run-store/layout.ts";
+import {
+  LEGACY_CLAIMS_KIND,
+  dispatchAnalyzerAdapter,
+  isAnalyzerRefusal,
+  refuseAnalyzer,
+  shippingAnalyzerAdapters,
+  type AnalyzerAdapter,
+  type AnalyzerAdapterRegistry,
+  type AnalyzerPlan,
+  type AnalyzerRefusal,
+} from "../semantic/domain-history/analyzer.ts";
+import {
+  DETERMINISTIC_SYNTHESIS,
+  RUN_STEPS,
+  emptyProgress,
+  tokenReading,
+  type AnalyzerRunState,
+  type AnalyzerShardPlan,
+  type ContractVersions,
+  type ModelCallRecord,
+  type RunManifest,
+  type RunRecovery,
+  type RunStep,
+  type SynthesisPlan,
+  type TokenReading,
+} from "./run-store/types.ts";
 import { createReportModelCall, resolveReportModelHostArgv } from "./report-model-call.ts";
 import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE, reportJobProvenance, reportTransportFor, SERVED_MODEL_NOT_READ } from "../core/profile-roles.ts";
 import { resolveExtractionNamespace } from "./report-namespace.ts";
@@ -54,12 +81,114 @@ export interface PrepareRunOptions {
   /** HOW this run synthesises. Omitted ⇒ deterministic (zero model calls). Recorded on the manifest
    *  so the detached child executes under the SAME plan the caller asked for. */
   synthesis?: SynthesisPlan;
+  /** WHICH analyzer executes (GOAL-932 / AC-1103). Omitted ⇒ the legacy claims analyzer, whose
+   *  behaviour and carriers are unchanged. A kind this runtime has no EXECUTABLE adapter for is a
+   *  named refusal at prepare time — ⛔ never a run that would later publish an empty report. */
+  analyzerKind?: string;
+  /** The analyzer adapters this process may execute. Omitted ⇒ the SHIPPING registry, which carries
+   *  the legacy claims path and NOTHING else: a domain run is therefore only reachable when a caller
+   *  registers its own (recorded-answer) adapter — 「不是发货能力」 is the point. */
+  analyzerAdapters?: AnalyzerAdapterRegistry;
+}
+
+/** A NAMED analyzer refusal. It carries the seam's closed `code`, so a caller (and the CLI's exit
+ *  code) can tell 「问错了 kind」 from 「这个 kind 还不能运行」 without parsing prose. */
+export class AnalyzerRefusalError extends Error {
+  readonly code: string;
+  readonly subject: string;
+  constructor(refusal: AnalyzerRefusal) {
+    super(`${refusal.code}: ${refusal.subject}: ${refusal.reason}`);
+    this.name = "AnalyzerRefusalError";
+    this.code = refusal.code;
+    this.subject = refusal.subject;
+  }
 }
 
 export interface PreparedRun {
   run: RunManifest;
   snapshot: FrozenSnapshot;
   runId: string;
+}
+
+/** The legacy claims analyzer's codec identity. It is the report codec the claims pipeline has
+ *  always used; recorded on the manifest so an analyzer run and a claims run are distinguishable
+ *  (⛔ an omitted field would make the two shapes identical). */
+export const CLAIMS_ANALYZER_REGISTRATION_ID = "analyzer/claims-grounded-report/v1";
+export const CLAIMS_ANALYZER_SCHEMA = "quay-report/v1";
+export const CLAIMS_CODEC_VERSION = "quay-report-codec/v1";
+export const CLAIMS_PROMPT_VERSION = "quay-report-prompt/v1";
+
+/** The analyzer block a run is created with. An omitted kind yields the LEGACY claims state, whose
+ *  plan/frozen-input slots stay `null` until (and unless) the claims phases fill them: the claims
+ *  pipeline plans via `planMapReduce`, not via this seam. */
+function initialAnalyzerState(kind: string, adapter: AnalyzerAdapter | null): AnalyzerRunState {
+  if (adapter === null) {
+    return {
+      kind: LEGACY_CLAIMS_KIND,
+      registrationId: CLAIMS_ANALYZER_REGISTRATION_ID,
+      schema: CLAIMS_ANALYZER_SCHEMA,
+      producerVersion: CLAIMS_PROMPT_VERSION,
+      codecVersion: CLAIMS_CODEC_VERSION,
+      promptVersion: CLAIMS_PROMPT_VERSION,
+      implementation: "legacy-claims",
+      transport: { mode: "none", reason: "the legacy claims analyzer runs the report service's own map/reduce path; this seam does not carry its shards" },
+      frozenInput: null,
+      plan: null,
+      cacheIdentity: null,
+      shards: null,
+      publication: null,
+      latest: null,
+      refusal: null,
+    };
+  }
+  return {
+    kind: adapter.kind,
+    registrationId: adapter.registrationId,
+    schema: adapter.schema,
+    producerVersion: adapter.producerVersion,
+    codecVersion: adapter.codecVersion,
+    promptVersion: adapter.promptVersion,
+    implementation: adapter.implementation,
+    transport: adapter.transport,
+    frozenInput: null,
+    plan: null,
+    cacheIdentity: null,
+    shards: null,
+    publication: null,
+    latest: null,
+    refusal: null,
+  };
+}
+
+/**
+ * Resolve the analyzer a PREPARE (or an execute) must use.
+ *
+ * The two registries answer two different questions and are both consulted: the CAPABILITY registry
+ * says whether the kind is a contract kind at all (`unknown-kind`) and whether this Quay can run it
+ * (`unimplemented-kind`), while the ADAPTER registry says whether *this process* has executable code
+ * for it (`unregistered-kind`). The shipping adapter registry carries no domain adapter, so the
+ * default path refuses a domain run by name — the capability lie this task must not introduce.
+ */
+export function resolveAnalyzerAdapterFor(
+  registry: AnalyzerAdapterRegistry,
+  kind: string | null | undefined,
+): { ok: true; adapter: AnalyzerAdapter | null } | AnalyzerRefusal {
+  const requested = kind ?? LEGACY_CLAIMS_KIND;
+  if (requested === LEGACY_CLAIMS_KIND) return { ok: true, adapter: null };
+  const dispatched = dispatchAnalyzerAdapter(registry, requested);
+  if (isAnalyzerRefusal(dispatched)) {
+    // A contract kind with no executable adapter is 「本运行时没有可执行的适配器」 — named, and
+    // distinct from a typo (which `dispatchAnalyzerAdapter` already reports as `unknown-kind`).
+    if (dispatched.code === "unregistered-kind") {
+      return refuseAnalyzer(
+        "unimplemented-kind",
+        requested,
+        `${dispatched.reason}; this runtime executes only the legacy claims analyzer in its shipping registry (a registered domain GENERATOR arrives with a later cohort — recording answers by hand cannot be read as generation)`,
+      );
+    }
+    return dispatched;
+  }
+  return { ok: true, adapter: dispatched.value };
 }
 
 /** Freeze the store ONCE and persist the run in `queued` — the step every execution path shares. */
@@ -71,6 +200,26 @@ export function prepareReportRun(options: PrepareRunOptions): PreparedRun {
   );
   writeFrozenSnapshot(options.root, snapshot);
   const runId = options.runId ?? makeRunId(now);
+  // ── THE ANALYZER IS RESOLVED BEFORE ANYTHING IS PERSISTED ──────────────────────────────────
+  // A refusal here leaves NO run on disk: 「问了一个跑不了的 kind」 does not mint a durable id that a
+  // later reader could mistake for a run in progress.
+  const resolved = resolveAnalyzerAdapterFor(options.analyzerAdapters ?? shippingAnalyzerAdapters(), options.analyzerKind);
+  if (isAnalyzerRefusal(resolved)) throw new AnalyzerRefusalError(resolved);
+  const adapter = resolved.adapter;
+  const analyzer = initialAnalyzerState(options.analyzerKind ?? LEGACY_CLAIMS_KIND, adapter);
+  // ── THE FROZEN PLAN IS ACCEPTED *BEFORE* PREPARE RETURNS (Plan 4) ─────────────────────────
+  // A detached start must hand back a run whose plan/budgets/frozen-input are already durable, so
+  // the child executes what the caller accepted — ⛔ it never re-plans. A plan that cannot be built
+  // (unreadable input, a shard that does not fit the budget) is a named refusal here, too.
+  if (adapter !== null) {
+    const frozen = adapter.buildFrozenInput(snapshot);
+    if (isAnalyzerRefusal(frozen)) throw new AnalyzerRefusalError(frozen);
+    const planned = adapter.plan(frozen.value);
+    if (isAnalyzerRefusal(planned)) throw new AnalyzerRefusalError(planned);
+    analyzer.frozenInput = { inputHash: frozen.value.inputHash, observedThrough: frozen.value.observedThrough, rows: frozen.value.rows };
+    analyzer.plan = { fingerprint: planned.value.fingerprint, budget: planned.value.budget, estimatedTokens: planned.value.estimatedTokens, shards: planned.value.shards };
+    analyzer.cacheIdentity = analyzerCacheIdentity(adapter, planned.value.fingerprint);
+  }
   const run = createRunManifest({
     runId,
     snapshotId: snapshot.snapshotId,
@@ -79,9 +228,23 @@ export function prepareReportRun(options: PrepareRunOptions): PreparedRun {
     execution: options.execution ?? "inline",
     now,
     synthesis: options.synthesis ?? DETERMINISTIC_SYNTHESIS,
+    analyzer,
   });
   writeRun(options.root, run);
   return { run, snapshot, runId };
+}
+
+/** The shard cache identity axes a run's shards are keyed under (Plan 3). Computed once, persisted
+ *  on the manifest, and re-derived on every execution from the SAME inputs. */
+export function analyzerCacheIdentity(adapter: AnalyzerAdapter, planFingerprint: string): AnalyzerRunState["cacheIdentity"] {
+  return {
+    kind: adapter.kind,
+    schema: adapter.schema,
+    codecVersion: adapter.codecVersion,
+    promptVersion: adapter.promptVersion,
+    model: adapter.modelIdentity(),
+    planFingerprint,
+  };
 }
 
 export interface ExecuteRunOptions {
@@ -115,6 +278,11 @@ export interface ExecuteRunOptions {
    *  keeps it current」. The value comes from the CALLER that knows the schedule (the report-refresh
    *  routine passes its own interval); the service never invents one. */
   refreshIntervalMinutes?: number | null;
+  /** The analyzer adapters THIS process may execute. Omitted ⇒ the shipping registry (legacy claims
+   *  only), so an analyzer run resumed in a fresh process must be handed its adapter explicitly —
+   *  ⛔ a replay adapter is never silently invented from the manifest (an answer the caller did not
+   *  record would be a fabricated reading). */
+  analyzerAdapters?: AnalyzerAdapterRegistry;
 }
 
 export type ReportModelSpawn = NonNullable<Parameters<typeof createReportModelCall>[0]["spawn"]>;
@@ -313,6 +481,34 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
   const checkCancel = (): void => {
     if (cancelCheck()) throw new ReportCancelled("a cancellation request was observed at a phase boundary");
   };
+
+  // ── WHICH ANALYZER EXECUTES IS THE MANIFEST'S DECISION (GOAL-932 / AC-1103) ─────────────────
+  // ONE runtime: the ownership, executor-liveness, resume bookkeeping, phase records, cancel fact and
+  // terminal `finalise` above/below are SHARED. The analyzer branch only supplies the middle of the
+  // phase sequence (frozen input → accepted plan → shards → deterministic reduce → contract
+  // validation → kind-isolated publication). ⛔ There is no second driver, no second store and no
+  // second retry loop: a failure/cancel thrown here lands in the SAME catch below.
+  //
+  // An analyzer run needs its EXECUTABLE adapter in THIS process. The shipping registry carries only
+  // the legacy claims path, so a run whose manifest names another kind without an adapter is refused
+  // by name — ⛔ never executed as claims and never published as an empty artifact.
+  const manifestAnalyzerKind = run.analyzer?.kind ?? LEGACY_CLAIMS_KIND;
+  if (manifestAnalyzerKind !== LEGACY_CLAIMS_KIND) {
+    return await executeAnalyzerRun({
+      root,
+      run,
+      snapshot,
+      now,
+      begin,
+      finish,
+      checkpoint,
+      checkCancel,
+      options,
+      resuming,
+      resumedFromPhase,
+      startedAll,
+    });
+  }
 
   try {
     checkCancel();
@@ -719,6 +915,280 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     }
     if (err instanceof ReportCancelled || message === REPORT_CANCELLED_MESSAGE) {
       return finalise(root, run, "cancelled", { now, error: null, report: null, cancelled: true, usage: run.usage, startedAll, note: err instanceof ReportCancelled ? message : "cancellation was observed between model calls" });
+    }
+    return finalise(root, run, "failed", { now, error: message, report: null, cancelled: false, usage: run.usage, startedAll });
+  }
+}
+
+// ── THE ANALYZER PHASES (GOAL-932 / AC-1103) ─────────────────────────────────────────────────
+//
+// This is the SAME run, the SAME manifest writer, the SAME cancel fact, the SAME phase recorder and
+// the SAME terminal `finalise` as the claims path — only the middle of the phase sequence differs,
+// because a registered analyzer owns its codec, its plan and its artifact. The five honesty rules
+// this function exists to keep:
+//
+//   1. THE ACCEPTED PLAN IS THE ONE THAT RUNS. `prepareReportRun` persisted the frozen input + plan
+//      (and the detached start returned it), so execution RECOMPUTES the same plan from the same
+//      frozen snapshot and refuses by name if it differs (`plan-fingerprint-mismatch`). ⛔ It never
+//      silently re-plans against a shifted corpus and never swaps budgets.
+//   2. A CACHE HIT IS NOT AN INVOCATION. `reused` and `replayed` are separate counts, written to the
+//      shard cache only when a shard was really answered.
+//   3. THE CONTRACT JUDGES THE ARTIFACT. Validation is the analyzer's own `validate` (the domain
+//      contract's `validateDomainReport`), ⛔ never a second shape check here.
+//   4. KIND-ISOLATED PUBLICATION. The artifact lives beside `run.json`; the pointer is
+//      `analyzers/<kind>/latest.json`. The legacy claims `latest.json` and the GOAL-920 carrier are
+//      NOT touched by this path — a domain success/failure/cancel cannot move them.
+//   5. A FAILURE LEAVES EVIDENCE AND THE PREVIOUS LATEST. No artifact on failure, no pointer move.
+
+interface AnalyzerExecutionContext {
+  root: string;
+  run: RunManifest;
+  snapshot: FrozenSnapshot;
+  now: () => Date;
+  begin: (step: RunStep) => number | null;
+  finish: (step: RunStep, attempt: number | null, tokens: TokenReading, note: string | null) => void;
+  checkpoint: (step: RunStep) => void;
+  checkCancel: () => void;
+  options: ExecuteRunOptions;
+  resuming: boolean;
+  resumedFromPhase: RunStep | null;
+  startedAll: number;
+}
+
+async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<ExecuteRunResult> {
+  const { root, run, snapshot, now, begin, finish, checkCancel, options, startedAll } = context;
+  const state = run.analyzer;
+  if (!state) {
+    // Structurally unreachable (the branch is guarded by `run.analyzer?.kind`), but if a manifest is
+    // edited on disk between the read and here, failing by NAME is the only honest answer.
+    return finalise(root, run, "failed", { now, error: "analyzer-state-absent: the manifest named a non-default analyzer kind but carries no analyzer block", report: null, cancelled: false, usage: run.usage, startedAll });
+  }
+  // ── THIS PROCESS MUST HAVE THE EXECUTABLE ADAPTER ─────────────────────────────────────────
+  const resolved = resolveAnalyzerAdapterFor(options.analyzerAdapters ?? shippingAnalyzerAdapters(), state.kind);
+  if (isAnalyzerRefusal(resolved) || resolved.adapter === null) {
+    const refusal = isAnalyzerRefusal(resolved) ? resolved : { code: "unimplemented-kind", subject: state.kind, reason: "no executable adapter was resolved in this process" };
+    return finalise(root, run, "failed", { now, error: `${refusal.code}: ${refusal.subject}: ${refusal.reason}`, report: null, cancelled: false, usage: run.usage, startedAll });
+  }
+  const adapter = resolved.adapter;
+  if (adapter.registrationId !== state.registrationId || adapter.schema !== state.schema) {
+    return finalise(root, run, "failed", {
+      now,
+      error: `analyzer-identity-drift: this run was accepted for ${state.kind} as ${state.registrationId} (schema ${state.schema}), but this process's registered adapter is ${adapter.registrationId} (schema ${adapter.schema}) — a codec may not be swapped under an accepted plan`,
+      report: null,
+      cancelled: false,
+      usage: run.usage,
+      startedAll,
+    });
+  }
+  try {
+    checkCancel();
+    const freezeAttempt = begin("freeze");
+    finish("freeze", freezeAttempt, phaseTokens("none", null, null, "the frozen snapshot is read back; no model call"), `snapshot ${snapshot.snapshotId} froze ${snapshot.taskCount} task(s)`);
+    if (options.failAt === "freeze") throw new Error("injected failure at freeze (test seam)");
+
+    checkCancel();
+    const scanAttempt = begin("scan");
+    const frozen = adapter.buildFrozenInput(snapshot);
+    if (isAnalyzerRefusal(frozen)) throw new Error(`${frozen.code}: ${frozen.subject}: ${frozen.reason}`);
+    const recomputed = adapter.plan(frozen.value);
+    if (isAnalyzerRefusal(recomputed)) throw new Error(`${recomputed.code}: ${recomputed.subject}: ${recomputed.reason}`);
+    const accepted = state.plan;
+    if (!accepted || !Array.isArray(accepted.shards)) {
+      throw new Error(`plan-absent: this ${state.kind} run carries no accepted plan — a corpus may not be re-planned in place, so a run without its frozen plan must be filed anew`);
+    }
+    if (accepted.fingerprint !== recomputed.value.fingerprint) {
+      throw new Error(
+        `plan-fingerprint-mismatch: the accepted plan (${accepted.fingerprint.slice(0, 16)}…) does not re-derive from the frozen input (${recomputed.value.fingerprint.slice(0, 16)}…) — the persisted plan and the corpus disagree, so neither may be executed against the other`,
+      );
+    }
+    const planned: AnalyzerPlan = recomputed.value;
+    run.analyzer = {
+      ...state,
+      frozenInput: { inputHash: frozen.value.inputHash, observedThrough: frozen.value.observedThrough, rows: frozen.value.rows },
+      plan: { fingerprint: planned.fingerprint, budget: planned.budget, estimatedTokens: planned.estimatedTokens, shards: planned.shards },
+      cacheIdentity: analyzerCacheIdentity(adapter, planned.fingerprint),
+      shards: { planned: planned.shards.length, replayed: 0, reused: 0 },
+    };
+    writeRun(root, run);
+    finish(
+      "scan",
+      scanAttempt,
+      phaseTokens("none", null, null, "the frozen input is hashed; no model call"),
+      `frozen input ${frozen.value.inputHash.slice(0, 16)}… (${frozen.value.rows.length} row(s), ${frozen.value.rows.filter((r) => r.hash !== null).length} hashed)`,
+    );
+    if (options.failAt === "scan") throw new Error("injected failure at scan (test seam)");
+
+    checkCancel();
+    const planAttempt = begin("plan");
+    run.progress = {
+      ...(context.resuming ? run.progress : emptyProgress()),
+      tasks: frozen.value.rows.filter((r) => r.source.startsWith("task:")).length,
+      units: planned.shards.length,
+      mapBatches: planned.shards.length,
+      reduceLevels: 0,
+    };
+    finish(
+      "plan",
+      planAttempt,
+      phaseTokens("estimate", planned.estimatedTokens, null, "the analyzer planner's reservation; no model call"),
+      `plan ${planned.fingerprint.slice(0, 16)}… shards=${planned.shards.length} estimatedTokens=${planned.estimatedTokens} (accepted plan re-derived: the frozen corpus and the persisted plan agree)`,
+    );
+    if (options.failAt === "plan") throw new Error("injected failure at plan (test seam)");
+
+    checkCancel();
+    const mapAttempt = begin("map");
+    context.checkpoint("map");
+    const identityBase = state.cacheIdentity ?? analyzerCacheIdentity(adapter, planned.fingerprint);
+    const answers = new Map<string, unknown>();
+    let replayed = 0;
+    let reused = 0;
+    for (const shard of planned.shards as AnalyzerShardPlan[]) {
+      checkCancel();
+      const identity: AnalyzerShardIdentity = {
+        kind: identityBase.kind,
+        schema: identityBase.schema,
+        codecVersion: identityBase.codecVersion,
+        promptVersion: identityBase.promptVersion,
+        model: identityBase.model,
+        planFingerprint: identityBase.planFingerprint,
+        inputHash: shard.inputHash,
+      };
+      const key = analyzerShardCacheKey(identity, shard);
+      const cached = readAnalyzerShard(root, identity, key);
+      if (cached.state === "unreadable") {
+        // ⛔ Never a silent miss: a corrupt cache entry must stay visible instead of being
+        // overwritten by the next answer (that would erase the evidence of the corruption).
+        throw new Error(`cache-unreadable: shard ${JSON.stringify(shard.shardId)}: ${cached.reason}`);
+      }
+      if (cached.state === "ok" && cached.record) {
+        answers.set(shard.shardId, cached.record.payload);
+        reused += 1;
+      } else {
+        const decoded = adapter.decode(shard, frozen.value);
+        if (isAnalyzerRefusal(decoded)) throw new Error(`${decoded.code}: ${decoded.subject}: ${decoded.reason}`);
+        answers.set(shard.shardId, decoded.value.payload);
+        writeAnalyzerShard(root, {
+          schema: ANALYZER_SHARD_SCHEMA,
+          key,
+          identity,
+          shardId: shard.shardId,
+          shardKind: shard.kind,
+          level: shard.level,
+          payload: decoded.value.payload,
+          digest: decoded.value.digest,
+          recordedAt: now().toISOString(),
+        });
+        replayed += 1;
+      }
+      // Persist the shard reading as it happens: a kill mid-map leaves the shards it answered, which
+      // is exactly what the recovery execution reuses (and what `replayed` then honestly drops to 0).
+      run.analyzer = { ...run.analyzer!, shards: { planned: planned.shards.length, replayed, reused } };
+      run.progress.reusedShards = reused;
+      writeRun(root, run);
+    }
+    finish(
+      "map",
+      mapAttempt,
+      phaseTokens("none", planned.estimatedTokens, null, "the analyzer's codec answered every shard from recorded responses; zero model calls"),
+      `${planned.shards.length} shard(s): replayed=${replayed} reused=${reused}`,
+    );
+    if (options.failAt === "map") throw new Error("injected failure at map (test seam)");
+
+    checkCancel();
+    const reduceAttempt = begin("reduce");
+    const assembled = adapter.assemble(frozen.value, planned, answers);
+    if (isAnalyzerRefusal(assembled)) throw new Error(`${assembled.code}: ${assembled.subject}: ${assembled.reason}`);
+    finish(
+      "reduce",
+      reduceAttempt,
+      phaseTokens("none", planned.estimatedTokens, null, "the deterministic reduce merged the shard answers; no model call"),
+      `${planned.shards.length} shard answer(s) merged into ONE ${adapter.schema} body (deterministic reduce)`,
+    );
+    if (options.failAt === "reduce") throw new Error("injected failure at reduce (test seam)");
+
+    checkCancel();
+    const verifyAttempt = begin("verify");
+    const analysisId = `domain-analysis:${sha256Hex(`${frozen.value.inputHash}\u0000${planned.fingerprint}`).slice(0, 16)}`;
+    const stamped = adapter.stamp(assembled.value, {
+      workspaceScope: snapshot.workspaceScope,
+      analysisId,
+      runId: run.runId,
+      sourceHash: frozen.value.inputHash,
+      observedThrough: frozen.value.observedThrough,
+      generatedAt: now().toISOString(),
+    });
+    if (isAnalyzerRefusal(stamped)) throw new Error(`${stamped.code}: ${stamped.subject}: ${stamped.reason}`);
+    const verdict = adapter.validate(stamped.value.report);
+    if (verdict.ok !== true) {
+      const sample = (verdict.issues ?? []).slice(0, 3).map((issue) => `${issue.code}@${issue.path}`).join(", ");
+      throw new Error(`artifact-invalid: the ${adapter.schema} contract refused the assembled document (${verdict.code})${sample === "" ? "" : `: ${sample}`}`);
+    }
+    finish(
+      "verify",
+      verifyAttempt,
+      phaseTokens("none", planned.estimatedTokens, null, "the analyzer's own contract validator judged the document; no model call"),
+      `contract ${adapter.schema} accepted the document; reportId ${stamped.value.reportId} sourceHash ${frozen.value.inputHash.slice(0, 16)}…`,
+    );
+    if (options.failAt === "verify") throw new Error("injected failure at verify (test seam)");
+
+    const writeAttempt = begin("write");
+    const artifactFile = analyzerReportFilePath(root, run.runId);
+    const written = writeAnalyzerArtifact(root, run.runId, {
+      document: stamped.value.report,
+      reportId: stamped.value.reportId,
+      reportHash: stamped.value.reportHash,
+    });
+    // ── KIND-ISOLATED POINTER ────────────────────────────────────────────────────────────────
+    // The eligibility judgement is the CONTRACT's own verdict (the artifact validated, its content
+    // address re-derives, and it was installed at `artifactFile`). A pointer is only moved when all
+    // three hold; otherwise the named reasons go on the manifest. ⛔ `latest.json` (the claims
+    // pointer) is never written here, and the claims writer has no `kind` to be widened by.
+    const eligibilityReasons: string[] = [];
+    eligibilityReasons.push(...(verdict.ok === true ? [] : [`contract refused the document (${verdict.code ?? "artifact-invalid"})`]));
+    if (typeof stamped.value.reportHash !== "string" || !/^[0-9a-f]{64}$/.test(stamped.value.reportHash)) eligibilityReasons.push("the artifact carries no re-derivable reportHash");
+    if (typeof snapshot.workspaceScope !== "string" || snapshot.workspaceScope === "") eligibilityReasons.push("the report carries no workspace scope");
+    const moved = eligibilityReasons.length === 0;
+    if (moved) {
+      writeAnalyzerLatest(root, state.kind, {
+        runId: run.runId,
+        reportId: stamped.value.reportId,
+        reportHash: stamped.value.reportHash,
+        artifactSchema: adapter.schema,
+      }, now);
+    }
+    run.analyzer = {
+      ...run.analyzer!,
+      publication: {
+        file: path.relative(root, artifactFile),
+        reportId: stamped.value.reportId,
+        reportHash: stamped.value.reportHash,
+      },
+      latest: { moved, reasons: eligibilityReasons },
+    };
+    run.reportId = stamped.value.reportId;
+    run.usage = tokenReading({ actual: null, estimated: planned.estimatedTokens, reason: `the ${state.kind} shards were answered from recorded responses (${replayed} replayed, ${reused} reused); no model was invoked, so no usage exists` });
+    run.progress.claims = 0;
+    // ⛔ The GOAL-920 production carrier is a CLAIMS projection. An analyzer run records why it did
+    // not install it, so 「skipped」 is never confused with 「installed」 (硬规则 3b).
+    run.goalCarrier = {
+      state: "skipped",
+      reason: `an ${state.kind} run publishes a KIND-ISOLATED artifact; ${REPORT_LAYOUT.goalCarrierFile} is projected only by the legacy claims runtime`,
+    };
+    const terminal = finalise(root, run, "succeeded", { now, error: null, report: null, cancelled: false, usage: run.usage, startedAll, reportId: stamped.value.reportId });
+    finish(
+      "write",
+      writeAttempt,
+      phaseTokens("none", planned.estimatedTokens, null, "the immutable artifact + the kind-isolated pointer; no model call"),
+      `${state.kind} artifact ${artifactFile.replace(root + path.sep, "")} (${written.created ? "created" : "already present"}); latest ${moved ? "moved" : `NOT moved: ${eligibilityReasons.join("; ")}`}; legacy ${REPORT_LAYOUT.latestFile} untouched`,
+    );
+    return terminal;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (err instanceof ReportCheckpointStop) {
+      return { run, report: null, error: err.message, cancelled: false };
+    }
+    if (err instanceof ReportCancelled || message === REPORT_CANCELLED_MESSAGE) {
+      return finalise(root, run, "cancelled", { now, error: null, report: null, cancelled: true, usage: run.usage, startedAll, note: err instanceof ReportCancelled ? message : "cancellation was observed between analyzer shards" });
     }
     return finalise(root, run, "failed", { now, error: message, report: null, cancelled: false, usage: run.usage, startedAll });
   }
