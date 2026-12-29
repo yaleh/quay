@@ -78,3 +78,11 @@ EXIT=1
 - `plugin/scripts/throughput-ab-refresh-routine.ts`
 - `plugin/test/throughput-ab-goaloutcome-guardrails.test.mjs`
 - `tasks/gap-goal-outcome-not-achieved-disposition-budget.md`
+
+## Blocker
+
+**2026-12-29T01:50:51.539Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: expected the body in exactly 1 production file (packages/quay/src/kernel/plain-record.ts), got 2: ["packages/quay/src/kernel/plain-record.ts","plugin/scripts/throughput-ab-refresh-routine.ts"] [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/kernel-record-narrow.test.mjs,packages/quay/test/kernel-record-narrow.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：f4fb7be8-1442-401c-aa97-54d8f9f8ca06
