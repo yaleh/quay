@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-authority-aware-snapshot
 title: Domain-history authority-aware corpus selection and immutable source snapshot
-status: todo
+status: ready
 labels:
   - gap
   - domain-history
