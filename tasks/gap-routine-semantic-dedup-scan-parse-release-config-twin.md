@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-parse-release-config-twin
 title: "semantic-dedup-scan: Two copies of the `release:` shape judge — the
   plugin copy's own doc calls itself 'The single shape judge (twin of
   parseReleaseConfig)' — with the same eight r"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
