@@ -4,7 +4,7 @@ title: "architecture-analysis: Byte-identical 9-line / 66-token private twins
   (both bodies sha256
   825717cf44c654eb82bb194b510e583dc5aec59f82ea5b9dcb9a13f8f6aeead4, both
   non-exported) insid"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
