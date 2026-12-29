@@ -316,9 +316,18 @@ test('B2 a healthy client ⇒ passed; every check and every negative arm takes a
   assert.equal(report.arms.badConfig.diagnosticNamed, false, 'the fake mimics the measured "silently treats a corrupt config as empty" behaviour');
   assert.equal(report.arms.spawnFailure.failureDetected, true);
   assert.equal(report.arms.initializeFailure.failureDetected, true);
-  assert.equal(report.configurationScopes.user.observedStatus, 'connected');
-  assert.equal(report.configurationScopes.local.observedStatus, 'connected');
-  assert.equal(report.configurationScopes.project.observedStatus, 'needs-approval');
+  // ⛔ The three status assertions below carry the probe's OWN list reading in their failure
+  // message. Measured 2026-12-29 (run 52463258189): this arm went red once in eight runs with
+  // `actual: null, expected: 'connected'`, and the bare `assert.equal` threw away the only thing
+  // that could classify it — `codebuddy mcp list`'s own exit code and output. `null` here means
+  // "the shim row was not in the list", which is EITHER a 30 s timeout under load (a window) OR the
+  // fake/host really not listing it (a defect). Without the reading the two are indistinguishable,
+  // and the next occurrence would be equally unclassifiable (硬规则 3b).
+  const nestedList = (report.listRuns ?? []).find((r) => r.label === 'nested-cwd-after-user-scope');
+  const listEvidence = `list run: exit=${nestedList?.exit} stdout=${JSON.stringify((nestedList?.stdout ?? '').slice(0, 300))} stderr=${JSON.stringify((nestedList?.stderr ?? '').slice(0, 200))}`;
+  assert.equal(report.configurationScopes.user.observedStatus, 'connected', `user scope — ${listEvidence}`);
+  assert.equal(report.configurationScopes.local.observedStatus, 'connected', `local scope — ${listEvidence}`);
+  assert.equal(report.configurationScopes.project.observedStatus, 'needs-approval', `project scope — ${listEvidence}`);
   assert.equal(report.configurationScopes.project.visibleFromNested, false, 'project scope is listed from the project dir only');
   assert.equal(report.currentUserConfig.state, 'present-unconfigured', 'the isolated HOME has no MCP servers');
   assert.ok(fs.existsSync(invocationLog) && fs.readFileSync(invocationLog, 'utf8').trim().split('\n').length > 0, 'the fake recorded invocations');
