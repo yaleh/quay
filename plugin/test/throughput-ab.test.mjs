@@ -35,6 +35,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { execFileSync } from "node:child_process";
+// The SAME YAML parser the goal store serializes with: the criteria's own text is folded to 80
+// columns, so reading it out of the file any other way would judge a paraphrase (AC-982's guard).
+import YAML from "yaml";
 import {
   buildCarrier,
   buildExperiments,
@@ -1735,6 +1738,90 @@ test("unreadable producer identity is null with a named reason", (t) => {
   assert.equal(b.reason, "producer-identity-unavailable");
   assert.equal(/^[0-9a-f]{40}$/.test(b.producerSha), false, "null must not pass AC-977's 40-hex gate");
   assert.ok(typeof b.rule === "string" && b.rule.trim().length > 0);
+  // AC-982: the READ ROOT is a fact independent of whether the read succeeded — an unreadable
+  // identity must still declare which tree was read, otherwise a consumer cannot tell "the producer
+  // is gone" from "I read the wrong tree".
+  assert.equal(path.isAbsolute(b.producerRoot), true, "producerRoot must be declared even when unreadable");
+  assert.equal(b.producerRoot, path.resolve(repo));
+});
+
+// ── the DECLARED read root (AC-982) ────────────────────────────────────────────────────────────
+//
+// AC-977 bound the producer identity but left "which tree was that sha read at?" to be inferred from
+// `root` — a carrier built in one tree and installed where another tree's consumers read it then made
+// the consumers hash a DIFFERENT file than the one the binding came from (2026-12-29: the four
+// measurement criteria read `.quay/throughput-ab.json` whose `root` was a task worktree while AC-982
+// judged it against the main checkout, so the matched arm went not-evaluated). `producerRoot` is the
+// declaration that makes the two roots independent instead of accidentally equal.
+test("producerRoot records the ABSOLUTE root producerSha was read at", (t) => {
+  const repo = mkRepo(t);
+  commitFile(repo, "README.md", "fixture\n", {
+    date: "2026-12-06T00:00:00Z",
+    subject: "init fixture",
+  });
+  const copyAbs = path.join(repo, PRODUCER_PATH);
+  fs.mkdirSync(path.dirname(copyAbs), { recursive: true });
+  fs.writeFileSync(copyAbs, "// fixture copy of the producer — read at a RELATIVE root below\n");
+  const copySha = git(repo, ["hash-object", PRODUCER_PATH]).trim();
+
+  // ⛔ The root is passed RELATIVE on purpose: recording the token the caller typed (`../tmp/x`)
+  // instead of the tree that was hashed reproduces the very defect this field exists to close —
+  // a relative `producerRoot` is only meaningful against the reader's own cwd, which is exactly the
+  // ambiguity that made the matched arm diverge.
+  const rel = path.relative(process.cwd(), repo);
+  assert.ok(rel !== "" && !path.isAbsolute(rel), `the control needs a relative root, got ${JSON.stringify(rel)}`);
+  const b = buildCarrier({ root: rel }).producerBinding;
+
+  assert.equal(path.isAbsolute(b.producerRoot), true, "producerRoot must be absolute");
+  assert.equal(b.producerRoot, path.resolve(repo), "producerRoot must name the tree the sha was read at");
+  assert.equal(b.producerSha, copySha, "the sha must come from the same root producerRoot declares");
+});
+
+// ── the four consumers agree, in their own text (AC-982 / DoD "改动同源内联") ───────────────────
+//
+// AC-968/973/974/975 each carry the producer guard INLINE (an `node -e` string, not an import), so
+// "the guard is everywhere it must be" is only true if all four texts carry it. AC-982 reads those
+// four dynamically and judges two arms; it does not read the linked-worktree arm, so this test pins
+// the SHARED BLOCK: any edit that updates three of four (or drops either arm) fails here by name.
+const GUARD_START = "const cp=require('child_process'),pa=require('path');";
+const GUARD_END = "-> re-measure before judging this carrier');process.exit(3)}";
+
+function criterionOfGoalFile(idPrefix) {
+  const dir = path.join(REPO_ROOT, "goals");
+  const file = fs.readdirSync(dir).find((f) => f.startsWith(`${idPrefix}-`) && f.endsWith(".md"));
+  assert.ok(file, `goals/${idPrefix}-*.md must exist`);
+  const raw = fs.readFileSync(path.join(dir, file), "utf8");
+  const fm = frontmatterOf(raw);
+  assert.ok(fm, `${file} must carry frontmatter`);
+  // The store serializes with `yaml`; parse with it so this test reads the criterion the GATE reads
+  // (a raw-text substring would be defeated by the serializer's 80-column folding).
+  return YAML.parse(fm).criterion;
+}
+
+test("the four measurement criteria carry the identical declared-producerRoot guard", () => {
+  const ids = ["AC-968", "AC-973", "AC-974", "AC-975"];
+  const blocks = ids.map((id) => {
+    const criterion = criterionOfGoalFile(id);
+    assert.equal(typeof criterion, "string", `${id} must carry a criterion`);
+    const at = criterion.indexOf(GUARD_START);
+    const end = criterion.indexOf(GUARD_END, at);
+    assert.ok(at >= 0 && end > at, `${id}: the producer guard must be inline (start=${at}, end=${end})`);
+    const block = criterion.slice(at, end + GUARD_END.length);
+    // The three vocabulary arms the block must keep: the declared read root, the linked-worktree
+    // rejection (its OWN token), and the stale-producer rejection (unchanged text).
+    assert.ok(block.includes("pb.producerRoot"), `${id}: the guard must resolve at producerBinding.producerRoot`);
+    assert.ok(block.includes("branch-scoped carrier root"), `${id}: the linked-worktree arm must be present`);
+    assert.ok(block.includes("LINKED WORKTREE"), `${id}: the linked-worktree arm must name what it found`);
+    assert.ok(
+      block.includes("produced by plugin/scripts/throughput-ab.ts@"),
+      `${id}: the stale-producer arm must be preserved`,
+    );
+    return block;
+  });
+  // ⛔ One source, four copies: an edit that lands in fewer than four files is the drift this pins.
+  for (let i = 1; i < blocks.length; i++) {
+    assert.equal(blocks[i], blocks[0], `${ids[i]}'s guard differs from ${ids[0]}'s — the four consumers must agree`);
+  }
 });
 
 // ── write guard (task gap-meta-throughput-ab-refresh) ────────────────────────────────────────────

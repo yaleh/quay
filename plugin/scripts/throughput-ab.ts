@@ -4018,6 +4018,15 @@ export interface CarrierOptions {
 export interface ProducerBinding {
   producerPath: string;
   producerSha: string | null;
+  /** AC-982: the ABSOLUTE root `producerSha` was read at (`git -C <producerRoot> hash-object`).
+   *  The carrier also publishes the (possibly different) `root` the measurement was scoped to — a
+   *  carrier built in one tree can be installed where another tree's consumers read it, so "which
+   *  tree does the producer identity belong to" must be DECLARED, never inferred from where the
+   *  carrier happens to lie. Consumers resolve the on-disk producer at
+   *  `producerBinding.producerRoot ?? root` (an older carrier without this key keeps the old
+   *  behaviour). ⛔ Written even when the identity is unreadable: it names the root that was read,
+   *  which is a fact independent of whether that read succeeded. */
+  producerRoot: string;
   /** `null` when bound; the named token when the identity could not be read. */
   reason: ReasonToken | null;
   rule: string;
@@ -4026,10 +4035,15 @@ export interface ProducerBinding {
 /** Read this run's producer identity from the carrier's own `root`. Never throws: an absent file, an
  *  unusable git, or a non-blob answer all become `null` + the named reason, with the block intact. */
 function buildProducerBinding(root: string): ProducerBinding {
+  // ⛔ The recorded root and the root the sha is read AT are one value, resolved once: recording
+  // `root` verbatim while hashing a resolved path (or reading a different tree than the one
+  // published) would make the binding name a tree it never measured — the exact divergence AC-982
+  // is about, one layer down.
+  const producerRoot = path.resolve(root);
   let producerSha: string | null = null;
   let reason: ReasonToken | null = null;
   try {
-    const out = execFileSync("git", ["-C", root, "hash-object", PRODUCER_REL], {
+    const out = execFileSync("git", ["-C", producerRoot, "hash-object", PRODUCER_REL], {
       encoding: "utf8",
       // git's fatal message for a missing path is noise here: the unreadable state is carried by
       // `producerSha:null + reason`, not by a stderr line a caller may not be reading.
@@ -4043,11 +4057,14 @@ function buildProducerBinding(root: string): ProducerBinding {
   return {
     producerPath: PRODUCER_REL,
     producerSha,
+    producerRoot,
     reason,
     rule:
-      "producerSha is read from <root>/" + PRODUCER_REL + " by `git hash-object` at each build; " +
-      "it is the blob identity of the source that wrote this carrier, not a constant — a carrier " +
-      "whose producer changed since it was written must not read as current",
+      "producerSha is read from <producerRoot>/" + PRODUCER_REL + " by `git hash-object` at each " +
+      "build; it is the blob identity of the source that wrote this carrier, not a constant — a " +
+      "carrier whose producer changed since it was written must not read as current, and a consumer " +
+      "must resolve that producer at producerRoot (the declared read root), not at whichever tree " +
+      "the carrier lies in",
   };
 }
 
