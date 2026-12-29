@@ -67,8 +67,8 @@ import { listWarmupRunIds } from "./semantic-warmup.ts";
 import { buildRunStatus, type RunStatusDocument } from "../report/report-run-store.ts";
 import { latestRunId, listRunIds, readRun } from "../report/run-store/run-manifest.ts";
 import { readCancel, requestCancel } from "../report/run-store/cancel-fact.ts";
-import { buildCapabilitiesDocument, renderCapabilitiesText } from "../semantic/domain-history/capabilities.ts";
-import { DOMAIN_HISTORY_CAPABILITIES_SCHEMA } from "../semantic/domain-history/contract.ts";
+import { buildCapabilitiesDocument, renderCapabilitiesText, type CapabilityRefusal } from "../semantic/domain-history/capabilities.ts";
+import { DOMAIN_HISTORY_CAPABILITIES_SCHEMA, type CapabilityDocument } from "../semantic/domain-history/contract.ts";
 
 export type {
   ReportPlanDocument,
@@ -537,22 +537,26 @@ export async function handleReport({ sub, flags }: CliCtx) {
   if (sub === "capabilities") {
     const result = buildCapabilitiesDocument({ kind: str(flags, "kind") });
     if (!result.ok) {
+      // Cast: this repo's tsconfig is `strict:false` (`strictNullChecks:false`), where a boolean
+      // discriminant does not narrow a union; the runtime check is the ordinary one.
+      const refusalResult = result as CapabilityRefusal;
       const refusal = {
         command: "report capabilities",
         schema: DOMAIN_HISTORY_CAPABILITIES_SCHEMA,
         evaluated: false,
-        refusal: result.code,
-        kind: result.kind,
-        supportedKinds: result.supportedKinds,
-        reason: result.reason,
+        refusal: refusalResult.code,
+        kind: refusalResult.kind,
+        supportedKinds: refusalResult.supportedKinds,
+        reason: refusalResult.reason,
       };
       if (wantJson) writeJson(refusal);
-      else process.stderr.write(`report capabilities: ${result.code}: ${result.reason}\n`);
+      else process.stderr.write(`report capabilities: ${refusalResult.code}: ${refusalResult.reason}\n`);
       process.exitCode = 1;
       return;
     }
-    if (wantJson) writeJson(result.document);
-    else process.stdout.write(renderCapabilitiesText(result.document));
+    const document = (result as { ok: true; document: CapabilityDocument }).document;
+    if (wantJson) writeJson(document);
+    else process.stdout.write(renderCapabilitiesText(document));
     process.exitCode = 0;
     return;
   }

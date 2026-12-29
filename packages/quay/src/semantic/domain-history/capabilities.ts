@@ -48,6 +48,7 @@ import {
   shippingFactSourceRegistry,
   type AnalyzerRegistry,
   type FactSourceRegistry,
+  type RegistryRefusal,
 } from "./registry.ts";
 
 /** Why the probe could not answer. Both codes are refusals, not readings. */
@@ -98,11 +99,14 @@ export function buildCapabilitiesDocument(
   if (requested !== null) {
     const dispatched = dispatchAnalyzer(analyzers, requested);
     if (!dispatched.ok) {
+      // Cast: this repo's tsconfig is `strict:false` (`strictNullChecks:false`), where a boolean
+      // discriminant does not narrow a union; the runtime check is the ordinary one.
+      const refusal = dispatched as RegistryRefusal;
       return {
         ok: false,
-        code: dispatched.code === "unknown-kind" ? "unknown-kind" : "unregistered-kind",
+        code: refusal.code === "unknown-kind" ? "unknown-kind" : "unregistered-kind",
         kind: requested,
-        reason: dispatched.reason,
+        reason: refusal.reason,
         supportedKinds: [...analyzers.analyzers.keys()],
       };
     }

@@ -201,8 +201,10 @@ export function dispatchFactSource(
     return refuse("reading-invalid", source, `the ${registration.registrationId} collector threw: ${(err as Error)?.message ?? String(err)}`);
   }
   const checked = validateFactSourceReading(registration, raw);
-  if (!checked.ok) return checked;
-  return { ok: true, reading: checked.reading, registrationId: registration.registrationId };
+  // ⚠️ The cast is load-bearing under this repo's tsconfig (`strict:false` ⇒ `strictNullChecks:false`),
+  // where a boolean discriminant does NOT narrow a union. The check itself is the ordinary one.
+  if (!checked.ok) return checked as RegistryRefusal;
+  return { ok: true, reading: (checked as { ok: true; reading: FactSourceReading }).reading, registrationId: registration.registrationId };
 }
 
 /** What the collection surface can honestly say about one source family in this registry. */
@@ -342,8 +344,9 @@ export function shippingAnalyzerRegistry(): AnalyzerRegistry {
   const domainResult = registerAnalyzer(registry, domain);
   // The two shipping descriptors are constants: a refusal here is a programming error, and it must
   // fail loudly at import rather than leave the capability document half-true.
-  if (!claimsResult.ok) throw new Error(`shipping analyzer registry: ${claimsResult.code}: ${claimsResult.reason}`);
-  if (!domainResult.ok) throw new Error(`shipping analyzer registry: ${domainResult.code}: ${domainResult.reason}`);
+  // (Cast: `strict:false` in this repo's tsconfig ⇒ a boolean discriminant does not narrow a union.)
+  if (!claimsResult.ok) throw new Error(`shipping analyzer registry: ${(claimsResult as RegistryRefusal).code}: ${(claimsResult as RegistryRefusal).reason}`);
+  if (!domainResult.ok) throw new Error(`shipping analyzer registry: ${(domainResult as RegistryRefusal).code}: ${(domainResult as RegistryRefusal).reason}`);
   shippingAnalyzers = registry;
   return registry;
 }
