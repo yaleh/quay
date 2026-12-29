@@ -2,7 +2,7 @@
 id: gap-codebuddy-package-assemble-fails-verify-divergent-mcp
 title: "`verify: a divergent package-root .mcp.json reds` 红在「the repo's own
   package must assemble」"
-status: ready
+status: done
 labels:
   - gap
 parent: null
