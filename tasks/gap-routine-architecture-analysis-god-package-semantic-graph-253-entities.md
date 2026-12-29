@@ -84,7 +84,11 @@ specifier 一并改写）后，跑**同一仪器**（`archguard analyze --source
   - top：`agent-context.ts`、`graph-projection.ts`、`cockpit-contract.ts`、`decision-proposal.ts`
   - 边全部指向上表的下方：**无 base→derive/top 边，无 derive→top 边**；同层边 2 条
     （`cockpit-contract → graph-projection`、`decision-proposal → agent-context`），**无环**。
-- **- L_G archguard: cycles=0**（`--cycles --output-scope package`：evaluated=true, maxScc=1, cycles=[]，scope `0db2cec0`）
+
+- L_G archguard: cycles=0
+
+  （`query --cycles --output-scope package`：evaluated=true, maxScc=1, cycles=[]，scope `0db2cec0`，
+  本 worktree `packages/quay/src` 全量重分析）
 
 复现（本 worktree 内）：
 ```
@@ -97,7 +101,7 @@ node --test packages/quay/test/semantic-graph-layering.test.mjs
 
 ### 4. 落地物：把「forward DAG」这条主张做成可执行（否则这条裁决就是一段会被改写的散文）
 
-`packages/quay/test/semantic-graph-layering.test.mjs`（8 arms，本 worktree 8 pass / 0 fail）：
+`packages/quay/test/semantic-graph-layering.test.mjs`（8 arms）：
 - **L1** 枚举双向：`semantic/graph/**/*.ts` 每个文件必须在层表里（未归类 ⇒ 点名），层表里每个文件必须存在
   （改名/搬走后层表过期 ⇒ 点名）。层表因此是**结构棘轮**：往域里加模块必须显式声明它属于哪一层。
 - **L2** 层级方向：任何 intra-graph 相对 import 指向更高的层 ⇒ 点名（base←derive←top）。
@@ -113,6 +117,15 @@ node --test packages/quay/test/semantic-graph-layering.test.mjs
 - 「体量会自增而无人看见」**实际发生过 1 次**：`semantic/graph` 实体数 175 → 253（+78，来自 PEC-010/011/012，
   全部已 done），发生在前一次目录搬迁 `4fafa8377` 之后**一天内**；这就是本条残余的成因读数。
 
+### 6. 验证读数（实跑，本 worktree）
+
+- `node --test packages/quay/test/semantic-graph-layering.test.mjs` = **8 pass / 0 fail**
+- 逐字相同的 scoped 门 `bash scripts/test.sh --for-task <本任务> --allow-thin` = **exit 0，86 pass / 0 fail**
+  （新守卫在选中集内：`+ packages/quay/test/semantic-graph-layering.test.mjs`；选择率 1/11 ⇒ `--allow-thin`）
+- `plugin/scripts/anti-drift-touches-check.ts --task <本任务> --merge-target develop` = **OK**（1 个实际文件，
+  全部落在已声明的 11 条 Touches 内）
+- `plugin/scripts/registry-bare-filename-scan.ts --check` = **PASS**（after=15，none in dead set）
+
 ## Residual Disposition
 - `metric_family`: god-package
 - `metric`: entities_per_directory（archguard size-only floor = 50）
@@ -125,12 +138,12 @@ node --test packages/quay/test/semantic-graph-layering.test.mjs
   size-only floor 重新标定为 TS 相关量（当前 50 是语言无关常量）
 
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `god-package-semantic-graph-253-entities`（routine `architecture-analysis`，runId `architecture-analysis-1798555092851`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `god-package-semantic-graph-253-entities`（routine `architecture-analysis`，runId `architecture-analysis-1798555092851`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
 - `packages/quay/src/semantic/graph/graph-store.ts`
