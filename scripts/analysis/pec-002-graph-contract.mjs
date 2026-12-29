@@ -596,46 +596,224 @@ function walkSources(dir, out = []) {
   return out;
 }
 
+/**
+ * The scanned universe: the production surfaces that could carry a SECOND copy of the graph
+ * vocabulary. `plugin/test` is deliberately absent — a test that ASSERTS the vocabulary is the
+ * judge, not a definition.
+ */
+const SCAN_ROOTS = ["packages/quay/src", "packages/quay-native/src", "packages/quay-github/src", "plugin/scripts", "scripts/analysis"];
+
 const GRAPH_FIELD_MARKERS = ["evidenceRefs", "evidenceType", "datePrecision", "contractVersion", "sourceFingerprint"];
-const REDEFINED_CONST_NAMES = ["GRAPH_NODE_KINDS", "GRAPH_RELATION_KINDS", "EVIDENCE_TYPES", "RELATION_STATES", "GRAPH_CONTRACT_VERSION"];
+
+/** The ONE declaring home of the shared evidence-type vocabulary. `mechanical | model | proposed`
+ *  answers a question BOTH contracts ask (how did this edge / this item's payload come to be
+ *  asserted?), and neither contract may own the other's module — PEC's side must not reach into
+ *  domain-history, and the domain side is forbidden from reaching a PEC product/integration module
+ *  (its own criterion re-checks that direction). So the vocabulary lives in a neutral `semantic/`
+ *  leaf and both sides import + re-export it. */
+const EVIDENCE_TYPES_HOME_REL = "packages/quay/src/semantic/evidence-types.ts";
+
+/** `name → the ONE file allowed to DECLARE it`. An ownership table, not an exclusion list: every
+ *  other declaring position is a finding, so a duplicate re-introduced inside an "allowed" file
+ *  (e.g. `EVIDENCE_TYPES` spelled again in the graph contract instead of imported) is still caught —
+ *  which a blanket "skip this file" exclusion could never see. */
+const VOCABULARY_OWNERS = Object.freeze({
+  GRAPH_NODE_KINDS: CONTRACT_REL,
+  GRAPH_RELATION_KINDS: CONTRACT_REL,
+  EVIDENCE_TYPES: EVIDENCE_TYPES_HOME_REL,
+  RELATION_STATES: CONTRACT_REL,
+  GRAPH_CONTRACT_VERSION: CONTRACT_REL,
+});
+const REDEFINED_CONST_NAMES = Object.keys(VOCABULARY_OWNERS);
+const EVIDENCE_TYPE_LITERAL_RE = /=\s*\[\s*"mechanical"\s*,\s*"model"\s*,\s*"proposed"\s*\]/g;
+
+/** Every source file in the scanned production universe. */
+function codeFiles(repoRoot) {
+  return SCAN_ROOTS.flatMap((rel) => walkSources(path.join(repoRoot, rel)));
+}
+
+/** Comments blanked, strings kept (`stripComments`' contract). `null` ⇒ unreadable, never clean. */
+function readStripped(file) {
+  try { return stripComments(fs.readFileSync(file, "utf8")); } catch { return null; }
+}
+
+/** Does `index` sit INSIDE a string literal? `stripComments` blanks comments but deliberately keeps
+ *  strings, so "is this a mention or a definition?" still needs an answer: a doc string quoting
+ *  `= ["mechanical","model","proposed"]` is prose in a carrier, not a second declaration. */
+function isInsideString(code, index) {
+  let quote = null;
+  for (let i = 0; i < index; i += 1) {
+    const ch = code[i];
+    if (quote) {
+      if (ch === "\\") i += 1;
+      else if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+  }
+  return quote !== null;
+}
+
+/** Index of the `}` matching the `{` at `open` (string-aware), or -1. The old non-greedy
+ *  `([\s\S]*?)\}` stopped at the FIRST close brace, so any nested object type truncated the body it
+ *  was judging — the judge then read fields that were not the type's own. */
+function matchBrace(code, open) {
+  let depth = 0;
+  let quote = null;
+  for (let i = open; i < code.length; i += 1) {
+    const ch = code[i];
+    if (quote) {
+      if (ch === "\\") i += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") { quote = ch; continue; }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") { depth -= 1; if (depth === 0) return i; }
+  }
+  return -1;
+}
+
+/** The DIRECT members of a type body — `{name, type}` for every identifier followed by `:` at
+ *  brace/paren/bracket depth 0. Position is the whole point here — `contract: { evidenceTypes:
+ *  string[] }` is metadata ABOUT the vocabulary and `evidenceTypes` is a different name than
+ *  `evidenceType`; a substring `includes` over the whole body counted both, which is how a
+ *  `CapabilityDocument` carrying `contractVersion` plus a nested `evidenceTypes` list was once
+ *  reported as a graph redefinition. */
+function topLevelFields(body) {
+  const fields = [];
+  let depth = 0;
+  let quote = null;
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (quote) {
+      if (ch === "\\") i += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") { quote = ch; continue; }
+    if (ch === "(" || ch === "[" || ch === "{") { depth += 1; continue; }
+    if (ch === ")" || ch === "]" || ch === "}") { depth = Math.max(0, depth - 1); continue; }
+    if (depth !== 0 || !/[A-Za-z_$]/.test(ch)) continue;
+    const m = /^[A-Za-z_$][\w$]*/.exec(body.slice(i));
+    if (m === null) continue;
+    const after = body.slice(i + m[0].length);
+    if (/^\s*\??\s*:/.test(after)) {
+      const typeText = /^\s*\??\s*:\s*([^;,\n]*)/.exec(after);
+      fields.push({ name: m[0], type: typeText === null ? "" : typeText[1] });
+    }
+    i += m[0].length - 1;
+  }
+  return fields;
+}
+
+/** The local names a file binds to the graph contract module. A member whose type is expressed
+ *  THROUGH one of these CARRIES a reading of the contract (`contractVersion: typeof
+ *  G.GRAPH_CONTRACT_VERSION`, `relations: G.RelationReading`) instead of re-spelling its shape —
+ *  the difference between a consumer and a second definition, which a bare field-name match cannot
+ *  see. */
+function contractReferences(code) {
+  const refs = new Set();
+  const importRe = /import\s+(?:type\s+)?(?:([\w$]+)\s*,\s*)?(?:\*\s+as\s+([\w$]+)|\{([^}]*)\})\s+from\s+["'][^"']*graph-contract\.ts["']/g;
+  for (const m of code.matchAll(importRe)) {
+    if (m[1]) refs.add(m[1]);
+    if (m[2]) refs.add(m[2]);
+    for (const spec of (m[3] ?? "").split(",")) {
+      const name = spec.trim().replace(/^type\s+/, "").split(/\s+as\s+/).pop().trim();
+      if (name) refs.add(name);
+    }
+  }
+  return refs;
+}
+
+/** Every `interface X {…}` / `type X = {…}` body in `code`, brace-matched. */
+function typeBodies(code) {
+  const out = [];
+  const re = /(?:^|\n)[ \t]*(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+([A-Za-z0-9_$]+)[^\n;]*?\{/g;
+  let m;
+  while ((m = re.exec(code)) !== null) {
+    const open = m.index + m[0].length - 1;
+    const close = matchBrace(code, open);
+    if (close === -1) continue;
+    out.push({ name: m[1], body: code.slice(open + 1, close) });
+  }
+  return out;
+}
 
 /**
- * Does any module OTHER than the contract declare the graph's fields/vocabulary again? This is the
+ * Every DECLARED position of the graph vocabulary in the production tree — the raw half of the
+ * ownership rule. `findFieldRedefinitions` reports positions that DISAGREE with
+ * `VOCABULARY_OWNERS`; this reports them all, so a caller can assert the one-home CARDINALITY
+ * directly (a name declared in zero files is as broken as one declared twice, and the two failures
+ * must not share an output).
+ */
+export function findVocabularyDeclarations(repoRoot) {
+  const declarations = [];
+  for (const file of codeFiles(repoRoot)) {
+    const code = readStripped(file);
+    if (code === null) continue;
+    const rel = path.relative(repoRoot, file);
+    for (const name of REDEFINED_CONST_NAMES) {
+      const re = new RegExp(`\\b(?:const|let|var)\\s+${name}\\b`, "g");
+      for (const m of code.matchAll(re)) {
+        declarations.push({ name, file: rel, line: code.slice(0, m.index).split("\n").length });
+      }
+    }
+  }
+  return declarations;
+}
+
+/**
+ * Does any module redeclare the graph's fields/vocabulary OUTSIDE its one home? This is the
  * mechanical half of AC4 ("PEC-003's store must not redefine the graph fields"): a second copy of
- * the vocabulary is the drift, wherever it lives. Judged by POSITION (comments stripped) and by
- * FIELD-SHAPE, not by a bare name match — `plugin/scripts/routine-driver-consistency.ts` has an
- * unrelated local `type UnknownRecord = Record<string, unknown>` that a name-only scan would
+ * the vocabulary is the drift, wherever it lives. Judged by POSITION at code positions — comments
+ * blanked, string contents recognised, declarations matched as declarations, type members matched at
+ * their own depth — and never by a bare name match; `plugin/scripts/routine-driver-consistency.ts`
+ * has an unrelated local `type UnknownRecord = Record<string, unknown>` that a name-only scan would
  * wrongly flag.
  *
  * `exclude` names files that ASSERT the vocabulary rather than define it. This checker restates
  * `["mechanical","model","proposed"]` as the AC's expected set; that is the judge, not a second
- * definition, and the exclusion is this one exact path.
+ * definition, and the exclusion is this one exact path. It does NOT excuse the domain-history
+ * module: a real declaration there is a real finding.
  */
 export function findFieldRedefinitions(repoRoot, exclude = []) {
   const contractPath = path.resolve(repoRoot, CONTRACT_REL);
   const excluded = new Set([contractPath, ...exclude.map((p) => path.resolve(repoRoot, p))]);
-  const roots = ["packages/quay/src", "packages/quay-native/src", "packages/quay-github/src", "plugin/scripts", "scripts/analysis"];
   const findings = [];
-  const files = roots.flatMap((rel) => walkSources(path.join(repoRoot, rel)));
-  for (const file of files) {
+  for (const file of codeFiles(repoRoot)) {
     if (excluded.has(path.resolve(file))) continue;
-    let text;
-    try { text = fs.readFileSync(file, "utf8"); } catch { continue; }
-    const code = stripComments(text);
+    const code = readStripped(file);
+    if (code === null) continue;
     const rel = path.relative(repoRoot, file);
 
-    const constHit = new RegExp(`\\b(?:const|let|var)\\s+(${REDEFINED_CONST_NAMES.join("|")})\\b`).exec(code);
-    if (constHit) findings.push({ file: rel, kind: "const-redeclaration", detail: constHit[1] });
-
-    if (/\[\s*"mechanical"\s*,\s*"model"\s*,\s*"proposed"\s*\]/.test(code)) {
-      findings.push({ file: rel, kind: "evidence-type-literal", detail: '"mechanical","model","proposed"' });
+    // (1) a vocabulary name DECLARED somewhere other than its home.
+    for (const name of REDEFINED_CONST_NAMES) {
+      if (VOCABULARY_OWNERS[name] === rel) continue;
+      if (new RegExp(`\\b(?:const|let|var)\\s+${name}\\b`).test(code)) {
+        findings.push({ file: rel, kind: "const-redeclaration", detail: name });
+      }
     }
 
-    const shapeRe = /(?:interface|type)\s+([A-Za-z0-9_]+)[^{=]*\{([\s\S]*?)\}/g;
-    let m;
-    while ((m = shapeRe.exec(code)) !== null) {
-      const hits = GRAPH_FIELD_MARKERS.filter((marker) => m[2].includes(marker));
-      if (hits.length >= 2) findings.push({ file: rel, kind: "field-shape-redeclaration", detail: `${m[1]} {${hits.join(",")}}` });
+    // (2) the three-word vocabulary spelled as an ASSIGNED VALUE anywhere but its home.
+    if (rel !== EVIDENCE_TYPES_HOME_REL) {
+      for (const m of code.matchAll(EVIDENCE_TYPE_LITERAL_RE)) {
+        if (isInsideString(code, m.index)) continue;
+        findings.push({ file: rel, kind: "evidence-type-literal", detail: '"mechanical","model","proposed"' });
+        break;
+      }
+    }
+
+    // (3) a type that takes ≥2 graph fields as its OWN members AND spells those members' types
+    //     locally. A consumer carrying the contract's readings (`contractVersion: typeof
+    //     G.GRAPH_CONTRACT_VERSION`, `relations: G.RelationReading`) is not a second definition.
+    const refs = contractReferences(code);
+    for (const { name, body } of typeBodies(code)) {
+      const hits = topLevelFields(body)
+        .filter((field) => GRAPH_FIELD_MARKERS.includes(field.name))
+        .filter((field) => ![...refs].some((ref) => new RegExp(`\\b${ref.replace(/\$/g, "\\$")}\\b`).test(field.type)))
+        .map((field) => field.name);
+      if (hits.length >= 2) {
+        findings.push({ file: rel, kind: "field-shape-redeclaration", detail: `${name} {${hits.join(",")}}` });
+      }
     }
   }
   return findings;

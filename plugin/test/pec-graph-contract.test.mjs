@@ -28,6 +28,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -38,6 +40,7 @@ import {
   REAL,
   goldenDocument,
   findFieldRedefinitions,
+  findVocabularyDeclarations,
 } from "../../scripts/analysis/pec-002-graph-contract.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -344,6 +347,110 @@ test("AC4: no module outside the contract redeclares the graph fields or vocabul
   // to assert it, which is the judge, not a second definition.
   const findings = findFieldRedefinitions(REPO_ROOT, ["scripts/analysis/pec-002-graph-contract.mjs"]);
   assert.deepEqual(findings, [], `graph fields redeclared outside the contract: ${JSON.stringify(findings)}`);
+});
+
+// The AC4 judge is only worth what it can still REFUSE and still ALLOW. The three tests below are the
+// judge's own arms: the vocabulary lives in exactly one file, a real second declaration is still
+// caught, and the shapes that a name-only scan wrongly flagged (nested metadata, a differently-named
+// sibling field, a carrier string, a consumer typed THROUGH the contract) are not.
+test("AC4: the graph vocabulary is DECLARED in exactly one file per name — zero homes and two homes both fail", () => {
+  const declarations = findVocabularyDeclarations(REPO_ROOT);
+  const filesByName = new Map();
+  for (const decl of declarations) {
+    filesByName.set(decl.name, [...(filesByName.get(decl.name) ?? []), decl.file]);
+  }
+  // The names are enumerated from the judge's own ownership table, not retyped as a second list.
+  for (const name of ["GRAPH_NODE_KINDS", "GRAPH_RELATION_KINDS", "EVIDENCE_TYPES", "RELATION_STATES", "GRAPH_CONTRACT_VERSION"]) {
+    const files = filesByName.get(name) ?? [];
+    assert.equal(files.length, 1, `${name} must be declared in exactly one file, found: ${JSON.stringify(files)}`);
+  }
+  // `mechanical | model | proposed` is shared with the domain-history contract, so it lives in the
+  // neutral leaf and BOTH contracts import it; the PEC module keeps it public by re-export.
+  assert.deepEqual(filesByName.get("EVIDENCE_TYPES"), ["packages/quay/src/semantic/evidence-types.ts"]);
+  assert.deepEqual(filesByName.get("GRAPH_NODE_KINDS"), ["packages/quay/src/semantic/graph/contract/graph-contract.ts"]);
+});
+
+test("AC4 control (positive): a second vocabulary declaration and a locally-spelled graph shape ARE reported", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pec-redefine-pos-"));
+  const write = (rel, text) => {
+    const abs = path.join(root, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, text, "utf8");
+  };
+  try {
+    // The legitimate arrangement: the leaf declares, the contract re-exports.
+    write("packages/quay/src/semantic/evidence-types.ts", 'export const EVIDENCE_TYPES = ["mechanical", "model", "proposed"] as const;\n');
+    write("packages/quay/src/semantic/graph/contract/graph-contract.ts", [
+      'import { EVIDENCE_TYPES } from "../../evidence-types.ts";',
+      "export { EVIDENCE_TYPES };",
+      'export const GRAPH_NODE_KINDS = ["task"] as const;',
+      "",
+    ].join("\n"));
+    // (a) a second copy of the constant AND of the three-word literal
+    write("packages/quay/src/rogue.ts", 'export const EVIDENCE_TYPES = ["mechanical", "model", "proposed"] as const;\n');
+    // (b) a module that spells the graph document's fields itself instead of importing them
+    write("packages/quay/src/rogue-shape.ts", [
+      "export interface SecondGraphDocument {",
+      "  contractVersion: string;",
+      "  sourceFingerprint: string;",
+      "}",
+      "",
+    ].join("\n"));
+
+    assert.deepEqual(
+      findFieldRedefinitions(root).map((f) => `${f.kind}:${f.file}`).sort(),
+      [
+        "const-redeclaration:packages/quay/src/rogue.ts",
+        "evidence-type-literal:packages/quay/src/rogue.ts",
+        "field-shape-redeclaration:packages/quay/src/rogue-shape.ts",
+      ],
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC4 control (negative): nested metadata, a sibling field name, a carrier string and a contract-typed consumer are NOT redefinitions", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pec-redefine-neg-"));
+  const write = (rel, text) => {
+    const abs = path.join(root, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, text, "utf8");
+  };
+  try {
+    write("packages/quay/src/semantic/graph/contract/graph-contract.ts", 'export const GRAPH_CONTRACT_VERSION = "quay-pec-graph/v1";\n');
+    write("packages/quay/src/carrier.ts", [
+      '// a COMMENT may name EVIDENCE_TYPES and even spell ["mechanical","model","proposed"]',
+      'export const NOTE = \'the judge restates = ["mechanical","model","proposed"]\';',
+      "export interface CapabilityDocument {",
+      "  contractVersion: string;",
+      "  contract: { evidenceTypes: readonly string[]; nested: { evidenceType: string } };",
+      "}",
+      "",
+    ].join("\n"));
+    // A CONSUMER: its two marker-named members are typed from the contract (`G.`) — it carries the
+    // contract's readings, so counting names alone would wrongly call it a second definition.
+    write("packages/quay/src/consumer.ts", [
+      'import * as G from "./semantic/graph/contract/graph-contract.ts";',
+      "export interface ProjectionResult {",
+      "  contractVersion: typeof G.GRAPH_CONTRACT_VERSION;",
+      "  datePrecision: ProjectionDatePrecision;",
+      "}",
+      "export interface ProjectionDatePrecision { basis: string; rows: Record<string, number>; }",
+      "",
+    ].join("\n"));
+
+    const findings = findFieldRedefinitions(root);
+    assert.deepEqual(findings, [], `expected no findings, got: ${JSON.stringify(findings)}`);
+    // …and the same tree IS being walked: the one legitimate declaration in it is still read. Without
+    // this, "no findings" would be indistinguishable from "the walk found no files".
+    assert.deepEqual(
+      findVocabularyDeclarations(root).map((d) => `${d.name}:${d.file}`),
+      ["GRAPH_CONTRACT_VERSION:packages/quay/src/semantic/graph/contract/graph-contract.ts"],
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // ── DoD: the negative arms really bite ─────────────────────────────────────────────────────
