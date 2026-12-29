@@ -252,14 +252,6 @@ Interpretation and checkbox disposition: the historical 17 passing tests and 7 p
 
 Required continuation within ORIGINAL Q1: complete the already-approved lossless semantic contract and honest coverage semantics; make all three valid scenarios above positive arms in the existing test/fixture/checker files. Preserve original semantic content and per-item authority using explicit fields or a genuinely lossless equivalent representation; do not solve rejection by discarding fields/items, fabricating zero or encoding domain structure in claim strings. Wrong/unknown state tokens, contradictory state/count/omission metadata, malformed payload/provenance, lost semantic fields/direction/evidence, and hash/cursor/scope tampering must remain negative controls. Rerun the original commands through scripts/test.sh and the existing criterion against the corrected final candidate, recording actual results before restoring the affected checkboxes. Q1 remains ready and unfinished; do not claim the complete lossless contract accepted/stable, mark done or bypass fan-in on the old green fixture set.
 
-## Blocker
-
-**2026-12-29T19:30:54.462Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: The input did not match the regular expression /usage: quay report <plan\|run\|status\|cancel\|show\|latest\|validate\|preview>/. Input: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/quay-semantic-store-replay.test.mjs,plugin/test/quay-semantic-store-replay.test.mjs,packages/quay/test/kernel-record-narrow.test.mjs,packages/quay/test/kernel-record-narrow.test.mjs,plugin/test/pec-graph-contract.test.mjs,plugin/test/pec-graph-contract.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：cc9bce78-6c21-44a0-b5d9-bc48ee08a9f7
-
 ## Integration Regression Evidence
 
 Recorded 2026-12-30 from the coordinator-supplied actual second-attempt outcome and failure locations; this ABI-only update did not execute tests, the checker, models, builds or workers, and did not independently reread the suite log. Actual attempt end: `2026-12-29T19:30:54.462Z`; outcome `exited-not-landed`; step `suite`; baseline A/B verdict **HARD RED (`task-introduced-red`)**. Artifact: `.quay/fan-in-suite-gap-domain-history-contract-capabilities~wk-prod-anchor~1798571314591-c18702.log`. This is the same terminal outcome retained in Blocker, not a successful landing.
