@@ -2,7 +2,7 @@
 id: gap-ac1114-deadend-carrier-arm-never-runs
 title: AC-1114 的死局载体臂从未在生产轮执行：`planDeadEndCarriers` 只活在 goal/GOAL-927，生产 anchor
   加载的主检出 goal-driver.ts 零命中 ⇒ AC-1064 四条准入全满足却 7 轮无载体
-status: todo
+status: ready
 labels:
   - gap
   - defect
