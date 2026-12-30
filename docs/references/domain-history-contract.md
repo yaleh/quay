@@ -468,7 +468,7 @@ quay report capabilities [--kind <report-claims|domain-history>] [--json]
         {
           "operation": "run-task-only",
           "state": "implemented",
-          "note": "The task-only interim synthesis ships: prompts/codec/global reduce behind the one report runtime, bound per run to an approved authority-aware artifact. `goal`/`commit`/`event`/`attempt`/`session-ref` are NOT collected, so its output states task-only-interim coverage and cannot be read as full-goal evidence."
+          "note": "The interim domain synthesis ships: prompts/codec/global reduce behind the one report runtime, bound per run to an approved authority-aware artifact. Its SCOPE is decided by that artifact: a snapshot frozen WITHOUT a fact bundle reads `task` only (the five other families stay `unimported`), while a snapshot frozen WITH one carries `goal`/`commit`/`event`/`attempt`/`session-ref` as collected families. ⛔ Neither reading is full-goal acceptance evidence, and this registry still registers no collector — the fact collectors are bound per run (`facts.ts#collectDomainFacts`), so the capability document cannot advertise them."
         },
         {
           "operation": "run",
