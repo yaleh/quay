@@ -2,7 +2,7 @@
 id: gap-domain-history-compact-answer-contract
 title: Compact domain-history answer contract with frozen short references and
   lossless assembly
-status: todo
+status: ready
 labels:
   - gap
   - defect
