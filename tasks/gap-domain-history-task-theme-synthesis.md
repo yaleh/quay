@@ -17,8 +17,6 @@ depends_on:
   - gap-domain-history-shared-report-runtime
 goal_ac: AC-1104
 ---
-> **RETREATED / 搁置（Pre-landing independent generation/semantic counterexamples persist unchanged in landed source (coordinator verified empty source/tests/checker diff from 7d3335164 to landed 1ef7e935e533dca93ceb6c9349f933ed8f354cb2). Original Q4 acceptance is absent; integration is not acceptance. Correct premature completion for original repair, without source rollback or new requirements.）**
-
 ## Proposal
 
 Implement Quay-owned task/theme synthesis on the shared report runtime for GOAL-932 / AC-1104 by migrating/adapting existing THSR PURE domain logic, not rebuilding a competing authoritative generator. Preserve taskSemantics, multilabel themes/members, original relations, developments, openItems, mechanical comparison and multi-evidence citations as typed domain fields, never strings hidden in claims. This task-only domain report is explicitly INTERIM: goals/commits/events/attempts not yet collected must be unsupported/unimported, and task-only success cannot establish full GOAL-932 completion.
@@ -97,3 +95,9 @@ S1–S6 — Independent read-only semantic reviewer findings, supplied by the co
 - S6 — An allowed theme endpoint `t01-gap-backlog` produces resolved relation id `theme:t01-gap-backlog`, while the actual theme id is `theme:fba237c7c5a28a57`. The relation cannot join to its theme, yet runtime/artifact validation remains ok.
 
 Disposition: only the existing AC1, AC2, AC3 and DoD2 are unchecked, with their wording preserved. AC4, DoD1 and DoD3 remain checked as historically valid narrow evidence, not a blanket completion verdict. G and S1–S6 contradict the original generation/capability wiring, semantic/relation preservation, misleading/malformed/truncated citation handling and shipping-synthesis/no-malformed-publication obligations; they add no AC or scope. Licensing and external-source-checker portability are observations only, not additional blockers. The latest prior body/history, Touches, extra, dependency edges and goal_ac are preserved. No source/model/build edits, live model calls, lifecycle transition, new task or goal mutation are part of this metadata action; it does not claim a source fix or done.
+
+## Premature-completion correction
+
+2026-12-30 — Corrected premature completion through the lifecycle ABI, Q4 done→ready. Reason: pre-landing independent generation/semantic counterexamples persist unchanged in landed source; original Q4 acceptance is absent. The coordinator reports Q4 landed as `1ef7e935e533dca93ceb6c9349f933ed8f354cb2` at 23:58:39Z and its source/tests/checker diff from `7d3335164` is empty. This is a correction of acceptance failures observed before integration, not new/regressed scope or a new task: merge is not done. Historical source Evidence and every refutation above remain preserved, including the earlier checkbox disposition as history. The lifecycle reset AC4, so the current AC state is 0/4 checked; no reset checkbox is re-ticked. DoD remains 2/3 checked as left by retreat.
+
+Removed only the lifecycle-inserted leading retreat banner, preserving its reason here so it cannot trap the original repair outside the worker's candidate pool. Q4 remains ready for original-scope repair with its unchanged dependencies; Q5 has been retreated ready→todo and must await its unchanged Q4 dependency through normal promotion. No implementation/source rollback, new AC/requirement, goal mutation, process/config action or active-worker termination was performed. This correction does not claim passed acceptance, a source fix or done.
