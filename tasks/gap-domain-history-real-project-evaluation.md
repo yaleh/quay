@@ -107,6 +107,26 @@ The offline Q8 repair landed (`gap-domain-history-q8-offline-readiness`, done) a
 - **One criterion change, declared**: `<ev>/RUN-REFUSED` now accepts a RETAINED attempt carrier as the raw-reply source (a refusal on the FIRST shard leaves the cache empty while the bytes are retained). An empty cache with no carrier is still a named failure. Witness 16/16 green.
 - **AC1–AC3 / DoD1–DoD2 remain unchecked.** The criterion they name exits 1; a refused run is not a published evaluation.
 
+### Round 5 (worker, 2026-12-31): re-verified, and the two `REQUIRED-ARMS` refusals re-derived by a SECOND route — no mis-attribution found
+
+Merged develop `15abf04c7` (delta = task/goal files only), re-ran the criterion, and re-derived the two refusals that hold `REQUIRED-ARMS` red **from the retained raw bytes, the shipping codec source and the prompt text the model was actually given** — a route the generating round did not use. Round 1 is why this second route is worth running: exactly one of three refusals there had been mis-attributed.
+
+| command | exit | reading |
+|---|---|---|
+| `node scripts/analysis/domain-history-real-evaluation.mjs --check` | `1` | `102 pass / 1 fail / 3 not-evaluated`; fail = `REQUIRED-ARMS` (wesep-js + plantuml-js not PUBLISHED); not-evaluated = the two reply-side attributions + `CONTROL-CITATION-MISMATCH` (`NO-PUBLISHED-REPORT`) |
+| `bash scripts/test.sh --for-task gap-domain-history-real-project-evaluation --allow-thin` | `0` | scoped gate green; `plugin/test/domain-history-evaluation-checker.test.mjs` is among the resolved tests (⚠️ the first attempt exited `3` `PREBUILT_DIST_STALE` — the merged-in Q8 sources are newer than the copied dist; rebuilt dist inside the worktree, gitignored, then green) |
+| `bash scripts/test.sh plugin/test/domain-history-evaluation-checker.test.mjs` | `0` | `tests 16 / pass 16 / fail 0` |
+| `node --no-warnings --experimental-strip-types plugin/scripts/registry-bare-filename-scan.ts --check --root <wt>` | `0` | `PASS: … 11 referenced script(s) + 1100 extra-kind ref(s); … none in dead set (after=15)` |
+| `node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task … --merge-target develop` | `0` | `ANTI-DRIFT OK: 3 actual file(s), all within declared Touches (7 glob(s))` |
+
+The re-derivation (written up in `docs/evidence/domain-history-real-evaluation.md` §9):
+
+- **`wesep-js` `answer-missing-ref`** — the reply cites section `Rhf`, and elsewhere `拟用正文（提案，不应用）`, against a task whose actual headings are `裁定记录` and `裁定记录（提案，不适用）`: one invented label, one near-miss paraphrase of a real one ⇒ **label hallucination**, reply-side.
+- **`plantuml-js` `answer-shape-invalid`** — the reply emits the prompt's three `development` string fields verbatim (`expectation` / `interpretation` / `currentBoundary`) and hoists `evidence` to **task level**. The prompt states the nested placement explicitly (`task-prompts.ts`, the unit ANSWER SHAPE block prints `development.evidence` as `[{taskId, section, excerptHash}]`), so 「the prompt never said where evidence goes」 is **not** an available explanation ⇒ reply-side.
+- **`quay-cohort` `answer-truncated`** — the retained bytes (10,798 chars; re-hashing `rawText` reproduces the recorded `rawHash`) end in a deliberate closing run yet never reach depth 0 (final depth **2**) and `JSON.parse` dies at offset 4804 ⇒ an **unbalanced** reply, which is exactly the arm the codec reserves for it (`parseReply`: `scanStructure.closedAt === null && first === "{"`). ⛔ not a capture defect, ⛔ not an output-cap cut (a cut does not end at a closing sequence). Attempt 2 is byte-identical ⇒ reply-side.
+- **Negative result, recorded as one**: unlike round 1, this second route found **no** mis-attribution. The round-4 attribution table stands unchanged. The residual blocker is unchanged in kind — it is a model-compliance question with an owner, not a worker-repairable red.
+- **AC / DoD disposition, re-verified one by one.** AC1 / AC2 / AC3 — **not satisfied** (each names `--check` exiting 0; it exits 1). AC4 — **satisfied** (16/16 through `scripts/test.sh` this round). DoD1 / DoD2 — **not satisfied** (no published report ⇒ no samples; the required arms do not pass). DoD3 — **satisfied**.
+
 ## Blocker / why this task stays UNFINISHED
 
 AC1–AC3 require `--check` to exit 0 on **published** real-model evaluations, and it honestly exits 1: the configured model's replies are refused by the shipping validator on all three declared corpora. A refused run is recorded as a real-model evaluation with a named outcome and IS verified (real invocations, the exact code, its attribution against the frozen rows, no publication, answered shards intact) — but it is **not** a published evaluation, so it cannot satisfy a real-run arm. Declaring it a pass would be the "missing evidence declared a pass" this task forbids.
@@ -128,9 +148,11 @@ Re-run recipe once one holds: `node scripts/analysis/domain-history-real-evaluat
 
 **2026-12-30 — fourth worker round: the offline repair is done, the evaluation was re-run for real, and it is STILL not a worker-repairable red.** Six real-model evaluations across two rounds, zero publications. What is left is ONE question with an owner: the configured model does not comply with the frozen-only citation / answer-shape contract (three DIFFERENT model-side defects this round), and this executor may not switch models or re-scope the AC. Resume prerequisites (unchanged, now sharper): (1) configure and record a model that complies — an owner decision; or (2) simplify the prompts/answer shape so the configured model can comply (product change, outside this task's write scope); or (3) re-scope the AC to accept a named refusal as the terminal evaluation outcome — an owner decision. The re-run recipe (`--only <id>` then rebuild the evidence and re-run `--check`) is unchanged.
 
+**2026-12-31 — fifth worker round: same dispatch premise, same honest answer, and now the refusals re-derived by a second route.** The dispatch again read 「续做只需验证并勾选 AC」. AC1–AC3 were re-checked one by one and **cannot be ticked**: `--check` exits 1 because nothing was ever published. What this round adds is a second, independent derivation of the two `REQUIRED-ARMS` refusals (raw bytes + codec source + the prompt text the model was given), which came back **reply-side for both** — no mis-attribution this time, so the attribution table is confirmed rather than corrected. One consequence is worth carrying to the owner: for `plantuml-js` the prompt *does* state the nested `development.evidence` placement and the model followed the schema's three sibling fields while hoisting `evidence` one level, so resume option 2 would have to reduce **answer-shape complexity**, not add instructions. **Disposition unchanged: park `needs-human`**; the three options above are the resume prerequisites.
+
 ## Dark-axis record (ADR-007)
 
-- 该轴仍暗,理由:本轮只在 scripts/analysis/ 下新增一个只读判定脚本、一个执行脚本、一个归因判定模块与一个 node:test 见证文件（外加证据文档），没有改动 packages/ 的任何源文件，因此没有产生新的包依赖边或重复实现可供 L_D/L_G 测量；架构读数与上一轮（gap-domain-history-public-query-evidence）相同。归因模块被 checker 与见证文件同时 import，不是第二套实现。
+- 该轴仍暗,理由:本轮只在 scripts/analysis/ 下新增一个只读判定脚本、一个执行脚本、一个归因判定模块与一个 node:test 见证文件（外加证据文档），没有改动 packages/ 的任何源文件，因此没有产生新的包依赖边或重复实现可供 L_D/L_G 测量；架构读数与上一轮（gap-domain-history-public-query-evidence）相同。归因模块被 checker 与见证文件同时 import，不是第二套实现。（第五轮只追加证据文档 §9 的一节文字，同样未新增任何模块或依赖边。）
 
 ## Touches
 
