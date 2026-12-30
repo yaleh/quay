@@ -2,14 +2,15 @@
   "schema": "quay-domain-history-offline-readiness/v1",
   "task": "gap-domain-history-q8-offline-readiness",
   "goalAc": "AC-1107",
-  "recordedAt": "2026-12-30T15:57:36.320Z",
+  "recordedAt": "2026-12-30T17:49:03.641Z",
   "revision": {
     "branch": "task/gap-domain-history-q8-offline-readiness",
-    "head": "e1c0f71034151802286a34b098ed4042e8d471f6",
-    "forkPoint": "47d59f718d2ce10263c92535f8f39f6c2c501add"
+    "head": "42eff4705fd6b638d67ad9168337a4c9ad614c16",
+    "forkPoint": "47d59f718d2ce10263c92535f8f39f6c2c501add",
+    "headNote": "the code commit the arms below were executed against; implementation.digest is the binding, head is provenance (it moves again when develop is merged in)"
   },
   "implementation": {
-    "digest": "822d17d635347676362fdbabe82b9ec1df39c537111fd31403a7367e214450a3",
+    "digest": "c9c3a70a56539c1cc6e3ac589fa968cec221100dac998c23ca7b9ef28fed693f",
     "sources": [
       "packages/quay/src/semantic/domain-history/task-codec.ts",
       "packages/quay/src/semantic/domain-history/task-prompts.ts",
@@ -24,7 +25,8 @@
       "packages/quay/src/report/run-store/analyzer-attempts.ts",
       "packages/quay/src/cli/report.ts",
       "scripts/analysis/domain-history-offline-readiness.mjs"
-    ]
+    ],
+    "digestRecipe": "sha256 over UTF-8 lines `<path> <sha256hex(file bytes)>\n` for implementation.sources in the recorded order"
   },
   "statement": [
     "OFFLINE READINESS IS NOT A REAL EVALUATION, NOT Q8 SEMANTIC SUCCESS AND NOT A RELEASE.",
