@@ -2,10 +2,10 @@
   "schema": "quay-domain-history-execution-binding-evidence/v1",
   "task": "gap-domain-history-production-execution-binding",
   "goalAc": "AC-1103",
-  "capturedAt": "2026-12-30T06:12:20.710Z",
+  "capturedAt": "2026-12-30T06:22:49.517Z",
   "revisions": {
-    "head": "225bfbdd4d68fab8e46b41c8bb3cb8c936c4fa99",
-    "develop": "216828405bbd587a87c1ab52c33e76b147ae4a73",
+    "head": "16212cba00c09a8d7a6954cfe6aaf9cd8d0fe2f9",
+    "develop": "7d13b63582c3379739fb8385a553ad7f8e91c4c9",
     "worktree": "/data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding"
   },
   "sources": [
@@ -46,13 +46,13 @@
     },
     {
       "file": "plugin/test/domain-history-execution-binding.test.mjs",
-      "sha256": "e7c9417e36d7ec810fb3bd956083ddf695eb157be74a3c6c2f1e912a0320a4e8",
-      "gitBlob": "67c28d9272e0a1a86ac9cf81b845e53ac61fe30f"
+      "sha256": "eb7bc00ef1f24029607bc8aa3939736e3c0ed6afba23c12cc66b30acf5843cca",
+      "gitBlob": "885066de6f8bc3eb272c3c1fb082d81c6844e40e"
     },
     {
       "file": "scripts/analysis/domain-history-execution-binding.mjs",
-      "sha256": "4ff45b7991c2e546518d874d6e5e87375738be03358d8bb2aeeca1b083f7c600",
-      "gitBlob": "657e4b66fe1dab0ebfd148f44ca163150d514f91"
+      "sha256": "4c076dc0f1c0abdb1966a8196a41ed97ba99181da825131530056b4900a039ef",
+      "gitBlob": "e7296d3459f884fa2d85305dfb076a94e603ee0f"
     }
   ],
   "fixture": {
@@ -119,9 +119,9 @@
   },
   "producerAxis": {
     "resolvedOfflineArgv": [
-      "/tmp/eb-probe-MR2LTq/offline-launcher-a.mjs",
+      "/tmp/eb-probe-VsZKDq/offline-launcher-a.mjs",
       "--settings",
-      "/tmp/eb-probe-MR2LTq/.claude/launch.settings.json",
+      "/tmp/eb-probe-VsZKDq/.claude/launch.settings.json",
       "--model",
       "offline-fixture",
       "-n",
@@ -139,21 +139,21 @@
       "-p"
     ],
     "argvReading": "the resolved argv the host would spawn for the configured role, reconstructed from the offline launcher's OWN `process.argv.slice(2)` (flags) + its executable path; `--max-turns` is present at call time and excluded from the identity digest as a per-call control",
-    "launcherExecutable": "/tmp/eb-probe-MR2LTq/offline-launcher-a.mjs",
+    "launcherExecutable": "/tmp/eb-probe-VsZKDq/offline-launcher-a.mjs",
     "safety": "the launcher is an exclusive generated offline node script; the criterion verifies the resolved argv[0] is that script BEFORE the run, and every call it records is a fixture reply",
     "readings": [
       {
-        "runId": "rep-20261230T061115Z-23dbe1",
+        "runId": "rep-20261230T062152Z-4cbb31",
         "phase": "succeeded",
-        "inputHash": "c87e1b459b4d60a1508a0ca4de1e62a156ecff2c9c03509ac3ef093bdccafee4",
-        "planFingerprint": "142809cd118c4025787a4b50fd5f91b8b8b9261e7e236e232ea1b5c43ee03a9e",
-        "identity": "model:report-synthesizer:c40e697ff8e76d79",
+        "inputHash": "151fbe089ece5fffd37f3545fffa4393852ae92385117323435589ef76a8295d",
+        "planFingerprint": "ef872cf06cb31b34625f9e1d1657a2df46c6a87df206b983822b57465edba796",
+        "identity": "model:report-synthesizer:16ca4a935064b404",
         "binding": {
           "state": "bound",
           "role": "report-synthesizer",
-          "launcher": "/tmp/eb-probe-MR2LTq/offline-launcher.mjs",
+          "launcher": "/tmp/eb-probe-VsZKDq/offline-launcher.mjs",
           "model": "offline-fixture",
-          "digest": "c40e697ff8e76d79f6b0d0c491c1cd46b81afe723da9bfb70230525e56689544",
+          "digest": "16ca4a935064b4047af1b655663e8a34a2350580701a92e3a48ad959013e473f",
           "cacheable": true
         },
         "cacheability": {
@@ -170,17 +170,17 @@
         "launcherInvocations": 3
       },
       {
-        "runId": "rep-20261230T061126Z-42459e",
+        "runId": "rep-20261230T062202Z-a72e9e",
         "phase": "succeeded",
-        "inputHash": "c87e1b459b4d60a1508a0ca4de1e62a156ecff2c9c03509ac3ef093bdccafee4",
-        "planFingerprint": "142809cd118c4025787a4b50fd5f91b8b8b9261e7e236e232ea1b5c43ee03a9e",
-        "identity": "model:report-synthesizer:c40e697ff8e76d79",
+        "inputHash": "151fbe089ece5fffd37f3545fffa4393852ae92385117323435589ef76a8295d",
+        "planFingerprint": "ef872cf06cb31b34625f9e1d1657a2df46c6a87df206b983822b57465edba796",
+        "identity": "model:report-synthesizer:16ca4a935064b404",
         "binding": {
           "state": "bound",
           "role": "report-synthesizer",
-          "launcher": "/tmp/eb-probe-MR2LTq/offline-launcher.mjs",
+          "launcher": "/tmp/eb-probe-VsZKDq/offline-launcher.mjs",
           "model": "offline-fixture",
-          "digest": "c40e697ff8e76d79f6b0d0c491c1cd46b81afe723da9bfb70230525e56689544",
+          "digest": "16ca4a935064b4047af1b655663e8a34a2350580701a92e3a48ad959013e473f",
           "cacheable": true
         },
         "cacheability": {
@@ -197,17 +197,17 @@
         "launcherInvocations": 0
       },
       {
-        "runId": "rep-20261230T061135Z-6aef60",
+        "runId": "rep-20261230T062212Z-27488a",
         "phase": "succeeded",
-        "inputHash": "c87e1b459b4d60a1508a0ca4de1e62a156ecff2c9c03509ac3ef093bdccafee4",
-        "planFingerprint": "142809cd118c4025787a4b50fd5f91b8b8b9261e7e236e232ea1b5c43ee03a9e",
-        "identity": "model:report-synthesizer:30d10028f4e49d5c",
+        "inputHash": "151fbe089ece5fffd37f3545fffa4393852ae92385117323435589ef76a8295d",
+        "planFingerprint": "ef872cf06cb31b34625f9e1d1657a2df46c6a87df206b983822b57465edba796",
+        "identity": "model:report-synthesizer:329e14db2a1f313c",
         "binding": {
           "state": "bound",
           "role": "report-synthesizer",
-          "launcher": "/tmp/eb-probe-MR2LTq/offline-launcher.mjs",
+          "launcher": "/tmp/eb-probe-VsZKDq/offline-launcher.mjs",
           "model": "offline-fixture-b",
-          "digest": "30d10028f4e49d5c8a20802cfa5b4307db701ba009fe0c4b45a121d95a32af3b",
+          "digest": "329e14db2a1f313c78d7c0e431ab54321566d44027e0173a4a45149cccb74dc1",
           "cacheable": true
         },
         "cacheability": {
@@ -224,17 +224,17 @@
         "launcherInvocations": 3
       },
       {
-        "runId": "rep-20261230T061146Z-f0e24a",
+        "runId": "rep-20261230T062222Z-505d31",
         "phase": "succeeded",
-        "inputHash": "c87e1b459b4d60a1508a0ca4de1e62a156ecff2c9c03509ac3ef093bdccafee4",
-        "planFingerprint": "142809cd118c4025787a4b50fd5f91b8b8b9261e7e236e232ea1b5c43ee03a9e",
-        "identity": "model:report-synthesizer:586e6f71bcb57c80",
+        "inputHash": "151fbe089ece5fffd37f3545fffa4393852ae92385117323435589ef76a8295d",
+        "planFingerprint": "ef872cf06cb31b34625f9e1d1657a2df46c6a87df206b983822b57465edba796",
+        "identity": "model:report-synthesizer:8eca2725f1f3e723",
         "binding": {
           "state": "bound",
           "role": "report-synthesizer",
-          "launcher": "/tmp/eb-probe-MR2LTq/offline-launcher-b.mjs",
+          "launcher": "/tmp/eb-probe-VsZKDq/offline-launcher-b.mjs",
           "model": "offline-fixture-b",
-          "digest": "586e6f71bcb57c80d84812e455423f56b41a5ba653cab337a666c9ccc18fc13c",
+          "digest": "8eca2725f1f3e723d4d4528808cb7ad4981271537e9ecebc2b3861c54d7cdb22",
           "cacheable": true
         },
         "cacheability": {
@@ -283,19 +283,19 @@
     {
       "arm": "BINDING-RESOLVE",
       "state": "pass",
-      "detail": "producer resolved from the workspace's own carrier: \"/tmp/quay-eb-resolve-a-rPBkkd/offline-launcher-a.mjs\" model \"offline-fixture\" → model:report-synthesizer:19cb58bc4a1073f4; reproducible, and a changed model (model:report-synthesizer:a9fc3a169a930421) / launcher (model:report-synthesizer:3ebaa55c64b28782) each re-key it; an undeclared role is \"model:unresolved:launcher-unavailable\" (ROLE_UNDECLARED: role \"report-synthesizer\" (job \"report-map-reduce\") could not be resolved…)",
-      "identity": "model:report-synthesizer:19cb58bc4a1073f4",
-      "modelIdentity": "model:report-synthesizer:a9fc3a169a930421",
-      "launcherIdentity": "model:report-synthesizer:3ebaa55c64b28782"
+      "detail": "producer resolved from the workspace's own carrier: \"/tmp/quay-eb-resolve-a-V8aa2u/offline-launcher-a.mjs\" model \"offline-fixture\" → model:report-synthesizer:13165d2d36e96410; reproducible, and a changed model (model:report-synthesizer:fed50565f306ccdc) / launcher (model:report-synthesizer:995f757445ae6101) each re-key it; an undeclared role is \"model:unresolved:launcher-unavailable\" (ROLE_UNDECLARED: role \"report-synthesizer\" (job \"report-map-reduce\") could not be resolved…)",
+      "identity": "model:report-synthesizer:13165d2d36e96410",
+      "modelIdentity": "model:report-synthesizer:fed50565f306ccdc",
+      "launcherIdentity": "model:report-synthesizer:995f757445ae6101"
     },
     {
       "arm": "PRODUCTION-RUNS",
       "state": "pass",
-      "detail": "the REAL CLI ran four times over ONE approved artifact and ONE accepted plan with an exclusive offline launcher (offline-launcher-a.mjs): first=3 invocations, unchanged=3 REUSED/0 invocations, changed-model=3 invocations under a NEW identity, changed-launcher=3 invocations under a NEW identity; snapshot/inputHash/planFingerprint/codec/prompt axes byte-identical throughout ([\"model:report-synthesizer:da80f2d0c7dae983\",\"model:report-synthesizer:36641045c3c4a797\",\"model:report-synthesizer:8822d35de92df962\"])",
+      "detail": "the REAL CLI ran four times over ONE approved artifact and ONE accepted plan with an exclusive offline launcher (offline-launcher-a.mjs): first=3 invocations, unchanged=3 REUSED/0 invocations, changed-model=3 invocations under a NEW identity, changed-launcher=3 invocations under a NEW identity; snapshot/inputHash/planFingerprint/codec/prompt axes byte-identical throughout ([\"model:report-synthesizer:4ee697d6ac78c252\",\"model:report-synthesizer:c1ecaed46e6bdfa4\",\"model:report-synthesizer:1ed2e65409c29935\"])",
       "identities": [
-        "model:report-synthesizer:da80f2d0c7dae983",
-        "model:report-synthesizer:36641045c3c4a797",
-        "model:report-synthesizer:8822d35de92df962"
+        "model:report-synthesizer:4ee697d6ac78c252",
+        "model:report-synthesizer:c1ecaed46e6bdfa4",
+        "model:report-synthesizer:1ed2e65409c29935"
       ],
       "launcherInvocations": [
         3,
@@ -307,12 +307,12 @@
     {
       "arm": "PERSISTED-CARRIER",
       "state": "pass",
-      "detail": "9 shard(s) on disk each carry one of the 3 accepted producer identities and re-read under their own key; the persisted digest re-derives from the launcher's RECORDED argv (da80f2d0c7dae983…), so the carrier addresses the process that really ran"
+      "detail": "9 shard(s) on disk each carry one of the 3 accepted producer identities and re-read under their own key; the persisted digest re-derives from the launcher's RECORDED argv (4ee697d6ac78c252…), so the carrier addresses the process that really ran"
     },
     {
       "arm": "UNKNOWN-PRODUCER",
       "state": "pass",
-      "detail": "a carrier that declares no report-synthesizer role yields \"model:unresolved:launcher-unavailable\" with cacheable=false: the run still executes through its caller (3 shards) but writes NO shard, so two unresolved producers can never share a slot (\"c19fd74249d8\"…)"
+      "detail": "a carrier that declares no report-synthesizer role yields \"model:unresolved:launcher-unavailable\" with cacheable=false: the run still executes through its caller (3 shards) but writes NO shard, so two unresolved producers can never share a slot (\"9649680b9319\"…)"
     },
     {
       "arm": "LEGACY-READ",
@@ -322,7 +322,7 @@
     {
       "arm": "SECRETS",
       "state": "pass",
-      "detail": "a marker planted in the profile (auth + a comment) and in launch.settings.json appears in NO run/shard/report carrier; the binding persists launcher \"/tmp/quay-eb-secrets-NDBExt/offline-launcher-a.mjs\" + model \"offline-fixture\" + a digest (f34cf7340be5…), ⛔ never the argv or the settings body"
+      "detail": "a marker planted in the profile (auth + a comment) and in launch.settings.json appears in NO run/shard/report carrier; the binding persists launcher \"/tmp/quay-eb-secrets-YUETN5/offline-launcher-a.mjs\" + model \"offline-fixture\" + a digest (46f526d35c10…), ⛔ never the argv or the settings body"
     },
     {
       "arm": "ENVELOPE-LOW",
@@ -345,12 +345,12 @@
     {
       "arm": "CONTROL-FORGED-BINDING",
       "state": "pass",
-      "detail": "a manifest edited so the binding addresses one producer and the cache identity another is refused by name (model-binding-inconsistent: model-binding: the persisted binding addresses \"model:report-synthesizer:4b5ffff9c27aac0b\" b…); no shard is written"
+      "detail": "a manifest edited so the binding addresses one producer and the cache identity another is refused by name (model-binding-inconsistent: model-binding: the persisted binding addresses \"model:report-synthesizer:bfb918c679a05c51\" b…); no shard is written"
     },
     {
       "arm": "CONTROL-CONSTANT-IDENTITY",
       "state": "pass",
-      "detail": "two carriers that differ ONLY in model resolve to \"model:report-synthesizer:1c928ef90135b42b\" and \"model:report-synthesizer:00a41c818b093bef\" — distinct, reproducible, ⛔ no shared literal identity"
+      "detail": "two carriers that differ ONLY in model resolve to \"model:report-synthesizer:7d5a3e8ca4f3c5a2\" and \"model:report-synthesizer:39418c9d19207944\" — distinct, reproducible, ⛔ no shared literal identity"
     },
     {
       "arm": "CONTROL-SIBLINGS",
@@ -358,5 +358,5 @@
       "detail": "the two pre-existing domain criteria still exit 0 with their own controls: domain-history-runtime.mjs: exit 0 — domain-history runtime: 23 pass · 0 fail · 0 not-evaluated (exit 0); domain-history-task-analysis.mjs: exit 0 — 17 passed, 0 failed, 0 not-evaluated"
     }
   ],
-  "rawRunCapture": "FIRST {\n  \"exit\": 0,\n  \"stderr\": \"quay-native mcp: serving tasks from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/tasks, ADRs from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/adr, meta from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/meta\\n\",\n  \"phase\": \"succeeded\",\n  \"error\": null,\n  \"identity\": \"model:report-synthesizer:c40e697ff8e76d79\",\n  \"binding\": {\n    \"schema\": \"quay-analyzer-model-binding/v1\",\n    \"state\": \"bound\",\n    \"role\": \"report-synthesizer\",\n    \"launcher\": \"/tmp/eb-probe-MR2LTq/offline-launcher.mjs\",\n    \"model\": \"offline-fixture\",\n    \"digest\": \"c40e697ff8e76d79f6b0d0c491c1cd46b81afe723da9bfb70230525e56689544\",\n    \"code\": null,\n    \"reason\": null,\n    \"identity\": \"model:report-synthesizer:c40e697ff8e76d79\",\n    \"cacheable\": true\n  },\n  \"cacheability\": {\n    \"cacheable\": true,\n    \"reason\": null\n  },\n  \"shards\": {\n    \"planned\": 3,\n    \"replayed\": 0,\n    \"reused\": 0,\n    \"attempts\": 3,\n    \"invocations\": 3\n  },\n  \"modelCalls\": 3,\n  \"launcherCalls\": 3\n}\nSECOND {\n  \"exit\": 0,\n  \"stderr\": \"quay-native mcp: serving tasks from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/tasks, ADRs from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/adr, meta from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/meta\\n\",\n  \"phase\": \"succeeded\",\n  \"error\": null,\n  \"identity\": \"model:report-synthesizer:c40e697ff8e76d79\",\n  \"binding\": {\n    \"schema\": \"quay-analyzer-model-binding/v1\",\n    \"state\": \"bound\",\n    \"role\": \"report-synthesizer\",\n    \"launcher\": \"/tmp/eb-probe-MR2LTq/offline-launcher.mjs\",\n    \"model\": \"offline-fixture\",\n    \"digest\": \"c40e697ff8e76d79f6b0d0c491c1cd46b81afe723da9bfb70230525e56689544\",\n    \"code\": null,\n    \"reason\": null,\n    \"identity\": \"model:report-synthesizer:c40e697ff8e76d79\",\n    \"cacheable\": true\n  },\n  \"cacheability\": {\n    \"cacheable\": true,\n    \"reason\": null\n  },\n  \"shards\": {\n    \"planned\": 3,\n    \"replayed\": 0,\n    \"reused\": 3,\n    \"attempts\": 0,\n    \"invocations\": 0\n  },\n  \"modelCalls\": 0,\n  \"launcherCalls\": 3\n}\nCHANGED-MODEL {\n  \"exit\": 0,\n  \"stderr\": \"quay-native mcp: serving tasks from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/tasks, ADRs from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/adr, meta from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/meta\\n\",\n  \"phase\": \"succeeded\",\n  \"error\": null,\n  \"identity\": \"model:report-synthesizer:30d10028f4e49d5c\",\n  \"binding\": {\n    \"schema\": \"quay-analyzer-model-binding/v1\",\n    \"state\": \"bound\",\n    \"role\": \"report-synthesizer\",\n    \"launcher\": \"/tmp/eb-probe-MR2LTq/offline-launcher.mjs\",\n    \"model\": \"offline-fixture-b\",\n    \"digest\": \"30d10028f4e49d5c8a20802cfa5b4307db701ba009fe0c4b45a121d95a32af3b\",\n    \"code\": null,\n    \"reason\": null,\n    \"identity\": \"model:report-synthesizer:30d10028f4e49d5c\",\n    \"cacheable\": true\n  },\n  \"cacheability\": {\n    \"cacheable\": true,\n    \"reason\": null\n  },\n  \"shards\": {\n    \"planned\": 3,\n    \"replayed\": 0,\n    \"reused\": 0,\n    \"attempts\": 3,\n    \"invocations\": 3\n  },\n  \"modelCalls\": 3,\n  \"launcherCalls\": 6\n}\nCHANGED-LAUNCHER {\n  \"exit\": 0,\n  \"stderr\": \"quay-native mcp: serving tasks from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/tasks, ADRs from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/adr, meta from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/meta\\n\",\n  \"phase\": \"succeeded\",\n  \"error\": null,\n  \"identity\": \"model:report-synthesizer:586e6f71bcb57c80\",\n  \"binding\": {\n    \"schema\": \"quay-analyzer-model-binding/v1\",\n    \"state\": \"bound\",\n    \"role\": \"report-synthesizer\",\n    \"launcher\": \"/tmp/eb-probe-MR2LTq/offline-launcher-b.mjs\",\n    \"model\": \"offline-fixture-b\",\n    \"digest\": \"586e6f71bcb57c80d84812e455423f56b41a5ba653cab337a666c9ccc18fc13c\",\n    \"code\": null,\n    \"reason\": null,\n    \"identity\": \"model:report-synthesizer:586e6f71bcb57c80\",\n    \"cacheable\": true\n  },\n  \"cacheability\": {\n    \"cacheable\": true,\n    \"reason\": null\n  },\n  \"shards\": {\n    \"planned\": 3,\n    \"replayed\": 0,\n    \"reused\": 0,\n    \"attempts\": 3,\n    \"invocations\": 3\n  },\n  \"modelCalls\": 3,\n  \"launcherCalls\": 9\n}\nROOT /tmp/eb-probe-MR2LTq\n"
+  "rawRunCapture": "FIRST {\n  \"exit\": 0,\n  \"stderr\": \"quay-native mcp: serving tasks from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/tasks, ADRs from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/adr, meta from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/meta\\n\",\n  \"phase\": \"succeeded\",\n  \"error\": null,\n  \"identity\": \"model:report-synthesizer:16ca4a935064b404\",\n  \"binding\": {\n    \"schema\": \"quay-analyzer-model-binding/v1\",\n    \"state\": \"bound\",\n    \"role\": \"report-synthesizer\",\n    \"launcher\": \"/tmp/eb-probe-VsZKDq/offline-launcher.mjs\",\n    \"model\": \"offline-fixture\",\n    \"digest\": \"16ca4a935064b4047af1b655663e8a34a2350580701a92e3a48ad959013e473f\",\n    \"code\": null,\n    \"reason\": null,\n    \"identity\": \"model:report-synthesizer:16ca4a935064b404\",\n    \"cacheable\": true\n  },\n  \"cacheability\": {\n    \"cacheable\": true,\n    \"reason\": null\n  },\n  \"shards\": {\n    \"planned\": 3,\n    \"replayed\": 0,\n    \"reused\": 0,\n    \"attempts\": 3,\n    \"invocations\": 3\n  },\n  \"modelCalls\": 3,\n  \"launcherCalls\": 3\n}\nSECOND {\n  \"exit\": 0,\n  \"stderr\": \"quay-native mcp: serving tasks from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/tasks, ADRs from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/adr, meta from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/meta\\n\",\n  \"phase\": \"succeeded\",\n  \"error\": null,\n  \"identity\": \"model:report-synthesizer:16ca4a935064b404\",\n  \"binding\": {\n    \"schema\": \"quay-analyzer-model-binding/v1\",\n    \"state\": \"bound\",\n    \"role\": \"report-synthesizer\",\n    \"launcher\": \"/tmp/eb-probe-VsZKDq/offline-launcher.mjs\",\n    \"model\": \"offline-fixture\",\n    \"digest\": \"16ca4a935064b4047af1b655663e8a34a2350580701a92e3a48ad959013e473f\",\n    \"code\": null,\n    \"reason\": null,\n    \"identity\": \"model:report-synthesizer:16ca4a935064b404\",\n    \"cacheable\": true\n  },\n  \"cacheability\": {\n    \"cacheable\": true,\n    \"reason\": null\n  },\n  \"shards\": {\n    \"planned\": 3,\n    \"replayed\": 0,\n    \"reused\": 3,\n    \"attempts\": 0,\n    \"invocations\": 0\n  },\n  \"modelCalls\": 0,\n  \"launcherCalls\": 3\n}\nCHANGED-MODEL {\n  \"exit\": 0,\n  \"stderr\": \"quay-native mcp: serving tasks from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/tasks, ADRs from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/adr, meta from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/meta\\n\",\n  \"phase\": \"succeeded\",\n  \"error\": null,\n  \"identity\": \"model:report-synthesizer:329e14db2a1f313c\",\n  \"binding\": {\n    \"schema\": \"quay-analyzer-model-binding/v1\",\n    \"state\": \"bound\",\n    \"role\": \"report-synthesizer\",\n    \"launcher\": \"/tmp/eb-probe-VsZKDq/offline-launcher.mjs\",\n    \"model\": \"offline-fixture-b\",\n    \"digest\": \"329e14db2a1f313c78d7c0e431ab54321566d44027e0173a4a45149cccb74dc1\",\n    \"code\": null,\n    \"reason\": null,\n    \"identity\": \"model:report-synthesizer:329e14db2a1f313c\",\n    \"cacheable\": true\n  },\n  \"cacheability\": {\n    \"cacheable\": true,\n    \"reason\": null\n  },\n  \"shards\": {\n    \"planned\": 3,\n    \"replayed\": 0,\n    \"reused\": 0,\n    \"attempts\": 3,\n    \"invocations\": 3\n  },\n  \"modelCalls\": 3,\n  \"launcherCalls\": 6\n}\nCHANGED-LAUNCHER {\n  \"exit\": 0,\n  \"stderr\": \"quay-native mcp: serving tasks from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/tasks, ADRs from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/adr, meta from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/meta\\n\",\n  \"phase\": \"succeeded\",\n  \"error\": null,\n  \"identity\": \"model:report-synthesizer:8eca2725f1f3e723\",\n  \"binding\": {\n    \"schema\": \"quay-analyzer-model-binding/v1\",\n    \"state\": \"bound\",\n    \"role\": \"report-synthesizer\",\n    \"launcher\": \"/tmp/eb-probe-VsZKDq/offline-launcher-b.mjs\",\n    \"model\": \"offline-fixture-b\",\n    \"digest\": \"8eca2725f1f3e723d4d4528808cb7ad4981271537e9ecebc2b3861c54d7cdb22\",\n    \"code\": null,\n    \"reason\": null,\n    \"identity\": \"model:report-synthesizer:8eca2725f1f3e723\",\n    \"cacheable\": true\n  },\n  \"cacheability\": {\n    \"cacheable\": true,\n    \"reason\": null\n  },\n  \"shards\": {\n    \"planned\": 3,\n    \"replayed\": 0,\n    \"reused\": 0,\n    \"attempts\": 3,\n    \"invocations\": 3\n  },\n  \"modelCalls\": 3,\n  \"launcherCalls\": 9\n}\nROOT /tmp/eb-probe-VsZKDq\n"
 }
