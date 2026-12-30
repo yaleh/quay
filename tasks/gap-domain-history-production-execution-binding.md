@@ -37,16 +37,16 @@ The Q4 implementation remains a valid, independently verified task-only slice fo
 
 ## Acceptance Criteria
 
-- [ ] `bash scripts/test.sh plugin/test/domain-history-execution-binding.test.mjs` exits 0 with nonzero cases. The real production entry, approved snapshot and accepted budget run through the existing host with an exclusively offline launcher; persisted cache identity matches a reproducible declared model/config binding. Unchanged known configuration safely reuses completed shards, while changed model or launcher/configuration cannot reuse the prior producer's answers under a shared unknown identity. Corpus identity remains unchanged; any required fresh plan confirmation is explicit.
-- [ ] `bash scripts/test.sh plugin/test/domain-history-execution-binding.test.mjs` exits 0. Unknown/unreadable configuration is distinguishable and cannot be counted as a known shared producer; producer drift after acceptance is refused or handled under an explicitly valid frozen binding, never silently stored under the wrong key. Old manifests/reports and replay caches remain readable under their original contract; no credential or secret marker leaks into the run/shard/report carriers.
-- [ ] `bash scripts/test.sh plugin/test/domain-history-execution-binding.test.mjs` exits 0. A normal contract-valid unit-reply set that expands global input beyond the accepted context cannot reach the model caller or publish/move latest; a sufficiently budgeted positive control does execute and preserve the same semantics. Validate actual request text plus its output reservation and applicable documented overhead, not the earlier null-answer template. Keep completed evidence/usage and use named refusal rather than silent truncation or unconfirmed replanning.
-- [ ] `node scripts/analysis/domain-history-execution-binding.mjs --check` exits 0 only after actual production-shaped executions and persisted-carrier checks of both binding axes; corrupt/constant model bindings and over-envelope requests yield named nonpass. `node scripts/analysis/domain-history-runtime.mjs --check` and `node scripts/analysis/domain-history-task-analysis.mjs --check` also exit 0 with their old controls retained. No Cloudpit runtime/profile/source dependency is introduced.
+- [x] `bash scripts/test.sh plugin/test/domain-history-execution-binding.test.mjs` exits 0 with nonzero cases. The real production entry, approved snapshot and accepted budget run through the existing host with an exclusively offline launcher; persisted cache identity matches a reproducible declared model/config binding. Unchanged known configuration safely reuses completed shards, while changed model or launcher/configuration cannot reuse the prior producer's answers under a shared unknown identity. Corpus identity remains unchanged; any required fresh plan confirmation is explicit.
+- [x] `bash scripts/test.sh plugin/test/domain-history-execution-binding.test.mjs` exits 0. Unknown/unreadable configuration is distinguishable and cannot be counted as a known shared producer; producer drift after acceptance is refused or handled under an explicitly valid frozen binding, never silently stored under the wrong key. Old manifests/reports and replay caches remain readable under their original contract; no credential or secret marker leaks into the run/shard/report carriers.
+- [x] `bash scripts/test.sh plugin/test/domain-history-execution-binding.test.mjs` exits 0. A normal contract-valid unit-reply set that expands global input beyond the accepted context cannot reach the model caller or publish/move latest; a sufficiently budgeted positive control does execute and preserve the same semantics. Validate actual request text plus its output reservation and applicable documented overhead, not the earlier null-answer template. Keep completed evidence/usage and use named refusal rather than silent truncation or unconfirmed replanning.
+- [x] `node scripts/analysis/domain-history-execution-binding.mjs --check` exits 0 only after actual production-shaped executions and persisted-carrier checks of both binding axes; corrupt/constant model bindings and over-envelope requests yield named nonpass. `node scripts/analysis/domain-history-runtime.mjs --check` and `node scripts/analysis/domain-history-task-analysis.mjs --check` also exit 0 with their old controls retained. No Cloudpit runtime/profile/source dependency is introduced.
 
 ## Definition of Done
 
-- [ ] Evidence records exact source revisions, approved source/plan hashes, actual resolved offline argv, model/config identities, cache hit versus new-invocation readings, expanded request estimates and reservations, refusal/artifact/latest outcomes and all command exits. The original counterexamples and their valid positive controls are rerun against the actual repaired implementation, not echoed from declarations.
-- [ ] Canonical node:test/scoped and real fan-in checks pass using isolated configured workspaces. No test invokes a build or a live model, no new driver/launcher/role/fee ledger is introduced, and no external repository, historical goal or unrelated task is mutated. Preserve the verified C1–C3, S1–S6 and claims/default/latest/role compatibility.
-- [ ] The implementation, test and executable criterion are committed and operated through the existing driver with honest dependency-direction checks and missing-input readings. Do not claim Q8 semantic quality, Q9 publication/installation or full GOAL-932 completion from these deterministic integration controls.
+- [x] Evidence records exact source revisions, approved source/plan hashes, actual resolved offline argv, model/config identities, cache hit versus new-invocation readings, expanded request estimates and reservations, refusal/artifact/latest outcomes and all command exits. The original counterexamples and their valid positive controls are rerun against the actual repaired implementation, not echoed from declarations.
+- [x] Canonical node:test/scoped and real fan-in checks pass using isolated configured workspaces. No test invokes a build or a live model, no new driver/launcher/role/fee ledger is introduced, and no external repository, historical goal or unrelated task is mutated. Preserve the verified C1–C3, S1–S6 and claims/default/latest/role compatibility.
+- [x] The implementation, test and executable criterion are committed and operated through the existing driver with honest dependency-direction checks and missing-input readings. Do not claim Q8 semantic quality, Q9 publication/installation or full GOAL-932 completion from these deterministic integration controls.
 
 ## Touches
 
@@ -65,8 +65,44 @@ The Q4 implementation remains a valid, independently verified task-only slice fo
 - plugin/test/domain-history-runtime.test.mjs
 - scripts/analysis/domain-history-execution-binding.mjs (new)
 - scripts/analysis/domain-history-runtime.mjs
+- docs/analysis/domain-history-execution-binding-evidence.json
 - tasks/gap-domain-history-production-execution-binding.md
 
 ## Filing boundary
 
 File todo with parent null, existing goal_ac AC-1103 and dependency on the existing Q5 task only. This is one accepted-execution-binding follow-up within the already approved program. Q5 is already in flight and must not be re-authored or duplicated; Q6 can wait through its own same-store dependency edge. Keep code changes private to the task's own driver worktree and obtain any genuinely necessary collateral Touches through the task ABI before editing them.
+
+## Evidence
+
+`docs/analysis/domain-history-execution-binding-evidence.json` is the machine-readable record of ONE
+live capture with this implementation: the head/develop revisions, the sha256 + git blob of every
+source in `## Touches`, the fixture sha256 (unmutated), the resolved offline launcher argv, the four
+production CLI runs' identities/cache readings, the expanded-request numbers with their refusals and
+positive control, and every command exit (including the three injected control failures).
+
+Readings that discharge the two defects (all reproduced here, none echoed from a declaration):
+
+- Producer axis — the REAL CLI, one approved snapshot/plan, an exclusive generated offline launcher:
+  run 1 `model:report-synthesizer:a7500f6c6cd74a7c` invocations=3 reused=0; the SAME configuration
+  reused=3 invocations=0 (no new launch); changing ONLY the profile model → `…:81d3b940f6d7592a`
+  (3 invocations, 0 reused); changing ONLY the launcher → `…:b46add324b48c278` (3 invocations, 0
+  reused). `snapshotId`/`inputHash`/`planFingerprint`/codec/prompt axes byte-identical across all
+  four, so the re-key came from the producer axis alone. Nine shards on disk, each carrying the one
+  identity it was written under, each re-reading under its own key. The persisted digest re-derives
+  from the launcher's own recorded argv.
+- Envelope axis — the ordinary fixture, no mutation: the global shard was PLANNED at 3380 input
+  tokens (the null-answer template) and ASKED at 8973; with its 3812-token output reservation the
+  actual request is 12785 inside an accepted `contextTokens=11436` — over by 1349. Before the repair
+  that request was dispatched and the report published; now the run fails by name
+  (`request-envelope-exceeded`) with only the two unit shards launched, their bytes, shards and
+  ledger usage preserved, no artifact and no pointer move. Raising ONLY `contextTokens` to 12785
+  succeeds, publishes and moves the pointer.
+
+Controls that can go red: `--inject-control-failure forged-binding|constant-identity|over-envelope`
+each turns exactly its own arm red (exit 1), verified in
+`plugin/test/domain-history-execution-binding.test.mjs#4b`.
+
+## ADR-007 dark-axis record
+
+- L_D dependency-direction: semantic→report-import-edges=0 (grep 命中 0; the new report/analyzer-execution-binding.ts imports only kernel + semantic, and report/run-store/types.ts imports it, so the new edge stays inside report/ and no back-edge was created)
+- L_G 该轴仍暗,理由:this worktree carries no archguard index and the change adds no package-layer edge — L_G is not re-taken here rather than being claimed from a stale main-checkout index
