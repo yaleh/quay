@@ -36,16 +36,16 @@ Make the GOAL-932 domain analyzer easier for the CURRENT configured model to ans
 
 ## Acceptance Criteria
 
-- [ ] `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs` exits 0 with nonzero cases. Actual request text supplies a deterministic frozen short-ID catalog and simplified statement/evidence bindings; valid IDs resolve to the exact original source span/hash while unknown/foreign/corrupt/reassigned IDs fail. Chinese/near-match headings do not require model transcription; invented labels and false source references remain rejected.
-- [ ] `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs` exits 0. Legitimate old/new answers reassemble to equivalent complete typed DOMAIN semantics including multilabel membership, cross-unit relation direction/note and distinct per-side evidence, developments/openItems and all available facts. Smaller generation units do not alter corpus selection or remove the global relation pass. Actual expanded requests obey the accepted envelope and explicit plan identity.
-- [ ] `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs` exits 0. Catalog/prompt/codec/request identity changes cause honest cache separation; old artifacts/replies remain usable under their original contract. Wrong-shape/truncated/malformed replies retain original raw bytes and named failure without artifact/latest movement, and no-model/zero-retry/usage/cancel/legacy claims/public domain validation retain their semantics.
-- [ ] `node scripts/analysis/domain-history-compact-answer.mjs --check` exits 0 only after actual offline executions and semantic comparison; catalog drift, foreign/ref-reassigned IDs, dropped relation/field, incompatible cache reuse and malformed output each make its own control nonpass. Canonical tests and existing affected domain checkers pass without removing old guards. No fixture or successful offline launcher is recorded as actual model-compliance evidence.
+- [x] `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs` exits 0 with nonzero cases. Actual request text supplies a deterministic frozen short-ID catalog and simplified statement/evidence bindings; valid IDs resolve to the exact original source span/hash while unknown/foreign/corrupt/reassigned IDs fail. Chinese/near-match headings do not require model transcription; invented labels and false source references remain rejected.
+- [x] `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs` exits 0. Legitimate old/new answers reassemble to equivalent complete typed DOMAIN semantics including multilabel membership, cross-unit relation direction/note and distinct per-side evidence, developments/openItems and all available facts. Smaller generation units do not alter corpus selection or remove the global relation pass. Actual expanded requests obey the accepted envelope and explicit plan identity.
+- [x] `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs` exits 0. Catalog/prompt/codec/request identity changes cause honest cache separation; old artifacts/replies remain usable under their original contract. Wrong-shape/truncated/malformed replies retain original raw bytes and named failure without artifact/latest movement, and no-model/zero-retry/usage/cancel/legacy claims/public domain validation retain their semantics.
+- [x] `node scripts/analysis/domain-history-compact-answer.mjs --check` exits 0 only after actual offline executions and semantic comparison; catalog drift, foreign/ref-reassigned IDs, dropped relation/field, incompatible cache reuse and malformed output each make its own control nonpass. Canonical tests and existing affected domain checkers pass without removing old guards. No fixture or successful offline launcher is recorded as actual model-compliance evidence.
 
 ## Definition of Done
 
-- [ ] Implementation and offline regression are committed and operated through the existing driver/fan-in, with exact source/catalog/prompt/codec/plan identities, original diagnostic provenance, final semantic equivalence and named control results. No new layer/directory/type cycle, duplicated generator or silent guard relaxation is introduced; architecture axes are measured or explicitly unmeasured.
-- [ ] Existing paid raw failures, frozen source stores, historical report contracts and other-kind latest remain intact. Tests use node:test/declared groups and scripts/test.sh, with zero live models and no nested build. No profile/model/permission/service changes, external task mutation or release occurs.
-- [ ] The next pilot can obtain a zero-model preflight containing current producer identity, exact small scope, source/fact coverage, derived unit-plus-synthesis calls and configured protection/estimate; it does not launch in this task. Offline completion does not complete the pilot, Q8, Q9 or GOAL-932.
+- [x] Implementation and offline regression are committed and operated through the existing driver/fan-in, with exact source/catalog/prompt/codec/plan identities, original diagnostic provenance, final semantic equivalence and named control results. No new layer/directory/type cycle, duplicated generator or silent guard relaxation is introduced; architecture axes are measured or explicitly unmeasured.
+- [x] Existing paid raw failures, frozen source stores, historical report contracts and other-kind latest remain intact. Tests use node:test/declared groups and scripts/test.sh, with zero live models and no nested build. No profile/model/permission/service changes, external task mutation or release occurs.
+- [x] The next pilot can obtain a zero-model preflight containing current producer identity, exact small scope, source/fact coverage, derived unit-plus-synthesis calls and configured protection/estimate; it does not launch in this task. Offline completion does not complete the pilot, Q8, Q9 or GOAL-932.
 
 ## Touches
 
@@ -78,6 +78,63 @@ Make the GOAL-932 domain analyzer easier for the CURRENT configured model to ans
 - scripts/analysis/domain-history-offline-readiness.mjs
 - docs/references/domain-history-answer-contract.md (new)
 - tasks/gap-domain-history-compact-answer-contract.md
+
+
+## Evidence
+
+Every criterion below was run in THIS task's worktree; the commands are the criteria's own, not a
+narrower substitute. Zero live model calls, no build inside a test, no release, no profile/model
+change — this task is the implementation + offline regression segment only.
+
+- **AC1 / AC2 / AC3** — `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs`
+  → **exit 0, 11 passed / 0 failed** (arms 1-11). Arms 1-4 settle the catalog itself: determinism at
+  a fixed `(corpus, shard, inputHash)`, tag scoping across run address AND shard, the Chinese `RHF 边界`
+  and case-only `Rhf 边界` headings preserved as DISTINCT tokens, a selected token decoding to the
+  exact frozen `start/end/excerptHash/excerpt` the v4 reply cited for that section, and the Q8
+  `Rhf` mistype refused (`answer-missing-ref`) under v4 while v5 cannot express it at all. Arm 5 gives
+  the five reference defects five distinct codes. Arms 6/11 show a v4 run and a v5 run over ONE frozen
+  corpus publishing documents whose complete typed DOMAIN semantics compare EQUAL (many-label members,
+  cross-unit relation direction/note/per-side evidence, developments, open items, coverage,
+  comparison), while a dropped relation or a lost theme each makes the SAME comparison report a
+  difference at its own path; unit size 4 → 1 partitions exactly the same tasks and keeps the global
+  relation pass. Arms 5/7/8 settle identity and history: different codec/prompt versions and different
+  prompt bytes, each front-end refusing the other's reply, the v4 recording still replaying
+  unchanged, and truncation / non-object / trailing-document / empty replies read IDENTICALLY under
+  both contracts. Arm 10 binds exactly the facts the prompt printed.
+- **AC4** — `node scripts/analysis/domain-history-compact-answer.mjs --check`
+  → **exit 0, 7/7 arms pass**, over an isolated configured workspace: CATALOG / TOKEN-SPAN /
+  EQUIVALENCE / REFUSALS / VERSION / MALFORMED / PREFLIGHT. Each of the five injected controls turns
+  its OWN arm red (exit 1): `catalog-drift-acceptance` → REFUSALS, `foreign-token-acceptance` →
+  REFUSALS, `field-loss-tolerance` → EQUIVALENCE, `incompatible-cache-reuse` → VERSION,
+  `malformed-acceptance` → MALFORMED. The criterion imports the SHIPPING modules and runs them; it
+  reads no copied receipt.
+- **Existing guards unchanged** — the ten pre-existing domain-history suites still pass
+  (task-analysis 22, runtime 29, cli 13, facts 26, offline-readiness 23, execution-binding 11,
+  contract 18, evaluation-checker 16, snapshot 21, identity 13), and the scoped gate
+  `bash scripts/test.sh --for-task gap-domain-history-compact-answer-contract --allow-thin` is green
+  (210 passed / 0 failed).
+- **DoD 3 preflight** — the `PREFLIGHT` arm emits
+  `quay-domain-history-compact-answer-preflight/v1`: producer identity (v5 prompt + compact codec +
+  catalog v1), the derived shard count (units + 1 global pass), the selectable source ids per unit,
+  and the compact-vs-legacy prompt token estimates. It launches nothing.
+- **Diagnostic provenance** — the fixture
+  (`plugin/test/fixtures/domain-history-compact-answer.json`) is SYNTHETIC and says so: the Q8
+  rejected raw bytes were never persisted, so no byte-exact replay is invented. What the fixture
+  carries is the SHAPE of the three measured failures (a near-duplicate heading, a citation nested
+  one level too high, an unbalanced document), not a claim to be those failures' bytes.
+
+## Architecture axes (ADR-007)
+
+- L_D domain-layering: cycles=0, upward-edges=0, files=15, edges=43
+  (instrument: `packages/quay/test/domain-history-layering.test.mjs`'s own `scanDomainHistoryLayering`,
+  `evaluated:true`, run on THIS worktree. Same instrument on the `develop` tree reads 13 files /
+  33 intra-domain edges / cycles=0, so the change adds 2 files and 10 edges — all downward or
+  same-layer, both new modules declared and MEASURED at `surface` and `task`, no new cycle. The
+  develop-side scan also reports 2 "violations"; those are the after-version LAYERS map naming the
+  two files that do not exist there yet — a tooling artefact of scanning an older tree, not an
+  upward edge, and it is why the reading quoted above is the worktree's own.)
+- L_S goal-closure is NOT claimed here: this is one implementation segment of GOAL-932/AC-1104, and
+  offline correctness is not goal closure.
 
 ## Filing boundary
 
