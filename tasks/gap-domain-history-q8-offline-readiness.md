@@ -2,7 +2,7 @@
 id: gap-domain-history-q8-offline-readiness
 title: "Offline domain-history evaluation readiness: grounded codec, rejected
   raw replies, kind validation and full facts"
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -107,11 +107,3 @@ Repair the four Q8-discovered gaps as ONE offline end-to-end readiness deliverab
 ## Filing boundary
 
 Create todo, parent null, labels gap/defect/domain-history, goal_ac AC-1107, depends_on only the already completed public-query task. All checkboxes start unchecked. The same-session human authorized offline repair before more model expenditure and conditional Q8 recovery. Do not interpret that as permission to change provider/model profiles, call models inside this repair, publish a release or waive any current Q8 failure. No external task IDs or reverse dependency on the evaluation are introduced.
-
-## Blocker
-
-**2026-12-30T17:41:16.137Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: unclassified module(s): assign each to a layer in LAYERS (base/primitives/derive/surface/task) — an unlisted file is silently outside this guard [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/domain-history-layering.test.mjs,packages/quay/test/domain-history-layering.test.mjs,packages/quay/test/domain-history-layering.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- 已在本轮修复（结构修复，⛔ 非放宽守卫）：`domainSnapshotFrozenSource` 下移到 `semantic/domain-history/snapshot.ts`（derive），`analyzer.ts` 不再 import `./snapshot.ts`（消除 primitives→derive 上行边）；新增的 `collection-service.ts` 在守卫的 LAYERS 里声明为 surface。`node --test packages/quay/test/domain-history-layering.test.mjs` 8/8 通过（含三条取假 arm）。
