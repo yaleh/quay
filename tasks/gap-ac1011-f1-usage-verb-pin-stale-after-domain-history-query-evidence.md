@@ -113,7 +113,7 @@ $ git log -1 --format='%h %ad %s' --date=short 7be52a09e
 
 ## DoD
 
-- [ ] D1｜落地后**当场**复现为绿：AC2 的命令与输出原文贴进本任务 body 的证据节（不是「之前跑过」）。
+- [ ] D1｜由执行者当场跑出证据：AC2 的命令与输出原文贴进本任务 body 的证据节，⛔ 不得引用「之前跑过」的读数。
 - [ ] D2｜改的是过期常量、不是判据：其余 11 个 subtest 的断言逐字不变，`git diff` 只动 F1 的两行注释 + 一行正则。
 - [ ] D3｜`bash scripts/test.sh --for-task <本任务 id>` 退出 0（仅测试文件 touch 时按需 `--allow-thin`），提交落在任务 worktree 分支并由 fan-in 收口，⛔ 不直落 develop。
 - [ ] D4｜证据留存：`.quay/ac1011-f1-verb-pin/` 含判据原文 stdout/exit、四文件逐个 exit、负臂两态 F1 输出、复原后 `git status --porcelain` 读数。
