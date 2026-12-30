@@ -3,7 +3,7 @@ id: gap-meta-semantic-round-terminal-invariant
 title: Every semantic doc→develop round records exactly one terminal outcome —
   guaranteed by structure (debounce + throw paths), carrier window measured not
   truncated
-status: ready
+status: done
 labels:
   - gap
   - defect
