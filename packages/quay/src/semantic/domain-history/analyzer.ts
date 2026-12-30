@@ -213,6 +213,12 @@ export interface AnalyzerFrozenSource {
    *  this seam is generic (it hosts every analyzer kind) and the concrete shape belongs to the
    *  generator that owns the artifact's schema. */
   domainSnapshot?: unknown;
+  /** The FROZEN fact families this source carries (AC-1105), each as ONE row of the input address.
+   *  A generator that prints facts derives these from its approved artifact, so a family REMOVED
+   *  from the model-input path moves `inputHash` — the plan accepted against the old material can
+   *  never execute against the new one. Omitted ⇔ this source carries no facts (the task-only
+   *  shape), and then the rows — and therefore the address — are exactly what they were. */
+  factRows?: ReadonlyArray<{ source: string; state: string; hash: string | null; records: number | null }>;
 }
 
 /** What a shard's prompt may additionally depend on BEYOND the frozen input: the answers of the
@@ -643,6 +649,18 @@ export function buildDomainFrozenInput(source: AnalyzerFrozenSource): AnalyzerOk
       records: 1,
     }))
     .sort((a, b) => (a.source < b.source ? -1 : a.source > b.source ? 1 : 0));
+  // ── THE FROZEN FACTS AS INPUT ROWS (AC-1105) ────────────────────────────────────────────────
+  // One row per family (its state, its own content digest and its EXACT record count), so the plan
+  // is accepted against the facts themselves — ⛔ not against a manifest they merely appear in.
+  for (const factRow of Array.isArray(source.factRows) ? source.factRows : []) {
+    rows.push({
+      source: `fact:${factRow.source}`,
+      state: factRow.state,
+      hash: typeof factRow.hash === "string" ? factRow.hash : null,
+      records: typeof factRow.records === "number" ? factRow.records : null,
+    });
+  }
+  rows.sort((a, b) => (a.source < b.source ? -1 : a.source > b.source ? 1 : 0));
   const malformed = Array.isArray(source.malformed) ? source.malformed : [];
   rows.push({
     source: "malformed-files",

@@ -36,10 +36,11 @@ import { isPlainRecord } from "../../kernel/plain-record.ts";
 import { canonicalJson } from "./contract.ts";
 import type { TemporalReading } from "./contract.ts";
 import type { DomainHistorySnapshot, DomainSnapshotSection, DomainSnapshotTask } from "./snapshot.ts";
+import type { AttemptFact, CommitFact, DomainFact, DomainFactsBundle, EventFact, GoalFact, SessionRefFact } from "./facts.ts";
 
 // ── identity of this producer's bytes ──────────────────────────────────────────────────────
 
-export const TASK_PROMPT_VERSION = "quay-domain-history-task-prompt/v2";
+export const TASK_PROMPT_VERSION = "quay-domain-history-task-prompt/v3";
 export const TASK_UNIT_ANSWER_SCHEMA = "quay-domain-history-task-unit-answer/v1";
 export const TASK_SYNTHESIS_ANSWER_SCHEMA = "quay-domain-history-task-synthesis/v1";
 export const TASK_UNIT_SHARD_PREFIX = "task:units:";
@@ -86,6 +87,39 @@ export interface CorpusTask {
   sections: CorpusSection[];
 }
 
+/** ONE frozen fact as the corpus carries it: its identity, its bytes and a deterministic one-line
+ *  reading. ⛔ The `raw` bytes are the SAME bytes an evidence span cites, so a prompt that printed a
+ *  fact and a report that cites it are citing one object. */
+export interface CorpusFact {
+  factId: string;
+  source: string;
+  raw: string;
+  rawHash: string;
+  summary: string;
+  /** The tasks this fact names (⛔ empty ⇔ it names no task — not 「names none of the selection」). */
+  taskIds: string[];
+}
+
+export interface CorpusFactFamily {
+  source: string;
+  state: string;
+  recordCount: number | null;
+  omitted: number | null;
+  familyDigest: string;
+  observedThrough: string | null;
+  facts: CorpusFact[];
+  diagnostics: string[];
+}
+
+/** The frozen fact material a corpus carries (AC-1105). `null` ⇔ this corpus was frozen without a
+ *  facts bundle — the task-only shape, byte-identical to the pre-AC-1105 corpus. */
+export interface CorpusFacts {
+  factsHash: string;
+  observedThrough: string | null;
+  families: CorpusFactFamily[];
+  byId: Map<string, CorpusFact>;
+}
+
 export interface TaskCorpus {
   scope: string;
   /** The observation cutoff the corpus was frozen at (`null` ⇔ the freeze named none). */
@@ -93,6 +127,8 @@ export interface TaskCorpus {
   observedAt: TemporalReading;
   tasks: CorpusTask[];
   byId: Map<string, CorpusTask>;
+  /** The frozen facts, when the snapshot carried a bundle. */
+  facts: CorpusFacts | null;
 }
 
 function corpusSection(section: DomainSnapshotSection): CorpusSection {
@@ -126,6 +162,87 @@ function corpusTask(task: DomainSnapshotTask): CorpusTask {
   };
 }
 
+/** A deterministic ONE-LINE reading of a fact. The summary is what a prompt prints beside the
+ *  fact's bytes; it is derived (⛔ never authored by a model) and holds no field the fact does not
+ *  carry. The four statuses an attempt record conflates elsewhere are printed under their OWN names:
+ *  `process=` (the process attempt), `fanIn=` (the mechanical fan-in), `task=` (the task's own
+ *  status, when the fact links one) and `goal=` — so a reader cannot collapse them. */
+export function factSummaryOf(fact: DomainFact): string {
+  switch (fact.source) {
+    case "goal": {
+      const goal = fact as GoalFact;
+      const links = goal.taskLinks.length > 0 ? ` tasks=${goal.taskLinks.map((link) => link.taskId).join(",")}` : "";
+      return `${goal.factId} [${goal.recordKind}] status=${goal.status ?? "unknown"}${goal.parentGoal ? ` under=${goal.parentGoal}` : ""}${links}`;
+    }
+    case "commit": {
+      const commit = fact as CommitFact;
+      const links = commit.links.length > 0
+        ? ` links=${commit.links.map((link) => `${link.targetKind}:${link.targetId}(${link.basis})`).join(",")}`
+        : " links=none";
+      return `${commit.sha.slice(0, 12)} ${commit.subject}${links} committer=${commit.committedAt ?? "unknown"}`;
+    }
+    case "event": {
+      const event = fact as EventFact;
+      return `${event.gate}=${event.verdict ?? "unknown"} on ${event.taskId} at ${event.at ?? "unknown"}${event.reason ? ` reason=${event.reason.slice(0, 120)}` : ""}`;
+    }
+    case "attempt": {
+      const attempt = fact as AttemptFact;
+      return `${attempt.factId} task=${attempt.taskId ?? "unknown"} run=${attempt.runId ?? "none"} process=${attempt.process.finalState ?? "unknown"} fanIn=${attempt.fanIn.outcome ?? "none"} dispatched=${attempt.times.dispatchedAt ?? "unknown"} exited=${attempt.times.processExitedAt ?? "unknown"} endedAtBasis=${attempt.endedAtBasis}`;
+    }
+    case "session-ref": {
+      const ref = fact as SessionRefFact;
+      return `${ref.factId} (opaque scope-qualified session reference; no content is read)`;
+    }
+  }
+}
+
+function factTaskIds(fact: DomainFact): string[] {
+  switch (fact.source) {
+    case "goal":
+      return (fact as GoalFact).taskLinks.map((link) => link.taskId);
+    case "commit":
+      return (fact as CommitFact).links.filter((link) => link.targetKind === "task").map((link) => link.targetId);
+    case "event":
+      return [ (fact as EventFact).taskId ];
+    case "attempt": {
+      const taskId = (fact as AttemptFact).taskId;
+      return taskId === null ? [] : [taskId];
+    }
+    case "session-ref":
+      return [];
+  }
+}
+
+/** Project a frozen bundle into the corpus's fact material. ONE projection: the prompts and the
+ *  codecs both read `TaskCorpus.facts`, so the bytes a model saw and the bytes a decoder accepted
+ *  cannot be two different corpora (硬规则 5b). */
+export function corpusFactsOf(bundle: DomainFactsBundle | null | undefined): CorpusFacts | null {
+  if (!bundle || !Array.isArray(bundle.families)) return null;
+  const families: CorpusFactFamily[] = bundle.families.map((family) => {
+    const facts: CorpusFact[] = family.items.map((item) => ({
+      factId: item.factId,
+      source: item.source,
+      raw: item.raw,
+      rawHash: item.rawHash,
+      summary: factSummaryOf(item),
+      taskIds: factTaskIds(item),
+    }));
+    return {
+      source: family.source,
+      state: family.state,
+      recordCount: family.recordCount,
+      omitted: family.omitted,
+      familyDigest: family.familyDigest,
+      observedThrough: family.observedThrough,
+      facts,
+      diagnostics: [...family.diagnostics],
+    };
+  });
+  const byId = new Map<string, CorpusFact>();
+  for (const family of families) for (const fact of family.facts) byId.set(`${family.source}:${fact.factId}`, fact);
+  return { factsHash: bundle.factsHash, observedThrough: bundle.observedThrough ?? null, families, byId };
+}
+
 /** Project the FROZEN snapshot into the corpus the prompt prints and the codec verifies. Two
  *  readers, ONE projection — a prompt built from a second projection would make the bytes the
  *  model saw and the bytes the codec accepted two different corpora. */
@@ -139,7 +256,92 @@ export function buildTaskCorpus(snapshot: DomainHistorySnapshot, observedAt: Tem
     observedAt,
     tasks,
     byId,
+    facts: corpusFactsOf(snapshot.facts ?? null),
   };
+}
+
+// ── the fact material ONE prompt prints (and the digest that binds it) ────────────────────
+
+/** How many facts of one family ONE prompt prints. A REAL bound: `printed` and `total` are both
+ *  printed beside it, so a shortened list can never be read as the family's size. */
+export const FACT_PRINT_LIMIT = 24;
+
+export interface PromptFact {
+  factId: string;
+  source: string;
+  summary: string;
+  raw: string;
+  rawHash: string;
+  taskIds: string[];
+}
+
+export interface PromptFactFamily {
+  source: string;
+  state: string;
+  recordCount: number | null;
+  omitted: number | null;
+  familyDigest: string;
+  /** How many of this family's facts the CORPUS holds. */
+  total: number;
+  /** How many of them THIS prompt prints (⇔ `printed.length`). */
+  printed: number;
+  facts: PromptFact[];
+}
+
+export interface PromptFacts {
+  schema: "quay-domain-history-task-facts/v1";
+  factsHash: string;
+  observedThrough: string | null;
+  families: PromptFactFamily[];
+}
+
+function promptFactsOf(facts: CorpusFacts | null, select: (fact: CorpusFact) => boolean): PromptFacts | null {
+  if (facts === null) return null;
+  return {
+    schema: "quay-domain-history-task-facts/v1",
+    factsHash: facts.factsHash,
+    observedThrough: facts.observedThrough,
+    families: facts.families.map((family) => {
+      const selected = family.facts
+        .filter(select)
+        .slice()
+        .sort((a, b) => (a.factId < b.factId ? -1 : a.factId > b.factId ? 1 : 0));
+      const printed = selected.slice(0, FACT_PRINT_LIMIT).map((fact) => ({
+        factId: fact.factId,
+        source: fact.source,
+        summary: fact.summary,
+        raw: fact.raw,
+        rawHash: fact.rawHash,
+        taskIds: [...fact.taskIds],
+      }));
+      return {
+        source: family.source,
+        state: family.state,
+        recordCount: family.recordCount,
+        omitted: family.omitted,
+        familyDigest: family.familyDigest,
+        // ⚠️ `total` is the family's OWN size, ⛔ not the filtered subset's: a unit prompt that
+        // printed 2 of 60 facts still says 60, so 「读了一页」 never renders as 「只有两条」.
+        total: family.facts.length,
+        printed: printed.length,
+        facts: printed,
+      };
+    }),
+  };
+}
+
+/** The fact material a UNIT prompt prints: the facts that name one of the unit's tasks. The family
+ *  ROSTER (source/state/count/digest) is printed for EVERY family, so an empty unit slice is
+ *  visibly 「this unit has no linked fact」 and never 「this family does not exist」. */
+export function unitFactMaterial(corpus: TaskCorpus, taskIds: readonly string[]): PromptFacts | null {
+  const inUnit = new Set(taskIds);
+  return promptFactsOf(corpus.facts, (fact) => fact.taskIds.some((id) => inUnit.has(id)));
+}
+
+/** The fact material the GLOBAL prompt prints: every family, its whole (bounded-print) content —
+ *  the synthesis judges cross-task relationships, so a task-scoped view would hide them. */
+export function synthesisFactMaterial(corpus: TaskCorpus): PromptFacts | null {
+  return promptFactsOf(corpus.facts, () => true);
 }
 
 // ── the plan: deterministic batches + one global pass ─────────────────────────────────────
@@ -274,6 +476,7 @@ export function corpusDigestOf(
   tasks: ReadonlyArray<PromptTask>,
   withExcerpts: boolean,
   units?: ReadonlyArray<SynthesisUnitInput>,
+  facts?: PromptFacts | null,
 ): string {
   const material = [...tasks]
     .sort((a, b) => (a.taskId < b.taskId ? -1 : a.taskId > b.taskId ? 1 : 0))
@@ -306,16 +509,72 @@ export function corpusDigestOf(
             .sort((a, b) => (a.unitId < b.unitId ? -1 : a.unitId > b.unitId ? 1 : 0))
             .map((unit) => ({ unitId: unit.unitId, taskIds: [...unit.taskIds], answer: unit.answer === null || unit.answer === undefined ? null : withoutLocatorScope(unit.answer) })),
         }),
+    // ── THE FACTS THE PROMPT PRINTED (AC-1105) ────────────────────────────────────────────
+    // A shard's input is its tasks PLUS the frozen factual material printed beside them. Leaving
+    // the facts out of the binding let a reply recorded against a corpus WITH commits/goals/attempts
+    // decode against one WITHOUT them — the facts would then be 「attached to a manifest」 rather
+    // than part of what the model read. ⛔ Omitted (not `null`) when the corpus carries no facts, so
+    // every pre-AC-1105 recording still re-derives its digest byte-for-byte.
+    ...(facts
+      ? {
+          facts: {
+            schema: facts.schema,
+            factsHash: facts.factsHash,
+            observedThrough: facts.observedThrough,
+            families: [...facts.families]
+              .sort((a, b) => (a.source < b.source ? -1 : a.source > b.source ? 1 : 0))
+              .map((family) => ({
+                source: family.source,
+                state: family.state,
+                recordCount: family.recordCount,
+                omitted: family.omitted,
+                familyDigest: family.familyDigest,
+                total: family.total,
+                printed: family.printed,
+                facts: family.facts.map((fact) => [fact.factId, fact.rawHash]),
+              })),
+          },
+        }
+      : {}),
   };
   return sha256Hex(canonicalJson(digestMaterial));
 }
 
 // ── the prompts ───────────────────────────────────────────────────────────────────────────
 
-const SCOPE_STATEMENT =
-  "SCOPE: this analysis reads ONE source family, `task` (the frozen task store rows printed below). " +
-  "`goal`, `commit`, `event`, `attempt` and `session-ref` are NOT collected for this run. Do not report " +
-  "any of them as evaluated, evaluated-zero, or empty: an uncollected family has NO count at all.";
+/** The scope sentence is DERIVED from the corpus (⛔ not a constant): a prompt that kept saying
+ *  「one family」 over a corpus carrying five would make the boundary prose contradict the material
+ *  printed under it. Every family the corpus does NOT carry is still refused in words. */
+function scopeStatement(corpus: TaskCorpus): string {
+  const collected = ["task"];
+  if (corpus.facts) {
+    for (const family of corpus.facts.families) {
+      if (family.state === "evaluated-zero" || family.state === "evaluated-nonzero" || family.state === "truncated") collected.push(family.source);
+    }
+  }
+  const missing = ["goal", "commit", "event", "attempt", "session-ref"].filter((source) => !collected.includes(source));
+  return [
+    `SCOPE: this analysis reads ${collected.length} source family/families — ${collected.map((source) => `\`${source}\``).join(", ")} (the frozen material printed below).`,
+    missing.length > 0
+      ? `${missing.map((source) => `\`${source}\``).join(", ")} ${missing.length === 1 ? "is" : "are"} NOT collected for this run: do not report any of them as evaluated, evaluated-zero, or empty — an uncollected family has NO count at all.`
+      : "Every contract source family is collected for this run; each family's state and EXACT recordCount are printed in the FACT FAMILIES block (a family reading `absent` / `unsupported` / `read-failed` still has NO count — do not report one).",
+  ].join(" ");
+}
+
+/** What the facts block is FOR, printed only when one is present. It states the separation the
+ *  cohort exists to keep: a commit or an attempt is NOT an acceptance, and a goal's own status is
+ *  not the task's. */
+const FACT_INSTRUCTION_UNIT = [
+  "The FACT FAMILIES block is FROZEN MECHANICAL EVIDENCE, not interpretation: each entry prints its own family, its state, the family's EXACT recordCount and its one-line reading. Use it to say what the material shows — never re-count it.",
+  "A commit's message mention of a task is NOT a verified implementation, and no commit or fan-in result proves that any acceptance criterion passed.",
+  "A worker attempt carries FOUR separate readings — `process=` (the process exit), `fanIn=` (the mechanical fan-in), the task's own status and the goal's own status. Never report one as another.",
+];
+
+const FACT_INSTRUCTION_SYNTHESIS = [
+  "The FACT FAMILIES block carries the whole frozen factual material of this analysis (goals/criteria and their task links, real git commit objects, gate events, worker attempts and opaque session references). Your synthesis must be consistent with it: a relation you record may use a fact's `factId` as an endpoint, and a fact's state is never re-counted.",
+  "A task reading `done` does NOT establish that its goal was achieved, and an `achieved` goal record does not establish that its acceptance criteria passed. Keep the two separate in everything you write.",
+  "A commit/fan-in outcome is a PROCESS reading, not acceptance evidence; ⛔ do not describe any fact as proof that acceptance passed.",
+];
 
 const SHARED_RULES = [
   "Answer with ONE JSON object and nothing else (no prose, no code fence).",
@@ -340,6 +599,7 @@ export function taskUnitPrompt(input: TaskUnitPromptInput): string {
     .map((taskId) => input.corpus.byId.get(taskId))
     .filter((task): task is CorpusTask => task !== undefined)
     .map(promptTaskOf);
+  const facts = unitFactMaterial(input.corpus, input.unit.taskIds);
   const header = {
     prompt: TASK_PROMPT_VERSION,
     pass: "task-units",
@@ -348,9 +608,10 @@ export function taskUnitPrompt(input: TaskUnitPromptInput): string {
     unitId: input.unit.unitId,
     inputHash: input.inputHash,
     workspaceScope: input.corpus.scope,
-    corpusDigest: corpusDigestOf(tasks, true),
+    corpusDigest: corpusDigestOf(tasks, true, undefined, facts),
     unitTaskIds: [...input.unit.taskIds],
     tasks,
+    ...(facts ? { facts } : {}),
   };
   const answer = {
     schema: TASK_UNIT_ANSWER_SCHEMA,
@@ -390,8 +651,9 @@ export function taskUnitPrompt(input: TaskUnitPromptInput): string {
     JSON.stringify(header, null, 2),
     "",
     "INSTRUCTIONS",
-    SCOPE_STATEMENT,
+    scopeStatement(input.corpus),
     ...SHARED_RULES.map((rule) => `- ${rule}`),
+    ...(facts ? FACT_INSTRUCTION_UNIT : []),
     "- One `tasks` entry per task printed above — no more, no fewer.",
     "- Every `relations` entry must name two DIFFERENT tasks from this unit.",
     "",
@@ -444,6 +706,7 @@ export function taskSynthesisPrompt(input: TaskSynthesisPromptInput): string {
     .slice()
     .sort((a, b) => (a.unitId < b.unitId ? -1 : a.unitId > b.unitId ? 1 : 0))
     .map((unit) => ({ unitId: unit.unitId, taskIds: [...unit.taskIds], answer: unit.answer === null || unit.answer === undefined ? null : withoutLocatorScope(unit.answer) }));
+  const facts = synthesisFactMaterial(input.corpus);
   const header = {
     prompt: TASK_PROMPT_VERSION,
     pass: "task-synthesis",
@@ -451,9 +714,10 @@ export function taskSynthesisPrompt(input: TaskSynthesisPromptInput): string {
     shardId: TASK_SYNTHESIS_SHARD_ID,
     inputHash: input.inputHash,
     workspaceScope: input.corpus.scope,
-    corpusDigest: corpusDigestOf(tasks, false, units),
+    corpusDigest: corpusDigestOf(tasks, false, units, facts),
     units,
     tasks: digested,
+    ...(facts ? { facts } : {}),
   };
   const answer = {
     schema: TASK_SYNTHESIS_ANSWER_SCHEMA,
@@ -482,8 +746,9 @@ export function taskSynthesisPrompt(input: TaskSynthesisPromptInput): string {
     JSON.stringify(header, null, 2),
     "",
     "INSTRUCTIONS",
-    SCOPE_STATEMENT,
+    scopeStatement(input.corpus),
     ...SHARED_RULES.map((rule) => `- ${rule}`),
+    ...(facts ? FACT_INSTRUCTION_SYNTHESIS : []),
     "- This is the GLOBAL pass over the units listed above: a relation whose two endpoints sit in DIFFERENT units is exactly what this pass exists to record.",
     "- Every relation a unit pass recorded must be carried here UNCHANGED — same kind, direction, from, to, note and evidence references. The global pass REDUCES the units, it does not rewrite or drop their readings; a re-worded note is a different claim and is refused by name.",
     "- Each theme names at least one label, and each of its members lists the frozen labels that put it there.",

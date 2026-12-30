@@ -87,8 +87,26 @@ export interface WorkerOutcomeRecord {
   failure_reason: string | null;
   /** ISO-8601 UTC worker-run start (the carrier's `started_at`). */
   started_at: string | null;
-  /** ISO-8601 UTC worker-run end (the carrier's `ended_at`). */
+  /** ISO-8601 UTC worker-run end (the carrier's `ended_at`). ⚠️ WHAT THIS INSTANT MEANS IS NOT
+   *  IMPLIED BY THE FIELD NAME: on a record that also carries `worker_exited_at` it is the driver's
+   *  WRITE time (the run ended, then fan-in ran), while the process really stopped at
+   *  `worker_exited_at`; on a record without it, this is the only end the record states. A consumer
+   *  that must distinguish the two reads `endedAtBasis` on `semantic/domain-history/facts.ts`'s
+   *  attempt fact (gap-domain-history-goal-commit-attempt-facts AC2). */
   ended_at: string | null;
+  /** ISO-8601 UTC dispatch instant (`dispatched_at`) — when the worker was launched. `null` ⇔ the
+   *  record does not state it (older rows), never "equal to started_at". */
+  dispatched_at?: string | null;
+  /** ISO-8601 UTC PROCESS-EXIT instant (`worker_exited_at`) — the attempt's own termination, kept
+   *  apart from the WRITE instant above. */
+  worker_exited_at?: string | null;
+  /** ISO-8601 UTC mechanical fan-in end (`fanin_ended_at`). */
+  fanin_ended_at?: string | null;
+  /** ISO-8601 UTC fan-in lock acquisition (`lock_acquired_at`). */
+  lock_acquired_at?: string | null;
+  /** ISO-8601 UTC suite start/end (`suite_started_at` / `suite_ended_at`). */
+  suite_started_at?: string | null;
+  suite_ended_at?: string | null;
   worker_pid: number | null;
   run_id: string | null;
   in_flight_count: number | null;
@@ -172,6 +190,15 @@ export function parseWorkerOutcomeRecordLine(line: string): WorkerOutcomeRecord 
     timed_out: bool(j.timed_out),
     session_id: str(j.session_id),
     mechanical_fan_in: parseMechanicalFanIn(j.mechanical_fan_in),
+    // ── the attempt's OWN clocks (AC2 of gap-domain-history-goal-commit-attempt-facts) ──────────
+    // ADDED, never re-interpreted: every pre-existing key above keeps its exact meaning, so a
+    // legacy row parses to the same values it always did and these six read `null` (缺值 = 未查).
+    dispatched_at: str(j.dispatched_at),
+    worker_exited_at: str(j.worker_exited_at),
+    fanin_ended_at: str(j.fanin_ended_at),
+    lock_acquired_at: str(j.lock_acquired_at),
+    suite_started_at: str(j.suite_started_at),
+    suite_ended_at: str(j.suite_ended_at),
   };
 }
 
