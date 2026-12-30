@@ -46,7 +46,7 @@ AC-1101 (GOAL-932 Q1) is `achieved` while its own criterion is red: `node script
   没有新建并行机制，也没有放宽判据。
 
 ## ADR-007 dark-axis
-- L_G：该轴仍暗,理由:本任务只把 docs/references/domain-history-contract.md 的 capability 示例重新锚定到 shipping 文档（`git diff develop...HEAD --stat` = 1 file changed, docs only，零源码/零模块/零依赖边改动），archguard 结构轴本轮取不到与本改动相关的新读数。
+- L_G：该轴仍暗,理由:本任务只把 docs/references/domain-history-contract.md 的 capability 示例重新锚定到 shipping 文档；`git diff develop...HEAD --stat` 显示仅 1 个 doc 文件改动，零源码/零模块/零依赖边改动，故 archguard 结构轴本轮取不到与本改动相关的新读数。
 
 ## Touches
 - `docs/references/domain-history-contract.md`
