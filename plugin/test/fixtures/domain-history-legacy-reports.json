@@ -1,0 +1,2176 @@
+{
+  "schema": "quay-domain-history-legacy-fixture/v1",
+  "purpose": "A DEIDENTIFIED legacy THSR DOMAIN report bundle for GOAL-932 / AC-1106 (task gap-domain-history-identity-legacy-report-compat). Every report here is synthetic: no real task id, title, commit sha, session id, path or personal datum. The importer reads these bytes as supplied frozen data; nothing fetches them at runtime.",
+  "deidentification": {
+    "rule": "task ids are tsk-*, theme ids thm-*, relation ids rel-*, development ids dev-*, open item ids open-*; every excerpt hash is the sha256 of a `deidentified-excerpt:<seed>` string; no source path is a real path.",
+    "excluded": [
+      "real task bodies",
+      "commit shas",
+      "session ids",
+      "host paths",
+      "model prompts and raw replies",
+      "personal names"
+    ]
+  },
+  "variants": {
+    "full": {
+      "note": "The complete domain object: multi-label members, three raw relations (same-theme / complements / precedes), both developments, both open items, an unknown top-level key and an unknown theme key. A report about NO legacy shape should lose any of these.",
+      "report": {
+        "schema": "task-history-semantic-report/v1",
+        "schemaVersion": "1.1.0",
+        "promptVersion": "task-history-semantic-prompt/v1",
+        "generatedAt": "2026-12-12T00:00:00Z",
+        "snapshotHash": "sha256:e6396f9a7b57f88214c34bfffbc3d994960cff97f9e0fe93c31bbec7a6c6a8db",
+        "inputHash": "sha256:fa7b8122673f80e8e606b97fa4454452028ff1fa83da241a327e35716295aba2",
+        "provider": {
+          "id": "recorded-fixture-legacy",
+          "kind": "command",
+          "model": "fixture:legacy-domain-v1",
+          "command": [
+            "node",
+            "deidentified/provider.mjs",
+            "--semantics",
+            "deidentified/semantics.json"
+          ]
+        },
+        "determinism": {
+          "mechanical": "deterministic",
+          "semantic": "model-dependent",
+          "replay": "byte-identical-from-recorded-responses",
+          "citations": "deferred-to-thsr-003",
+          "note": "Deidentified fixture: mechanical facts are frozen, semantic prose is model-dependent."
+        },
+        "mechanicalBaseline": {
+          "schema": "task-history-baseline/v1",
+          "snapshotHash": "sha256:e6396f9a7b57f88214c34bfffbc3d994960cff97f9e0fe93c31bbec7a6c6a8db",
+          "countScope": "root-tasks",
+          "rootTaskCount": 4,
+          "taskCount": 4,
+          "statusCounts": {
+            "done": 2,
+            "ready": 1,
+            "needs-human": 1
+          },
+          "labelCounts": {
+            "domain": 3,
+            "intake": 1,
+            "engine": 1,
+            "identity": 1,
+            "report": 1,
+            "publish": 1,
+            "ui": 1,
+            "legacy": 1
+          },
+          "explicitDependencies": [
+            {
+              "task": "tsk-beta",
+              "dependsOn": [
+                "tsk-alpha"
+              ]
+            },
+            {
+              "task": "tsk-gamma",
+              "dependsOn": [
+                "tsk-beta"
+              ]
+            }
+          ],
+          "dependencyEdges": [
+            {
+              "from": "tsk-alpha",
+              "to": "tsk-beta"
+            },
+            {
+              "from": "tsk-beta",
+              "to": "tsk-gamma"
+            }
+          ],
+          "closureTasks": [
+            "tsk-alpha",
+            "tsk-beta",
+            "tsk-gamma",
+            "tsk-delta"
+          ],
+          "timestampSource": "task-frontmatter-last-event",
+          "incompleteInput": false
+        },
+        "mechanicalFactsHash": "sha256:3d7842d13130e6c30100f39fbe400f558bfd567cd769f695cd2eb922251263df",
+        "sourceRefs": [
+          {
+            "taskId": "tsk-alpha",
+            "sourcePath": "tsk-alpha.md",
+            "contentHash": "sha256:6ff0a749a2053dff12aa1c5fd59dcc3e357507cc647c8c1a8268ed4d6ea8e451",
+            "bodyBytes": 1009
+          },
+          {
+            "taskId": "tsk-beta",
+            "sourcePath": "tsk-beta.md",
+            "contentHash": "sha256:4d8487dcf4684ea7f30bff280c629c9bf368f3a00860b48b98a58ef9bcd771bf",
+            "bodyBytes": 1008
+          },
+          {
+            "taskId": "tsk-gamma",
+            "sourcePath": "tsk-gamma.md",
+            "contentHash": "sha256:a7f943354ff19a9c9e4901abad9e2f690e728d420c1c09238b6d6ff73851a5b0",
+            "bodyBytes": 1009
+          },
+          {
+            "taskId": "tsk-delta",
+            "sourcePath": "tsk-delta.md",
+            "contentHash": "sha256:2152d849f3745a1a55be0baecddaccc27682402141b45fa6b63aefe83346ed4c",
+            "bodyBytes": 1009
+          }
+        ],
+        "taskSemantics": [
+          {
+            "taskId": "tsk-alpha",
+            "title": "Alpha: frozen sample intake",
+            "status": "done",
+            "labels": [
+              "domain",
+              "intake",
+              "engine"
+            ],
+            "dependsOn": [],
+            "selection": "root",
+            "lastEventAt": "2026-12-01T03:04:05Z",
+            "timeSource": "event",
+            "themeKeys": [
+              "thm-core"
+            ],
+            "development": {
+              "expectation": "A frozen sample must be readable without a live store.",
+              "interpretation": "Intake became a frozen manifest read.",
+              "currentBoundary": "Only the manifest reader ships.",
+              "evidenceRefs": [
+                {
+                  "taskId": "tsk-alpha",
+                  "section": "proposal",
+                  "startLine": 12,
+                  "endLine": 40,
+                  "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+                }
+              ]
+            },
+            "openItemIds": [],
+            "claims": [
+              {
+                "claimId": "clm-alpha-1",
+                "claim": "The intake reads only the frozen manifest.",
+                "evidenceRefs": [
+                  {
+                    "taskId": "tsk-alpha",
+                    "section": "proposal",
+                    "startLine": 12,
+                    "endLine": 40,
+                    "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "taskId": "tsk-beta",
+            "title": "Beta: identity resolution",
+            "status": "ready",
+            "labels": [
+              "domain",
+              "identity"
+            ],
+            "dependsOn": [
+              "tsk-alpha"
+            ],
+            "selection": "root",
+            "lastEventAt": "2026-12-02T10:00:00Z",
+            "timeSource": "event",
+            "themeKeys": [
+              "thm-core"
+            ],
+            "development": {
+              "expectation": "Two runs over one anchor must not collapse.",
+              "interpretation": "Identity is declared per report, resolved only with evidence.",
+              "currentBoundary": "Resolution decisions are not yet produced by a run.",
+              "evidenceRefs": [
+                {
+                  "taskId": "tsk-beta",
+                  "section": "plan",
+                  "startLine": 8,
+                  "endLine": 22,
+                  "excerptHash": "sha256:7412d0dc5396d65d2779cf6623154ac6ecf544b9c3644b84e0c30cc4fba2ee0a"
+                }
+              ]
+            },
+            "openItemIds": [],
+            "claims": []
+          },
+          {
+            "taskId": "tsk-gamma",
+            "title": "Gamma: publication surface",
+            "status": "needs-human",
+            "labels": [
+              "report",
+              "publish",
+              "ui"
+            ],
+            "dependsOn": [
+              "tsk-beta"
+            ],
+            "selection": "root",
+            "lastEventAt": null,
+            "timeSource": "unavailable",
+            "themeKeys": [
+              "thm-publish"
+            ],
+            "development": {
+              "expectation": "Publishing must not wait for an optional graph.",
+              "interpretation": "Publication is content addressed and verify-before-write.",
+              "currentBoundary": "The human gate on the UI surface is still open.",
+              "evidenceRefs": [
+                {
+                  "taskId": "tsk-gamma",
+                  "section": "acceptance criteria",
+                  "startLine": 30,
+                  "endLine": 44,
+                  "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+                }
+              ]
+            },
+            "openItemIds": [],
+            "claims": []
+          },
+          {
+            "taskId": "tsk-delta",
+            "title": "Delta: legacy import",
+            "status": "done",
+            "labels": [
+              "legacy",
+              "domain"
+            ],
+            "dependsOn": [],
+            "selection": "root",
+            "lastEventAt": "2026-12-05T00:00:00Z",
+            "timeSource": "event",
+            "themeKeys": [
+              "thm-import"
+            ],
+            "development": {
+              "expectation": "An old report must import without being rewritten.",
+              "interpretation": "The importer layers identity over the preserved bytes.",
+              "currentBoundary": "Only read-only import ships.",
+              "evidenceRefs": [
+                {
+                  "taskId": "tsk-delta",
+                  "section": "definition of done",
+                  "startLine": 18,
+                  "endLine": 33,
+                  "excerptHash": "sha256:72f8246724a1215dda377102f798924ec1c2d1466e75e0944ce208224036d3db"
+                }
+              ]
+            },
+            "openItemIds": [],
+            "claims": []
+          }
+        ],
+        "themes": [
+          {
+            "id": "thm-core",
+            "key": "domain-core",
+            "title": "Frozen domain intake and identity",
+            "summary": "Intake from a frozen sample plus the two-layer identity model.",
+            "taskIds": [
+              "tsk-alpha",
+              "tsk-beta"
+            ],
+            "evidenceRefs": [
+              {
+                "taskId": "tsk-alpha",
+                "section": "proposal",
+                "startLine": 12,
+                "endLine": 40,
+                "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+              },
+              {
+                "taskId": "tsk-beta",
+                "section": "plan",
+                "startLine": 8,
+                "endLine": 22,
+                "excerptHash": "sha256:7412d0dc5396d65d2779cf6623154ac6ecf544b9c3644b84e0c30cc4fba2ee0a"
+              }
+            ],
+            "relationship": "capability",
+            "domainCompletion": "complete",
+            "domainCompletionReason": "Both halves are described in the frozen sample.",
+            "mechanicalAlignment": "adds",
+            "mechanicalBasis": {
+              "kind": "label",
+              "value": "domain"
+            },
+            "conflicts": []
+          },
+          {
+            "id": "thm-import",
+            "key": "legacy-import",
+            "title": "Lossless legacy import",
+            "summary": "An old report is read as it was written.",
+            "taskIds": [
+              "tsk-delta"
+            ],
+            "evidenceRefs": [
+              {
+                "taskId": "tsk-delta",
+                "section": "definition of done",
+                "startLine": 18,
+                "endLine": 33,
+                "excerptHash": "sha256:72f8246724a1215dda377102f798924ec1c2d1466e75e0944ce208224036d3db"
+              },
+              {
+                "taskId": "tsk-alpha",
+                "section": "proposal",
+                "startLine": 12,
+                "endLine": 40,
+                "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+              }
+            ],
+            "relationship": "capability",
+            "domainCompletion": "complete",
+            "domainCompletionReason": "The import path is described end to end.",
+            "mechanicalAlignment": "adds",
+            "mechanicalBasis": {
+              "kind": "label",
+              "value": "legacy"
+            },
+            "conflicts": [],
+            "modelConfidence": 0.82
+          },
+          {
+            "id": "thm-publish",
+            "key": "publication",
+            "title": "Publication surface",
+            "summary": "Publication is content addressed and independent of any optional graph.",
+            "taskIds": [
+              "tsk-gamma"
+            ],
+            "evidenceRefs": [
+              {
+                "taskId": "tsk-gamma",
+                "section": "acceptance criteria",
+                "startLine": 30,
+                "endLine": 44,
+                "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+              }
+            ],
+            "relationship": "capability",
+            "domainCompletion": "incomplete",
+            "domainCompletionReason": "The human gate is still open.",
+            "mechanicalAlignment": "conflicts",
+            "mechanicalBasis": {
+              "kind": "dependency-edge",
+              "value": "tsk-beta -> tsk-gamma"
+            },
+            "conflicts": [
+              {
+                "claimId": "clm-gamma",
+                "semantic": "Publication is unblocked.",
+                "mechanical": "tsk-gamma needs-human",
+                "resolution": "mechanical-wins"
+              }
+            ]
+          }
+        ],
+        "developments": [
+          {
+            "id": "dev-import-1",
+            "themeId": "thm-import",
+            "taskId": "tsk-delta",
+            "at": "2026-12-05T00:00:00Z",
+            "expectation": "An old report must import without being rewritten.",
+            "evidence": [
+              {
+                "taskId": "tsk-delta",
+                "section": "definition of done",
+                "startLine": 18,
+                "endLine": 33,
+                "excerptHash": "sha256:72f8246724a1215dda377102f798924ec1c2d1466e75e0944ce208224036d3db"
+              }
+            ],
+            "interpretation": "The importer layers identity over the preserved bytes.",
+            "currentBoundary": "Only read-only import ships."
+          },
+          {
+            "id": "dev-publish-1",
+            "themeId": "thm-publish",
+            "taskId": "tsk-gamma",
+            "at": null,
+            "expectation": "Publishing must not wait for an optional graph.",
+            "evidence": [
+              {
+                "taskId": "tsk-gamma",
+                "section": "acceptance criteria",
+                "startLine": 30,
+                "endLine": 44,
+                "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+              }
+            ],
+            "interpretation": "Publication is content addressed and verify-before-write.",
+            "currentBoundary": "The human gate on the UI surface is still open."
+          }
+        ],
+        "openItems": [
+          {
+            "id": "open-gamma",
+            "category": "unfinished-task",
+            "status": "open",
+            "taskIds": [
+              "tsk-gamma"
+            ],
+            "question": "Does the publication surface need a human gate before it ships?",
+            "reason": "needs-human",
+            "source": "semantic",
+            "evidenceRefs": [
+              {
+                "taskId": "tsk-gamma",
+                "section": "acceptance criteria",
+                "startLine": 30,
+                "endLine": 44,
+                "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+              }
+            ]
+          },
+          {
+            "id": "open-beta-time",
+            "category": "missing-history-timestamp",
+            "status": "pending-verification",
+            "taskIds": [
+              "tsk-beta"
+            ],
+            "question": "Is tsk-beta's last event timestamp actually absent, or merely unread?",
+            "reason": "dependency-closure",
+            "source": "mechanical",
+            "evidenceRefs": []
+          }
+        ],
+        "semanticVsMechanical": {
+          "mechanicalFactsHash": "sha256:3d7842d13130e6c30100f39fbe400f558bfd567cd769f695cd2eb922251263df",
+          "agreements": [
+            {
+              "themeId": "thm-core",
+              "fact": "labels",
+              "mechanical": "domain"
+            }
+          ],
+          "additions": [
+            {
+              "themeId": "thm-core",
+              "added": "identity layering",
+              "whyMechanicalMisses": "no field carries it"
+            }
+          ],
+          "conflicts": [
+            {
+              "claimId": "clm-gamma",
+              "semantic": "unblocked",
+              "mechanical": "needs-human",
+              "resolution": "mechanical-wins"
+            }
+          ]
+        },
+        "priorAdjudications": {
+          "schema": "task-history-adjudications/v1",
+          "entries": []
+        },
+        "producerAnnotations": {
+          "note": "deidentified extra top-level field preserved verbatim by the importer"
+        },
+        "relations": [
+          {
+            "id": "rel-core-import",
+            "kind": "same-theme",
+            "from": "thm-core",
+            "to": "thm-import",
+            "evidence": [
+              {
+                "taskId": "tsk-delta",
+                "section": "definition of done",
+                "startLine": 18,
+                "endLine": 33,
+                "excerptHash": "sha256:72f8246724a1215dda377102f798924ec1c2d1466e75e0944ce208224036d3db"
+              }
+            ]
+          },
+          {
+            "id": "rel-import-publish",
+            "kind": "complements",
+            "from": "thm-import",
+            "to": "thm-publish",
+            "evidence": [
+              {
+                "taskId": "tsk-gamma",
+                "section": "acceptance criteria",
+                "startLine": 30,
+                "endLine": 44,
+                "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+              },
+              {
+                "taskId": "tsk-delta",
+                "section": "definition of done",
+                "startLine": 18,
+                "endLine": 33,
+                "excerptHash": "sha256:72f8246724a1215dda377102f798924ec1c2d1466e75e0944ce208224036d3db"
+              }
+            ]
+          },
+          {
+            "id": "rel-import-precedes",
+            "kind": "precedes",
+            "from": "thm-import",
+            "to": "thm-core",
+            "evidence": [
+              {
+                "taskId": "tsk-alpha",
+                "section": "proposal",
+                "startLine": 12,
+                "endLine": 40,
+                "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+              }
+            ]
+          }
+        ],
+        "reportHash": "sha256:eddbe1430014bf7348d698df48d967d6c2a47262250aee95342ba46cce66b1c8"
+      }
+    },
+    "emptyRelations": {
+      "note": "relations: [] — an EVALUATED-ZERO collection (a real measurement that found no relation).",
+      "report": {
+        "schema": "task-history-semantic-report/v1",
+        "schemaVersion": "1.1.0",
+        "promptVersion": "task-history-semantic-prompt/v1",
+        "generatedAt": "2026-12-12T00:00:00Z",
+        "snapshotHash": "sha256:e6396f9a7b57f88214c34bfffbc3d994960cff97f9e0fe93c31bbec7a6c6a8db",
+        "inputHash": "sha256:fa7b8122673f80e8e606b97fa4454452028ff1fa83da241a327e35716295aba2",
+        "provider": {
+          "id": "recorded-fixture-legacy",
+          "kind": "command",
+          "model": "fixture:legacy-domain-v1",
+          "command": [
+            "node",
+            "deidentified/provider.mjs",
+            "--semantics",
+            "deidentified/semantics.json"
+          ]
+        },
+        "determinism": {
+          "mechanical": "deterministic",
+          "semantic": "model-dependent",
+          "replay": "byte-identical-from-recorded-responses",
+          "citations": "deferred-to-thsr-003",
+          "note": "Deidentified fixture: mechanical facts are frozen, semantic prose is model-dependent."
+        },
+        "mechanicalBaseline": {
+          "schema": "task-history-baseline/v1",
+          "snapshotHash": "sha256:e6396f9a7b57f88214c34bfffbc3d994960cff97f9e0fe93c31bbec7a6c6a8db",
+          "countScope": "root-tasks",
+          "rootTaskCount": 4,
+          "taskCount": 4,
+          "statusCounts": {
+            "done": 2,
+            "ready": 1,
+            "needs-human": 1
+          },
+          "labelCounts": {
+            "domain": 3,
+            "intake": 1,
+            "engine": 1,
+            "identity": 1,
+            "report": 1,
+            "publish": 1,
+            "ui": 1,
+            "legacy": 1
+          },
+          "explicitDependencies": [
+            {
+              "task": "tsk-beta",
+              "dependsOn": [
+                "tsk-alpha"
+              ]
+            },
+            {
+              "task": "tsk-gamma",
+              "dependsOn": [
+                "tsk-beta"
+              ]
+            }
+          ],
+          "dependencyEdges": [
+            {
+              "from": "tsk-alpha",
+              "to": "tsk-beta"
+            },
+            {
+              "from": "tsk-beta",
+              "to": "tsk-gamma"
+            }
+          ],
+          "closureTasks": [
+            "tsk-alpha",
+            "tsk-beta",
+            "tsk-gamma",
+            "tsk-delta"
+          ],
+          "timestampSource": "task-frontmatter-last-event",
+          "incompleteInput": false
+        },
+        "mechanicalFactsHash": "sha256:3d7842d13130e6c30100f39fbe400f558bfd567cd769f695cd2eb922251263df",
+        "sourceRefs": [
+          {
+            "taskId": "tsk-alpha",
+            "sourcePath": "tsk-alpha.md",
+            "contentHash": "sha256:6ff0a749a2053dff12aa1c5fd59dcc3e357507cc647c8c1a8268ed4d6ea8e451",
+            "bodyBytes": 1009
+          },
+          {
+            "taskId": "tsk-beta",
+            "sourcePath": "tsk-beta.md",
+            "contentHash": "sha256:4d8487dcf4684ea7f30bff280c629c9bf368f3a00860b48b98a58ef9bcd771bf",
+            "bodyBytes": 1008
+          },
+          {
+            "taskId": "tsk-gamma",
+            "sourcePath": "tsk-gamma.md",
+            "contentHash": "sha256:a7f943354ff19a9c9e4901abad9e2f690e728d420c1c09238b6d6ff73851a5b0",
+            "bodyBytes": 1009
+          },
+          {
+            "taskId": "tsk-delta",
+            "sourcePath": "tsk-delta.md",
+            "contentHash": "sha256:2152d849f3745a1a55be0baecddaccc27682402141b45fa6b63aefe83346ed4c",
+            "bodyBytes": 1009
+          }
+        ],
+        "taskSemantics": [
+          {
+            "taskId": "tsk-alpha",
+            "title": "Alpha: frozen sample intake",
+            "status": "done",
+            "labels": [
+              "domain",
+              "intake",
+              "engine"
+            ],
+            "dependsOn": [],
+            "selection": "root",
+            "lastEventAt": "2026-12-01T03:04:05Z",
+            "timeSource": "event",
+            "themeKeys": [
+              "thm-core"
+            ],
+            "development": {
+              "expectation": "A frozen sample must be readable without a live store.",
+              "interpretation": "Intake became a frozen manifest read.",
+              "currentBoundary": "Only the manifest reader ships.",
+              "evidenceRefs": [
+                {
+                  "taskId": "tsk-alpha",
+                  "section": "proposal",
+                  "startLine": 12,
+                  "endLine": 40,
+                  "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+                }
+              ]
+            },
+            "openItemIds": [],
+            "claims": [
+              {
+                "claimId": "clm-alpha-1",
+                "claim": "The intake reads only the frozen manifest.",
+                "evidenceRefs": [
+                  {
+                    "taskId": "tsk-alpha",
+                    "section": "proposal",
+                    "startLine": 12,
+                    "endLine": 40,
+                    "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "taskId": "tsk-beta",
+            "title": "Beta: identity resolution",
+            "status": "ready",
+            "labels": [
+              "domain",
+              "identity"
+            ],
+            "dependsOn": [
+              "tsk-alpha"
+            ],
+            "selection": "root",
+            "lastEventAt": "2026-12-02T10:00:00Z",
+            "timeSource": "event",
+            "themeKeys": [
+              "thm-core"
+            ],
+            "development": {
+              "expectation": "Two runs over one anchor must not collapse.",
+              "interpretation": "Identity is declared per report, resolved only with evidence.",
+              "currentBoundary": "Resolution decisions are not yet produced by a run.",
+              "evidenceRefs": [
+                {
+                  "taskId": "tsk-beta",
+                  "section": "plan",
+                  "startLine": 8,
+                  "endLine": 22,
+                  "excerptHash": "sha256:7412d0dc5396d65d2779cf6623154ac6ecf544b9c3644b84e0c30cc4fba2ee0a"
+                }
+              ]
+            },
+            "openItemIds": [],
+            "claims": []
+          },
+          {
+            "taskId": "tsk-gamma",
+            "title": "Gamma: publication surface",
+            "status": "needs-human",
+            "labels": [
+              "report",
+              "publish",
+              "ui"
+            ],
+            "dependsOn": [
+              "tsk-beta"
+            ],
+            "selection": "root",
+            "lastEventAt": null,
+            "timeSource": "unavailable",
+            "themeKeys": [
+              "thm-publish"
+            ],
+            "development": {
+              "expectation": "Publishing must not wait for an optional graph.",
+              "interpretation": "Publication is content addressed and verify-before-write.",
+              "currentBoundary": "The human gate on the UI surface is still open.",
+              "evidenceRefs": [
+                {
+                  "taskId": "tsk-gamma",
+                  "section": "acceptance criteria",
+                  "startLine": 30,
+                  "endLine": 44,
+                  "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+                }
+              ]
+            },
+            "openItemIds": [],
+            "claims": []
+          },
+          {
+            "taskId": "tsk-delta",
+            "title": "Delta: legacy import",
+            "status": "done",
+            "labels": [
+              "legacy",
+              "domain"
+            ],
+            "dependsOn": [],
+            "selection": "root",
+            "lastEventAt": "2026-12-05T00:00:00Z",
+            "timeSource": "event",
+            "themeKeys": [
+              "thm-import"
+            ],
+            "development": {
+              "expectation": "An old report must import without being rewritten.",
+              "interpretation": "The importer layers identity over the preserved bytes.",
+              "currentBoundary": "Only read-only import ships.",
+              "evidenceRefs": [
+                {
+                  "taskId": "tsk-delta",
+                  "section": "definition of done",
+                  "startLine": 18,
+                  "endLine": 33,
+                  "excerptHash": "sha256:72f8246724a1215dda377102f798924ec1c2d1466e75e0944ce208224036d3db"
+                }
+              ]
+            },
+            "openItemIds": [],
+            "claims": []
+          }
+        ],
+        "themes": [
+          {
+            "id": "thm-core",
+            "key": "domain-core",
+            "title": "Frozen domain intake and identity",
+            "summary": "Intake from a frozen sample plus the two-layer identity model.",
+            "taskIds": [
+              "tsk-alpha",
+              "tsk-beta"
+            ],
+            "evidenceRefs": [
+              {
+                "taskId": "tsk-alpha",
+                "section": "proposal",
+                "startLine": 12,
+                "endLine": 40,
+                "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+              },
+              {
+                "taskId": "tsk-beta",
+                "section": "plan",
+                "startLine": 8,
+                "endLine": 22,
+                "excerptHash": "sha256:7412d0dc5396d65d2779cf6623154ac6ecf544b9c3644b84e0c30cc4fba2ee0a"
+              }
+            ],
+            "relationship": "capability",
+            "domainCompletion": "complete",
+            "domainCompletionReason": "Both halves are described in the frozen sample.",
+            "mechanicalAlignment": "adds",
+            "mechanicalBasis": {
+              "kind": "label",
+              "value": "domain"
+            },
+            "conflicts": []
+          },
+          {
+            "id": "thm-import",
+            "key": "legacy-import",
+            "title": "Lossless legacy import",
+            "summary": "An old report is read as it was written.",
+            "taskIds": [
+              "tsk-delta"
+            ],
+            "evidenceRefs": [
+              {
+                "taskId": "tsk-delta",
+                "section": "definition of done",
+                "startLine": 18,
+                "endLine": 33,
+                "excerptHash": "sha256:72f8246724a1215dda377102f798924ec1c2d1466e75e0944ce208224036d3db"
+              },
+              {
+                "taskId": "tsk-alpha",
+                "section": "proposal",
+                "startLine": 12,
+                "endLine": 40,
+                "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+              }
+            ],
+            "relationship": "capability",
+            "domainCompletion": "complete",
+            "domainCompletionReason": "The import path is described end to end.",
+            "mechanicalAlignment": "adds",
+            "mechanicalBasis": {
+              "kind": "label",
+              "value": "legacy"
+            },
+            "conflicts": [],
+            "modelConfidence": 0.82
+          },
+          {
+            "id": "thm-publish",
+            "key": "publication",
+            "title": "Publication surface",
+            "summary": "Publication is content addressed and independent of any optional graph.",
+            "taskIds": [
+              "tsk-gamma"
+            ],
+            "evidenceRefs": [
+              {
+                "taskId": "tsk-gamma",
+                "section": "acceptance criteria",
+                "startLine": 30,
+                "endLine": 44,
+                "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+              }
+            ],
+            "relationship": "capability",
+            "domainCompletion": "incomplete",
+            "domainCompletionReason": "The human gate is still open.",
+            "mechanicalAlignment": "conflicts",
+            "mechanicalBasis": {
+              "kind": "dependency-edge",
+              "value": "tsk-beta -> tsk-gamma"
+            },
+            "conflicts": [
+              {
+                "claimId": "clm-gamma",
+                "semantic": "Publication is unblocked.",
+                "mechanical": "tsk-gamma needs-human",
+                "resolution": "mechanical-wins"
+              }
+            ]
+          }
+        ],
+        "developments": [
+          {
+            "id": "dev-import-1",
+            "themeId": "thm-import",
+            "taskId": "tsk-delta",
+            "at": "2026-12-05T00:00:00Z",
+            "expectation": "An old report must import without being rewritten.",
+            "evidence": [
+              {
+                "taskId": "tsk-delta",
+                "section": "definition of done",
+                "startLine": 18,
+                "endLine": 33,
+                "excerptHash": "sha256:72f8246724a1215dda377102f798924ec1c2d1466e75e0944ce208224036d3db"
+              }
+            ],
+            "interpretation": "The importer layers identity over the preserved bytes.",
+            "currentBoundary": "Only read-only import ships."
+          },
+          {
+            "id": "dev-publish-1",
+            "themeId": "thm-publish",
+            "taskId": "tsk-gamma",
+            "at": null,
+            "expectation": "Publishing must not wait for an optional graph.",
+            "evidence": [
+              {
+                "taskId": "tsk-gamma",
+                "section": "acceptance criteria",
+                "startLine": 30,
+                "endLine": 44,
+                "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+              }
+            ],
+            "interpretation": "Publication is content addressed and verify-before-write.",
+            "currentBoundary": "The human gate on the UI surface is still open."
+          }
+        ],
+        "openItems": [
+          {
+            "id": "open-gamma",
+            "category": "unfinished-task",
+            "status": "open",
+            "taskIds": [
+              "tsk-gamma"
+            ],
+            "question": "Does the publication surface need a human gate before it ships?",
+            "reason": "needs-human",
+            "source": "semantic",
+            "evidenceRefs": [
+              {
+                "taskId": "tsk-gamma",
+                "section": "acceptance criteria",
+                "startLine": 30,
+                "endLine": 44,
+                "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+              }
+            ]
+          },
+          {
+            "id": "open-beta-time",
+            "category": "missing-history-timestamp",
+            "status": "pending-verification",
+            "taskIds": [
+              "tsk-beta"
+            ],
+            "question": "Is tsk-beta's last event timestamp actually absent, or merely unread?",
+            "reason": "dependency-closure",
+            "source": "mechanical",
+            "evidenceRefs": []
+          }
+        ],
+        "semanticVsMechanical": {
+          "mechanicalFactsHash": "sha256:3d7842d13130e6c30100f39fbe400f558bfd567cd769f695cd2eb922251263df",
+          "agreements": [
+            {
+              "themeId": "thm-core",
+              "fact": "labels",
+              "mechanical": "domain"
+            }
+          ],
+          "additions": [
+            {
+              "themeId": "thm-core",
+              "added": "identity layering",
+              "whyMechanicalMisses": "no field carries it"
+            }
+          ],
+          "conflicts": [
+            {
+              "claimId": "clm-gamma",
+              "semantic": "unblocked",
+              "mechanical": "needs-human",
+              "resolution": "mechanical-wins"
+            }
+          ]
+        },
+        "priorAdjudications": {
+          "schema": "task-history-adjudications/v1",
+          "entries": []
+        },
+        "producerAnnotations": {
+          "note": "deidentified extra top-level field preserved verbatim by the importer"
+        },
+        "relations": [],
+        "reportHash": "sha256:6bd52e17d48feda0814863e6829c9a698abe55179265fb1359c194a9d3faddaa"
+      }
+    },
+    "absentRelations": {
+      "note": "no relations key at all (schemaVersion 1.0.0, every pre-relations report) — an ABSENT collection. Missing is not empty.",
+      "report": {
+        "schema": "task-history-semantic-report/v1",
+        "schemaVersion": "1.0.0",
+        "promptVersion": "task-history-semantic-prompt/v1",
+        "generatedAt": "2026-12-12T00:00:00Z",
+        "snapshotHash": "sha256:e6396f9a7b57f88214c34bfffbc3d994960cff97f9e0fe93c31bbec7a6c6a8db",
+        "inputHash": "sha256:fa7b8122673f80e8e606b97fa4454452028ff1fa83da241a327e35716295aba2",
+        "provider": {
+          "id": "recorded-fixture-legacy",
+          "kind": "command",
+          "model": "fixture:legacy-domain-v1",
+          "command": [
+            "node",
+            "deidentified/provider.mjs",
+            "--semantics",
+            "deidentified/semantics.json"
+          ]
+        },
+        "determinism": {
+          "mechanical": "deterministic",
+          "semantic": "model-dependent",
+          "replay": "byte-identical-from-recorded-responses",
+          "citations": "deferred-to-thsr-003",
+          "note": "Deidentified fixture: mechanical facts are frozen, semantic prose is model-dependent."
+        },
+        "mechanicalBaseline": {
+          "schema": "task-history-baseline/v1",
+          "snapshotHash": "sha256:e6396f9a7b57f88214c34bfffbc3d994960cff97f9e0fe93c31bbec7a6c6a8db",
+          "countScope": "root-tasks",
+          "rootTaskCount": 4,
+          "taskCount": 4,
+          "statusCounts": {
+            "done": 2,
+            "ready": 1,
+            "needs-human": 1
+          },
+          "labelCounts": {
+            "domain": 3,
+            "intake": 1,
+            "engine": 1,
+            "identity": 1,
+            "report": 1,
+            "publish": 1,
+            "ui": 1,
+            "legacy": 1
+          },
+          "explicitDependencies": [
+            {
+              "task": "tsk-beta",
+              "dependsOn": [
+                "tsk-alpha"
+              ]
+            },
+            {
+              "task": "tsk-gamma",
+              "dependsOn": [
+                "tsk-beta"
+              ]
+            }
+          ],
+          "dependencyEdges": [
+            {
+              "from": "tsk-alpha",
+              "to": "tsk-beta"
+            },
+            {
+              "from": "tsk-beta",
+              "to": "tsk-gamma"
+            }
+          ],
+          "closureTasks": [
+            "tsk-alpha",
+            "tsk-beta",
+            "tsk-gamma",
+            "tsk-delta"
+          ],
+          "timestampSource": "task-frontmatter-last-event",
+          "incompleteInput": false
+        },
+        "mechanicalFactsHash": "sha256:3d7842d13130e6c30100f39fbe400f558bfd567cd769f695cd2eb922251263df",
+        "sourceRefs": [
+          {
+            "taskId": "tsk-alpha",
+            "sourcePath": "tsk-alpha.md",
+            "contentHash": "sha256:6ff0a749a2053dff12aa1c5fd59dcc3e357507cc647c8c1a8268ed4d6ea8e451",
+            "bodyBytes": 1009
+          },
+          {
+            "taskId": "tsk-beta",
+            "sourcePath": "tsk-beta.md",
+            "contentHash": "sha256:4d8487dcf4684ea7f30bff280c629c9bf368f3a00860b48b98a58ef9bcd771bf",
+            "bodyBytes": 1008
+          },
+          {
+            "taskId": "tsk-gamma",
+            "sourcePath": "tsk-gamma.md",
+            "contentHash": "sha256:a7f943354ff19a9c9e4901abad9e2f690e728d420c1c09238b6d6ff73851a5b0",
+            "bodyBytes": 1009
+          },
+          {
+            "taskId": "tsk-delta",
+            "sourcePath": "tsk-delta.md",
+            "contentHash": "sha256:2152d849f3745a1a55be0baecddaccc27682402141b45fa6b63aefe83346ed4c",
+            "bodyBytes": 1009
+          }
+        ],
+        "taskSemantics": [
+          {
+            "taskId": "tsk-alpha",
+            "title": "Alpha: frozen sample intake",
+            "status": "done",
+            "labels": [
+              "domain",
+              "intake",
+              "engine"
+            ],
+            "dependsOn": [],
+            "selection": "root",
+            "lastEventAt": "2026-12-01T03:04:05Z",
+            "timeSource": "event",
+            "themeKeys": [
+              "thm-core"
+            ],
+            "development": {
+              "expectation": "A frozen sample must be readable without a live store.",
+              "interpretation": "Intake became a frozen manifest read.",
+              "currentBoundary": "Only the manifest reader ships.",
+              "evidenceRefs": [
+                {
+                  "taskId": "tsk-alpha",
+                  "section": "proposal",
+                  "startLine": 12,
+                  "endLine": 40,
+                  "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+                }
+              ]
+            },
+            "openItemIds": [],
+            "claims": [
+              {
+                "claimId": "clm-alpha-1",
+                "claim": "The intake reads only the frozen manifest.",
+                "evidenceRefs": [
+                  {
+                    "taskId": "tsk-alpha",
+                    "section": "proposal",
+                    "startLine": 12,
+                    "endLine": 40,
+                    "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "taskId": "tsk-beta",
+            "title": "Beta: identity resolution",
+            "status": "ready",
+            "labels": [
+              "domain",
+              "identity"
+            ],
+            "dependsOn": [
+              "tsk-alpha"
+            ],
+            "selection": "root",
+            "lastEventAt": "2026-12-02T10:00:00Z",
+            "timeSource": "event",
+            "themeKeys": [
+              "thm-core"
+            ],
+            "development": {
+              "expectation": "Two runs over one anchor must not collapse.",
+              "interpretation": "Identity is declared per report, resolved only with evidence.",
+              "currentBoundary": "Resolution decisions are not yet produced by a run.",
+              "evidenceRefs": [
+                {
+                  "taskId": "tsk-beta",
+                  "section": "plan",
+                  "startLine": 8,
+                  "endLine": 22,
+                  "excerptHash": "sha256:7412d0dc5396d65d2779cf6623154ac6ecf544b9c3644b84e0c30cc4fba2ee0a"
+                }
+              ]
+            },
+            "openItemIds": [],
+            "claims": []
+          },
+          {
+            "taskId": "tsk-gamma",
+            "title": "Gamma: publication surface",
+            "status": "needs-human",
+            "labels": [
+              "report",
+              "publish",
+              "ui"
+            ],
+            "dependsOn": [
+              "tsk-beta"
+            ],
+            "selection": "root",
+            "lastEventAt": null,
+            "timeSource": "unavailable",
+            "themeKeys": [
+              "thm-publish"
+            ],
+            "development": {
+              "expectation": "Publishing must not wait for an optional graph.",
+              "interpretation": "Publication is content addressed and verify-before-write.",
+              "currentBoundary": "The human gate on the UI surface is still open.",
+              "evidenceRefs": [
+                {
+                  "taskId": "tsk-gamma",
+                  "section": "acceptance criteria",
+                  "startLine": 30,
+                  "endLine": 44,
+                  "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+                }
+              ]
+            },
+            "openItemIds": [],
+            "claims": []
+          },
+          {
+            "taskId": "tsk-delta",
+            "title": "Delta: legacy import",
+            "status": "done",
+            "labels": [
+              "legacy",
+              "domain"
+            ],
+            "dependsOn": [],
+            "selection": "root",
+            "lastEventAt": "2026-12-05T00:00:00Z",
+            "timeSource": "event",
+            "themeKeys": [
+              "thm-import"
+            ],
+            "development": {
+              "expectation": "An old report must import without being rewritten.",
+              "interpretation": "The importer layers identity over the preserved bytes.",
+              "currentBoundary": "Only read-only import ships.",
+              "evidenceRefs": [
+                {
+                  "taskId": "tsk-delta",
+                  "section": "definition of done",
+                  "startLine": 18,
+                  "endLine": 33,
+                  "excerptHash": "sha256:72f8246724a1215dda377102f798924ec1c2d1466e75e0944ce208224036d3db"
+                }
+              ]
+            },
+            "openItemIds": [],
+            "claims": []
+          }
+        ],
+        "themes": [
+          {
+            "id": "thm-core",
+            "key": "domain-core",
+            "title": "Frozen domain intake and identity",
+            "summary": "Intake from a frozen sample plus the two-layer identity model.",
+            "taskIds": [
+              "tsk-alpha",
+              "tsk-beta"
+            ],
+            "evidenceRefs": [
+              {
+                "taskId": "tsk-alpha",
+                "section": "proposal",
+                "startLine": 12,
+                "endLine": 40,
+                "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+              },
+              {
+                "taskId": "tsk-beta",
+                "section": "plan",
+                "startLine": 8,
+                "endLine": 22,
+                "excerptHash": "sha256:7412d0dc5396d65d2779cf6623154ac6ecf544b9c3644b84e0c30cc4fba2ee0a"
+              }
+            ],
+            "relationship": "capability",
+            "domainCompletion": "complete",
+            "domainCompletionReason": "Both halves are described in the frozen sample.",
+            "mechanicalAlignment": "adds",
+            "mechanicalBasis": {
+              "kind": "label",
+              "value": "domain"
+            },
+            "conflicts": []
+          },
+          {
+            "id": "thm-import",
+            "key": "legacy-import",
+            "title": "Lossless legacy import",
+            "summary": "An old report is read as it was written.",
+            "taskIds": [
+              "tsk-delta"
+            ],
+            "evidenceRefs": [
+              {
+                "taskId": "tsk-delta",
+                "section": "definition of done",
+                "startLine": 18,
+                "endLine": 33,
+                "excerptHash": "sha256:72f8246724a1215dda377102f798924ec1c2d1466e75e0944ce208224036d3db"
+              },
+              {
+                "taskId": "tsk-alpha",
+                "section": "proposal",
+                "startLine": 12,
+                "endLine": 40,
+                "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+              }
+            ],
+            "relationship": "capability",
+            "domainCompletion": "complete",
+            "domainCompletionReason": "The import path is described end to end.",
+            "mechanicalAlignment": "adds",
+            "mechanicalBasis": {
+              "kind": "label",
+              "value": "legacy"
+            },
+            "conflicts": [],
+            "modelConfidence": 0.82
+          },
+          {
+            "id": "thm-publish",
+            "key": "publication",
+            "title": "Publication surface",
+            "summary": "Publication is content addressed and independent of any optional graph.",
+            "taskIds": [
+              "tsk-gamma"
+            ],
+            "evidenceRefs": [
+              {
+                "taskId": "tsk-gamma",
+                "section": "acceptance criteria",
+                "startLine": 30,
+                "endLine": 44,
+                "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+              }
+            ],
+            "relationship": "capability",
+            "domainCompletion": "incomplete",
+            "domainCompletionReason": "The human gate is still open.",
+            "mechanicalAlignment": "conflicts",
+            "mechanicalBasis": {
+              "kind": "dependency-edge",
+              "value": "tsk-beta -> tsk-gamma"
+            },
+            "conflicts": [
+              {
+                "claimId": "clm-gamma",
+                "semantic": "Publication is unblocked.",
+                "mechanical": "tsk-gamma needs-human",
+                "resolution": "mechanical-wins"
+              }
+            ]
+          }
+        ],
+        "developments": [
+          {
+            "id": "dev-import-1",
+            "themeId": "thm-import",
+            "taskId": "tsk-delta",
+            "at": "2026-12-05T00:00:00Z",
+            "expectation": "An old report must import without being rewritten.",
+            "evidence": [
+              {
+                "taskId": "tsk-delta",
+                "section": "definition of done",
+                "startLine": 18,
+                "endLine": 33,
+                "excerptHash": "sha256:72f8246724a1215dda377102f798924ec1c2d1466e75e0944ce208224036d3db"
+              }
+            ],
+            "interpretation": "The importer layers identity over the preserved bytes.",
+            "currentBoundary": "Only read-only import ships."
+          },
+          {
+            "id": "dev-publish-1",
+            "themeId": "thm-publish",
+            "taskId": "tsk-gamma",
+            "at": null,
+            "expectation": "Publishing must not wait for an optional graph.",
+            "evidence": [
+              {
+                "taskId": "tsk-gamma",
+                "section": "acceptance criteria",
+                "startLine": 30,
+                "endLine": 44,
+                "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+              }
+            ],
+            "interpretation": "Publication is content addressed and verify-before-write.",
+            "currentBoundary": "The human gate on the UI surface is still open."
+          }
+        ],
+        "openItems": [
+          {
+            "id": "open-gamma",
+            "category": "unfinished-task",
+            "status": "open",
+            "taskIds": [
+              "tsk-gamma"
+            ],
+            "question": "Does the publication surface need a human gate before it ships?",
+            "reason": "needs-human",
+            "source": "semantic",
+            "evidenceRefs": [
+              {
+                "taskId": "tsk-gamma",
+                "section": "acceptance criteria",
+                "startLine": 30,
+                "endLine": 44,
+                "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+              }
+            ]
+          },
+          {
+            "id": "open-beta-time",
+            "category": "missing-history-timestamp",
+            "status": "pending-verification",
+            "taskIds": [
+              "tsk-beta"
+            ],
+            "question": "Is tsk-beta's last event timestamp actually absent, or merely unread?",
+            "reason": "dependency-closure",
+            "source": "mechanical",
+            "evidenceRefs": []
+          }
+        ],
+        "semanticVsMechanical": {
+          "mechanicalFactsHash": "sha256:3d7842d13130e6c30100f39fbe400f558bfd567cd769f695cd2eb922251263df",
+          "agreements": [
+            {
+              "themeId": "thm-core",
+              "fact": "labels",
+              "mechanical": "domain"
+            }
+          ],
+          "additions": [
+            {
+              "themeId": "thm-core",
+              "added": "identity layering",
+              "whyMechanicalMisses": "no field carries it"
+            }
+          ],
+          "conflicts": [
+            {
+              "claimId": "clm-gamma",
+              "semantic": "unblocked",
+              "mechanical": "needs-human",
+              "resolution": "mechanical-wins"
+            }
+          ]
+        },
+        "priorAdjudications": {
+          "schema": "task-history-adjudications/v1",
+          "entries": []
+        },
+        "producerAnnotations": {
+          "note": "deidentified extra top-level field preserved verbatim by the importer"
+        },
+        "reportHash": "sha256:aa941c4d372e05f8472b206374edfaceac91aa74a960d8db72825c60d75a01e5"
+      }
+    },
+    "unsupportedKind": {
+      "note": "carries a relation kind outside the legacy vocabulary (`orthogonal`) — it must be preserved verbatim with an unsupported-vocabulary mapping, never dropped.",
+      "report": {
+        "schema": "task-history-semantic-report/v1",
+        "schemaVersion": "1.1.0",
+        "promptVersion": "task-history-semantic-prompt/v1",
+        "generatedAt": "2026-12-12T00:00:00Z",
+        "snapshotHash": "sha256:e6396f9a7b57f88214c34bfffbc3d994960cff97f9e0fe93c31bbec7a6c6a8db",
+        "inputHash": "sha256:fa7b8122673f80e8e606b97fa4454452028ff1fa83da241a327e35716295aba2",
+        "provider": {
+          "id": "recorded-fixture-legacy",
+          "kind": "command",
+          "model": "fixture:legacy-domain-v1",
+          "command": [
+            "node",
+            "deidentified/provider.mjs",
+            "--semantics",
+            "deidentified/semantics.json"
+          ]
+        },
+        "determinism": {
+          "mechanical": "deterministic",
+          "semantic": "model-dependent",
+          "replay": "byte-identical-from-recorded-responses",
+          "citations": "deferred-to-thsr-003",
+          "note": "Deidentified fixture: mechanical facts are frozen, semantic prose is model-dependent."
+        },
+        "mechanicalBaseline": {
+          "schema": "task-history-baseline/v1",
+          "snapshotHash": "sha256:e6396f9a7b57f88214c34bfffbc3d994960cff97f9e0fe93c31bbec7a6c6a8db",
+          "countScope": "root-tasks",
+          "rootTaskCount": 4,
+          "taskCount": 4,
+          "statusCounts": {
+            "done": 2,
+            "ready": 1,
+            "needs-human": 1
+          },
+          "labelCounts": {
+            "domain": 3,
+            "intake": 1,
+            "engine": 1,
+            "identity": 1,
+            "report": 1,
+            "publish": 1,
+            "ui": 1,
+            "legacy": 1
+          },
+          "explicitDependencies": [
+            {
+              "task": "tsk-beta",
+              "dependsOn": [
+                "tsk-alpha"
+              ]
+            },
+            {
+              "task": "tsk-gamma",
+              "dependsOn": [
+                "tsk-beta"
+              ]
+            }
+          ],
+          "dependencyEdges": [
+            {
+              "from": "tsk-alpha",
+              "to": "tsk-beta"
+            },
+            {
+              "from": "tsk-beta",
+              "to": "tsk-gamma"
+            }
+          ],
+          "closureTasks": [
+            "tsk-alpha",
+            "tsk-beta",
+            "tsk-gamma",
+            "tsk-delta"
+          ],
+          "timestampSource": "task-frontmatter-last-event",
+          "incompleteInput": false
+        },
+        "mechanicalFactsHash": "sha256:3d7842d13130e6c30100f39fbe400f558bfd567cd769f695cd2eb922251263df",
+        "sourceRefs": [
+          {
+            "taskId": "tsk-alpha",
+            "sourcePath": "tsk-alpha.md",
+            "contentHash": "sha256:6ff0a749a2053dff12aa1c5fd59dcc3e357507cc647c8c1a8268ed4d6ea8e451",
+            "bodyBytes": 1009
+          },
+          {
+            "taskId": "tsk-beta",
+            "sourcePath": "tsk-beta.md",
+            "contentHash": "sha256:4d8487dcf4684ea7f30bff280c629c9bf368f3a00860b48b98a58ef9bcd771bf",
+            "bodyBytes": 1008
+          },
+          {
+            "taskId": "tsk-gamma",
+            "sourcePath": "tsk-gamma.md",
+            "contentHash": "sha256:a7f943354ff19a9c9e4901abad9e2f690e728d420c1c09238b6d6ff73851a5b0",
+            "bodyBytes": 1009
+          },
+          {
+            "taskId": "tsk-delta",
+            "sourcePath": "tsk-delta.md",
+            "contentHash": "sha256:2152d849f3745a1a55be0baecddaccc27682402141b45fa6b63aefe83346ed4c",
+            "bodyBytes": 1009
+          }
+        ],
+        "taskSemantics": [
+          {
+            "taskId": "tsk-alpha",
+            "title": "Alpha: frozen sample intake",
+            "status": "done",
+            "labels": [
+              "domain",
+              "intake",
+              "engine"
+            ],
+            "dependsOn": [],
+            "selection": "root",
+            "lastEventAt": "2026-12-01T03:04:05Z",
+            "timeSource": "event",
+            "themeKeys": [
+              "thm-core"
+            ],
+            "development": {
+              "expectation": "A frozen sample must be readable without a live store.",
+              "interpretation": "Intake became a frozen manifest read.",
+              "currentBoundary": "Only the manifest reader ships.",
+              "evidenceRefs": [
+                {
+                  "taskId": "tsk-alpha",
+                  "section": "proposal",
+                  "startLine": 12,
+                  "endLine": 40,
+                  "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+                }
+              ]
+            },
+            "openItemIds": [],
+            "claims": [
+              {
+                "claimId": "clm-alpha-1",
+                "claim": "The intake reads only the frozen manifest.",
+                "evidenceRefs": [
+                  {
+                    "taskId": "tsk-alpha",
+                    "section": "proposal",
+                    "startLine": 12,
+                    "endLine": 40,
+                    "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "taskId": "tsk-beta",
+            "title": "Beta: identity resolution",
+            "status": "ready",
+            "labels": [
+              "domain",
+              "identity"
+            ],
+            "dependsOn": [
+              "tsk-alpha"
+            ],
+            "selection": "root",
+            "lastEventAt": "2026-12-02T10:00:00Z",
+            "timeSource": "event",
+            "themeKeys": [
+              "thm-core"
+            ],
+            "development": {
+              "expectation": "Two runs over one anchor must not collapse.",
+              "interpretation": "Identity is declared per report, resolved only with evidence.",
+              "currentBoundary": "Resolution decisions are not yet produced by a run.",
+              "evidenceRefs": [
+                {
+                  "taskId": "tsk-beta",
+                  "section": "plan",
+                  "startLine": 8,
+                  "endLine": 22,
+                  "excerptHash": "sha256:7412d0dc5396d65d2779cf6623154ac6ecf544b9c3644b84e0c30cc4fba2ee0a"
+                }
+              ]
+            },
+            "openItemIds": [],
+            "claims": []
+          },
+          {
+            "taskId": "tsk-gamma",
+            "title": "Gamma: publication surface",
+            "status": "needs-human",
+            "labels": [
+              "report",
+              "publish",
+              "ui"
+            ],
+            "dependsOn": [
+              "tsk-beta"
+            ],
+            "selection": "root",
+            "lastEventAt": null,
+            "timeSource": "unavailable",
+            "themeKeys": [
+              "thm-publish"
+            ],
+            "development": {
+              "expectation": "Publishing must not wait for an optional graph.",
+              "interpretation": "Publication is content addressed and verify-before-write.",
+              "currentBoundary": "The human gate on the UI surface is still open.",
+              "evidenceRefs": [
+                {
+                  "taskId": "tsk-gamma",
+                  "section": "acceptance criteria",
+                  "startLine": 30,
+                  "endLine": 44,
+                  "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+                }
+              ]
+            },
+            "openItemIds": [],
+            "claims": []
+          },
+          {
+            "taskId": "tsk-delta",
+            "title": "Delta: legacy import",
+            "status": "done",
+            "labels": [
+              "legacy",
+              "domain"
+            ],
+            "dependsOn": [],
+            "selection": "root",
+            "lastEventAt": "2026-12-05T00:00:00Z",
+            "timeSource": "event",
+            "themeKeys": [
+              "thm-import"
+            ],
+            "development": {
+              "expectation": "An old report must import without being rewritten.",
+              "interpretation": "The importer layers identity over the preserved bytes.",
+              "currentBoundary": "Only read-only import ships.",
+              "evidenceRefs": [
+                {
+                  "taskId": "tsk-delta",
+                  "section": "definition of done",
+                  "startLine": 18,
+                  "endLine": 33,
+                  "excerptHash": "sha256:72f8246724a1215dda377102f798924ec1c2d1466e75e0944ce208224036d3db"
+                }
+              ]
+            },
+            "openItemIds": [],
+            "claims": []
+          }
+        ],
+        "themes": [
+          {
+            "id": "thm-core",
+            "key": "domain-core",
+            "title": "Frozen domain intake and identity",
+            "summary": "Intake from a frozen sample plus the two-layer identity model.",
+            "taskIds": [
+              "tsk-alpha",
+              "tsk-beta"
+            ],
+            "evidenceRefs": [
+              {
+                "taskId": "tsk-alpha",
+                "section": "proposal",
+                "startLine": 12,
+                "endLine": 40,
+                "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+              },
+              {
+                "taskId": "tsk-beta",
+                "section": "plan",
+                "startLine": 8,
+                "endLine": 22,
+                "excerptHash": "sha256:7412d0dc5396d65d2779cf6623154ac6ecf544b9c3644b84e0c30cc4fba2ee0a"
+              }
+            ],
+            "relationship": "capability",
+            "domainCompletion": "complete",
+            "domainCompletionReason": "Both halves are described in the frozen sample.",
+            "mechanicalAlignment": "adds",
+            "mechanicalBasis": {
+              "kind": "label",
+              "value": "domain"
+            },
+            "conflicts": []
+          },
+          {
+            "id": "thm-import",
+            "key": "legacy-import",
+            "title": "Lossless legacy import",
+            "summary": "An old report is read as it was written.",
+            "taskIds": [
+              "tsk-delta"
+            ],
+            "evidenceRefs": [
+              {
+                "taskId": "tsk-delta",
+                "section": "definition of done",
+                "startLine": 18,
+                "endLine": 33,
+                "excerptHash": "sha256:72f8246724a1215dda377102f798924ec1c2d1466e75e0944ce208224036d3db"
+              },
+              {
+                "taskId": "tsk-alpha",
+                "section": "proposal",
+                "startLine": 12,
+                "endLine": 40,
+                "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+              }
+            ],
+            "relationship": "capability",
+            "domainCompletion": "complete",
+            "domainCompletionReason": "The import path is described end to end.",
+            "mechanicalAlignment": "adds",
+            "mechanicalBasis": {
+              "kind": "label",
+              "value": "legacy"
+            },
+            "conflicts": [],
+            "modelConfidence": 0.82
+          },
+          {
+            "id": "thm-publish",
+            "key": "publication",
+            "title": "Publication surface",
+            "summary": "Publication is content addressed and independent of any optional graph.",
+            "taskIds": [
+              "tsk-gamma"
+            ],
+            "evidenceRefs": [
+              {
+                "taskId": "tsk-gamma",
+                "section": "acceptance criteria",
+                "startLine": 30,
+                "endLine": 44,
+                "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+              }
+            ],
+            "relationship": "capability",
+            "domainCompletion": "incomplete",
+            "domainCompletionReason": "The human gate is still open.",
+            "mechanicalAlignment": "conflicts",
+            "mechanicalBasis": {
+              "kind": "dependency-edge",
+              "value": "tsk-beta -> tsk-gamma"
+            },
+            "conflicts": [
+              {
+                "claimId": "clm-gamma",
+                "semantic": "Publication is unblocked.",
+                "mechanical": "tsk-gamma needs-human",
+                "resolution": "mechanical-wins"
+              }
+            ]
+          }
+        ],
+        "developments": [
+          {
+            "id": "dev-import-1",
+            "themeId": "thm-import",
+            "taskId": "tsk-delta",
+            "at": "2026-12-05T00:00:00Z",
+            "expectation": "An old report must import without being rewritten.",
+            "evidence": [
+              {
+                "taskId": "tsk-delta",
+                "section": "definition of done",
+                "startLine": 18,
+                "endLine": 33,
+                "excerptHash": "sha256:72f8246724a1215dda377102f798924ec1c2d1466e75e0944ce208224036d3db"
+              }
+            ],
+            "interpretation": "The importer layers identity over the preserved bytes.",
+            "currentBoundary": "Only read-only import ships."
+          },
+          {
+            "id": "dev-publish-1",
+            "themeId": "thm-publish",
+            "taskId": "tsk-gamma",
+            "at": null,
+            "expectation": "Publishing must not wait for an optional graph.",
+            "evidence": [
+              {
+                "taskId": "tsk-gamma",
+                "section": "acceptance criteria",
+                "startLine": 30,
+                "endLine": 44,
+                "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+              }
+            ],
+            "interpretation": "Publication is content addressed and verify-before-write.",
+            "currentBoundary": "The human gate on the UI surface is still open."
+          }
+        ],
+        "openItems": [
+          {
+            "id": "open-gamma",
+            "category": "unfinished-task",
+            "status": "open",
+            "taskIds": [
+              "tsk-gamma"
+            ],
+            "question": "Does the publication surface need a human gate before it ships?",
+            "reason": "needs-human",
+            "source": "semantic",
+            "evidenceRefs": [
+              {
+                "taskId": "tsk-gamma",
+                "section": "acceptance criteria",
+                "startLine": 30,
+                "endLine": 44,
+                "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+              }
+            ]
+          },
+          {
+            "id": "open-beta-time",
+            "category": "missing-history-timestamp",
+            "status": "pending-verification",
+            "taskIds": [
+              "tsk-beta"
+            ],
+            "question": "Is tsk-beta's last event timestamp actually absent, or merely unread?",
+            "reason": "dependency-closure",
+            "source": "mechanical",
+            "evidenceRefs": []
+          }
+        ],
+        "semanticVsMechanical": {
+          "mechanicalFactsHash": "sha256:3d7842d13130e6c30100f39fbe400f558bfd567cd769f695cd2eb922251263df",
+          "agreements": [
+            {
+              "themeId": "thm-core",
+              "fact": "labels",
+              "mechanical": "domain"
+            }
+          ],
+          "additions": [
+            {
+              "themeId": "thm-core",
+              "added": "identity layering",
+              "whyMechanicalMisses": "no field carries it"
+            }
+          ],
+          "conflicts": [
+            {
+              "claimId": "clm-gamma",
+              "semantic": "unblocked",
+              "mechanical": "needs-human",
+              "resolution": "mechanical-wins"
+            }
+          ]
+        },
+        "priorAdjudications": {
+          "schema": "task-history-adjudications/v1",
+          "entries": []
+        },
+        "producerAnnotations": {
+          "note": "deidentified extra top-level field preserved verbatim by the importer"
+        },
+        "relations": [
+          {
+            "id": "rel-core-import",
+            "kind": "same-theme",
+            "from": "thm-core",
+            "to": "thm-import",
+            "evidence": [
+              {
+                "taskId": "tsk-delta",
+                "section": "definition of done",
+                "startLine": 18,
+                "endLine": 33,
+                "excerptHash": "sha256:72f8246724a1215dda377102f798924ec1c2d1466e75e0944ce208224036d3db"
+              }
+            ]
+          },
+          {
+            "id": "rel-import-publish",
+            "kind": "complements",
+            "from": "thm-import",
+            "to": "thm-publish",
+            "evidence": [
+              {
+                "taskId": "tsk-gamma",
+                "section": "acceptance criteria",
+                "startLine": 30,
+                "endLine": 44,
+                "excerptHash": "sha256:d67d0a6385c57ce0e5e7ea773932066a24f38b87bd408a1ffadd42f7aea517d9"
+              },
+              {
+                "taskId": "tsk-delta",
+                "section": "definition of done",
+                "startLine": 18,
+                "endLine": 33,
+                "excerptHash": "sha256:72f8246724a1215dda377102f798924ec1c2d1466e75e0944ce208224036d3db"
+              }
+            ]
+          },
+          {
+            "id": "rel-unknown",
+            "kind": "orthogonal",
+            "from": "thm-core",
+            "to": "thm-publish",
+            "evidence": [
+              {
+                "taskId": "tsk-alpha",
+                "section": "proposal",
+                "startLine": 12,
+                "endLine": 40,
+                "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+              }
+            ]
+          }
+        ],
+        "reportHash": "sha256:bf6736e855cf91ca9b620b38593016ae45217c5a11def73821bccefe96000645"
+      }
+    },
+    "claimsOnly": {
+      "note": "claims and no themes/developments/openItems — refused by name (claims are not domain structure).",
+      "report": {
+        "schema": "task-history-semantic-report/v1",
+        "schemaVersion": "1.0.0",
+        "promptVersion": "task-history-semantic-prompt/v1",
+        "generatedAt": "2026-12-11T00:00:00Z",
+        "snapshotHash": "sha256:ba4aa732672a53166a6c0cf242deab9c615290b04c8021826d34f526b4278e56",
+        "inputHash": "sha256:9aee5831d269551bbb7493cc1b20be4d69b31fd22f2961ffc300b7079795cc31",
+        "provider": {
+          "id": "recorded-fixture-legacy",
+          "kind": "command",
+          "model": "fixture:legacy-domain-v1",
+          "command": [
+            "node",
+            "deidentified/provider.mjs",
+            "--semantics",
+            "deidentified/semantics.json"
+          ]
+        },
+        "determinism": {
+          "mechanical": "deterministic",
+          "semantic": "model-dependent",
+          "replay": "byte-identical-from-recorded-responses",
+          "citations": "deferred-to-thsr-003",
+          "note": "Deidentified fixture: mechanical facts are frozen, semantic prose is model-dependent."
+        },
+        "mechanicalBaseline": {
+          "schema": "task-history-baseline/v1",
+          "snapshotHash": "sha256:e6396f9a7b57f88214c34bfffbc3d994960cff97f9e0fe93c31bbec7a6c6a8db",
+          "countScope": "root-tasks",
+          "rootTaskCount": 4,
+          "taskCount": 4,
+          "statusCounts": {
+            "done": 2,
+            "ready": 1,
+            "needs-human": 1
+          },
+          "labelCounts": {
+            "domain": 3,
+            "intake": 1,
+            "engine": 1,
+            "identity": 1,
+            "report": 1,
+            "publish": 1,
+            "ui": 1,
+            "legacy": 1
+          },
+          "explicitDependencies": [
+            {
+              "task": "tsk-beta",
+              "dependsOn": [
+                "tsk-alpha"
+              ]
+            },
+            {
+              "task": "tsk-gamma",
+              "dependsOn": [
+                "tsk-beta"
+              ]
+            }
+          ],
+          "dependencyEdges": [
+            {
+              "from": "tsk-alpha",
+              "to": "tsk-beta"
+            },
+            {
+              "from": "tsk-beta",
+              "to": "tsk-gamma"
+            }
+          ],
+          "closureTasks": [
+            "tsk-alpha",
+            "tsk-beta",
+            "tsk-gamma",
+            "tsk-delta"
+          ],
+          "timestampSource": "task-frontmatter-last-event",
+          "incompleteInput": false
+        },
+        "mechanicalFactsHash": "sha256:3d7842d13130e6c30100f39fbe400f558bfd567cd769f695cd2eb922251263df",
+        "sourceRefs": [
+          {
+            "taskId": "tsk-alpha",
+            "sourcePath": "tsk-alpha.md",
+            "contentHash": "sha256:6ff0a749a2053dff12aa1c5fd59dcc3e357507cc647c8c1a8268ed4d6ea8e451",
+            "bodyBytes": 1009
+          }
+        ],
+        "taskSemantics": [
+          {
+            "taskId": "tsk-alpha",
+            "title": "Alpha: frozen sample intake",
+            "status": "done",
+            "labels": [
+              "domain",
+              "intake",
+              "engine"
+            ],
+            "dependsOn": [],
+            "selection": "root",
+            "lastEventAt": "2026-12-01T03:04:05Z",
+            "timeSource": "event",
+            "themeKeys": [
+              "thm-core"
+            ],
+            "development": {
+              "expectation": "x",
+              "interpretation": "y",
+              "currentBoundary": "z",
+              "evidenceRefs": []
+            },
+            "openItemIds": [],
+            "claims": [
+              {
+                "claimId": "clm-alpha-1",
+                "claim": "The intake reads only the frozen manifest.",
+                "evidenceRefs": [
+                  {
+                    "taskId": "tsk-alpha",
+                    "section": "proposal",
+                    "startLine": 12,
+                    "endLine": 40,
+                    "excerptHash": "sha256:3d2334bfa3308acaab28340d284d17c62c883cabf0b4bcf7f62737338cff6b06"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "themes": [],
+        "developments": [],
+        "openItems": [],
+        "semanticVsMechanical": {
+          "mechanicalFactsHash": "sha256:3d7842d13130e6c30100f39fbe400f558bfd567cd769f695cd2eb922251263df",
+          "agreements": [
+            {
+              "themeId": "thm-core",
+              "fact": "labels",
+              "mechanical": "domain"
+            }
+          ],
+          "additions": [
+            {
+              "themeId": "thm-core",
+              "added": "identity layering",
+              "whyMechanicalMisses": "no field carries it"
+            }
+          ],
+          "conflicts": [
+            {
+              "claimId": "clm-gamma",
+              "semantic": "unblocked",
+              "mechanical": "needs-human",
+              "resolution": "mechanical-wins"
+            }
+          ]
+        },
+        "priorAdjudications": {
+          "schema": "task-history-adjudications/v1",
+          "entries": []
+        },
+        "reportHash": "sha256:4f674502755d9cb8d41b27b1fee618c940547789941fd6caaeefccffd9e65484"
+      }
+    }
+  }
+}
