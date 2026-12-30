@@ -117,12 +117,3 @@ each turns exactly its own arm red (exit 1), verified in
 
 - L_D dependency-direction: directory-cycles=0 run-store→report-root-import-edges=0 semantic→report-import-edges=0 report-root→run-store-import-edges=23 (measured at the fix head: `packages/quay/test/directory-cycle.test.mjs` 13/13 pass with live SCC set `[]`; `import-graph-check` valueSccs=0 typeSccs=0 reverseEdges=0; the upward-edge predicate matches the PRE-fix `run-store/types.ts` exactly 1× — `import type { PersistedModelBinding } from "../analyzer-execution-binding.ts"` — which is the SCC this round closed; the 23 edges are the legal report→run-store direction)
 - L_G 该轴仍暗,理由:this worktree carries no archguard index and the change adds no package-layer edge — L_G is not re-taken here rather than being claimed from a stale main-checkout index
-
-## Blocker
-
-**2026-12-30T06:47:27.142Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: NEW directory cycle(s) under packages/quay/src: [["report","report/run-store"]] — read: [["report","report/run-store"]]; known shrink-only set: [] [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/directory-cycle.test.mjs,packages/quay/test/directory-cycle.test.mjs,packages/quay/test/directory-cycle.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：97820a71-8329-47b3-a30f-bc910ebcd37d
-- 处理：round 2 已闭合该 SCC（见 `## Evidence` 的 Round 2 段与 `## ADR-007 dark-axis record` 的实测读数）；本段保留为历史，不再是当前阻塞。
