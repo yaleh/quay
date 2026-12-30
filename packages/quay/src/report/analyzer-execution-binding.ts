@@ -283,7 +283,10 @@ export interface ProbeModelBindingOptions {
   timeoutMs?: number;
 }
 
-const DEFAULT_PROBE_TIMEOUT_MS = 20_000;
+/** The probe spawns the host (node + strip-types) and waits for ONE small document. Generous on
+ *  purpose: a loaded host must not turn 「the probe was slow」 into 「the producer is unknown」 — the
+ *  bound exists only so a HUNG carrier cannot hang a prepare. */
+const DEFAULT_PROBE_TIMEOUT_MS = 120_000;
 
 function defaultProbeRunner(hostArgv: readonly string[], args: readonly string[], cwd: string) {
   const [exec, ...rest] = hostArgv;

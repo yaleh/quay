@@ -570,7 +570,8 @@ test("4b each injected control failure turns its OWN arm red", () => {
     assert.ok(injected.report, `the ${injection} injection printed no report: ${injected.stderr.slice(-400)}`);
     assert.equal(injected.status, 1, `injecting ${injection} must turn the criterion red`);
     const failing = injected.report.arms.filter((arm) => arm.state === "fail").map((arm) => arm.arm);
-    assert.deepEqual(failing, [expectedArm], `injecting ${injection} broke ${JSON.stringify(failing)}`);
+    const detail = injected.report.arms.filter((arm) => arm.state === "fail").map((arm) => `${arm.arm}: ${arm.detail}`);
+    assert.deepEqual(failing, [expectedArm], `injecting ${injection} broke ${JSON.stringify(failing)} — ${detail.join(" | ")}`);
   }
 });
 
