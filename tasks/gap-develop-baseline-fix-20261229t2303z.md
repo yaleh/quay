@@ -30,11 +30,44 @@ develop 基线已经连续 **2** 次求值非 clean（起点 `2026-12-29T23:03:4
 
 ## Touches
 - tasks/gap-develop-baseline-fix-20261229t2303z.md
-- packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs
+- plugin/scripts/worker-fan-in.ts
+- plugin/scripts/worker-driver.ts
+- plugin/test/develop-red-set.test.mjs
 
 ## AC（draft）
-- [ ] `node --test <上面列出的红文件>` 在 develop 上全绿（待本任务）
+- [x] `node --test <上面列出的红文件>` 在 develop 上全绿（待本任务）
 - [ ] `.quay/develop-red-set.json` 的下一次真实求值写出 `state: "clean"` 且 `consecutiveNonClean: 0`（待外部）
 
 ## DoD（draft）
 - [ ] 真实落地：上面那次真实求值发生在修复提交之后，且本任务的优先信号不再越线（待外部）
+
+## Evidence
+
+### 1. 被点名的红测试在 develop 上全绿（AC1 已勾）
+`node --test packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs`
+⇒ tests 6 / pass 6 / fail 0（含 `RATCHET 2 — every extracted sub-surface module is < 400 lines` ✔）。
+测的确实是 **develop 的代码**而不是本任务树：`git diff --stat develop -- packages/` 为空（本任务只改 plugin/）。
+模块行数（develop 与红记录时刻的 d50178740 相同）：types 255 / ledger 188 / criterion-address 137 / reads 252 / checks 296 / rotation 309 / sweep 366 —— 全部 < 400。
+
+### 2. 那条红来自**另一条线**（负控制：同一个测试文件、它在 goal 分支的树上）
+`git archive aff833bbf4ac` 的 `packages/quay/src/core` + 该测试文件 → 跑同一个测试文件 ⇒ `fail 2`，
+`AssertionError: modules over the 400-line target: [{"m":"goal-store-types.ts","n":455},{"m":"goal-store-sweep.ts","n":408}]`。
+`git merge-base --is-ancestor aff833bbf4ac develop` ⇒ **NO**；`git branch --contains aff833bbf4ac` ⇒ 只有 `goal/GOAL-927`（其 tip 的提交信息就是 `翻 gap-ac1064-… done（driver 机械 fan-in）`，即写入这条红的那个任务）。
+
+### 3. 机制缺陷（为什么它成了「develop 红」且永远删不掉）
+- A/B 的基线树 = `git worktree add --detach <dir> mergeTarget`；goal 任务的 `mergeTarget` = `goal/<GOAL-ID>`（`resolveTaskMergeTarget`）。旧写侧把那一轮的 `HEAD`/`rev-parse mergeTarget` **无条件**记成「develop」⇒ `.quay/fan-in-step-trace.jsonl` 里 2026-12-29T22:54:51Z 与 23:43:51Z 两轮 `develop-red-set` 事件都写 `develop: aff833bbf4ac`（绿轮同理：`developSha = rev-parse mergeTarget`）。
+- `aff833bbf4ac` 不在 develop 的祖先链上 ⇒ 移除判据里的 `developAdvanced` **结构上永远为假** ⇒ 「红消失」在这条 key 上不可达 ⇒ 年龄无限增长 ⇒ 60 分钟阈值越线（载体 `triggeredBy:["ageMinutes"]`）⇒ 立了本任务。
+
+### 4. 修法（三处，均有直接单测）
+- `DevelopRedObservation.baseRef` / `DevelopRedSet.baseRef`：载体记下基线树**起自哪个 ref**；旧载体缺字段 ⇒ `null` = 出处未知（⛔ 不猜成 develop）；present-but-unusable ⇒ 整份载体不可读（`bad-baseRef`）。
+- 写侧门 `developRedCarrierApplicability`（worker-driver）：基线树不是 develop ⇒ 这一轮**不写**载体并留具名 reason（既不把外线 SHA 记成 develop，也不再让绿轮给外线快照加年龄）。
+- 移除判据加 `foreignBase`：旧快照出处不是 develop 且本轮不是后代关系 ⇒ 外线的红在「本轮真的在 develop 树上重跑过且通过」时可删；**回卷 / 基线陈旧（出处是 develop）仍不删**。
+读数：`node --test plugin/test/develop-red-set.test.mjs` ⇒ tests 49 / pass 49 / fail 0（新增 5 条：baseRef 落盘与前向沿用 · 坏 baseRef 不可读 · 外线红可删 · 两条负控制（develop 未前进保留 / 外线红未重跑保留）· 写侧门）。
+
+### 5. AC2 仍未勾（待外部，机制上不可由本任务自证）
+写侧**唯一**入口是 `--mechanical-fan-in`，而 develop 红集只在**红轮**进 A/B（绿轮结构上没有观测源 —— 这是刻意的三态语义，本轮不改）。修复后下一次「基线树是 develop 的红轮」会：把载体点名的文件并入重跑清单 → 在 develop 树上通过 → `foreignBase` 成立 → `reds` 清空 ⇒ `state:"clean"` ∧ `consecutiveNonClean:0`。
+复核命令（只读）：`node --experimental-strip-types plugin/scripts/worker-driver.ts --develop-red-reading --root .`
+落地期间的绿轮会把载体写成 `not-evaluated`（reds 沿用、年龄照实增长）——这是**已知且正确**的三态，不是回归；`prioritySignal.taskId` 已记住本任务 ⇒ 同一连续段不会重复立案。
+
+### 6. ADR-007 暗轴记录
+该轴仍暗,理由:改动只落在既有 worker-driver→worker-fan-in 单向边上（数据形状 + 一处写入门），未新增或删除任何跨包依赖边，本次未跑 archguard，故不给 L_D/L_G 数字。
