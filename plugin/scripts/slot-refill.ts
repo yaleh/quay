@@ -142,6 +142,12 @@ import {
 // trim-JSON.parse-skip-corrupt loops differing only in the ledger filename. They now delegate to
 // gate-script-base's readJsonLines — the ONE reader, extracted for the same reason by the earlier
 // finding `readjsonlines-seven-defs-three-behaviors` (⛔ no second copy here).
+// MERGE-RECORD PROBE + INTEGRATION-LINE DEFAULT — ONE shared implementation (semantic-dedup-scan
+// finding `merge-record-probe-divergent`): the git incantation that answers "did this task's work
+// land on the integration line" and the default ref name both live in the shared git-probe leaf, so
+// over90-task-gate.ts's makeOver90ExecutorGone reads the SAME question the same way (⛔ never a
+// second `--all --grep task/<id>` copy here, and never a second `"develop"` literal).
+import { INTEGRATION_REF_DEFAULT, hasMergeIntoIntegrationLine } from "./git-runner.ts";
 import { isDirectEntry, readJsonLines } from "./gate-script-base.ts";
 // EXITED-NOT-LANDED CONTINUE EXEMPTION (tasks/gap-slot-refill-continue-touches-overlap-redundant-
 // exemption): the worktree-list direct quantity + task-id-from-branch resolver — reused to detect a
@@ -479,19 +485,23 @@ function buildTaskMetaById(tasksDir, root, taskReadRef) {
  *  `hasLandedImplementation`) read the SAME line, so this constant is their single default; a caller
  *  whose project uses a different integration line (or the pre-two-line single-branch model) passes its
  *  own ref explicitly instead. ⛔ Never write a second `"develop"` literal here — 硬规则 5b: the same
- *  principle must not be applied at only one of its sites. */
-export const INTEGRATION_REF_DEFAULT = "develop";
+ *  principle must not be applied at only one of its sites.
+ *  SINCE finding `merge-record-probe-divergent` the LITERAL lives in `git-runner.ts` (the shared
+ *  git-probe leaf): over90-task-gate.ts's `makeOver90ExecutorGone` asks the same "did the work land"
+ *  question and could not reach this script's export without importing the whole CLI, which is why it
+ *  carried its own model instead. Re-exported from this path — this file and its tests have always
+ *  imported it here. */
+export { INTEGRATION_REF_DEFAULT };
 
 /** DURABLE FAN-IN SIGNAL (gap-slot-refill-repeats-done-eligible-recommendations): whether the task's
  *  branch was merged INTO THE INTEGRATION LINE — a MERGE commit reachable from `integrationRef`
  *  (default INTEGRATION_REF_DEFAULT) whose message references the task id.
- *  This is the broadened sibling of inner-blocked-signal.hasMergeRecord (which greps only the canonical
- *  `task/<id>` fan-in branch convention): matching the BARE task id also catches the adhoc `merge:
- *  <id> — …` format (observed real fan-in, e.g. gap-runner-grouping-ac7-nested-spawn-load-flake), and
- *  it still fires on every `task/<id>` merge. Reads the integration line (NOT `--all`, and NOT
- *  `master`) so the two-line model's INTEGRATION fan-in is visible where the master-only git-history
- *  signal sees nothing; the merge commit stays reachable there after `git branch -d`, so the evidence
- *  is still durable.
+ *  Matching the BARE task id (rather than only the canonical `task/<id>` branch name) also catches the
+ *  adhoc `merge: <id> — …` format (observed real fan-in, e.g.
+ *  gap-runner-grouping-ac7-nested-spawn-load-flake), and it still fires on every `task/<id>` merge.
+ *  Reads the integration line (NOT `--all`, and NOT `master`) so the two-line model's INTEGRATION
+ *  fan-in is visible where the master-only git-history signal sees nothing; the merge commit stays
+ *  reachable there after `git branch -d`, so the evidence is still durable.
  *
  *  ⚠️ REACHABILITY, NOT EXISTENCE (gap-hasfaninmerge-all-refs-strands-exited-not-landed-tasks): the
  *  pre-fix read was `git log --all`, which counts the TASK BRANCH ITSELF — and every worker runs
@@ -504,17 +514,16 @@ export const INTEGRATION_REF_DEFAULT = "develop";
  *  exactly the read the sibling `hasLandedImplementation` already used. Measured 2026-09-11: 7 ready
  *  tasks in this repo had an id-matching merge and NONE reachable from develop (5 of them AC-complete
  *  enough to be deferred by the not-yet-flipped arm).
- *  Any git failure / absent integration ref → false (never a positive from an unavailable source);
- *  false = "not landed" = still dispatchable, the safe direction. */
+ *
+ *  ONE PROBE (semantic-dedup-scan finding `merge-record-probe-divergent`, runId
+ *  `semantic-dedup-scan-1798631079045`, suggestedAction `merge`): the git incantation now lives ONCE,
+ *  in `git-runner.ts#hasMergeIntoIntegrationLine`, and over90-task-gate.ts's `makeOver90ExecutorGone`
+ *  — the other reader of this same question, which used to carry `--all --grep task/<id>` — asks it
+ *  there too, so the two can no longer disagree about one task. This wrapper keeps THIS file's public
+ *  name and its fail-safe fold: `null` (git could not be asked / no such integration ref) ⇒ false,
+ *  because false = "not landed" = still dispatchable, the safe direction here. */
 export function hasFanInMerge(root, taskId, integrationRef = INTEGRATION_REF_DEFAULT) {
-  try {
-    const out = execFileSync("git", ["-C", root, "log", integrationRef, "--format=%H", "--merges", "--grep", taskId], {
-      encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"],
-    });
-    return out.trim().length > 0;
-  } catch {
-    return false;
-  }
+  return hasMergeIntoIntegrationLine(root, taskId, integrationRef) === true;
 }
 
 /** NOT-YET-FLIPPED SKIP (gap-slot-refill-repeats-done-eligible-recommendations) — the 4th step-4
@@ -1037,7 +1046,7 @@ export function analyzeSlotRefill({ tasksDir, root, cap = FIXED_DISPATCH_CAP, fl
   // analyzeTasks already computes the not-yet-flipped exclusion into pool.excluded (reason
   // "not-yet-flipped"). Wire that signal into the candidate path (AC2) — it is disjoint from
   // pool.ready by construction, so this is the literal 4th step-4 check + defense-in-depth. The
-  // hasMergeRecord arm inside isNotYetFlippedSkip additionally catches tasks whose work landed on
+  // hasFanInMerge arm inside isNotYetFlippedSkip additionally catches tasks whose work landed on
   // the two-line model's INTEGRATION line (fan-in merge REACHABLE from it) — invisible to the
   // master-only git-history signal, yet already "已 fan-in 待翻 done". The reachability direction is
   // what keeps a fan-in that FAILED to land (task-branch-only `Merge branch 'develop' into
