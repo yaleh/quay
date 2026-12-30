@@ -99,7 +99,7 @@ import { resolveAcceptanceTimeout, timeoutKnobHint } from "../domain/gate-run-op
 // gap-goal-driver-hardcoded-120s-spawn-kill-preempts-record-timeout-and-orphans-goal-locks made the
 // two former `resolveAcceptanceTimeoutMs()` sites — activation + rotation — record-aware too, so the
 // driver path and the CLI path share ONE precedence ladder).
-import { commitKindFile, commitStoreBatch, resolveGitRoot } from "./store-commit.ts";
+import { commitKindFile, commitStoreBatch, reportCommitFailure, resolveGitRoot } from "./store-commit.ts";
 import { criterionFidelityVerdict, type FidelityInvokeJudge } from "./criterion-fidelity.ts";
 // The criterion CAPABILITY judge (gap-criterion-side-effect-unguarded-at-write-and-execution-surface):
 // the THIRD activation/execution question, after evaluability (P6) and fidelity. "Can this criterion
@@ -1399,12 +1399,14 @@ export function createGoalStore(
           if (body !== undefined) touched.push("body");
           action = touched.length > 0 ? `field:${touched.join(",")}` : "update";
         }
-        const outcome = commitKindFile(goalDir, fileName, id, action, "goals");
-        if (outcome === "failed") {
-          // The disk write succeeded but the git commit genuinely FAILED — surface on stderr so the
-          // failure is observable, not silent (硬规则 3b). "unchanged"/"not-in-git" are expected no-ops.
-          console.error(`goal-store: commit of "${id}" failed — the file was written to disk but is not on any branch's history`);
-        }
+        // The disk write has succeeded; a genuinely FAILED commit is reported on stderr by the ONE
+        // shared reporter so it is observable, not silent (硬规则 3b). "unchanged"/"not-in-git" are
+        // expected no-ops and deliberately do NOT log.
+        reportCommitFailure(
+          commitKindFile(goalDir, fileName, id, action, "goals"),
+          "goal-store",
+          id,
+        );
       }
       // ── the RETIRING record's `superseded-by` reaches its SUCCESSOR (gap-goal-supersede-mirror-and-gate-population) ─
       // The other side of the same one relation — measured one-way shape and the MERGED-view read are

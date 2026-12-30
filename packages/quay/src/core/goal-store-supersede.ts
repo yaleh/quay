@@ -27,7 +27,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseFrontmatter, serializeFrontmatter, fileNameForId } from "./frontmatter-store-base.ts";
-import { commitKindFile, resolveGitRoot } from "./store-commit.ts";
+import { commitKindFile, reportCommitFailure, resolveGitRoot } from "./store-commit.ts";
 import { discardGoalBranch, goalBranchName, goalBranchTip } from "./branch-model.ts";
 import type { GoalFrontmatter } from "./goal-store-types.ts";
 
@@ -121,13 +121,14 @@ export function createGoalSupersedeMirror(d: GoalSupersedeDeps) {
     const action = prevStatus === patch.status
       ? "field:superseded-by"
       : `status ${prevStatus}→${patch.status}`;
-    const outcome = commitKindFile(goalDir, file, oldId, action, "goals");
-    if (outcome === "failed") {
-      // The disk write succeeded but the git commit genuinely FAILED — never throw (the write IS on
-      // disk), but surface on stderr so the failure is observable, not silent (硬规则 3b).
-      // "unchanged"/"not-in-git" are expected no-ops and deliberately do NOT log.
-      console.error(`goal-store: commit of "${oldId}" failed — the file was written to disk but is not on any branch's history`);
-    }
+    // The disk write has succeeded; a genuinely FAILED commit is reported on stderr by the ONE shared
+    // reporter (⛔ never thrown — the write IS on disk) so it is observable, not silent (硬规则 3b).
+    // "unchanged"/"not-in-git" are expected no-ops and deliberately do NOT log.
+    reportCommitFailure(
+      commitKindFile(goalDir, file, oldId, action, "goals"),
+      "goal-store",
+      oldId,
+    );
     if (root !== null && discardTipSha !== null) discardGoalBranchNow(root, oldId);
     return true;
   }
@@ -150,10 +151,11 @@ export function createGoalSupersedeMirror(d: GoalSupersedeDeps) {
     if (prior.includes(thisId)) return true;
     fm.supersedes = [...prior, thisId];
     fs.writeFileSync(p, serializeFrontmatter(fm, body), "utf8");
-    const outcome = commitKindFile(goalDir, file, successorId, "field:supersedes", "goals");
-    if (outcome === "failed") {
-      console.error(`goal-store: commit of "${successorId}" failed — the file was written to disk but is not on any branch's history`);
-    }
+    reportCommitFailure(
+      commitKindFile(goalDir, file, successorId, "field:supersedes", "goals"),
+      "goal-store",
+      successorId,
+    );
     return true;
   }
 

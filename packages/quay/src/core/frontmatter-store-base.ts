@@ -15,6 +15,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
+import { reportCommitFailure } from "./store-commit.ts";
+import type { CommitOutcome } from "./store-commit.ts";
 
 /**
  * The ONE leading-frontmatter splitter (anchored, non-greedy, closes at the
@@ -301,6 +303,139 @@ export function getCarrierById<TViewModel>(
     /* optional mtime, same as the sibling walk */
   }
   return toViewModel(frontmatter, body, updatedAt);
+}
+
+/** What the spine already read from disk, handed to a kind's `apply` hook. */
+export interface CarrierWriteState {
+  /** The carrier file that already exists for this id, or null when this write CREATES it. */
+  existingFile: string | null;
+  /** The status on disk BEFORE this write (undefined when absent/unset) — how the commit ACTION
+   *  distinguishes a status flip from a plain field update. */
+  prevStatus: string | undefined;
+}
+
+/**
+ * Inputs to {@link writeCarrier}. Only the per-kind SCHEMA stays with the caller: the id/status
+ * gates, the ordered owned frontmatter keys, the `apply` hook that merges this write's fields, the
+ * slug fallback, the commit DECLARATION (dir + kind label), and the projection read back out.
+ */
+export interface CarrierWriteOptions<TViewModel> {
+  /** Directory holding the `<id>[-<slug>].md` carriers. */
+  dir: string;
+  /** Logical id (gated by the kind's own `assertSafeId` before disk is touched). */
+  id: string;
+  /** The store's own id gate — the SAME one its read path uses. */
+  assertSafeId: (id: unknown) => unknown;
+  /** The store's own status gate — the SAME one its read path uses. */
+  assertSafeStatus: (status: string | undefined) => void;
+  /** The status this write requests, if any (gated before the lock is taken). */
+  status?: string;
+  /** The kind's owned frontmatter keys IN SERIALIZATION ORDER. Any key not listed here is
+   *  reserved/unknown and is appended verbatim, after the owned ones. */
+  ownedKeys: readonly string[];
+  /** Fallback slug segment when the title is empty, e.g. "adr" | "doc" | "meta". */
+  slugFallback: string;
+  /** The kind's own parser (so each kind keeps its own error wording). Default: parseFrontmatter. */
+  parse?: (raw: string) => { frontmatter: any; body: string };
+  /** The kind's SCHEMA: merge THIS write's fields onto the loaded frontmatter. The spine has
+   *  already set `id`; the hook owns every other key, including the kind's status default. */
+  apply: (frontmatter: any, state: CarrierWriteState) => void;
+  /** Body for this write; `undefined` keeps the body already on disk. */
+  body?: string;
+  /** The kind's commit DECLARATION (SPEC §4): write `fileName` for `id` with `action` to the
+   *  branch it lands on. Each store passes `commitKindFile(<kind>Dir, fileName, id, action,
+   *  <kind>)`, which is where its kind label + propagation strategy live. */
+  commit: (fileName: string, action: string) => CommitOutcome;
+  /** The store's own name, used ONLY in the stderr line when the commit genuinely fails. */
+  storeLabel: string;
+  /** The kind's own `get` — the view model returned by a successful write. */
+  readBack: () => TViewModel | null;
+}
+
+/**
+ * The ONE carrier write spine shared by the frontmatter-backed Core stores (ADR / document / meta).
+ * Each store's `write()` used to carry a ~45-line copy of it, differing ONLY in its schema and kind
+ * label (routine finding `store-write-spine-triplicated`, semantic-dedup-scan):
+ *
+ *   gate id/status → lock → resolve existing file → read+parse → merge owned keys →
+ *   order owned-first → write → derive action → commit → report → read back
+ *
+ * Two properties this extraction exists to hold, beyond the missing copy count:
+ *
+ *  1. The COMMIT-OUTCOME CHECK is now unconditional. Before, only the meta copy inspected
+ *     `commitKindFile`'s four-state result, so an adr or docs commit that genuinely FAILED returned
+ *     exactly what a clean write returns — the write on disk, no error, no branch — while the meta
+ *     copy said so on stderr. `reportCommitFailure` is called for every kind here, so "failed" can
+ *     no longer be silent for one kind while it is loud for a sibling (硬规则 3b).
+ *  2. The commit-flood guard stays intact: a write whose bytes are IDENTICAL to HEAD is restored to
+ *     HEAD and reports `unchanged` — it is NOT an error and does NOT log (N no-op rounds ⇒ 0
+ *     commits, 1 real change ⇒ 1 commit). Repo-less roots are `not-in-git`, also a silent no-op.
+ *
+ * ⛔ The kind still declares WHERE it commits (`commit`) and WHAT its schema is (`apply`,
+ * `ownedKeys`, `slugFallback`) — those are per-kind facts, not mechanics. Everything else is shared.
+ *
+ * Errors propagate as they do on the read path: an unreadable/malformed EXISTING carrier throws (a
+ * file that exists but cannot be parsed is not "absent", so it must never be silently overwritten).
+ *
+ * @param {CarrierWriteOptions<TViewModel>} options
+ * @returns {TViewModel|null} the kind's own projection of the record just written
+ */
+export function writeCarrier<TViewModel>(
+  options: CarrierWriteOptions<TViewModel>,
+): TViewModel | null {
+  const {
+    dir,
+    id,
+    assertSafeId,
+    assertSafeStatus,
+    status,
+    ownedKeys,
+    slugFallback,
+    parse = parseFrontmatter,
+    apply,
+    body,
+    commit,
+    storeLabel,
+    readBack,
+  } = options;
+  assertSafeId(id);
+  assertSafeStatus(status);
+  return withFileLock(dir, id, () => {
+    const existingFile = fileNameForId(dir, id);
+    let frontmatter: Record<string, any> = {};
+    let existingBody = "";
+    if (existingFile) {
+      const parsed = parse(fs.readFileSync(path.join(dir, existingFile), "utf8"));
+      frontmatter = { ...parsed.frontmatter };
+      existingBody = parsed.body;
+    }
+    const prevStatus = typeof frontmatter.status === "string" ? frontmatter.status : undefined;
+    // The id is part of the SPINE: every kind names its carrier by id. Everything else is schema.
+    frontmatter.id = id;
+    apply(frontmatter, { existingFile, prevStatus });
+    // Order owned keys first for readable files; keep reserved/unknown keys after, verbatim.
+    const owned = new Set(ownedKeys);
+    const ordered: Record<string, any> = {};
+    for (const k of ownedKeys) {
+      if (frontmatter[k] !== undefined) ordered[k] = frontmatter[k];
+    }
+    for (const k of Object.keys(frontmatter)) {
+      if (!owned.has(k)) ordered[k] = frontmatter[k];
+    }
+    const finalBody = body !== undefined ? body : existingBody;
+    // Keep the existing filename on edit (no orphan); derive a slug on create.
+    const fileName = existingFile ?? `${id}-${slugify(frontmatter.title, slugFallback)}.md`;
+    fs.writeFileSync(path.join(dir, fileName), serializeFrontmatter(ordered, finalBody), "utf8");
+    // Action semantics (gap-store-commit-action-and-actor AC1): create / status flip / field
+    // update are distinguishable in the commit subject — never fixed prose.
+    const action = !existingFile
+      ? "create"
+      : (prevStatus !== undefined && prevStatus !== frontmatter.status
+        ? `status ${prevStatus}→${frontmatter.status}`
+        : "update");
+    reportCommitFailure(commit(fileName, action), storeLabel, id);
+    return readBack();
+  });
 }
 
 const STALE_LOCK_MS = 5000;
