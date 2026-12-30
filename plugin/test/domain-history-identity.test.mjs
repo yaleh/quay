@@ -744,21 +744,60 @@ test("10b each injected control failure turns exactly its OWN arm red", () => {
 
 // ══ 11. ANTI-ROLLBACK + LAYERING ═══════════════════════════════════════════════════════════
 
-test("11a the legacy claims default is unchanged and neither module imports the graph or report layer", () => {
+test("11a the legacy claims default is unchanged and neither module reaches the graph or report layer beyond the pure leaf", () => {
   assert.equal(C.DEFAULT_ANALYSIS_KIND, "report-claims", "the default analysis kind must stay the legacy claims kind");
   assert.deepEqual([...C.ANALYSIS_KINDS], ["report-claims", "domain-history"]);
 
+  // ⛔ BY TARGET, NOT BY SPELLING (硬规则 2): the first cut of this test asserted
+  // `/semantic\/graph\//.test(specifier)` on the RAW specifier text. A module in this directory
+  // reaches the leaf as `../graph/string-array.ts`, which never contains `semantic/` — so the rule
+  // could not fire, and the day `legacy-import.ts` gained a real graph edge the test stayed GREEN
+  // and blind (硬规则 3b). It now resolves each specifier to a repo-relative path and judges THAT.
+  const PURE_LEAF = "packages/quay/src/semantic/graph/string-array.ts";
+  const resolveTarget = (file, specifier) =>
+    specifier.startsWith(".") ? path.relative(REPO_ROOT, path.resolve(DOMAIN_DIR, file, "..", specifier)).split(path.sep).join("/") : null;
+  const edges = [];
   for (const file of ["identity.ts", "legacy-import.ts"]) {
     const source = fs.readFileSync(path.join(DOMAIN_DIR, file), "utf8");
     const importSpecifiers = [...source.matchAll(/^\s*(?:import|export)[\s\S]*?from\s+"([^"]+)"/gm)].map((match) => match[1]);
     assert.ok(importSpecifiers.length > 0, `${file} imports nothing? the scan is broken`);
     for (const specifier of importSpecifiers) {
-      assert.equal(/semantic\/graph\//.test(specifier), false, `${file} imports the graph layer: ${specifier}`);
-      assert.equal(/graph-store|graph-contract|theme-identity/.test(specifier), false, `${file} imports a graph module: ${specifier}`);
-      assert.equal(/report\//.test(specifier), false, `${file} imports the report layer: ${specifier}`);
-      assert.equal(/^\.\.\/\.\.\/\.\.\//.test(specifier), false, `${file} reaches above semantic/: ${specifier}`);
+      const target = resolveTarget(file, specifier) ?? specifier;
+      if (target.startsWith("packages/quay/src/semantic/graph/")) {
+        // The ONE permitted graph edge is the zero-import pure leaf, and it is re-earned here: if
+        // that file ever imports anything it is no longer a pure function and this fails.
+        assert.equal(target, PURE_LEAF, `${file} imports the graph layer: ${specifier} → ${target}`);
+        const leafSource = fs
+          .readFileSync(path.join(REPO_ROOT, PURE_LEAF), "utf8")
+          .replace(/\/\*[\s\S]*?\*\//g, "")
+          .replace(/\/\/[^\n]*/g, "");
+        assert.deepEqual(
+          [...leafSource.matchAll(/\bfrom\s+"([^"]+)"|^\s*import\s+"([^"]+)"/gm)].map((match) => match[1] ?? match[2]),
+          [],
+          "the pure-leaf allowance is void: the leaf now imports something",
+        );
+        edges.push(`${file}→${target}`);
+      }
+      assert.equal(/graph-store|graph-contract|theme-identity/.test(target), false, `${file} imports a graph module: ${specifier}`);
+      assert.equal(/(^|\/)report\//.test(target), false, `${file} imports the report layer: ${specifier}`);
+      const resolved = resolveTarget(file, specifier);
+      if (resolved !== null) {
+        assert.equal(
+          resolved.startsWith("packages/quay/src/semantic/") || resolved.startsWith("packages/quay/src/kernel/"),
+          true,
+          `${file} reaches an unexpected layer: ${specifier} → ${resolved}`,
+        );
+      }
     }
   }
+  // NEGATIVE CONTROL — the predicate above must REFUSE a graph module that is not the leaf, or the
+  // exemption would be a blanket permit and this test would pass for the wrong reason.
+  assert.equal(resolveTarget("legacy-import.ts", "../graph/agent-context.ts"), "packages/quay/src/semantic/graph/agent-context.ts");
+  assert.notEqual(resolveTarget("legacy-import.ts", "../graph/agent-context.ts"), PURE_LEAF);
+  // …and the allowance is EXERCISED, not merely available: exactly one graph edge exists and it is
+  // the (re-verified zero-import) leaf. Without this, deleting the import would make every
+  // assertion above vacuous and this test would still be green (硬规则 4).
+  assert.deepEqual(edges.sort(), [`legacy-import.ts→${PURE_LEAF}`], `graph edges = ${JSON.stringify(edges)}`);
 
   // The identity module takes no store/directory parameter at all — graph independence is
   // STRUCTURAL, not a promise kept by an unused flag.

@@ -34,7 +34,11 @@
 //                bytes is refused by its OWN name, and the genuine artifact still verifies;
 //   ANTIROLLBACK the legacy claims default is unchanged, the previously shipped domain modules
 //                still import, and neither new module reaches the graph layer, the report layer or
-//                above `semantic/`.
+//                above `semantic/`. ONE edge into `semantic/graph/` is allowed and re-proved every
+//                run: the zero-import pure leaf (`string-array.ts`) — permitted by the task's AC as
+//                "pure-function reuse that does not require graph-store wiring", and refused the
+//                moment that file gains an import; the predicate's own refusals (a non-leaf graph
+//                module, a graph store, a missing file) are the arm's negative control.
 //
 // ── EXIT CODES ────────────────────────────────────────────────────────────────────────────────
 //   0 = every arm PASSED.  1 = at least one arm FAILED.  2 = usage error.
@@ -66,6 +70,16 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..", "..");
 const FIXTURE_PATH = path.join(ROOT, "plugin", "test", "fixtures", "domain-history-legacy-reports.json");
 const DOMAIN_DIR = path.join(ROOT, "packages", "quay", "src", "semantic", "domain-history");
+/** The ONE `semantic/graph/` file the new modules may import: the null-returning narrowing leaf,
+ *  which imports NOTHING (no store, no importer, no filesystem) and therefore imposes no graph
+ *  dependency. Repo-relative, so a moved file fails loudly rather than silently. Declared here (not
+ *  beside the helper) because the anti-rollback arm runs before the bottom-of-file declarations. */
+const PURE_LEAF_PATH = "packages/quay/src/semantic/graph/string-array.ts";
+
+/** Where a module in `semantic/domain-history/` may legitimately reach: its own layer, the
+ *  `semantic/` sibling helpers, and `kernel/`. Anything else is a new edge and the anti-rollback
+ *  arm names it. (Declared here for the same TDZ reason as `PURE_LEAF_PATH`.) */
+const ALLOWED_IMPORT_PREFIXES = ["packages/quay/src/semantic/", "packages/quay/src/kernel/"];
 
 const ARGS = process.argv.slice(2);
 const WANT_JSON = ARGS.includes("--json");
@@ -826,17 +840,51 @@ try {
   }
 
   const importEdges = {};
+  const pureLeafEdges = [];
   for (const file of ["identity.ts", "legacy-import.ts"]) {
     const source = fs.readFileSync(path.join(DOMAIN_DIR, file), "utf8");
     const specifiers = [...source.matchAll(/^\s*(?:import|export)[\s\S]*?from\s+"([^"]+)"/gm)].map((match) => match[1]);
     importEdges[file] = specifiers;
     if (specifiers.length === 0) problems.push(`${file}: the import scan found nothing (the instrument is broken)`);
     for (const specifier of specifiers) {
-      if (/semantic\/graph\//.test(specifier)) problems.push(`${file} reaches the graph layer via ${specifier}`);
-      if (/graph-store|graph-contract|theme-identity/.test(specifier)) problems.push(`${file} reaches a graph module via ${specifier}`);
-      if (/\/report\//.test(specifier)) problems.push(`${file} reaches the report layer via ${specifier}`);
-      if (/^\.\.\/\.\.\/\.\.\//.test(specifier)) problems.push(`${file} reaches above semantic/ via ${specifier}`);
+      // ⛔ Judge the TARGET, not the spelling (硬规则 2): every rule below reads the resolved
+      // repo-relative path. Keying on the literal text `semantic/graph/` matched NOTHING, because a
+      // module in this directory reaches the leaf as `../graph/string-array.ts` — `R.specifier`
+      // alone never contains `semantic/`, so the graph rule could not fire (found by the empty
+      // allowance in this arm's own reading; the rule was green and blind, 硬规则 3b).
+      const resolvedRel = resolveSpecifier(file, specifier);
+      if (resolvedRel !== null && resolvedRel.startsWith("packages/quay/src/semantic/graph/")) {
+        // ── THE ONE PERMITTED EDGE INTO `semantic/graph/`: a ZERO-IMPORT PURE LEAF ────────────
+        // The task's AC allows "pure identity-library reuse ... only as pure-function reuse that
+        // does not require graph-store wiring". That is narrower than the directory: what is
+        // forbidden is reaching a graph STORE/IMPORTER, and the allowance is CONDITIONAL on the
+        // target still importing NOTHING — re-read here, every run. If the leaf ever gains an
+        // import it is no longer a pure function, the allowance collapses and this arm goes red
+        // (⛔ a fixed allowlist alone would keep blessing it silently — 硬规则 3b).
+        const verdict = pureLeafVerdict(file, specifier);
+        if (verdict.allowed) pureLeafEdges.push(verdict.resolved);
+        else problems.push(`${file} reaches the graph layer via ${specifier}: ${verdict.reason}`);
+      }
+      const target = resolvedRel ?? specifier;
+      if (/graph-store|graph-contract|theme-identity/.test(target)) problems.push(`${file} reaches a graph module via ${specifier} → ${target}`);
+      if (resolvedRel !== null && /(^|\/)report\//.test(resolvedRel)) problems.push(`${file} reaches the report layer via ${specifier} → ${resolvedRel}`);
+      if (resolvedRel !== null && !ALLOWED_IMPORT_PREFIXES.some((prefix) => resolvedRel.startsWith(prefix))) {
+        problems.push(`${file} reaches an unexpected layer via ${specifier} → ${resolvedRel}`);
+      }
     }
+  }
+  // ── NEGATIVE CONTROL for the allowance above (硬规则 4: an exemption with no demonstrated
+  // refusal is indistinguishable from no check at all). The SAME predicate, run on specifiers that
+  // must NOT be allowed: the non-leaf graph module this repo already has (`agent-context.ts` imports
+  // the leaf), a graph-store-style name, and a specifier that resolves to nothing. If any of these
+  // came back `allowed`, the allowance would be a blanket permit and this arm would be green for
+  // the wrong reason.
+  for (const [fileName, specifier, why] of [
+    ["legacy-import.ts", "../graph/agent-context.ts", "a graph module that is not a leaf"],
+    ["legacy-import.ts", "../graph/graph-store.ts", "the graph store"],
+    ["legacy-import.ts", "../graph/no-such-leaf.ts", "a specifier that resolves to nothing"],
+  ]) {
+    if (pureLeafVerdict(fileName, specifier).allowed) problems.push(`the pure-leaf allowance accepted ${specifier} (${why}) — it is a blanket permit`);
   }
   const identitySource = fs.readFileSync(path.join(DOMAIN_DIR, "identity.ts"), "utf8").replace(/\/\/[^\n]*/g, "");
   if (/\brequire\(|from\s+"node:|from\s+"fs"/.test(identitySource)) problems.push("identity.ts touches the filesystem/runtime — it must be a pure function layer");
@@ -846,7 +894,7 @@ try {
   } else {
     pass(
       "ANTIROLLBACK",
-      `DEFAULT_ANALYSIS_KIND=${CONTRACT.DEFAULT_ANALYSIS_KIND} ANALYSIS_KINDS=${JSON.stringify([...CONTRACT.ANALYSIS_KINDS])}; 5 prior domain modules import; identity.ts edges=${JSON.stringify(importEdges["identity.ts"])} legacy-import.ts edges=${JSON.stringify(importEdges["legacy-import.ts"].filter((specifier) => !specifier.startsWith("./identity")))}`,
+      `DEFAULT_ANALYSIS_KIND=${CONTRACT.DEFAULT_ANALYSIS_KIND} ANALYSIS_KINDS=${JSON.stringify([...CONTRACT.ANALYSIS_KINDS])}; 5 prior domain modules import; identity.ts edges=${JSON.stringify(importEdges["identity.ts"])} legacy-import.ts edges=${JSON.stringify(importEdges["legacy-import.ts"].filter((specifier) => !specifier.startsWith("./identity")))}; pure-leaf allowance=${JSON.stringify(pureLeafEdges)} (negative control: agent-context/graph-store/missing-leaf all refused)`,
     );
   }
 } catch (error) {
@@ -856,6 +904,35 @@ try {
 output();
 
 // ── local helpers that need the module scope above ────────────────────────────────────────
+
+/** The repo-relative path a RELATIVE import specifier written in `file` resolves to, or `null` for a
+ *  bare/`node:` specifier (which names no file in this tree). Resolved — not pattern-matched — so
+ *  the layer rules judge the file the import ACTUALLY reaches (硬规则 2). */
+function resolveSpecifier(file, specifier) {
+  if (!specifier.startsWith(".")) return null;
+  const resolved = path.resolve(DOMAIN_DIR, file, "..", specifier);
+  return path.relative(ROOT, resolved).split(path.sep).join("/");
+}
+
+/** Is `specifier` (as written in `file`, a module inside `DOMAIN_DIR`) an allowed pure-leaf edge?
+ *  Allowed ⇔ it resolves to `PURE_LEAF_PATH`, that file exists, and it carries NO import edge and
+ *  no `require(`. Every other outcome is a refusal WITH A REASON — never a bare boolean that reads
+ *  the same when the check could not run (硬规则 3b). */
+function pureLeafVerdict(file, specifier) {
+  const relResolved = resolveSpecifier(file, specifier) ?? specifier;
+  if (relResolved !== PURE_LEAF_PATH) return { allowed: false, resolved: relResolved, reason: `→ ${relResolved} is not the pure leaf` };
+  const resolved = path.join(ROOT, relResolved);
+  if (!fs.existsSync(resolved)) return { allowed: false, resolved: relResolved, reason: "the pure leaf does not exist" };
+  const leafSource = fs
+    .readFileSync(resolved, "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/[^\n]*/g, "");
+  const leafEdges = [...leafSource.matchAll(/\bfrom\s+"([^"]+)"|^\s*import\s+"([^"]+)"/gm)].map((match) => match[1] ?? match[2]);
+  if (leafEdges.length > 0) return { allowed: false, resolved: relResolved, reason: `the pure-leaf allowance collapsed: it now imports ${JSON.stringify(leafEdges)}` };
+  if (/\brequire\s*\(/.test(leafSource)) return { allowed: false, resolved: relResolved, reason: "the pure-leaf allowance collapsed: it now calls require()" };
+  return { allowed: true, resolved: relResolved, reason: "zero-import leaf" };
+}
+
 function setPath(target, dotted, value) {
   const parts = dotted.split(".");
   let cursor = target;

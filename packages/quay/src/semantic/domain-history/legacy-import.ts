@@ -49,6 +49,13 @@ import path from "node:path";
 import { sha256Hex } from "../../kernel/sha256.ts";
 import { isPlainRecord as isRecord } from "../../kernel/plain-record.ts";
 import { stableStringify } from "../semantic-fingerprint.ts";
+// The null-returning string-array narrowing is ONE contract with ONE implementation
+// (`semantic/graph/string-array.ts`, guarded by `semantic-graph-string-array.test.mjs`). This
+// module imports it rather than writing a second copy: a duplicate would drift twice and would be
+// caught as `task-introduced-red` by that guard. ⛔ The reuse is PURE-FUNCTION ONLY — the leaf
+// imports NOTHING (no store, no importer, no filesystem), so it wires no graph dependency and the
+// criterion's anti-rollback arm re-checks that the target is still a zero-import leaf.
+import { asStringArray } from "../graph/string-array.ts";
 import type { SourceState, SubjectRef } from "./contract.ts";
 import {
   buildIdentityRemapTable,
@@ -152,16 +159,6 @@ const canonical = (value: unknown): string => stableStringify(value);
 const sha256 = (text: string): string => sha256Hex(text);
 const sha256Tagged = (text: string): string => "sha256:" + sha256(text);
 const uniqueSorted = (values: readonly string[]): string[] => [...new Set(values)].sort();
-
-function asStringArray(value: unknown): string[] | null {
-  if (!Array.isArray(value)) return null;
-  const out: string[] = [];
-  for (const item of value) {
-    if (typeof item !== "string") return null;
-    out.push(item);
-  }
-  return out;
-}
 
 /** The legacy report hash rule, re-implemented here so a stale/hand-edited `reportHash` is a
  *  named refusal. The producer's rule: sha256 of the CANONICAL JSON of the report with
