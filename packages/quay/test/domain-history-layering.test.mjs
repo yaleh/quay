@@ -86,8 +86,17 @@ export const LAYERS = {
   base: ["contract.ts"],
   primitives: ["registry.ts", "identity.ts", "analyzer.ts", "facts.ts"],
   derive: ["snapshot.ts", "query.ts", "legacy-import.ts"],
-  surface: ["capabilities.ts", "task-prompts.ts", "collection-service.ts"],
-  task: ["task-codec.ts", "task-analyzer.ts"],
+  surface: ["capabilities.ts", "task-prompts.ts", "collection-service.ts", "reference-catalog.ts"],
+  // `reference-catalog.ts` (task gap-domain-history-compact-answer-contract) binds the frozen
+  // short-reference table a v5 prompt prints. It is MEASURED at `surface`, not declared there for
+  // convenience: it reads the corpus SHAPE (`CorpusTask`/`CorpusSection`/`CorpusFact`/`TaskCorpus`)
+  // from `task-prompts.ts`, so the surface rank is the lowest one its own edges allow. It imports no
+  // `task-*` file, so it stays OUTSIDE the sink — which keeps the `task-*` cluster a sink.
+  task: ["task-codec.ts", "task-analyzer.ts", "compact-answer.ts"],
+  // `compact-answer.ts` is the v5 prompt + translator: it imports the SHIPPING judge
+  // (`task-codec.ts`) by design — the whole guarantee is that a compact reply is translated and then
+  // judged by the one decoder that already owns every truth condition. Same-layer edge, no cycle
+  // (nothing under `task-*` imports it back), so its measured rank is `task`.
 };
 
 /** Layer order: base is the sink everything may depend on; task is the surface nothing below may. */
