@@ -53,7 +53,7 @@ import {
   markDevelopRedGreenRoundNoObservation,
   fileDevelopRedPriorityTask,
 } from "../scripts/worker-fan-in.ts";
-import { applyDevelopRedObservation, greenRoundWithoutDevelopObservation } from "../scripts/worker-driver.ts";
+import { applyDevelopRedObservation, greenRoundWithoutDevelopObservation, developRedCarrierApplicability } from "../scripts/worker-driver.ts";
 // The FILED BODY is judged by these two shipped judges — imported, never re-implemented (a private
 // copy of the `（待外部）` predicate would be exactly the drift this test exists to catch).
 import { isExternalVerificationItem } from "../scripts/ready-pool-check.ts";
@@ -83,8 +83,9 @@ function emit(log, code) {
 function tmpRoot(tag) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `devredset-${tag}-`));
 }
-function obs({ develop, evaluatedAt, task = "gap-fixture-task", points = [], evaluatedFiles = [] }) {
-  return { state: "evaluated", develop, evaluatedAt, task, points, evaluatedFiles };
+function obs({ develop, evaluatedAt, task = "gap-fixture-task", points = [], evaluatedFiles = [], baseRef }) {
+  // `baseRef` 是本轮基线树起自的 ref（`mergeTarget`）。缺省省略键 = 旧观测形状（出处未知）。
+  return { state: "evaluated", develop, evaluatedAt, task, points, evaluatedFiles, ...(baseRef === undefined ? {} : { baseRef }) };
 }
 function pt(file, name, signature = name) {
   return { key: `${file}::${name}`, file, signature };
@@ -1724,4 +1725,152 @@ test("AC2 (validator) — `suppressed` is self-consistent and the field is BACKW
   assert.match(unknownRead.reason, /bad-prioritySignal:suppressed/);
 
   for (const r of [legacy, lying, unknown]) fs.rmSync(r, { recursive: true, force: true });
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// `baseRef` — WHICH REF the baseline tree came from (gap-develop-baseline-fix-20261229t2303z)
+//
+// MEASURED DEFECT (production, 2026-12-29T22:54Z / 23:43Z): the A/B baseline tree is
+// `git worktree add --detach <dir> <mergeTarget>`, and a goal task's mergeTarget is `goal/<GOAL-ID>`.
+// The writer unconditionally billed that tree's HEAD as "develop" ⇒ the carrier held
+// `develop: aff833b…` (the tip of `goal/GOAL-927`, where `goal-store-types.ts` is 454 lines ⇒ RATCHET 2
+// red). `aff833b…` is not an ancestor of develop, so `developAdvanced` was false on EVERY later round
+// ⇒ that red was structurally unremovable, its age grew without bound, and the 60-minute threshold
+// filed a baseline-fix task with nothing to fix.
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+
+test("baseRef — the snapshot records the ref its baseline tree came from, and every non-evaluated round carries it forward", () => {
+  const goal = maintainDevelopRedSet(null, obs({
+    develop: "f".repeat(40), baseRef: "goal/GOAL-927", evaluatedAt: "2026-12-29T22:54:51.000Z",
+    points: [pt("packages/quay/test/a.test.mjs", "RATCHET 2 — every extracted module is small")],
+    evaluatedFiles: ["packages/quay/test/a.test.mjs"],
+  }), { developAdvanced: true });
+  assert.equal(goal.baseRef, "goal/GOAL-927", "the snapshot must say WHICH ref it measured — a bare SHA cannot");
+
+  // A not-evaluated round produced no new base ⇒ carry the previous provenance, ⛔ never invent "develop".
+  const notEvaluated = markDevelopRedNotEvaluated(goal, {
+    state: "not-evaluated", task: "gap-fixture-task", evaluatedAt: "2026-12-29T23:00:00.000Z",
+    reasonKind: "baseline-prebuild-failed", reason: "baseline prebuild failed: fixture",
+  });
+  assert.equal(notEvaluated.baseRef, "goal/GOAL-927");
+  // Same for the green-round third state (it has no observation source either).
+  const green = markDevelopRedGreenRoundNoObservation(notEvaluated, {
+    task: "gap-fixture-task", evaluatedAt: "2026-12-29T23:30:00.000Z", develop: "a".repeat(40),
+  });
+  assert.equal(green.baseRef, "goal/GOAL-927");
+
+  // A legacy observation (no baseRef at all) writes `null` — "unknown provenance", ⛔ not "develop".
+  const legacy = maintainDevelopRedSet(null, obs({
+    develop: "b".repeat(40), evaluatedAt: "2026-12-29T23:40:00.000Z", points: [],
+  }), { developAdvanced: true });
+  assert.equal(legacy.baseRef, null, "missing provenance must be null — hard rule 6: absent = not checked, never a guess");
+});
+
+test("baseRef — round-trips through disk, and a malformed one is UNREADABLE (⛔ not silently dropped)", () => {
+  const root = tmpRoot("baseref-roundtrip");
+  const set = maintainDevelopRedSet(null, obs({
+    develop: "c".repeat(40), baseRef: "goal/GOAL-927", evaluatedAt: "2026-12-29T22:54:51.000Z",
+    points: [pt("packages/quay/test/a.test.mjs", "a red")], evaluatedFiles: ["packages/quay/test/a.test.mjs"],
+  }), { developAdvanced: true });
+  assert.equal(writeDevelopRedSet(root, set).written, true);
+  const back = readDevelopRedSet(root);
+  assert.equal(back.evaluated, true);
+  assert.equal(back.set.baseRef, "goal/GOAL-927");
+
+  // Legacy carrier on disk (no baseRef field) ⇒ null, and the file still parses.
+  const onDisk = JSON.parse(fs.readFileSync(path.join(root, DEVELOP_RED_SET_REL), "utf8"));
+  delete onDisk.baseRef;
+  fs.writeFileSync(path.join(root, DEVELOP_RED_SET_REL), JSON.stringify(onDisk, null, 2), "utf8");
+  assert.equal(readDevelopRedSet(root).set.baseRef, null);
+
+  // A present-but-unusable value is NOT "absent": refuse the whole carrier (hard rule 3b).
+  for (const bad of ["", 42, { ref: "develop" }]) {
+    fs.writeFileSync(path.join(root, DEVELOP_RED_SET_REL), JSON.stringify({ ...onDisk, baseRef: bad }, null, 2), "utf8");
+    const r = readDevelopRedSet(root);
+    assert.equal(r.evaluated, false, `baseRef=${JSON.stringify(bad)} must not parse as a valid carrier`);
+    assert.match(r.reason, /bad-baseRef/);
+  }
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("foreign base — a red recorded on a NON-develop line IS removable by re-run evidence (the un-wedging arm)", () => {
+  const root = tmpRoot("foreign-base");
+  // The production shape: a goal-branch snapshot carrying one red, whose SHA is NOT on develop's lineage.
+  const planted = maintainDevelopRedSet(null, obs({
+    develop: "f".repeat(40), baseRef: "goal/GOAL-927", evaluatedAt: "2026-12-29T22:54:51.000Z",
+    points: [pt("packages/quay/test/a.test.mjs", "RATCHET 2 — every extracted sub-surface module is < 400 lines")],
+    evaluatedFiles: ["packages/quay/test/a.test.mjs"],
+  }), { developAdvanced: true });
+  assert.equal(writeDevelopRedSet(root, planted).written, true);
+
+  // Next real evaluation: the file IS re-run on develop and passes (no point observed), and the
+  // recorded SHA is not an ancestor of the new one → `advanced === false`. Under the old rule the red
+  // survived forever; with `foreignBase` (derived from `baseRef !== "develop"`) it is removed.
+  const res = applyDevelopRedObservation({
+    root,
+    observation: obs({
+      develop: "a".repeat(40), baseRef: "develop", evaluatedAt: "2026-12-30T00:10:00.000Z",
+      points: [], evaluatedFiles: ["packages/quay/test/a.test.mjs"],
+    }),
+    isAncestor: () => false,
+  });
+  assert.equal(res.written, true);
+  const after = readDevelopRedSet(root).set;
+  assert.deepEqual(after.reds, [], "a red that was never a develop red must not be immortal");
+  assert.equal(after.state, "clean");
+  assert.equal(after.reading.consecutiveNonClean, 0);
+  assert.equal(after.baseRef, "develop");
+});
+
+test("foreign base negative controls — (a) a DEVELOP snapshot that did not advance keeps its red, (b) a foreign red never re-run keeps its red", () => {
+  // (a) rollback / stale baseline: provenance IS develop, so "it passed on the older tree" proves nothing.
+  const rootA = tmpRoot("rollback");
+  const devSnap = maintainDevelopRedSet(null, obs({
+    develop: "2".repeat(40), baseRef: "develop", evaluatedAt: "2026-12-29T22:00:00.000Z",
+    points: [pt("packages/quay/test/a.test.mjs", "a red")], evaluatedFiles: ["packages/quay/test/a.test.mjs"],
+  }), { developAdvanced: true });
+  writeDevelopRedSet(rootA, devSnap);
+  applyDevelopRedObservation({
+    root: rootA,
+    observation: obs({
+      develop: "1".repeat(40), baseRef: "develop", evaluatedAt: "2026-12-29T22:10:00.000Z",
+      points: [], evaluatedFiles: ["packages/quay/test/a.test.mjs"],
+    }),
+    isAncestor: () => false,
+  });
+  assert.deepEqual(readDevelopRedSet(rootA).set.reds.map((e) => e.key), ["packages/quay/test/a.test.mjs::a red"],
+    "a develop-line snapshot that did not advance must keep its red — otherwise a stale baseline tree could fake a clean develop");
+
+  // (b) foreign base, but the file was NOT re-run this round ⇒ unobserved is not green.
+  const rootB = tmpRoot("foreign-not-rerun");
+  const planted = maintainDevelopRedSet(null, obs({
+    develop: "f".repeat(40), baseRef: "goal/GOAL-927", evaluatedAt: "2026-12-29T22:54:51.000Z",
+    points: [pt("packages/quay/test/a.test.mjs", "a red")], evaluatedFiles: ["packages/quay/test/a.test.mjs"],
+  }), { developAdvanced: true });
+  writeDevelopRedSet(rootB, planted);
+  applyDevelopRedObservation({
+    root: rootB,
+    observation: obs({
+      develop: "a".repeat(40), baseRef: "develop", evaluatedAt: "2026-12-30T00:10:00.000Z",
+      points: [], evaluatedFiles: ["packages/quay/test/other.test.mjs"],
+    }),
+    isAncestor: () => false,
+  });
+  assert.deepEqual(readDevelopRedSet(rootB).set.reds.map((e) => e.key), ["packages/quay/test/a.test.mjs::a red"],
+    "rule ① still binds: a file that was not re-run has NOT been shown green anywhere");
+
+  for (const r of [rootA, rootB]) fs.rmSync(r, { recursive: true, force: true });
+});
+
+test("write-side gate — a fan-in whose baseline tree is NOT develop says nothing about the develop red set", () => {
+  // The production defect's entry point: the carrier must not be written from a goal-branch round.
+  assert.deepEqual(developRedCarrierApplicability("develop"), { applicable: true, ref: "develop", reason: null });
+  // Absent merge target == the fan-in's own default (`opts.mergeTarget ?? "develop"`) — one default, one reader.
+  assert.equal(developRedCarrierApplicability(undefined).applicable, true);
+  assert.equal(developRedCarrierApplicability(null).applicable, true);
+  assert.equal(developRedCarrierApplicability("  ").applicable, true);
+  const goal = developRedCarrierApplicability("goal/GOAL-927");
+  assert.equal(goal.applicable, false);
+  assert.equal(goal.ref, "goal/GOAL-927");
+  assert.match(String(goal.reason), /not develop/);
 });
