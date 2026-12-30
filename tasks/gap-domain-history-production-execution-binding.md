@@ -83,13 +83,16 @@ positive control, and every command exit (including the three injected control f
 Readings that discharge the two defects (all reproduced here, none echoed from a declaration):
 
 - Producer axis — the REAL CLI, one approved snapshot/plan, an exclusive generated offline launcher:
-  run 1 `model:report-synthesizer:a7500f6c6cd74a7c` invocations=3 reused=0; the SAME configuration
-  reused=3 invocations=0 (no new launch); changing ONLY the profile model → `…:81d3b940f6d7592a`
-  (3 invocations, 0 reused); changing ONLY the launcher → `…:b46add324b48c278` (3 invocations, 0
-  reused). `snapshotId`/`inputHash`/`planFingerprint`/codec/prompt axes byte-identical across all
-  four, so the re-key came from the producer axis alone. Nine shards on disk, each carrying the one
-  identity it was written under, each re-reading under its own key. The persisted digest re-derives
-  from the launcher's own recorded argv.
+  run 1 `model:report-synthesizer:16ca4a935064b404` invocations=3 reused=0; the SAME configuration
+  reused=3 invocations=0 (no new launch); changing ONLY the profile model → `…:329e14db2a1f313c`
+  (3 invocations, 0 reused); changing ONLY the launcher → `…:8eca2725f1f3e723` (3 invocations, 0
+  reused). The digest covers the resolved launcher path, so a capture in a different workspace yields
+  different digests by construction — the readings are the reuse/invocation counts and the fact that
+  three distinct identities exist over one unchanged corpus axis, not the literal bytes.
+  `snapshotId`/`inputHash`/`planFingerprint`/codec/prompt axes byte-identical across all four, so the
+  re-key came from the producer axis alone. Nine shards on disk, each carrying the one identity it
+  was written under, each re-reading under its own key. The persisted digest re-derives from the
+  launcher's own recorded argv.
 - Envelope axis — the ordinary fixture, no mutation: the global shard was PLANNED at 3380 input
   tokens (the null-answer template) and ASKED at 8973; with its 3812-token output reservation the
   actual request is 12785 inside an accepted `contextTokens=11436` — over by 1349. Before the repair
