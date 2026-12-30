@@ -1301,6 +1301,9 @@ export async function handleReport({ sub, flags }: CliCtx) {
       "  preview   [--warmup-run <id>] [--workspace <name|path>] [--list] [--show] [--revision <id>]\n" +
       "            [--no-write] [--root <ws>] [--provider <id>] [--json]\n" +
       "  plan      [--root <ws>] [--provider <id>] [--model <namespace>] [--summary] [--rebuild] [--json]\n" +
+      "            [--kind <analysis-kind>] [--out <file>] [--no-facts]   (--kind domain-history: the\n" +
+      "            ZERO-MODEL factful generation plan written as the handoff `run` consumes; --no-facts\n" +
+      "            is the explicit task-only mode)\n" +
       "  run       [--root <ws>] [--provider <id>] [--model <ns>] [--prompt-schema <id>] [--kind <analysis-kind>]\n" +
       "            [--context-tokens N] [--output-reserve-tokens N] [--detach] [--json]\n" +
       "            [--no-model-synthesis] [--model-timeout-ms N] [--model-max-wall-ms N]\n" +
@@ -1320,7 +1323,9 @@ export async function handleReport({ sub, flags }: CliCtx) {
       "  show      [--root <ws>] [--run <runId>] [--kind <analysis-kind>] [--json]\n" +
       "            --kind reads a KIND-ISOLATED analyzer artifact (default: the claims report)\n" +
       "  latest    [--root <ws>] [--provider <id>] [--json]\n" +
-      "  validate  [--root <ws>] [--run <runId>] [--provider <id>] [--json]\n",
+      "  validate  [--root <ws>] [--run <runId>] [--provider <id>] [--json] [--kind <analysis-kind>]\n" +
+      "            (--kind domain-history validates the DOMAIN artifact against its FROZEN input and\n" +
+      "            names its nonpasses; an omitted --kind keeps the legacy claims reading unchanged)\n",
   );
   process.exitCode = 2;
 }
