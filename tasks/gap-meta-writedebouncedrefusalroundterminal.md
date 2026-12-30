@@ -27,3 +27,8 @@ Inside one readings object, syncHealth reports docToDevelopFailed 33 and semanti
 - `plugin/scripts/meta-mechanism-eco-readings.ts`
 - `plugin/scripts/driver-filters.ts`
 - `tasks/gap-meta-writedebouncedrefusalroundterminal.md`
+- `plugin/test/doc-develop-sync-refusal-counting.test.mjs`
+- `plugin/probes/meta-driver.md`
+
+## L_D/L_G（ADR-007）
+- 该轴仍暗,理由:本任务只给读侧补一个事件名分支、并把写/读两侧的事件名收敛为同一对导出常量，不新增或移动模块与依赖边（meta-mechanism-eco-readings 早已 import driver-filters），L_D/L_G 图对本 diff 无增量。
