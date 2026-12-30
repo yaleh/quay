@@ -38,9 +38,15 @@
 //               positive control (the corrected reading) AND a detection arm (the old behaviour,
 //               re-asserted in a hash-consistent forgery, is refused by a named code);
 //   ANTIROLLBACK the legacy claims snapshot/schema/latest/default are unchanged, and the domain
-//               modules' import edges (read POSITIONALLY, comments stripped) reach neither the
-//               report service, the model host nor the plugin layer — the dependency-direction
-//               reading this task is required to record.
+//               modules' import edges — RESOLVED to real paths, comments masked — reach neither
+//               the report LAYER (the directory `packages/quay/src/report/`; the required count is
+//               0, because the dependency runs report → semantic/domain-history) nor the report
+//               service, the model host or the plugin layer; and the carrier SHAPE is still
+//               SOURCED from the semantic leaf `semantic/carrier-types.ts` rather than fabricated
+//               locally.  The arm carries its OWN injected controls, so the verdict is not a
+//               restatement of the tree: the old `../../report/report-snapshot.ts` edge must be
+//               named red, a locally-fabricated carrier shape must be named red, and a specifier
+//               that cannot be resolved must read as UNREADABLE — never as 「clean」 (硬规则 3b).
 //
 // ── EXIT CODES ─────────────────────────────────────────────────────────────────────────────────
 //   0 = every arm PASSED.   1 = at least one arm FAILED.   2 = usage error.
@@ -693,39 +699,184 @@ if (!workspace) {
   if (!carrierModule.isIntactSnapshot(legacy)) problems.push("the legacy claims snapshot no longer passes its own integrity check");
   if (legacy.snapshotId !== carrierModule.computeSnapshotId({ provider: "native", tasks: legacy.tasks, malformed: [] })) problems.push("the legacy claims snapshot id no longer replays from its rows");
 
-  // Position judgment (comments stripped): every `import … from "spec"` in the domain modules.
-  const forbidden = [/^\.\.\/\.\.\/report\/report-service/, /^\.\.\/\.\.\/report\/report-model-call/, /report-model-host/, /^\.\.\/\.\.\/\.\.\/plugin\//, /^\.\.\/\.\.\/\.\.\/experiments\//];
-  const importsSeen = [];
-  const files = fs.readdirSync(DOMAIN_DIR).filter((file) => file.endsWith(".ts")).sort();
-  for (const file of files) {
-    const source = fs.readFileSync(path.join(DOMAIN_DIR, file), "utf8");
-    // POSITION judgment, not text matching (硬规则 2): `buildNonCodeMask` models comments AND string
-    // literals, so a `/**` inside a doc-comment's prose (this very module's header has one) cannot
-    // start a phantom block comment and swallow the import lines below it.
-    const mask = buildNonCodeMask(source);
-    for (const match of source.matchAll(/import\s+(?:type\s+)?[^;]*?from\s+"([^"]+)"/g)) {
-      const at = match.index ?? 0;
-      if (mask[at] !== 0) continue;
-      const spec = match[1];
-      importsSeen.push(`${file}→${spec}`);
-      if (forbidden.some((re) => re.test(spec))) problems.push(`${file} imports ${spec} (forbidden direction: the domain slice must not reach the report service, the model host or the plugin layer)`);
+  // ── the dependency-direction reading ─────────────────────────────────────────────────────────
+  // POSITION judgement, not text matching (硬规则 2): a specifier is RESOLVED against the importing
+  // module's own directory, and the RESOLVED FILE is asked which DIRECTORY it lands in.  A
+  // substring test on "/report/" cannot answer that question — it reads the semantic-leaf import
+  // `../report-plan.ts` (→ `packages/quay/src/semantic/report-plan.ts`) as a report-layer edge,
+  // while the old `../../report/report-snapshot.ts` was the only edge it happened to catch.  The
+  // report LAYER is the directory `packages/quay/src/report/`; the domain slice must reach it ZERO
+  // times, because the dependency runs report → semantic/domain-history (a type edge back into
+  // `report/` closes a directory cycle — guard: `packages/quay/test/directory-cycle.test.mjs`).
+  const REPORT_LAYER_DIR = path.join(ROOT, "packages", "quay", "src", "report");
+  const CARRIER_SHAPE_LEAF = path.join(ROOT, "packages", "quay", "src", "semantic", "carrier-types.ts");
+  const realpathOrNull = (target) => {
+    try {
+      return fs.realpathSync.native(target);
+    } catch {
+      return null;
     }
+  };
+  const REPORT_LAYER_REAL = realpathOrNull(REPORT_LAYER_DIR);
+  const CARRIER_SHAPE_REAL = realpathOrNull(CARRIER_SHAPE_LEAF);
+  const inReportLayer = (resolved) => {
+    if (!resolved || REPORT_LAYER_REAL === null) return false;
+    const rel = path.relative(REPORT_LAYER_REAL, resolved);
+    return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+  };
+  /** Resolve a relative specifier the way the loader would (extension candidates included).
+   *  `exists:false` is its OWN value — an unresolvable specifier is an UNREADABLE input, never
+   *  evidence of a clean direction (硬规则 3b). */
+  const resolveSpecifier = (fromFile, spec) => {
+    // A bare/node: specifier is not a relative path in the src tree — it can neither land in the
+    // report layer nor be "unresolved", so it reads as resolved-with-no-position.
+    if (!spec.startsWith(".")) return { resolved: null, exists: true };
+    const base = path.resolve(path.dirname(fromFile), spec);
+    for (const candidate of [base, `${base}.ts`, `${base}.js`, `${base}.mjs`, path.join(base, "index.ts")]) {
+      const real = realpathOrNull(candidate);
+      if (real === null) continue;
+      try {
+        if (fs.statSync(real).isFile()) return { resolved: real, exists: true };
+      } catch {
+        /* a directory / dangling link is simply not this candidate */
+      }
+    }
+    return { resolved: base, exists: false };
+  };
+  /** Every static import edge of the given module sources. `buildNonCodeMask` models comments AND
+   *  string literals, so prose (this very module's header has one) cannot be read as an edge and a
+   *  `/**` inside a doc-comment cannot swallow the import lines below it. */
+  const readEdges = (entries) => {
+    const edges = [];
+    const unreadable = [];
+    for (const entry of entries) {
+      const mask = buildNonCodeMask(entry.source);
+      for (const match of entry.source.matchAll(/import\s+(?:type\s+)?([^;]*?)\s*from\s+"([^"]+)"/g)) {
+        if (mask[match.index ?? 0] !== 0) continue;
+        const clause = match[1].replace(/\s+/g, " ").trim();
+        const spec = match[2];
+        const resolved = resolveSpecifier(path.join(DOMAIN_DIR, entry.file), spec);
+        const edge = {
+          file: entry.file,
+          spec,
+          clause,
+          resolvedPath: resolved.resolved,
+          resolvedRel: resolved.resolved === null ? null : path.relative(ROOT, resolved.resolved).split(path.sep).join("/"),
+          exists: resolved.exists,
+          reportLayer: resolved.exists && inReportLayer(resolved.resolved),
+        };
+        edges.push(edge);
+        if (!resolved.exists) unreadable.push(`${entry.file}→${spec}`);
+      }
+    }
+    return { edges, unreadable };
+  };
+  /** The POSITIVE arm: the carrier SHAPE must be REUSED from the semantic leaf. Returns the named
+   *  problem, or `null` when satisfied — so the injected control below can ask the SAME judge. */
+  const carrierShapeProblem = (edges) => {
+    if (CARRIER_SHAPE_REAL === null) return `the carrier SHAPE leaf ${path.relative(ROOT, CARRIER_SHAPE_LEAF)} is missing — the SHAPE has no source to be reused from`;
+    const carrierEdges = edges.filter((edge) => edge.file === "snapshot.ts" && edge.exists && edge.resolvedPath === CARRIER_SHAPE_REAL);
+    if (carrierEdges.length !== 1) {
+      return `snapshot.ts does not source the carrier SHAPE from the semantic leaf ${path.relative(ROOT, CARRIER_SHAPE_LEAF)} (edges: ${JSON.stringify(edges.filter((edge) => edge.file === "snapshot.ts" && /carrier/.test(edge.spec)).map((edge) => edge.spec))}) — a locally fabricated carrier shape must not pass as reuse`;
+    }
+    if (!/\bAuthorityCarrier\b/.test(carrierEdges[0].clause)) {
+      return `snapshot.ts imports ${JSON.stringify(carrierEdges[0].spec)} but takes no carrier SHAPE from it (clause: ${JSON.stringify(carrierEdges[0].clause)}) — the SHAPE, not just the path, must be reused`;
+    }
+    return null;
+  };
+
+  const files = fs.readdirSync(DOMAIN_DIR).filter((file) => file.endsWith(".ts")).sort();
+  const realEntries = files.map((file) => ({ file, source: fs.readFileSync(path.join(DOMAIN_DIR, file), "utf8") }));
+  const { edges, unreadable } = readEdges(realEntries);
+  const importsSeen = edges.map((edge) => `${edge.file}→${edge.spec}`);
+
+  // The five NAMED forbidden targets stay a list of their own (their specifiers are absolute from
+  // the domain directory, so the raw spec IS the position; ⛔ never remove an item).
+  const forbidden = [/^\.\.\/\.\.\/report\/report-service/, /^\.\.\/\.\.\/report\/report-model-call/, /report-model-host/, /^\.\.\/\.\.\/\.\.\/plugin\//, /^\.\.\/\.\.\/\.\.\/experiments\//];
+  for (const edge of edges) {
+    if (forbidden.some((re) => re.test(edge.spec))) problems.push(`${edge.file} imports ${edge.spec} (forbidden direction: the domain slice must not reach the report service, the model host or the plugin layer)`);
   }
   for (const required of ["contract.ts", "registry.ts", "capabilities.ts", "snapshot.ts"]) {
     if (!files.includes(required)) problems.push(`domain module ${required} is missing (the cohort's contract/registry/capability surface must stay)`);
   }
-  const snapshotEdges = importsSeen.filter((edge) => edge.startsWith("snapshot.ts→"));
-  const reportEdges = snapshotEdges.filter((edge) => edge.includes("/report/"));
-  if (reportEdges.length !== 1 || !reportEdges[0].endsWith("report/report-snapshot.ts")) {
-    problems.push(`snapshot.ts reaches the report layer through ${JSON.stringify(reportEdges)} — the ONE permitted edge is the carrier reader (report/report-snapshot.ts)`);
+
+  // reading ① — edges into the report LAYER, counted by resolved path. 0 is the required value.
+  const reportEdges = edges.filter((edge) => edge.reportLayer);
+  if (reportEdges.length !== 0) {
+    problems.push(`the domain slice reaches packages/quay/src/report/ through ${JSON.stringify(reportEdges.map((edge) => `${edge.file}→${edge.spec}`))} — 0 report-layer edge(s) is the invariant (report → semantic/domain-history is one-way)`);
   }
+  if (unreadable.length > 0) {
+    problems.push(`unresolvable specifier(s) ${JSON.stringify(unreadable)} — 「读不懂」must not read as 「方向干净」 (硬规则 3b)`);
+  }
+  // The path-not-substring control: `../report-plan.ts` must resolve OUTSIDE the report layer.
+  const planEdge = edges.find((edge) => edge.spec === "../report-plan.ts");
+  if (!planEdge) problems.push("`../report-plan.ts` is no longer imported by any domain module — this arm's path-vs-substring control would have no subject (a verdict on nothing)");
+  else if (planEdge.reportLayer) problems.push(`../report-plan.ts resolved to ${planEdge.resolvedRel} and was judged a report-layer edge — the predicate is matching text, not the resolved path`);
+  else if (planEdge.resolvedRel !== "packages/quay/src/semantic/report-plan.ts") problems.push(`../report-plan.ts resolved to ${planEdge.resolvedRel}, not packages/quay/src/semantic/report-plan.ts — the path reading itself is broken`);
+
+  // reading ② — the carrier SHAPE's source.
+  const carrierProblem = carrierShapeProblem(edges);
+  if (carrierProblem !== null) problems.push(carrierProblem);
+  const carrierEdge = edges.find((edge) => edge.file === "snapshot.ts" && edge.exists && edge.resolvedPath === CARRIER_SHAPE_REAL) ?? null;
+
+  // ── the arm's OWN injected controls (the same 手法 as the other arms in this file) ────────────
+  // Without these, the arm only restates the tree: any predicate that reports nothing would still
+  // read PASS. Each control mutates a COPY of a domain module in memory, and the SAME judge must
+  // NAME the forged edge. The un-injected tree is the negative control of the same judge.
+  const mutateCopy = (file, edit) => realEntries.map((entry) => (entry.file === file ? { file, source: edit(entry.source) } : entry));
+  const OLD_REPORT_EDGE = "../../report/report-snapshot.ts";
+  const injectedReport = readEdges(mutateCopy("snapshot.ts", (source) => `import { readAuthorityCarrier } from "${OLD_REPORT_EDGE}";\n${source}`));
+  // The control is scoped to the module it MUTATED (`snapshot.ts`): a probe COPY of that module
+  // living in the tree carries the same specifier, so an unscoped match would count 2 and read a
+  // working predicate as broken — a control that cries wolf hides the reading it exists to protect.
+  const injectedReportNamed = injectedReport.edges.filter((edge) => edge.file === "snapshot.ts" && edge.reportLayer && edge.spec === OLD_REPORT_EDGE);
+  if (injectedReportNamed.length !== 1) {
+    problems.push(`the injected control ${OLD_REPORT_EDGE} was NOT named by the direction reading (report-layer edges seen: ${JSON.stringify(injectedReport.edges.filter((edge) => edge.reportLayer).map((edge) => edge.spec))}) — a predicate that cannot name the old edge is prose, not a check`);
+  }
+  const injectedUnreadable = readEdges(mutateCopy("snapshot.ts", (source) => `import { nope } from "../carrier-typos.ts";\n${source}`));
+  const unresolvableNamed = injectedUnreadable.unreadable.filter((edge) => edge === "snapshot.ts→../carrier-typos.ts");
+  if (unresolvableNamed.length !== 1) {
+    problems.push(`the injected unresolvable specifier ../carrier-typos.ts was NOT read as unreadable (unreadable seen: ${JSON.stringify(injectedUnreadable.unreadable)}) — 「读不懂」would then aggregate to green (硬规则 3b)`);
+  }
+  const strippedCarrier = readEdges(
+    mutateCopy("snapshot.ts", (source) =>
+      source.replace(
+        /^import\s+type\s+\{[^}]*\}\s+from\s+"\.\.\/carrier-types\.ts";\s*$/m,
+        "type AuthorityCarrier = Record<string, unknown>;\ntype CarrierTaskFields = Record<string, unknown>;\n",
+      ),
+    ),
+  );
+  const carrierStillReused = strippedCarrier.edges.filter((edge) => edge.file === "snapshot.ts" && edge.exists && edge.resolvedPath === CARRIER_SHAPE_REAL);
+  if (carrierStillReused.length !== 0) {
+    problems.push(`the carrier-shape control did not actually replace the ${JSON.stringify("../carrier-types.ts")} import (still present: ${JSON.stringify(carrierStillReused.map((edge) => edge.spec))}) — a control that changes nothing proves nothing`);
+  } else if (carrierShapeProblem(strippedCarrier.edges) === null) {
+    problems.push('the carrier-shape reading stayed SATISFIED after the "../carrier-types.ts" import was replaced by a locally declared shape — the positive arm has no teeth');
+  }
+
   if (problems.length > 0) {
     fail("ANTIROLLBACK", "LEGACY-OR-DIRECTION-BROKEN", problems.join("; "));
   } else {
+    const readings = {
+      domainModules: files,
+      importEdges: importsSeen.length,
+      imports: importsSeen,
+      reportLayerDir: "packages/quay/src/report",
+      reportLayerEdges: reportEdges.length,
+      reportLayerEdgeSpecs: reportEdges.map((edge) => `${edge.file}→${edge.spec}`),
+      carrierShapeSource: carrierEdge === null ? null : carrierEdge.resolvedRel,
+      carrierShapeImport: carrierEdge === null ? null : carrierEdge.clause,
+      pathNotSubstring: planEdge === undefined ? null : { spec: planEdge.spec, resolved: planEdge.resolvedRel, reportLayer: planEdge.reportLayer },
+      controls: {
+        injectedOldReportEdgeNamed: injectedReportNamed.length === 1,
+        unresolvableSpecifierReadAsUnreadable: unresolvableNamed.length === 1,
+        localCarrierShapeNamedRed: carrierShapeProblem(strippedCarrier.edges) !== null,
+      },
+      legacySnapshotId: legacy.snapshotId,
+    };
     pass(
       "ANTIROLLBACK",
-      `legacy claims default/schema/snapshot/latest unchanged (snapshot ${String(legacy.snapshotId).slice(0, 12)}… replays); ${files.length} domain module(s), ${importsSeen.length} import edge(s); snapshot.ts → report/report-snapshot.ts (carrier reader) is its only report-layer edge`,
-      { domainModules: files, imports: importsSeen },
+      `legacy claims default/schema/snapshot/latest unchanged (snapshot ${String(legacy.snapshotId).slice(0, 12)}… replays); ${files.length} domain module(s), ${importsSeen.length} import edge(s) read positionally; reading ① edges into packages/quay/src/report/ = ${reportEdges.length} (resolved by path, not by "/report/" text: ../report-plan.ts → packages/quay/src/semantic/report-plan.ts is NOT a report-layer edge); reading ② carrier SHAPE source = packages/quay/src/semantic/carrier-types.ts (snapshot.ts takes ${carrierEdge === null ? "no clause" : JSON.stringify(carrierEdge.clause)}); injected controls named: ${OLD_REPORT_EDGE} → report edge, ../carrier-typos.ts → unreadable, local carrier shape → red`,
+      readings,
     );
   }
 }
