@@ -1,7 +1,7 @@
 ---
 id: gap-meta-boundedexcerpt-2
 title: stdout 只留尾部摘录会丢掉多臂判据自己写在中段的 FAIL 臂名 ⇒ reason 每轮只知道「1 fail」而不知是哪个臂
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
