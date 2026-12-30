@@ -2,7 +2,7 @@
 id: gap-meta-doc-capability-example-stale
 title: "Restore GOAL-932 AC-1101: make the doc's `domain-history-capabilities`
   example equal the shipping capability document again"
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
