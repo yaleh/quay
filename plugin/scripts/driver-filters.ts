@@ -1226,14 +1226,36 @@ export function scanOngoingTakeDevelopRefusal(lines: readonly string[]): Ongoing
 /** 读【仍在持续的那一次 take-develop 拒绝】的成因，供消抖比较。从载体末尾往回扫：先遇到拒绝 ⇒ 该次
  *  阻塞仍在持续（拒绝与本 tick 之间没有成功事件）；先遇到成功/清除事件 ⇒ 上一次阻塞已结束 ⇒ 返回 null
  *  （新拒绝是新阻塞，不消抖）。读不到/坏行 ⇒ null（不消抖——读不懂不得与「同因」同形，硬规则 6）。 */
-function lastOngoingRefusal(root: string): { reason: unknown; offendingPaths: unknown } | null {
+function lastOngoingRefusal(root: string): { reason: unknown; offendingPaths: unknown; ts: string | null } | null {
   let text: string;
   try { text = fs.readFileSync(path.join(root, DOC_DEVELOP_SYNC_EVENT_REL), "utf8"); } catch { return null; }
   // 消抖侧【忽略】corruptNewer（读侧相反，见 `OngoingTakeDevelopRefusalScan.corruptNewer`）。
   const scan = scanOngoingTakeDevelopRefusal(text.trim().split("\n"));
   return scan.refusal === null
     ? null
-    : { reason: scan.refusal.reason, offendingPaths: scan.refusal.offendingPaths };
+    : { reason: scan.refusal.reason, offendingPaths: scan.refusal.offendingPaths, ts: scan.refusal.ts };
+}
+
+/** 被消抖的**这一轮**的终局（gap-meta-refusetakedevelop）。消抖吞掉的只能是【重复的阻塞记录】，
+ *  ⛔ 不能连这一轮的结局一起吞——否则每轮进入都留下一条 `doc-develop-sync-semantic` begin 而没有
+ *  terminal，于是「刚被拒、已结束」与「还在飞」在载体上同形（生产实测：17 次冲突轮只有 4 resolved、
+ *  2 条拒绝事件，其余 13 轮的结局无处可查 ⇒ 硬规则 3b 的形态）。
+ *
+ *  ⛔ 事件名必须是【新的、独立的】名字：不能复用 `…-take-develop-refused`（那会逐 tick 重发，正是消抖
+ *  要消除的洪水），更不能复用 `…-resolved` —— 后者被 `isSyncClearedEvent` 认作「阻塞已清除」，借用它
+ *  会让消抖在下一轮自毁（`lastOngoingRefusal` 读成 null ⇒ 阻塞每 tick 重落一条记录）。
+ *  `debouncedAgainstTs` 指向本轮所重复的那条阻塞记录的 `ts` ⇒ 「本轮被拒」与「它重复的是哪一次阻塞」
+ *  可逐轮对上，⛔ 不必回扫整个载体去猜。 */
+function writeDebouncedRefusalRoundTerminal(
+  root: string, cur: string, reason: string, offendingPaths: string[], discarded: string[], resolution: string,
+  againstTs: string | null,
+): void {
+  writeDocDevelopSyncEvent(root, {
+    event: "doc-develop-sync-semantic-take-develop-refused-debounced", phase: "take-develop", branch: cur,
+    reason, offendingPaths,
+    discardedCount: discarded.length, resolution,
+    debouncedAgainstTs: againstTs,
+  });
 }
 
 /** 落一条 take-develop 拒绝事件（拒绝与「已同步」必须在载体上不同形，硬规则 3b）。⛔ 无论成因为何，
@@ -1242,7 +1264,11 @@ function lastOngoingRefusal(root: string): { reason: unknown; offendingPaths: un
  *  消抖（gap-cross-project-dogfood-quay-self-usage-c2-rk5czv，Option B「按状态变化消抖」）：同一【成因】
  *  的拒绝不得逐 tick 重发——一次阻塞 = 一条事件（生产实测：一个 `.mcp.json` 脏工作树在 25 分钟里写出
  *  21 条逐字相同的拒绝事件，淹没 syncHealth 窗口）。成因 = reason + offendingPaths；工作树的最新读数
- *  仍保留在【首次】该成因的事件里。成因变了 ⇒ 落新事件。 */
+ *  仍保留在【首次】该成因的事件里。成因变了 ⇒ 落新事件。
+ *
+ *  ⛔ 消抖只压【阻塞记录】，不压【本轮终局】（gap-meta-refusetakedevelop）：被消抖的那一轮仍写一条
+ *  `…-take-develop-refused-debounced`（见 `writeDebouncedRefusalRoundTerminal`）——「每轮 begin 必有
+ *  terminal」是载体层面的不变量，消抖是它唯一的例外来源，而那个例外正是本任务要消除的。 */
 function refuseTakeDevelop(
   root: string, cur: string, reason: string, offendingPaths: string[], discarded: string[], resolution: string,
   extra: Record<string, unknown> = {},
@@ -1253,7 +1279,9 @@ function refuseTakeDevelop(
     && last.reason === reason
     && sameStringArray(last.offendingPaths, offendingPaths)
   ) {
-    return; // 消抖：同一成因的拒绝仍在持续，不重复落痕
+    // 同一成因的拒绝仍在持续 ⇒ 不再落【阻塞记录】，但本轮仍必须落【本轮终局】。
+    writeDebouncedRefusalRoundTerminal(root, cur, reason, offendingPaths, discarded, resolution, last.ts);
+    return;
   }
   const dirt = workingTreeDirtiness(root);
   writeDocDevelopSyncEvent(root, {
