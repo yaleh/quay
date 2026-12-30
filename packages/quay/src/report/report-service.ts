@@ -80,7 +80,7 @@ import {
   type SynthesisPlan,
   type TokenReading,
 } from "./run-store/types.ts";
-import { createAnalyzerModelCall, createReportModelCall, resolveReportModelHostArgv } from "./report-model-call.ts";
+import { createAnalyzerModelCall, createReportModelCall, DEFAULT_MODEL_LIMITS, resolveReportModelHostArgv } from "./report-model-call.ts";
 import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE, reportJobProvenance, reportTransportFor, SERVED_MODEL_NOT_READ } from "../core/profile-roles.ts";
 import { resolveExtractionNamespace } from "./report-namespace.ts";
 import type { ExtractionNamespace, NamespaceResolution } from "./report-namespace.ts";
@@ -1448,7 +1448,33 @@ interface AnalyzerShardOutcome {
  *  A decoded answer is terminal: `answer-absent` is a NAMED refusal and is never retried (asking
  *  again for a recording that does not exist cannot produce one).
  */
-const MAX_ANALYZER_SHARD_ATTEMPTS = 2;
+
+/** The RUN's own execution controls, resolved ONCE per execution (⛔ never a private ceiling).
+ *
+ *  ── WHY THIS IS DERIVED, NOT A CONSTANT (2026-12-30 refutation C2/C3) ──────────────────────
+ *  The analyzer shard loop used to carry its own ceiling (`MAX_ANALYZER_SHARD_ATTEMPTS = 2`) and no
+ *  wall check at all, both of which contradict the SYNTHESIS PLAN the run was ACCEPTED under: a run
+ *  prepared with `--model-retries 0` still asked the same shard twice, and one prepared with
+ *  `--model-max-wall-ms 1` still ran to completion. 「已接受的保护」 must reach the shards the run is
+ *  actually spent on, so both readings are read off `synthesis.limits`:
+ *
+ *  - `attemptsCap` = `retries + 1`. An ABSENT plan (a replay/legacy manifest — limits `null`) keeps
+ *    the documented default, so the legacy `retries: 1` ⇒ 2 attempts behaviour is unchanged.
+ *  - `maxWallMs` follows the claims path's identical convention: `0` = UNLIMITED, positive = this
+ *    EXECUTION's wall budget. No declared plan ⇒ no declared budget ⇒ unlimited (⛔ never a hidden
+ *    default the caller did not ask for). `startedAt` is this execution's clock, so a resumed
+ *    execution is measured against its own work rather than wall it did not spend. */
+function analyzerExecutionLimits(
+  plan: SynthesisPlan,
+  startedAt: number,
+): { attemptsCap: number; wallBudget: { maxWallMs: number; startedAt: number } } {
+  const limits = plan.limits ?? null;
+  const retries = limits ? Math.max(0, Math.floor(limits.retries)) : DEFAULT_MODEL_LIMITS.retries;
+  return {
+    attemptsCap: retries + 1,
+    wallBudget: { maxWallMs: limits ? Math.max(0, limits.maxWallMs) : 0, startedAt },
+  };
+}
 const RETRYABLE_ANALYZER_TERMINALS = new Set(["THREW", "SCHEMA_INVALID", "PAYLOAD_NOT_JSON", "PAYLOAD_UNPARSEABLE", "SPAWN_ERROR", "TIMEOUT"]);
 /** Terminals a second attempt cannot change: the host was never found, it refused the ARGV it was
  *  given, or the role/profile could not be resolved. Re-sending the identical argv would reproduce
@@ -1470,6 +1496,9 @@ async function answerAnalyzerShard(args: {
   checkCancel: () => void;
   now: () => Date;
   run: RunManifest;
+  /** The RUN's DECLARED execution controls (`analyzerExecutionLimits`) — the attempt cap and the
+   *  wall budget the run was accepted under, ⛔ never an analyzer-private ceiling. */
+  limits: { attemptsCap: number; wallBudget: { maxWallMs: number; startedAt: number } };
   /** Called after EVERY recorded attempt (failed ones included), so the attempt's ledger record is
    *  on disk BEFORE the next attempt starts. A retry is a separate spend; a kill between the two
    *  must not erase the first. */
@@ -1481,9 +1510,43 @@ async function answerAnalyzerShard(args: {
   let actualTokens: number | null = null;
   let sawUsage = false;
   let lastError: string | null = null;
-  for (let attempt = 1; attempt <= MAX_ANALYZER_SHARD_ATTEMPTS; attempt += 1) {
+  const attemptsCap = Math.max(1, Math.floor(args.limits.attemptsCap));
+  for (let attempt = 1; attempt <= attemptsCap; attempt += 1) {
     // A RETRY IS A BOUNDARY: a cancel arriving between attempts stops the shard before it re-asks.
     if (attempt > 1) args.checkCancel();
+    // ── THE RUN'S DECLARED WALL IS CHECKED BEFORE THE INVOCATION, NOT AFTER IT ────────────────
+    // Same convention as the claims path (`report-model-call.ts`): `0` = unlimited; a positive
+    // budget already spent is a NAMED failure that costs NO invocation. The failed attempt is
+    // still LEDGERED (a wall refusal is a real execution fact, ⛔ not an absent attempt).
+    const wallUsed = Date.now() - args.limits.wallBudget.startedAt;
+    if (args.limits.wallBudget.maxWallMs > 0 && wallUsed > args.limits.wallBudget.maxWallMs) {
+      const reason = `WALL_BUDGET_EXCEEDED: ${wallUsed}ms used of ${args.limits.wallBudget.maxWallMs}ms before shard ${JSON.stringify(args.shard.shardId)} (attempt ${attempt})`;
+      if (!Array.isArray(args.run.modelCalls)) args.run.modelCalls = [];
+      args.run.modelCalls.push({
+        callId: `${args.shard.shardId}`,
+        kind: "map",
+        level: args.shard.level,
+        job: REPORT_ANALYZER_SHARD_JOB,
+        role: null,
+        attempt,
+        status: "failed",
+        terminal: "WALL_BUDGET_EXCEEDED",
+        inputKey: args.cacheKey,
+        startedAt: args.now().toISOString(),
+        endedAt: args.now().toISOString(),
+        wallMs: 0,
+        promptChars: request.prompt.length,
+        estimatedTokens: estimatePromptTokens(request.prompt),
+        actualTokens: null,
+        servedModel: null,
+        declaredModel: null,
+        launcher: null,
+        claims: 0,
+        reason,
+      });
+      args.onAttempt?.({ attempts, invocations });
+      throw new Error(reason);
+    }
     const startedAt = args.now().toISOString();
     const started = Date.now();
     let answer: AnalyzerShardAnswer = {};
@@ -1579,7 +1642,9 @@ async function answerAnalyzerShard(args: {
     // is retryable only on a model transport (a replay's recorded bytes would decode identically).
     const retryable = failureCode === "THREW" || RETRYABLE_ANALYZER_TERMINALS.has(failureCode ?? "");
     const decodeRetryable = failureCode !== null && !retryable && !NON_RETRYABLE_ANALYZER_TERMINALS.has(failureCode) && args.adapter.transport.mode === "model";
-    if (attempt < MAX_ANALYZER_SHARD_ATTEMPTS && (retryable || decodeRetryable)) continue;
+    // The cap is the RUN's declared policy (`retries + 1`): with `--model-retries 0` the first
+    // malformed answer is the shard's NAMED failure, ⛔ never a hidden second ask.
+    if (attempt < attemptsCap && (retryable || decodeRetryable)) continue;
     throw new Error(lastError ?? "answer-absent: the shard was never answered");
   }
   throw new Error(lastError ?? "answer-absent: the shard was never answered");
@@ -1588,6 +1653,9 @@ async function answerAnalyzerShard(args: {
 async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<ExecuteRunResult> {
   const { root, run, snapshot, domainSnapshot, now, begin, finish, checkCancel, options, startedAll } = context;
   const state = run.analyzer;
+  // THIS EXECUTION's clock: the run's declared wall budget is measured against the work this
+  // execution actually does (a resumed execution must not inherit wall it never spent).
+  const executionStartedAt = Date.now();
   if (!state) {
     // Structurally unreachable (the branch is guarded by `run.analyzer?.kind`), but if a manifest is
     // edited on disk between the read and here, failing by NAME is the only honest answer.
@@ -1659,6 +1727,29 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
       ? { argv: options.hostArgv, reason: options.hostArgv === null ? "the report model host is not available (explicit null)" : null }
       : resolveReportModelHostArgv();
   let port: AnalyzerCall | null = injectedPort ?? adapter.call;
+  // ── AN EXPLICIT ZERO-MODEL RUN NEVER LAUNCHES A DOMAIN SYNTHESIS (2026-12-30 refutation C1) ──
+  // `--no-model-synthesis` freezes `synthesis = deterministic` into the manifest — the carrier that
+  // tells every reader this run spent no model call. A model-transport analyzer has no deterministic
+  // generator (its body is the model's OWN reading of the frozen corpus), so executing it under that
+  // manifest would either launch 3 paid calls (what the refutation measured: `phase=succeeded`,
+  // `progressCalls=3` behind `source=deterministic`) or record a synthesis it did not declare.
+  // ⇒ A NAMED refusal BEFORE any caller is built or invoked. ⛔ Not a silent zero-model run, and ⛔
+  // not a loosened plan: the caller who wants the synthesis asks for it with `--model <ns>`.
+  // An INJECTED caller (`options.call`) is an explicit seam that already declares model intent — the
+  // claims path reads it the same way (`wantModel = Boolean(options.call) || source === "model"`).
+  if (port === null && adapter.transport.mode === "model") {
+    const plan: SynthesisPlan = run.synthesis ?? DETERMINISTIC_SYNTHESIS;
+    if (plan.source !== "model") {
+      return finalise(root, run, "failed", {
+        now,
+        error: `deterministic-synthesis-unavailable: ${state.kind}: this run was accepted with a ${JSON.stringify(plan.source)} synthesis plan (zero model calls), but the ${state.kind} analyzer has no deterministic generator — its body exists only as model answers. Refusing BEFORE any caller invocation (⛔ no launch behind a deterministic manifest); prepare the run with --model <namespace> to ask for the synthesis.`,
+        report: null,
+        cancelled: false,
+        usage: run.usage,
+        startedAll,
+      });
+    }
+  }
   // (The production caller is built lazily below, inside the guarded block, so a run that never
   // reaches a shard never resolves a host.)
   try {
@@ -1807,6 +1898,8 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
           checkCancel,
           now,
           run,
+          // The RUN'S OWN controls (accepted `synthesis.limits`): attempt cap and wall budget.
+          limits: analyzerExecutionLimits(run.synthesis ?? DETERMINISTIC_SYNTHESIS, executionStartedAt),
           // ── EVERY ATTEMPT IS DURABLE BEFORE THE NEXT ONE STARTS ────────────────────────────
           // A retry used to be written only when the shard RETURNED, so a process that died
           // between a failed attempt and its retry left `ledger=0` on disk and the failed attempt

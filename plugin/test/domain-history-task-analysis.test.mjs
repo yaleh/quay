@@ -19,8 +19,9 @@
 //                        (`answer-omitted-relation`), publishes no artifact and moves no pointer.
 //   4 TASK-ONLY-SCOPE    the scope reading says task-only-interim with `fullGoalEstablished: false`,
 //                        the report keeps the five uncollected families `unimported` with NO count,
-//                        and the capability document still advertises no shipped domain generator
-//                        (an absence of an adapter is never advertised as presence).
+//                        and the capability document advertises the task-only generator as its OWN
+//                        operation while `run`/`publish` stay `unsupported` (a shipped capability is
+//                        never widened by an absence of collectors).
 //   5 PROVENANCE-LEDGER  the licence determination and the symbol ledger exist, every mapped
 //                        destination symbol is real, and the destination carries no verbatim source
 //                        line — OR (on a host without the source checkout) the checker says so by
@@ -30,6 +31,11 @@
 //   7 CHECKER-CAN-FAIL   the SAME checker exits 1 under each of its three injected control failures,
 //                        and the failing arm is the one that was injected (a criterion that cannot
 //                        fail is not a measurement).
+//   8 EXECUTION-CONTROLS the run's DECLARED controls reach the domain shards: `--no-model-synthesis`
+//                        refuses by NAME with zero launches, `--model-retries N` sets the shard's
+//                        attempt cap (0 ⇒ one attempt, malformed answer kept on the ledger), and
+//                        `--model-max-wall-ms N` stops before the next invocation while `0` stays
+//                        unlimited (2026-12-30 refutation C1–C3).
 //
 // Run: bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs
 //      (⛔ no test spawns a model, no test invokes a build, every workspace is an isolated mkdtemp)
@@ -918,6 +924,11 @@ test("14a the runtime's PRODUCTION launcher path generates the same artifact wit
     provider: "native",
     namespace: ws.namespace,
     analyzerKind: DOMAIN_KIND,
+    // THE MODEL INTENT, stated the way the CLI states it (`--model <ns>`): a model-transport
+    // generator is only reachable behind a `model` synthesis plan — a `deterministic` manifest is a
+    // per-run refusal (test 15a), because 「zero model calls」 and 「the body is the model's reading」
+    // cannot both be true. `maxWallMs: 0` = unlimited, `retries: 0` = one attempt per shard.
+    synthesis: { source: "model", role: "report-synthesizer", limits: { timeoutMs: 60_000, maxTurns: 3, concurrency: 1, retries: 0, maxWallMs: 0, retryBackoffMs: 0 } },
     domainHandoff: {
       snapshot,
       plan: plan.value,
@@ -1036,6 +1047,176 @@ test("14b the RUN's declared role/limits and the caller's spawn reach the analyz
   const artifact = RRS.readAnalyzerArtifact(ws.root, prepared.runId, A.validateDomainArtifact);
   assert.equal(artifact.state, "ok", JSON.stringify(artifact.issues ?? []));
   assert.equal(artifact.document.themes.items.length, FIXTURE.expected.themes.count);
+});
+
+// ══ 15. THE RUN'S DECLARED EXECUTION CONTROLS ARE HONOURED (2026-12-30 refutation C1–C3) ══════
+//
+// The three controls a `report run` already accepts were measured as NOT reaching the domain shards:
+// `--no-model-synthesis` still launched 3 calls behind a `deterministic` manifest, `--model-retries 0`
+// still asked the malformed shard twice, and `--model-max-wall-ms 1` still ran to completion. Each
+// arm below is a reading of the SHIPPING runtime, with a generated/fake caller (zero live models).
+
+/** The prepared domain run shared by the three arms: the SAME approved Q2 handoff, a synthesis plan
+ *  the caller states explicitly (`null` = the deterministic default, exactly what the CLI freezes when
+ *  `--no-model-synthesis` is given). */
+function prepareWithSynthesis(ws, synthesis) {
+  const snapshot = freezeBoundQ2(ws);
+  const source = S.domainSnapshotFrozenSource(snapshot);
+  const generator = A.resolveAnalyzerAdapter(S.defaultAnalyzerAdapters(), DOMAIN_KIND, source);
+  assert.equal(generator.ok, true);
+  const frozen = generator.value.buildFrozenInput(source);
+  assert.equal(frozen.ok, true);
+  const plan = generator.value.plan(frozen.value, { contextTokens: 120_000, outputReserveTokens: 16_000 });
+  assert.equal(plan.ok, true);
+  const prepared = S.prepareReportRun({
+    root: ws.root,
+    tasks: ws.tasks,
+    provider: "native",
+    namespace: ws.namespace,
+    analyzerKind: DOMAIN_KIND,
+    ...(synthesis ? { synthesis } : {}),
+    domainHandoff: {
+      snapshot,
+      plan: plan.value,
+      reference: { ref: snapshot.manifest.authority?.ref ?? null, refSha: snapshot.manifest.authority?.refSha ?? null },
+      protection: S.domainSnapshotProtection(snapshot),
+    },
+  });
+  return { prepared, snapshot };
+}
+
+/** A host-shaped answer document carrying the reply bytes this test wants the codec to judge. */
+function hostDocFor(argv, rawAnswer) {
+  return {
+    schema: "quay-report-model-call/v1",
+    ok: true,
+    callId: argv[argv.indexOf("--call-id") + 1],
+    kind: argv[argv.indexOf("--kind") + 1],
+    answerMode: "raw",
+    level: 0,
+    claims: [],
+    rawAnswer,
+    servedModel: "fixture-model-1",
+    declaredModel: null,
+    usage: { actualTokens: 33, inputTokens: 11, outputTokens: 22, cacheReadInputTokens: null, cacheCreationInputTokens: null, costUsd: null, source: "launcher" },
+    turns: 1,
+    stopReason: null,
+    terminal: "ok",
+    reason: null,
+    launcher: "fake",
+    argv,
+    promptChars: 0,
+    promptViaStdin: true,
+    wallMs: 1,
+    stdoutBytes: 0,
+    stderrTail: null,
+  };
+}
+
+test("15a an explicit zero-model plan never launches a domain synthesis (C1)", async () => {
+  const ws = makeWorkspace("zero-model");
+  makeFakeLauncher(ws.root);
+  const { prepared } = prepareWithSynthesis(ws, null);
+  assert.equal(prepared.run.synthesis.source, "deterministic", "the CLI's --no-model-synthesis freezes this plan");
+  let spawns = 0;
+  const result = await S.executeReportRun({
+    root: ws.root,
+    runId: prepared.runId,
+    spawn: async () => {
+      spawns += 1;
+      return { status: 0, stdout: "", stderr: "the zero-model run must never reach the host", error: null };
+    },
+  });
+  // ⛔ Refused BY NAME, before any caller exists: 「deterministic」 is the carrier that says this run
+  // spent no model call, and a domain synthesis cannot be produced without one.
+  assert.equal(result.run.phase, "failed");
+  assert.match(String(result.error), /deterministic-synthesis-unavailable/);
+  assert.equal(spawns, 0, "a deterministic manifest launched a synthesis");
+  const manifest = RM.readRun(ws.root, prepared.runId).run;
+  assert.equal(manifest.progress.modelCalls ?? 0, 0, "no invocation was recorded, and none was spent");
+  assert.equal(manifest.analyzer.shards?.invocations ?? 0, 0);
+  assert.equal(manifest.analyzer.publication ?? null, null, "a refused run published an artifact");
+  assert.equal(RRS.readAnalyzerArtifact(ws.root, prepared.runId, A.validateDomainArtifact).state, "absent");
+  assert.equal(LP.readAnalyzerLatest(ws.root, DOMAIN_KIND).state, "absent", "a refused run moved the kind pointer");
+});
+
+test("15b the run's declared retry policy bounds the shard, and the malformed answer is not re-asked (C2)", async () => {
+  const ws = makeWorkspace("retries-zero");
+  makeFakeLauncher(ws.root);
+  const limits = (retries) => ({ timeoutMs: 60_000, maxTurns: 3, concurrency: 1, retries, maxWallMs: 0, retryBackoffMs: 0 });
+  const { prepared } = prepareWithSynthesis(ws, { source: "model", role: "report-synthesizer", limits: limits(0) });
+
+  // EVERY shard is answered with the SAME malformed bytes: the first answer is what must be judged.
+  let spawns = 0;
+  const malformed = async (argv) => {
+    spawns += 1;
+    return { status: 0, stdout: JSON.stringify(hostDocFor(argv, "<<<not json>>>")) + "\n", stderr: "", error: null };
+  };
+  const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, hostArgv: HOST_ARGV, spawn: malformed });
+  assert.equal(result.run.phase, "failed", "a malformed reply published a run");
+  assert.match(String(result.error), /answer-malformed-json/);
+  assert.equal(spawns, 1, `--model-retries 0 re-asked the same shard (${spawns} invocations)`);
+  const manifest = RM.readRun(ws.root, prepared.runId).run;
+  assert.equal(manifest.progress.modelCalls, 1, "the run's declared policy is retries + 1 attempts");
+  const ledger = manifest.modelCalls ?? [];
+  assert.equal(ledger.length, 1);
+  assert.equal(ledger[0].status, "failed");
+  assert.equal(ledger[0].terminal, "answer-malformed-json");
+  assert.equal(RRS.readAnalyzerArtifact(ws.root, prepared.runId, A.validateDomainArtifact).state, "absent", "a failed shard published an artifact");
+  assert.equal(LP.readAnalyzerLatest(ws.root, DOMAIN_KIND).state, "absent");
+
+  // ── THE ANTI-REGRESSION HALF: an UNDECLARED cap keeps the documented default ────────────────
+  // The same malformed answer under the default `retries: 1` is asked TWICE (the legacy behaviour),
+  // so the arm above measures the RUN's policy rather than a lowered hard-coded ceiling.
+  const ws2 = makeWorkspace("retries-default");
+  makeFakeLauncher(ws2.root);
+  const second = prepareWithSynthesis(ws2, { source: "model", role: "report-synthesizer", limits: limits(1) });
+  let spawns2 = 0;
+  const result2 = await S.executeReportRun({
+    root: ws2.root,
+    runId: second.prepared.runId,
+    hostArgv: HOST_ARGV,
+    spawn: async (argv) => {
+      spawns2 += 1;
+      return { status: 0, stdout: JSON.stringify(hostDocFor(argv, "<<<not json>>>")) + "\n", stderr: "", error: null };
+    },
+  });
+  assert.equal(result2.run.phase, "failed");
+  assert.equal(spawns2, 2, `retries: 1 must still mean two attempts (got ${spawns2})`);
+  assert.equal((RM.readRun(ws2.root, second.prepared.runId).run.modelCalls ?? []).length, 2, "the retry spend is not on the ledger");
+});
+
+test("15c the run's declared wall budget stops the shard before the next invocation (C3)", async () => {
+  const ws = makeWorkspace("wall-budget");
+  makeFakeLauncher(ws.root);
+  // `--model-max-wall-ms 1`: the budget is already spent by the time the first shard would be asked.
+  const { prepared } = prepareWithSynthesis(ws, {
+    source: "model",
+    role: "report-synthesizer",
+    limits: { timeoutMs: 60_000, maxTurns: 3, concurrency: 1, retries: 0, maxWallMs: 1, retryBackoffMs: 0 },
+  });
+  let spawns = 0;
+  const result = await S.executeReportRun({
+    root: ws.root,
+    runId: prepared.runId,
+    hostArgv: HOST_ARGV,
+    spawn: async () => {
+      spawns += 1;
+      return { status: 0, stdout: "", stderr: "the wall budget was exceeded before this invocation", error: null };
+    },
+  });
+  assert.equal(result.run.phase, "failed", "a run that spent past its declared wall published");
+  assert.match(String(result.error), /WALL_BUDGET_EXCEEDED/);
+  assert.equal(spawns, 0, "the shard was launched past the declared wall budget");
+  const manifest = RM.readRun(ws.root, prepared.runId).run;
+  assert.equal(manifest.analyzer.shards.invocations ?? 0, 0, "a wall refusal is not an invocation");
+  const wallRecord = (manifest.modelCalls ?? []).find((record) => record.terminal === "WALL_BUDGET_EXCEEDED");
+  assert.ok(wallRecord, "the wall refusal left no ledger record");
+  assert.equal(wallRecord.status, "failed");
+  assert.equal(RRS.readAnalyzerArtifact(ws.root, prepared.runId, A.validateDomainArtifact).state, "absent");
+  assert.equal(LP.readAnalyzerLatest(ws.root, DOMAIN_KIND).state, "absent");
+  // `maxWallMs: 0` = UNLIMITED is the control: test 14b declares exactly that budget and runs all
+  // three shards to a published artifact, so 「0 is not a zero-millisecond budget」 is measured there.
 });
 
 // ══ 13. LEGACY ANTI-ROLLBACK ═════════════════════════════════════════════════════════════════

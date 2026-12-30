@@ -763,10 +763,10 @@ if (produced === null) {
   else {
     const domain = caps.document.kinds.find((kind) => kind.kind === "domain-history");
     const runOp = domain?.operations.find((operation) => operation.operation === "run");
-    if (runOp?.state !== "unsupported") problems.push(`the shipping capability document advertises domain run as ${JSON.stringify(runOp?.state)} — the shipping registry still carries no domain generator`);
+    if (runOp?.state !== "unsupported") problems.push(`the shipping capability document advertises domain run as ${JSON.stringify(runOp?.state)} — only the task-only operation is implemented, so the whole-family \`run\` must stay unsupported`);
   }
   if (problems.length === 0) {
-    pass("TASK-ONLY", "scope says task-only-interim with fullGoalEstablished=false; the report's coverage keeps goal/commit/event/attempt/session-ref at unimported with recordCount=null and a task-only diagnostic; a wider claim is refused by name; the shipping capability document still advertises no domain generator");
+    pass("TASK-ONLY", "scope says task-only-interim with fullGoalEstablished=false; the report's coverage keeps goal/commit/event/attempt/session-ref at unimported with recordCount=null and a task-only diagnostic; a wider claim is refused by name; the shipping capability document advertises only `run-task-only` and keeps the whole-family `run` unsupported");
   } else {
     fail("TASK-ONLY", "TASK-ONLY-MISMATCH", problems.slice(0, 4).join("; "), { problems });
   }
