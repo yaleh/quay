@@ -1,7 +1,7 @@
 ---
 id: AC-1103
 title: Q3：claims和领域分析共享报告运行管理且plan、缓存、恢复及latest按kind隔离
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-932
 criterion: node scripts/analysis/domain-history-runtime.mjs --check
@@ -15,6 +15,11 @@ statusLog:
     to: active
     actor: goal-cli
     reason: ""
+  - at: 2026-12-30T00:00:44.511Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
