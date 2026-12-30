@@ -16,6 +16,9 @@
 //      **例程自己结算**时清除；被调用方放弃的例程**不**清（它可能还在跑 —— 那正是会被孤儿化的东西）。
 //   ④ 集成：真 anchor reconcile —— 有在飞例程轮时**不**重启 anchor、日志点名该例程、`anchor.json` 的
 //      `refreshDeferred` 单列 `routineFileState` / `routines` / `routineStale`；负臂（pid 已死）⇒ 照旧刷新。
+//   ⑤ **声明自带界**（tasks/gap-meta-routineroundinflightrecord）：声明带 `watchdogDeadlineMs` ⇒ 推迟
+//      按**它自己的界**（可以越过全局 cap，这正是 meta 复核那一半边）；未声明界 ⇒ 逐字回到 cap 口径
+//      （今天的行为，判据因此能取假）。生产者一侧：`runRoutineWithWatchdog` 把**已解析的**看门狗界写进声明。
 //
 // ⚠️ 走**子进程 harness 直接 import 本 worktree 的 driver-anchor.ts**（与 driver-anchor.test.mjs 同法）：
 // `preferredAnchorKernel()` 优先主检出 ⇒ 经 `quay driver` 起的那条路结构上验不到本 worktree 对
@@ -400,4 +403,113 @@ test("AC1④负臂 — 声明是 residue（pid 已死）⇒ 照旧刷新，但�
   assert.ok(reading, `读数应为 no-inflight（实得 ${[...r.seen.keys()].join(",")}）`);
   assert.deepEqual(reading.routines, [], "评估过、确无在飞 ⇒ 空数组（⛔ null：null 是「没评估」）");
   assert.equal(reading.routineStale, 1, "残留计数照发（readers 能区分「没有」与「有残骸」）");
+});
+
+// ── ⑤ 声明**自带界**：推迟可以越过 cap（tasks/gap-meta-routineroundinflightrecord）──────────────────
+//
+// 缺陷（读数在任务体里）：例程声明第一版只有「我在飞」，**没有「我到几时为止」**⇒ 推迟判据的例程轴只能
+// 按全局 `anchor.refresh_defer_max_ms`（10 分钟）放行；而一轮 meta 复核的调用方看门狗界是**由判据条数
+// 派生**的（实测 `watchdogMs=7575000` ≈ 126 分钟）⇒ 推迟在 10 分钟到期，anchor 自刷新把仍在
+// during-criteria 的轮停掉（轮记录 `value.stop.by=anchor-kind-stop:self-refresh`，
+// `drivers.meta.consecutiveFailedRounds=4`）。修法 ⛔ 不是抬高那个字面量，而是**声明带上它已经解析出来的
+// 界**（`watchdogDeadlineMs`，与 dispatch 记录的 `timeoutDeadlineMs` 同形），判定按**各在飞项自己的界**：
+// 声明了 ⇒ 按它；没声明 ⇒ 按 cap（今天的行为）。
+//
+// 下面前两条判据互为负臂（同一份输入只改「有没有界」这一个量就翻面），第三条钉住**生产写入侧**。
+
+test("routine-declared-bound-defers-past-cap", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "routine-inflight-declared-bound-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const now = 1_000_000;
+  const capMs = 1_000;
+  const boundMs = 3_600_000; // 远比 cap 长（真实的 meta 轮界是分钟~小时量级，见文件头读数）
+  const deadline = now + boundMs;
+  // 走**真载体**（mark → read），⛔ 不手工拼 reading：字段在这条路上丢过一次，判据就只测了纯函数。
+  markRoutineRoundInflight(root, { kind: "meta", routine: "meta-review", startedAtMs: now, watchdogDeadlineMs: deadline });
+  const reading = readRoutineInflightClassified(root);
+  assert.equal(reading.status, "ok");
+  assert.deepEqual(reading.liveNames, ["meta:meta-review"]);
+  assert.equal(reading.entries[0].record.watchdogDeadlineMs, deadline, "声明自己的界必须穿过载体（mark → read）");
+
+  // 正臂：cap 早已到期（now+5s > now+1s），但声明的界还在 ⇒ **仍然推迟**，剩余预算来自那个界。
+  const pastCap = decideRefreshDefer({ reading: storeReading(0), routine: reading, capMs, deferSinceMs: now, nowMs: now + 5_000 });
+  assert.equal(pastCap.defer, true, "声明自带界 ⇒ 越过 cap 仍在推迟（正是本任务的修法）");
+  assert.equal(pastCap.state, "deferred-routine");
+  assert.equal(pastCap.remainingMs, deadline - (now + 5_000), "剩余预算来自**声明的界**（⛔ 不是 cap）");
+  assert.ok(pastCap.remainingMs > capMs, `越过 cap 的那一半必须真的可观测（剩余 ${pastCap.remainingMs} > cap ${capMs}）`);
+  // 界到期 ⇒ 放行：越过 cap ⛔ 不等于无界推迟（同一个上界，只是这个上界是**它自己的**）。
+  assert.equal(
+    decideRefreshDefer({ reading: storeReading(0), routine: reading, capMs, deferSinceMs: now, nowMs: deadline }).state,
+    "released-budget",
+    "声明的界到期 ⇒ 放行（⛔ 无界推迟）",
+  );
+
+  // 负臂（只改一个量就翻面）：同一条声明去掉界 ⇒ 同一时刻立刻回到 cap 口径（⛔ 越过 cap 不推迟）。
+  const unbounded = { ...reading, entries: reading.entries.map((e) => ({ ...e, record: { ...e.record, watchdogDeadlineMs: 0 } })) };
+  const flipped = decideRefreshDefer({ reading: storeReading(0), routine: unbounded, capMs, deferSinceMs: now, nowMs: now + 5_000 });
+  assert.equal(flipped.defer, false, "没有声明界 ⇒ 越过 cap 不推迟（撑长推迟的是那个界本身）");
+  assert.equal(flipped.state, "released-budget");
+});
+
+test("no-declared-bound-releases-at-cap", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "routine-inflight-no-bound-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const now = 1_000_000;
+  const capMs = 1_000;
+  // 不传 watchdogDeadlineMs（该 kind 不派生界 / 例程显式不设限时生产就是这个形状）。
+  markRoutineRoundInflight(root, { kind: "quality", routine: "architecture-review", startedAtMs: now });
+  const reading = readRoutineInflightClassified(root);
+  assert.equal(reading.entries[0].record.watchdogDeadlineMs, 0, "没给界 ⇒ 0（未声明），⛔ 不补一个看起来像界的值");
+
+  // 窗口内 ⇒ 推迟，预算逐字来自 cap 的剩余（今天的行为）。
+  const inside = decideRefreshDefer({ reading: storeReading(0), routine: reading, capMs, deferSinceMs: now, nowMs: now + 400 });
+  assert.equal(inside.state, "deferred-routine");
+  assert.equal(inside.remainingMs, capMs - 400, "没有声明界 ⇒ 预算逐字来自 cap");
+
+  // cap 到期 ⇒ 放行（⛔ 因为「某处有一条声明」而继续等）。
+  const atCap = decideRefreshDefer({ reading: storeReading(0), routine: reading, capMs, deferSinceMs: now, nowMs: now + capMs });
+  assert.equal(atCap.state, "released-budget", "没有声明界 ⇒ cap 到期即放行（今天的行为逐字保留）");
+  assert.equal(atCap.defer, false);
+});
+
+test("routine-inflight-record-carries-resolved-watchdog-bound", async (t) => {
+  const dirs = [];
+  t.after(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); });
+  /** 跑一轮只得一条例程的循环，交出例程体内读到的声明。 */
+  const runOnce = async (tag, routineWatchdogMs) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), `routine-inflight-bound-producer-${tag}-`));
+    dirs.push(root);
+    const seen = [];
+    const before = Date.now();
+    const code = await runResidentQualityGateLoop({
+      root, intervalMs: 1, once: true, maxRounds: null, roundLogFile: path.join(root, "quality-round.jsonl"),
+      runId: `routine-inflight-bound-${tag}`, json: false, kind: "meta",
+      routines: [{
+        name: "fixture-routine",
+        schedule: { kind: "interval", minutes: 0 },
+        run: async () => {
+          seen.push(readRoutineInflightClassified(root).entries[0]?.record ?? null);
+          return [{ name: "fixture-routine", value: { ok: true }, state: "verified" }];
+        },
+      }],
+      routineWatchdogMs,
+    });
+    assert.equal(code, 0, `${tag}: 一轮跑完正常退出`);
+    assert.equal(seen.length, 1, `${tag}: 例程跑了一次`);
+    return { record: seen[0], before, after: Date.now() };
+  };
+
+  // 正臂：生产路径必须把**已解析的**界写进声明（⛔ 永不带界 ⇒ 判定永远只能等到 cap）。
+  const watchdogMs = 45 * 60_000;
+  const bounded = await runOnce("bounded", watchdogMs);
+  assert.ok(bounded.record, "例程体内必须读得到自己的声明");
+  assert.ok(
+    bounded.record.watchdogDeadlineMs >= bounded.before + watchdogMs && bounded.record.watchdogDeadlineMs <= bounded.after + watchdogMs,
+    `声明的界 = 本轮起点 + 解析出的 watchdogMs（实得 ${bounded.record.watchdogDeadlineMs}，` +
+      `期望 ${bounded.before + watchdogMs}..${bounded.after + watchdogMs}）`,
+  );
+
+  // 负臂：显式不设限（Infinity）⇒ 0 = 未声明 ⇒ 判定回落到 cap（⛔ 把 Infinity 写进 JSON：它会变成 null）。
+  const unbounded = await runOnce("unbounded", Infinity);
+  assert.equal(unbounded.record.watchdogDeadlineMs, 0, "显式不设限 ⇒ 未声明界（读侧回落到 cap）");
 });

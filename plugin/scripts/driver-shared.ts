@@ -596,8 +596,16 @@ export function readDispatchStoreClassified(
 // 它的**第二份并列输入**（与 dispatch store 共用同一个预算窗口 `anchor.refresh_defer_max_ms`）。
 //
 // 载体形状（gitignored 运行时状态，与 worker-dispatch.json 同族）：
-//   { schema: "routine-round-inflight/v1", entries: [{kind, routine, pid, startedAtMs}] }
+//   { schema: "routine-round-inflight/v1", entries: [{kind, routine, pid, startedAtMs, watchdogDeadlineMs}] }
 //   · 写者：`quality-gate-driver.ts#runRoutineWithWatchdog`——三个例程型 kind **共用**的那一处；
+//
+// 为什么带 `watchdogDeadlineMs`（tasks/gap-meta-routineroundinflightrecord）：第一版声明**只有**
+// 「我在飞」，没有「我到几时为止」。于是推迟判据的例程轴只能按全局 `anchor.refresh_defer_max_ms`
+// （10 分钟）放行，而一轮 meta 复核的调用方看门狗界是**由判据条数派生**的（实测 `watchdogMs`
+// = 7 575 000ms ⇒ ~126 分钟）⇒ 推迟在 10 分钟到期，anchor 自刷新把仍在 during-criteria 的轮停掉
+// （轮记录 `value.stop.by=anchor-kind-stop:self-refresh`，`drivers.meta.consecutiveFailedRounds=4`）。
+// 修法不是抬高那个字面量，而是让**声明自己带界**：`watchdogDeadlineMs` = 声明者已解析的看门狗截止
+// （绝对时刻，与 dispatch 记录的 `timeoutDeadlineMs` 同形、同口径），`0` = 未声明（此时仍按全局 cap）。
 //   · 清除者：**例程自己结算**时（`runP` settle），⛔ 不在「调用方放弃等待」时清：被看门狗放弃的
 //     例程可能还在跑，它正是自刷新会孤儿化的那个东西。
 //   · 读者：`driver-anchor.ts` 的 reconcile（推迟判定）。
@@ -613,12 +621,17 @@ export const ROUTINE_ROUND_INFLIGHT_REL = ".quay/routine-round-inflight.json";
 /** 载体的稳定版本标记（同 worker-dispatch-record/v1 的手法：⛔ 不用字段形状猜版本）。 */
 export const ROUTINE_ROUND_INFLIGHT_SCHEMA = "routine-round-inflight/v1";
 
-/** 一条在飞声明：哪一 kind 的哪一条例程、由哪个进程承载、何时开始。 */
+/** 一条在飞声明：哪一 kind 的哪一条例程、由哪个进程承载、何时开始、**最晚到几时**。 */
 export interface RoutineRoundInflightRecord {
   kind: string;
   routine: string;
   pid: number;
   startedAtMs: number;
+  /** 声明者**已解析**的看门狗截止（绝对 epoch ms）—— 与 dispatch 记录的 `timeoutDeadlineMs` 同形：
+   *  `> 0` = 这条声明自带界；`0` = 未声明（例程显式不设限 / 该 kind 不派生界）⇒ 推迟判据回落到全局
+   *  `anchor.refresh_defer_max_ms`。⛔ 不存**相对**毫秒：读侧的墙钟基准与写侧不同（硬规则 4c：这个量
+   *  要穿过「进程 → 盘 → 另一个进程」三层，绝对时刻是唯一在各层都取得到的形态）。 */
+  watchdogDeadlineMs: number;
 }
 
 /** 一条声明的只读判定。`not-evaluated` 只出现在**记录本身结构不可读**时（缺 kind/routine/pid）。 */
@@ -678,6 +691,12 @@ function readRoutineInflightRaw(file: string): RoutineRoundInflightRecord[] | nu
       routine: typeof v.routine === "string" ? v.routine : "",
       pid: typeof v.pid === "number" && Number.isFinite(v.pid) ? v.pid : 0,
       startedAtMs: typeof v.startedAtMs === "number" && Number.isFinite(v.startedAtMs) ? v.startedAtMs : 0,
+      // ⚠️ 本函数是 mark/clear **改写**载体时的读回路径：这里漏一个字段，别人的声明就会在「另一个人
+      // mark 一条」时被静默截断成「未声明界」（写侧丢量 = 读侧看不见，且与「本来就没声明」同形）。
+      watchdogDeadlineMs:
+        typeof v.watchdogDeadlineMs === "number" && Number.isFinite(v.watchdogDeadlineMs) && v.watchdogDeadlineMs > 0
+          ? v.watchdogDeadlineMs
+          : 0,
     });
   }
   return out;
@@ -688,15 +707,21 @@ function readRoutineInflightRaw(file: string): RoutineRoundInflightRecord[] | nu
  *  代价（一次自刷新可能看不见它）由调用方预算封顶。 */
 export function markRoutineRoundInflight(
   root: string,
-  input: { kind: string; routine: string; pid?: number; startedAtMs?: number },
+  input: { kind: string; routine: string; pid?: number; startedAtMs?: number; watchdogDeadlineMs?: number },
 ): void {
   const file = routineRoundInflightFile(root);
   const pid = typeof input.pid === "number" && Number.isFinite(input.pid) ? input.pid : process.pid;
   const startedAtMs =
     typeof input.startedAtMs === "number" && Number.isFinite(input.startedAtMs) ? input.startedAtMs : Date.now();
+  // 未给 / 非有限 / ≤0 ⇒ 0（未声明界）——⛔ 不写一个「看起来像界」的值：`0` 与「有一个界」在推迟
+  // 判据里走**不同**的分支（前者回落全局 cap，后者按自己的截止），所以缺值不得被补成别的数。
+  const watchdogDeadlineMs =
+    typeof input.watchdogDeadlineMs === "number" && Number.isFinite(input.watchdogDeadlineMs) && input.watchdogDeadlineMs > 0
+      ? input.watchdogDeadlineMs
+      : 0;
   const existing = readRoutineInflightRaw(file) ?? [];
   const next = existing.filter((e) => !(e.kind === input.kind && e.routine === input.routine && e.pid === pid));
-  next.push({ kind: input.kind, routine: input.routine, pid, startedAtMs });
+  next.push({ kind: input.kind, routine: input.routine, pid, startedAtMs, watchdogDeadlineMs });
   try {
     writeJsonAtomic(file, { schema: ROUTINE_ROUND_INFLIGHT_SCHEMA, entries: next });
   } catch {
@@ -777,6 +802,12 @@ export function readRoutineInflightClassified(root: string): RoutineInflightRead
         routine,
         pid,
         startedAtMs: typeof v.startedAtMs === "number" && Number.isFinite(v.startedAtMs) ? v.startedAtMs : 0,
+        // 缺失 / 非有限 / ≤0 ⇒ 0 = **未声明界**（老版本载体没有这个字段，读侧必须仍能判：⛔ 不因为
+        // 字段缺席就把这条声明读成「没有在飞」）。非零 ⇒ 该声明自带截止。
+        watchdogDeadlineMs:
+          typeof v.watchdogDeadlineMs === "number" && Number.isFinite(v.watchdogDeadlineMs) && v.watchdogDeadlineMs > 0
+            ? v.watchdogDeadlineMs
+            : 0,
       },
       state: pidAlive(pid) ? "live" : "residue",
     });

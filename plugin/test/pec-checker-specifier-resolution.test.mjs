@@ -49,8 +49,10 @@ import {
   PROJECTION_REL,
   PROJECTION_REQUIRED_TARGETS,
   REPORT_UI_REL,
+  STATE,
   judgeProjectionImports,
   judgeReaderDirection,
+  resolveNodes,
   resolvedRelativeEdges,
 } from "../../scripts/analysis/pec-008-009-projection-scale.mjs";
 
@@ -268,4 +270,52 @@ test("target-missing: one stale constant is reported as target-missing (with the
   const violation = judgeProjectionImports({ source: PROJECTION_SOURCE.split(MASKED_CONTRACT_SPEC).join(PRE_MOVE_PROJECTION_CONTRACT), nodes: NODES });
   assert.notEqual(armA.problems[0], violation.problems[0]);
   assert.equal(violation.targetMissing.length, 0);
+});
+
+// ── 8. INSTRUMENT FAILURE IS BLOCKING (gap-pec008-resolver-failure-reads-as-pass) ────────────
+//
+// `resolveNodes()` returned a NON-blocking `not-evaluated` when `git ls-files` threw, and the exit
+// code is driven only by blocking readings — so a checker that could not enumerate its input
+// printed `verdict: pass (exit 0)`, indistinguishable from "all 25 arms looked and were clean"
+// (硬规则 3b). The two arms that resolve imports honestly said `… this arm did not look` while the
+// summary said pass; AC-1092's criterion is this script ALONE, so nothing else caught it.
+//
+// The repair keeps the STATE (`not-evaluated`, never `fail`: `1374fe9e5` fixed the opposite
+// direction, where an enumeration failure was printed as "the module stopped importing") and makes
+// it BLOCKING, so the VERDICT changes instead of the value.
+
+test("--check on an injection surface where git cannot be spawned exits 3 (blocking), and is not read as a module violation", () => {
+  // The injection is the production failure mode itself, not a fixture: `gitLsFiles` shells out to
+  // `git`, so an environment without it on PATH makes enumeration throw exactly as a moved/packed
+  // checkout, a non-git root, or a host without git would.
+  const run = spawnSync(process.execPath, [CHECKER_008_009, "--check"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    timeout: 300_000,
+    env: { ...process.env, PATH: "/nonexistent" },
+  });
+  const stdout = run.stdout ?? "";
+  const stderr = run.stderr ?? "";
+  // RED BEFORE THE REPAIR: status 0, `not-evaluated=2 (blocking=0)`, `verdict: pass`.
+  assert.equal(run.status, 3, `checker exited ${run.status} with git unavailable — an instrument failure must not report pass\n${stdout}\n${stderr}`);
+  assert.match(stdout, /^summary: .*\bnot-evaluated=[1-9]\d* \(blocking=[1-9]\d*\)/m, "the arms that could not look were not reported as BLOCKING");
+  assert.match(stdout, /^verdict: not-evaluated/m);
+  assert.ok(!/^\s*\[fail\]/m.test(stdout), `an enumeration failure must not be reported as a module violation:\n${stdout}`);
+  assert.match(stdout, /\[not-evaluated\] pec-008:no-redeclaration — cannot enumerate repo modules/, "the unlooked arm no longer says why it did not look");
+});
+
+test("resolveNodes(): a throwing enumerator yields a BLOCKING not-evaluated and never a (silently empty) node set", () => {
+  const failed = resolveNodes({ lsFiles: () => { throw new Error("git ls-files unavailable (injected by the test)"); } });
+  assert.equal(failed.nodes, undefined, "a failed enumeration must not hand back a node set — an empty set resolves every specifier to null");
+  assert.ok(failed.unevaluated, "resolveNodes() did not report the failure at all");
+  assert.equal(failed.unevaluated.state, STATE.NOT_EVALUATED, "an enumeration failure must not borrow the module-violation state");
+  assert.equal(failed.unevaluated.blocking, true, "an instrument failure that does not block reads exactly like 'looked and was clean'");
+  assert.match(failed.unevaluated.detail, /cannot enumerate repo modules .*git ls-files unavailable/, "the reading must name the instrument failure it came from");
+});
+
+test("resolveNodes(): the production path (no seam) still enumerates the real checkout", () => {
+  const ok = resolveNodes();
+  assert.ok(ok.nodes instanceof Set, "the default enumerator did not produce a node set");
+  assert.ok(ok.nodes.has(PROJECTION_REL), `production node set misses ${PROJECTION_REL} — the seam default is not gitLsFiles`);
+  assert.equal(ok.unevaluated, undefined);
 });

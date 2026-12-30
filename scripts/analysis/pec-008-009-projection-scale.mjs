@@ -453,7 +453,12 @@ async function asyncArm(name, fn) {
 
 const pass = (detail) => ({ state: STATE.PASS, detail });
 const fail = (detail) => ({ state: STATE.FAIL, detail });
-const notEvaluated = (detail, blocking = false) => ({ state: STATE.NOT_EVALUATED, detail, blocking });
+// Fail-closed default (硬规则 3b): a reading that did not look BLOCKS the verdict unless its own
+// producer declares the absence is by design (the declaration-style segment gate in `run()` says
+// `blocking: false` explicitly, because a segment that has not landed is not an instrument fault).
+// The opposite default let an enumeration failure print `verdict: pass` next to two arms that said
+// "did not look" — the two facts shared one output shape.
+const notEvaluated = (detail, blocking = true) => ({ state: STATE.NOT_EVALUATED, detail, blocking });
 
 // ── RESOLVED-TARGET JUDGMENT (AC-1096) ──────────────────────────────────────────────────────
 //
@@ -515,12 +520,19 @@ export function judgeResolvedImport({ edges, fromRel, targetRel, targetExists = 
   };
 }
 
-/** The node set for resolution, or a NOT-EVALUATED reading when the modules cannot be enumerated:
- *  with no node set every specifier resolves to null and the arms would report "does not import" for
- *  every module — a false red of exactly the kind this file is being repaired for. */
-function resolveNodes() {
+/** The node set for resolution, or a BLOCKING NOT-EVALUATED reading when the modules cannot be
+ *  enumerated: with no node set every specifier resolves to null and the arms would report "does
+ *  not import" for every module — a false red of exactly the kind this file is being repaired for.
+ *  BLOCKING, because the failure is the INSTRUMENT's (git could not enumerate the checkout), not a
+ *  fact about the modules: a caller that cannot distinguish "could not look" from "looked and it
+ *  was clean" has no reading at all (硬规则 3b), and AC-1092's criterion is this script alone, so
+ *  nothing downstream would catch it. State stays `not-evaluated` (never `fail`): `1374fe9e5` fixed
+ *  the direction where an instrument failure was printed as "the module stopped importing".
+ *  `lsFiles` is injectable ONLY so a test drives this very failure path (a re-implementation in the
+ *  test would prove nothing about resolveNodes); the default is the production enumerator. */
+export function resolveNodes({ lsFiles = gitLsFiles } = {}) {
   try {
-    return { nodes: new Set(gitLsFiles(REPO_ROOT)) };
+    return { nodes: new Set(lsFiles(REPO_ROOT)) };
   } catch (err) {
     return { unevaluated: notEvaluated(`cannot enumerate repo modules (${err && err.message}) — the import targets could not be resolved, so this arm did not look`) };
   }

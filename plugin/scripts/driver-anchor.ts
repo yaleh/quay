@@ -274,6 +274,10 @@ export interface AnchorRefreshDeferReading {
   routines: string[] | null;
   /** 残留声明数（pid 已死）：**不**推迟，但计数照发。`null` = 那一轴没有可用的评估。 */
   routineStale: number | null;
+  /** 在飞例程里**最早**的一条自己声明的截止（ISO）；`null` = 没有在飞例程声明界（⇒ 例程轴按 `capMs`）。
+   *  单列的理由：推迟可以**越过** `capMs` 的正是这一种情形，读方必须能看出「是谁的界把这一趟撑长了」
+   *  （⛔ 只给一个 remaining 数 ⇒ 与「cap 还很大」同形）。 */
+  routineBoundUntil: string | null;
   /** 本 anchor 生效的推迟上限（ms；0 = 推迟关闭，见 drivers.yml `anchor.refresh_defer_max_ms`）。 */
   capMs: number;
   /** 本轮推迟窗口的起点（ISO）；不在推迟窗口 ⇒ null。 */
@@ -284,8 +288,11 @@ export interface AnchorRefreshDeferReading {
 }
 
 /** 推迟判定（纯函数，⛔ 不做 IO）。入参 `reading` 必须来自 `readDispatchStoreClassified`（唯一判定）；
- *  `routine` 必须来自 `readRoutineInflightClassified`（唯一判定）——两份输入**共用**同一个预算窗口
- *  （`capMs` + `deferSinceMs`），⛔ 没有第二个字面量。
+ *  `routine` 必须来自 `readRoutineInflightClassified`（唯一判定）——两份输入**共用**同一个窗口起点
+ *  （`deferSinceMs`）与同一条 cap 回落，⛔ 没有第二个字面量、也没有第二套推迟。
+ *
+ *  上界的算术见函数体：**每条在飞项按它自己声明的截止**，没声明的才用 `capMs`（例程 → 越过 cap 是
+ *  合法的，见 `gap-meta-routineroundinflightrecord`）。
  *
  *  ⚠️ `routine` 缺席 = 调用方本趟没有读那一轴（与 `routineFileState: "not-read"` 同义），不是「确无」。
  *  它缺席时判定逐字退回 dispatch-store 单轴（既有单元用例因此不受影响）。 */
@@ -318,19 +325,46 @@ export function decideRefreshDefer(input: {
   // 推迟被关闭（未配置 / 显式 0）：如实报「有条目而不等」，⛔ 不报成 no-inflight（没有在飞是假话）。
   if (!(input.capMs > 0)) return proceed("released-budget");
   const since = input.deferSinceMs ?? input.nowMs;
-  // 两个上界取更小者：全局 cap 的剩余 vs 派发记录自身的超时截止（记录无截止 ⇒ 用 cap）。
-  // 例程声明**不**自带截止（例程的界是看门狗，属于 kind 循环，不在本载体的契约里）⇒ 例程轴只受 cap。
   const capRemaining = input.capMs - (input.nowMs - since);
-  let deadlineRemaining = input.capMs;
-  if (storeOk) {
+  // ── 每个在飞项**自己的**界（tasks/gap-meta-routineroundinflightrecord）──────────────────────────
+  //
+  // 旧形状：`remainingMs = min(capRemaining, 派发记录的 timeoutDeadlineMs)`，而例程声明**不**自带截止
+  // ⇒ 例程轴只能按全局 cap（10 分钟）放行。一轮 meta 复核的界由判据条数派生（实测 7 575 000ms ≈ 126
+  // 分钟）⇒ 推迟在 10 分钟到期、anchor 自刷新把仍在 during-criteria 的轮停掉
+  // （`value.stop.by=anchor-kind-stop:self-refresh`，`drivers.meta.consecutiveFailedRounds=4`）。
+  //
+  // 新形状：**一条在飞项的上界是它自己声明的截止**（例程 = `watchdogDeadlineMs`，派发 = `timeoutDeadlineMs`），
+  // 只有**没声明**的项才回落到 cap。总体 = 各在飞项上界的最小值 ⇒ 「等到最晚结束的那一项，但一秒也不多等」。
+  // ⛔ 这不是抬高字面量：cap 仍是「没声明界的项」的界（硬规则 4 推论二——一个只为今天这一例
+  // 调大的数会在下一次换 kind 时又变成闸）。
+  //
+  // ⚠️ 派发轴保留它**既有的** `min(cap, 记录截止)`：那条 cap 行为是 drivers.yml 里写明的策略
+  // （「与派发记录的 timeoutDeadlineMs 取更小者」），本轮不授权改它；例程轴之所以能越过 cap，是因为
+  // 例程的界**本来就**由它自己的看门狗派生，而那个值合法地大于共享窗口。两条轴共用同一个窗口起点
+  // （`since`）与同一条 cap 回落，⛔ 没有第二个字面量、也没有第二套推迟。
+  const capFallback = Math.max(0, capRemaining);
+  const bounds: number[] = [];
+  if (storeInFlight) {
+    let dispatchRemaining = input.capMs;
     for (const e of input.reading.entries) {
       const dl = e.record?.timeoutDeadlineMs;
       if (typeof dl === "number" && Number.isFinite(dl) && dl > 0) {
-        deadlineRemaining = Math.min(deadlineRemaining, dl - input.nowMs);
+        dispatchRemaining = Math.min(dispatchRemaining, dl - input.nowMs);
       }
     }
+    // 派发轴既有口径：窗口剩余与记录截止取更小者（记录无截止 ⇒ cap）。窗口已到期 ⇒ capRemaining ≤ 0。
+    bounds.push(Math.min(capRemaining, dispatchRemaining));
   }
-  const remainingMs = Math.min(capRemaining, deadlineRemaining);
+  if (routine && routineOk) {
+    for (const e of routine.entries) {
+      // residue 不推迟（承载进程已不在）；它与 live 的区别在读数里单列，⛔ 不在这里合并。
+      if (e.state !== "live") continue;
+      const dl = e.record?.watchdogDeadlineMs;
+      bounds.push(typeof dl === "number" && Number.isFinite(dl) && dl > 0 ? dl - input.nowMs : capFallback);
+    }
+  }
+  const remainingMs = bounds.length > 0 ? Math.min(...bounds) : capFallback;
+
   // ⚠️ `remainingMs <= 0` ⇒ 放行（接管兜底）。`deferSinceMs` 保留：读方仍能看到「这次推迟从何时开始」。
   if (remainingMs <= 0) return { defer: false, state: "released-budget", deferSinceMs: since, remainingMs };
   // 两轴同时在飞 ⇒ 报 `deferred-routine`（**点名**例程的那一态）：store 的条目数/分类计数仍在读数里
@@ -341,6 +375,21 @@ export function decideRefreshDefer(input: {
     deferSinceMs: since,
     remainingMs,
   };
+}
+
+/** 在飞例程里**最早**的一条自己声明的截止（ISO）；没有任何一条声明 ⇒ null。
+ *
+ *  纯函数、⛔ 不做 IO：`routineBoundUntil` 只是把 `decideRefreshDefer` 已经用过的那个量**发布**出来
+ *  （读数与判定同源，⛔ 不各自解析一遍载体——两份解析会漂移，且漂移只在「推迟该不该放行」上显形）。 */
+export function routineBoundUntilIso(routine: RoutineInflightReading | null | undefined): string | null {
+  if (!routine || routine.status !== "ok") return null;
+  let earliest = 0;
+  for (const e of routine.entries) {
+    if (e.state !== "live") continue;
+    const dl = e.record?.watchdogDeadlineMs;
+    if (typeof dl === "number" && Number.isFinite(dl) && dl > 0 && (earliest === 0 || dl < earliest)) earliest = dl;
+  }
+  return earliest > 0 ? new Date(earliest).toISOString() : null;
 }
 
 // ── 停机等待的上界 = 派发记录自己声明的截止（gap-anchor-refresh-loses-inflight-worker-round）──────
@@ -1426,7 +1475,7 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   let refreshDeferSinceMs: number | null = null;
   let refreshDeferredReading: AnchorRefreshDeferReading = {
     state: "no-refresh-requested", fileState: "not-read", entries: null, live: null, residue: null,
-    routineFileState: "not-read", routines: null, routineStale: null,
+    routineFileState: "not-read", routines: null, routineStale: null, routineBoundUntil: null,
     capMs: refreshDeferMaxMs, deferSince: null, remainingMs: null, at: new Date().toISOString(),
   };
   // 推迟读数只在**结局变化**时打一行（同 `staleBundleLogged`/`lastUndeclaredLogged` 的手法，⛔ 不刷屏）。
@@ -1888,6 +1937,7 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
           routineFileState: routineReading ? routineReading.fileState : "not-read",
           routines: routineReading && routineReading.status === "ok" ? routineReading.liveNames : null,
           routineStale: routineReading && routineReading.status === "ok" ? routineReading.residue : null,
+          routineBoundUntil: routineBoundUntilIso(routineReading),
           capMs: refreshDeferMaxMs,
           deferSince: d.deferSinceMs !== null ? new Date(d.deferSinceMs).toISOString() : null,
           remainingMs: d.remainingMs,
@@ -1898,7 +1948,12 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
         if (d.state !== "no-inflight" && logKey !== lastRefreshDeferLogged) {
           lastRefreshDeferLogged = logKey;
           const budget =
-            d.remainingMs !== null ? `remaining=${d.remainingMs}ms of cap=${refreshDeferMaxMs}ms` : `cap=${refreshDeferMaxMs}ms`;
+            (d.remainingMs !== null ? `remaining=${d.remainingMs}ms of cap=${refreshDeferMaxMs}ms` : `cap=${refreshDeferMaxMs}ms`) +
+            // 推迟**越过** cap 的唯一合法情形必须自证：把「是谁的界撑长了这一趟」写在同一行里
+            // （⛔ 只给 remaining ⇒ 读方无从区分「cap 还很大」与「例程自带更长的界」）。
+            (refreshDeferredReading.routineBoundUntil !== null
+              ? ` (routine declared bound until ${refreshDeferredReading.routineBoundUntil} — exceeds cap by design)`
+              : "");
           if (d.state === "deferred-routine") {
             // 点名：哪一 kind 的哪一条例程在飞（`<kind>:<routine>`）。这就是旧判据结构上看不见的那一批。
             const names = refreshDeferredReading.routines ?? [];
@@ -1944,7 +1999,7 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
       } else {
         refreshDeferredReading = {
           state: "no-refresh-requested", fileState: "not-read", entries: null, live: null, residue: null,
-          routineFileState: "not-read", routines: null, routineStale: null,
+          routineFileState: "not-read", routines: null, routineStale: null, routineBoundUntil: null,
           capMs: refreshDeferMaxMs, deferSince: null, remainingMs: null, at: new Date(nowMs).toISOString(),
         };
         lastRefreshDeferLogged = null;
