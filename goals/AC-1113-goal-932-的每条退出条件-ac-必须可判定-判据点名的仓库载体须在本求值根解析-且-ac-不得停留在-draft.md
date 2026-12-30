@@ -1,7 +1,7 @@
 ---
 id: AC-1113
 title: GOAL-932 的每条退出条件 AC 必须可判定：判据点名的仓库载体须在本求值根解析，且 AC 不得停留在 draft——否则五条退出条件可以永久为暗
-status: draft
+status: active
 kind: criterion
 goal: GOAL-932
 criterion: "node -e 'const fs=require(\"fs\"),path=require(\"path\");const
@@ -47,4 +47,15 @@ origin: "readings `criteria` rows AC-1101..AC-1109 (all goal:GOAL-932, titled
   this only for GOAL-927; AC-1066/AC-1067 are hard-scoped to GOAL-927/GOAL-926),
   so nothing currently distinguishes 'unbuilt' from 'unmeasurable' for this
   goal."
+activatedAt: 2026-12-30T05:45:22.318Z
+statusLog:
+  - at: 2026-12-30T05:45:22.318Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-30T05:45:22.318Z
 ---
