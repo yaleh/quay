@@ -466,14 +466,19 @@ quay report capabilities [--kind <report-claims|domain-history>] [--json]
           "note": "This probe advertises the domain kind honestly (contract yes, generator no)."
         },
         {
+          "operation": "run-task-only",
+          "state": "implemented",
+          "note": "The task-only interim synthesis ships: prompts/codec/global reduce behind the one report runtime, bound per run to an approved authority-aware artifact. `goal`/`commit`/`event`/`attempt`/`session-ref` are NOT collected, so its output states task-only-interim coverage and cannot be read as full-goal evidence."
+        },
+        {
           "operation": "run",
           "state": "unsupported",
-          "note": "No domain-history generator ships at the contract stage — the shared report runtime and the task-theme synthesis cohort tasks register it; until then a run request is refused by name, never answered with an empty report."
+          "note": "No FULL domain-history generator ships — five of the six source families have no collector at this stage; a full run is refused by name, never answered with an empty report."
         },
         {
           "operation": "publish",
           "state": "unsupported",
-          "note": "A domain report cannot be published before it can be generated."
+          "note": "A full domain report cannot be published before it can be generated; the task-only artifact is written by the shared runtime's own publication path."
         }
       ],
       "sources": [

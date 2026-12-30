@@ -648,7 +648,7 @@ if (produced === null) {
   // ⑪–⑳: judged by the synthesized decode/reduce
   const unitDecoded = units.map((unit) => {
     const decoded = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: rawFor(unit.shardId) });
-    return ok(decoded) ? { unitId: decoded.value.unitId, taskIds: unit.taskIds, relations: decoded.value.relations } : null;
+    return ok(decoded) ? { unitId: decoded.value.unitId, taskIds: unit.taskIds, answer: decoded.value } : null;
   });
   const unitsUsable = unitDecoded.every((entry) => entry !== null);
   const synthesisCases = [
@@ -816,6 +816,321 @@ if (produced === null) {
     if (problems.length === 0) pass("CONTROL-SEMANTIC-FIELD", `removing a proposed theme's title+summary (and re-sealing the identity, so the ONLY defect is the payload) is refused by name: theme-payload-missing`);
   }
   if (problems.length > 0) fail("CONTROL-SEMANTIC-FIELD", "SEMANTIC-FIELD-NOT-REJECTED", problems.join("; "), { problems });
+}
+
+// ── GENERATION (production-shaped, reachable, zero live calls) ──────────────────────────────
+//
+// ⛔ The arm the first landing was missing: a recorded REPLAY proves the corpus/prompt/codec/reduce
+// work, but it does NOT prove Quay can GENERATE. Here the SAME approved Q2 flow runs with NO
+// recorded replies at all — the adapter comes from the RUNTIME'S DEFAULT registry (a per-run
+// generator, ⛔ not one this script constructed), its transport is `model`, and the model answers are
+// supplied by an injected caller (the existing `ExecuteRunOptions.call` seam) that reports
+// `invocations: 0`. Generation path exercised end to end, zero live model calls.
+if (produced === null) {
+  fail("GENERATION", "GENERATION-NOT-EVALUATED", "no approved corpus was produced (⛔ not a pass)");
+} else {
+  const problems = [];
+  let detail = null;
+  try {
+    const ws = makeWorkspace("generation");
+    const snapshot = freezeBoundQ2(ws);
+    const source = SVC.domainSnapshotFrozenSource(snapshot);
+    // ① THE RUNTIME'S OWN DEFAULT REGISTRY — ⛔ not a registry this script filled.
+    const shipping = SVC.defaultAnalyzerAdapters();
+    const resolved = A.resolveAnalyzerAdapter(shipping, "domain-history", source);
+    if (!ok(resolved)) throw new Error(`the default registry did not resolve the generator: ${JSON.stringify(resolved)}`);
+    const generator = resolved.value;
+    if (generator.implementation !== "model") problems.push(`the generator's implementation is ${JSON.stringify(generator.implementation)}, not model`);
+    if (generator.transport?.mode !== "model") problems.push(`the generator's transport is ${JSON.stringify(generator.transport?.mode)}, not model`);
+    if (generator.call !== null) problems.push("the shipping generator carries its own caller — a run could not tell an injected caller from a launcher");
+    const frozen = generator.buildFrozenInput(source);
+    if (!ok(frozen)) throw new Error(`the generator refused its own source: ${JSON.stringify(frozen)}`);
+    const acceptedPlan = generator.plan(frozen.value, { contextTokens: 120_000, outputReserveTokens: 16_000 });
+    if (!ok(acceptedPlan)) throw new Error(`the generator refused the plan: ${JSON.stringify(acceptedPlan)}`);
+    // ② PREPARE through the runtime with NO adapter registry of our own and NO recorded replies.
+    const prepared = SVC.prepareReportRun({
+      root: ws.root,
+      tasks: ws.tasks,
+      provider: "native",
+      namespace: namespaceFor(ws.root),
+      analyzerKind: "domain-history",
+      domainHandoff: {
+        snapshot,
+        plan: acceptedPlan.value,
+        reference: { ref: snapshot.manifest.authority?.ref ?? null, refSha: snapshot.manifest.authority?.refSha ?? null },
+        protection: SVC.domainSnapshotProtection(snapshot),
+      },
+    });
+    // ③ EXECUTE with a FAKE caller: the recorded bytes, announced as no invocation.
+    const recorded = rawReplies();
+    let calls = 0;
+    const fakeCall = async (request) => {
+      calls += 1;
+      const shardId = String(request.id).slice(String(request.id).indexOf(":") + 1);
+      const text = recorded.get(shardId);
+      return { text: text ?? null, attempts: 1, invocations: 0, reused: false, servedModel: null, terminal: "ok" };
+    };
+    const result = await SVC.executeReportRun({ root: ws.root, runId: prepared.runId, call: fakeCall });
+    if (result.run.phase !== "succeeded") throw new Error(`the generation run ended ${result.run.phase}: ${result.error}`);
+    const artifact = RRS.readAnalyzerArtifact(ws.root, prepared.runId, A.validateDomainArtifact);
+    if (artifact.state !== "ok") throw new Error(`the generation run published no artifact (${artifact.state})`);
+    const manifest = MAP.readRun(ws.root, prepared.runId).run;
+    if (manifest.analyzer?.transport?.mode !== "model") problems.push(`the manifest names transport ${JSON.stringify(manifest.analyzer?.transport?.mode)}, not model`);
+    if (manifest.progress?.modelCalls !== 0) problems.push(`the fake caller spent ${JSON.stringify(manifest.progress?.modelCalls)} model call(s) — it reports invocations:0`);
+    if (calls < 3) problems.push(`the generator answered ${calls} shard(s); the plan carries 3`);
+    // ④ THE SAME READINGS as the replay: one synthesis, two transports. The two runs are in two
+    //    WORKSPACES, so every evidence locator's scope is normalised away — the reading is the
+    //    domain content, not the directory it was read in.
+    const dropScope = (node) => {
+      if (Array.isArray(node)) return node.map(dropScope);
+      if (node === null || typeof node !== "object") return node;
+      const out = {};
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "workspaceScope") continue;
+        // The comparison's corpus subject is `corpus:<workspace scope>`; the scope is normalised
+        // away above, so the derived id is normalised with it.
+        if (key === "subjectId" && typeof value === "string" && value.startsWith("corpus:")) {
+          out[key] = "corpus:<scope>";
+          continue;
+        }
+        out[key] = dropScope(value);
+      }
+      return out;
+    };
+    const readingsOf = (document) => {
+      const copy = dropScope(JSON.parse(JSON.stringify(document)));
+      delete copy.identity;
+      delete copy.analysis;
+      return JSON.stringify(copy);
+    };
+    if (readingsOf(artifact.document) !== readingsOf(produced.document)) {
+      problems.push("the generated document's readings differ from the replayed ones — the two transports must run ONE synthesis");
+    }
+    // ⑤ A DOMAIN RUN WITH NO APPROVED ARTIFACT IS REFUSED BY NAME (⛔ never `unimplemented-kind`).
+    let missingArtifactCode = null;
+    try {
+      SVC.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: namespaceFor(ws.root), analyzerKind: "domain-history" });
+    } catch (error) {
+      missingArtifactCode = String(error && error.message ? error.message : error).split(":")[0];
+    }
+    if (missingArtifactCode === null) problems.push("a domain run without an approved artifact was ACCEPTED");
+    else if (missingArtifactCode !== "source-required") problems.push(`a domain run without an approved artifact was refused as ${JSON.stringify(missingArtifactCode)}, not source-required (⛔ 「no generator」 is a different reading)`);
+    detail = { runId: prepared.runId, shards: manifest.analyzer?.shards, modelCalls: manifest.progress?.modelCalls, artifact: artifact.state, missingArtifactCode, calls };
+  } catch (error) {
+    problems.push(error && error.message ? error.message : String(error));
+  }
+  if (problems.length === 0) {
+    pass("GENERATION", `the runtime's DEFAULT registry resolves the domain generator (model transport, no caller of its own); the approved Q2 flow runs with NO recorded replays through an injected fake caller (${detail.calls} shard(s), modelCalls=${detail.modelCalls}) and publishes the SAME readings as the replay; a domain run without an approved artifact is refused by name (${detail.missingArtifactCode})`, detail);
+  } else {
+    fail("GENERATION", "GENERATION-BROKEN", problems.slice(0, 4).join("; "), { problems });
+  }
+}
+
+// ── REACHABILITY (the capability + registration surface) ───────────────────────────────────
+{
+  const problems = [];
+  const notes = [];
+  // ① The runtime's registry does not report 「unregistered」 for the domain kind: it holds a PER-RUN
+  //    generator, and addressing the kind without its artifact says exactly that.
+  const seam = A.dispatchAnalyzerAdapter(SVC.defaultAnalyzerAdapters(), "domain-history");
+  if (ok(seam) || refusalCode(seam) !== "source-required") problems.push(`the registry answers ${ok(seam) ? "an adapter" : refusalCode(seam)} for domain-history, not source-required`);
+  // ② The runtime's DEFAULT registry carries the generator and binds it per source.
+  const withoutSource = A.resolveAnalyzerAdapter(SVC.defaultAnalyzerAdapters(), "domain-history", null);
+  if (ok(withoutSource) || refusalCode(withoutSource) !== "source-required") problems.push(`resolving the generator without a source answered ${ok(withoutSource) ? "an adapter" : refusalCode(withoutSource)}`);
+  // ③ The capability document advertises the TASK-ONLY generator as implemented, and still refuses
+  //    to advertise the FULL domain analysis — two different operations, on purpose.
+  const caps = CAP.buildCapabilitiesDocument();
+  if (!ok(caps)) problems.push(`the capability probe refused its own document: ${refusalCode(caps)}`);
+  else {
+    const domain = caps.document.kinds.find((kind) => kind.kind === "domain-history");
+    const op = (name) => domain?.operations.find((operation) => operation.operation === name)?.state;
+    if (op("run-task-only") !== "implemented") problems.push(`the capability document advertises run-task-only as ${JSON.stringify(op("run-task-only"))} — a shipped generator must be readable`);
+    if (op("run") !== "unsupported") problems.push(`the capability document advertises the FULL domain run as ${JSON.stringify(op("run"))} — five of six source families have no collector`);
+    if (op("publish") !== "unsupported") problems.push(`the capability document advertises full publish as ${JSON.stringify(op("publish"))}`);
+    notes.push(`domain run-task-only=${op("run-task-only")}, run=${op("run")}, publish=${op("publish")}`);
+  }
+  if (problems.length === 0) pass("REACHABILITY", `the shipping seam answers source-required (⛔ not unregistered-kind) and the runtime's default registry binds the generator per run; ${notes.join("; ")}`);
+  else fail("REACHABILITY", "REACHABILITY-BROKEN", problems.slice(0, 4).join("; "), { problems });
+}
+
+// ── RAW-REPLY (the complete bytes are RETAINED by the shard store) ─────────────────────────
+//
+// ⛔ A fixture is a RECORDING, not a retention mechanism: the RUN's own store must keep the exact
+// bytes it decoded, or 「逐字节重放」 is a claim about `plugin/test/` rather than about the run.
+if (produced === null) {
+  fail("RAW-REPLY", "RAW-REPLY-NOT-EVALUATED", "no run was produced to read a shard store from (⛔ not a pass)");
+} else {
+  const problems = [];
+  let checked = 0;
+  try {
+    const ws = makeWorkspace("raw-reply");
+    const snapshot = freezeBoundQ2(ws);
+    const adapter = analyzerFor(snapshot, {});
+    const frozen = adapter.buildFrozenInput(SVC.domainSnapshotFrozenSource(snapshot));
+    const plan = adapter.plan(frozen.value, { contextTokens: 120_000, outputReserveTokens: 16_000 });
+    if (!ok(frozen) || !ok(plan)) throw new Error("the raw-reply arm could not plan");
+    const registry = registryWith(analyzerFor(snapshot, responsesKeyedTo(frozen.value.inputHash)));
+    const prepared = SVC.prepareReportRun({
+      root: ws.root,
+      tasks: ws.tasks,
+      provider: "native",
+      namespace: namespaceFor(ws.root),
+      analyzerKind: "domain-history",
+      analyzerAdapters: registry,
+      domainHandoff: {
+        snapshot,
+        plan: plan.value,
+        reference: { ref: snapshot.manifest.authority?.ref ?? null, refSha: snapshot.manifest.authority?.refSha ?? null },
+        protection: SVC.domainSnapshotProtection(snapshot),
+      },
+    });
+    const result = await SVC.executeReportRun({ root: ws.root, runId: prepared.runId, analyzerAdapters: registry });
+    if (result.run.phase !== "succeeded") throw new Error(`the replay run ended ${result.run.phase}: ${result.error}`);
+    const shardDir = path.join(ws.root, ".quay", "reports", "analyzers", "domain-history", "shards");
+    const shardFiles = fs.existsSync(shardDir) ? fs.readdirSync(shardDir).filter((name) => name.endsWith(".json")) : [];
+    if (shardFiles.length === 0) problems.push("the run wrote no analyzer shard");
+    const byShard = new Map(rawReplies());
+    for (const name of shardFiles) {
+      const record = JSON.parse(fs.readFileSync(path.join(shardDir, name), "utf8"));
+      const expected = byShard.get(record.shardId);
+      if (expected === undefined) {
+        problems.push(`the store holds a shard ${JSON.stringify(record.shardId)} this analysis did not plan`);
+        continue;
+      }
+      if (record.rawText !== expected) {
+        problems.push(`shard ${JSON.stringify(record.shardId)} kept ${typeof record.rawText === "string" ? `${record.rawText.length} byte(s)` : "NO raw reply"} — the reply the caller returned is ${expected.length} byte(s)`);
+      }
+      checked += 1;
+    }
+    if (checked !== byShard.size) problems.push(`the store kept ${checked} of ${byShard.size} shard(s)`);
+  } catch (error) {
+    problems.push(error && error.message ? error.message : String(error));
+  }
+  if (problems.length === 0) pass("RAW-REPLY", `${checked} answered shard(s) are stored with their COMPLETE raw reply bytes (byte-identical to the reply the caller returned), so a replay re-decodes the reply instead of replaying its conclusion`);
+  else fail("RAW-REPLY", "RAW-REPLY-NOT-RETAINED", problems.slice(0, 4).join("; "), { problems });
+}
+
+// ── SYNTHESIS-SEES-MAP (the reduce prompt carries its map outputs) ─────────────────────────
+//
+// ⛔ The first landing's global prompt carried unit IDs and task hashes: a synthesis could not see
+// the relations its units recorded, and an edited MAP relation left the reduce prompt BYTE-IDENTICAL.
+if (produced === null) {
+  fail("SYNTHESIS-SEES-MAP", "SYNTHESIS-SEES-MAP-NOT-EVALUATED", "no produced plan/corpus exists (⛔ not a pass)");
+} else {
+  const problems = [];
+  try {
+    const corpus = TP.buildTaskCorpus(produced.snapshot, { basis: "observed", precision: "second", at: produced.snapshot.frozenAt, interval: null });
+    const units = TP.planTaskUnits(fixture.corpus.tasks.map((task) => task.id));
+    const answersOf = () =>
+      units.map((unit) => {
+        const decoded = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: rawReplies().get(unit.shardId) });
+        return { unitId: unit.unitId, taskIds: unit.taskIds, answer: ok(decoded) ? decoded.value : null };
+      });
+    const base = answersOf();
+    const promptBase = TP.taskSynthesisPrompt({ corpus, inputHash: produced.inputHash, units: base });
+    if (!promptBase.includes("the runtime task builds on the frozen corpus")) {
+      problems.push("the global prompt does not print the unit relations it is asked to reduce");
+    }
+    const edited = answersOf();
+    const firstRelation = edited.flatMap((unit) => (unit.answer && Array.isArray(unit.answer.relations) ? unit.answer.relations : []))[0];
+    if (!firstRelation) problems.push("the recording carries no unit relation to edit");
+    else {
+      firstRelation.note = `${firstRelation.note} (re-stated)`;
+      const promptEdited = TP.taskSynthesisPrompt({ corpus, inputHash: produced.inputHash, units: edited });
+      if (promptEdited === promptBase) problems.push("editing a MAP relation note left the global prompt BYTE-IDENTICAL — the synthesis never sees its units");
+      const digestOf = (prompt) => JSON.parse(prompt.slice(0, prompt.indexOf("\n}\n") + 2)).corpusDigest;
+      if (digestOf(promptEdited) === digestOf(promptBase)) problems.push("the corpus binding did not move when the map material changed");
+    }
+  } catch (error) {
+    problems.push(error && error.message ? error.message : String(error));
+  }
+  if (problems.length === 0) pass("SYNTHESIS-SEES-MAP", "the global prompt prints the decoded unit readings (relations, notes, citations), and both its bytes and its corpus binding change when a MAP relation note changes");
+  else fail("SYNTHESIS-SEES-MAP", "SYNTHESIS-BLIND-TO-MAP", problems.slice(0, 4).join("; "), { problems });
+}
+
+// ── SEMANTIC-PRESERVATION (each counterexample, with its OWN named outcome) ────────────────
+if (produced === null) {
+  fail("SEMANTIC-PRESERVATION", "PRESERVATION-NOT-EVALUATED", "no produced plan/corpus exists (⛔ not a pass)");
+} else {
+  const corpus = TP.buildTaskCorpus(produced.snapshot, { basis: "observed", precision: "second", at: produced.snapshot.frozenAt, interval: null });
+  const units = TP.planTaskUnits(fixture.corpus.tasks.map((task) => task.id));
+  const answersAll = units.map((unit) => {
+    const decoded = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: rawReplies().get(unit.shardId) });
+    return { unitId: unit.unitId, taskIds: unit.taskIds, answer: ok(decoded) ? decoded.value : null };
+  });
+  const judge = (mutate) => {
+    const payload = JSON.parse(rawReplies().get("task:synthesis"));
+    mutate(payload);
+    const decoded = TC.decodeSynthesisAnswer({ shardId: "task:synthesis", corpus, units: answersAll, text: JSON.stringify(payload) });
+    return ok(decoded) ? "accepted" : refusalCode(decoded);
+  };
+  const cases = [
+    // S1 — the same side's citation repeated is NOT a second side.
+    ["same-side evidence duplicated", "answer-multi-evidence-missing", judge((payload) => {
+      const cross = payload.relations.find((relation) => relation.from === "gap-domain-d" && relation.to === "gap-domain-f");
+      if (cross) cross.evidence = [cross.evidence[0], { ...cross.evidence[0] }];
+    })],
+    // S3 — a unit relation re-stated by the reduce is a DIFFERENT claim.
+    ["relation note inverted", "answer-relation-drift", judge((payload) => {
+      payload.relations[0].note = "the OPPOSITE of what the unit recorded";
+    })],
+    ["relation citation replaced", "answer-relation-drift", judge((payload) => {
+      // Two copies of the OTHER side: the citation set changed, so the reduce restated the claim.
+      const first = payload.relations[0];
+      first.evidence = [first.evidence[1], { ...first.evidence[1] }];
+    })],
+    // S5 — a list-wrapped reply and a reply carrying a second document are NOT answers.
+    ["object wrapped in an array", "answer-not-an-object", (() => {
+      const decoded = TC.decodeUnitAnswer({ shardId: units[0].shardId, unit: units[0], corpus, text: `[${rawReplies().get(units[0].shardId)}]` });
+      return ok(decoded) ? "accepted" : refusalCode(decoded);
+    })()],
+    ["valid object then a second document", "answer-malformed-json", (() => {
+      const decoded = TC.decodeUnitAnswer({ shardId: units[0].shardId, unit: units[0], corpus, text: `${rawReplies().get(units[0].shardId)}{"truncated":` });
+      return ok(decoded) ? "accepted" : refusalCode(decoded);
+    })()],
+  ];
+  // S6 — a relation endpoint that names a THEME must resolve to the theme the document PUBLISHES.
+  // The recording's own relations are task→task, so this is exercised by CONSTRUCTING the case the
+  // counterexample named: a theme→task relation whose endpoint is the reply-local theme KEY. Two
+  // independent readings:
+  //   ① the document's own theme endpoints (when the recording carries any) join a published themeId;
+  //   ② the endpoint the codec/assembly DERIVES for a theme key is the theme record's own id.
+  const publishedThemeIds = new Set((produced.document.themes.items ?? []).map((theme) => theme.themeId));
+  const themeRelations = (produced.document.relations.items ?? []).filter((relation) => String(relation.from?.subjectId ?? "").startsWith("theme:") || String(relation.to?.subjectId ?? "").startsWith("theme:"));
+  let endpointOk = null;
+  for (const relation of themeRelations) {
+    const endpoint = String(relation.from?.subjectId ?? "").startsWith("theme:") ? relation.from : relation.to;
+    if (!publishedThemeIds.has(endpoint.subjectId)) endpointOk = false;
+    else if (endpointOk === null) endpointOk = true;
+  }
+  const firstTheme = produced.document.themes.items?.[0] ?? null;
+  let constructed = null;
+  if (firstTheme) {
+    const themeKey = fixture.expected?.themes?.items?.find((entry) => `theme:${sha256(entry.key).slice(0, 16)}` === firstTheme.themeId)?.key ?? null;
+    const subject = themeKey === null ? null : TC.themeSubject(themeKey, firstTheme.title ?? null);
+    const derivedId = themeKey === null ? null : TA.themeIdOf(themeKey);
+    constructed = {
+      key: themeKey,
+      subjectId: subject?.subjectId ?? null,
+      derivedId,
+      joinsPublished: subject?.subjectId === firstTheme.themeId,
+    };
+    if (!constructed.joinsPublished) endpointOk = false;
+  }
+  const mismatched = cases.filter(([label, expected, actual]) => {
+    if (actual === expected) return false;
+    console.log(`# ${label}: expected ${expected}, got ${actual}`);
+    return true;
+  });
+  const brokenEndpoint = endpointOk === false;
+  if (!brokenEndpoint && mismatched.length === 0) {
+    pass("SEMANTIC-PRESERVATION", `${cases.length} forged replies each produced its OWN named refusal (${[...new Set(cases.map((entry) => entry[1]))].join(", ")}); a relation endpoint naming theme ${JSON.stringify(constructed?.key ?? null)} resolves to ${JSON.stringify(constructed?.subjectId ?? null)}, which IS the published themeId (${publishedThemeIds.size} theme(s) published; ${themeRelations.length} recorded theme endpoint relation(s) also join)`);
+  } else {
+    fail("SEMANTIC-PRESERVATION", "PRESERVATION-BROKEN", [
+      ...mismatched.map(([label, expected, actual]) => `${label}: expected ${expected}, got ${actual}`),
+      ...(brokenEndpoint ? ["a theme endpoint resolves to an id no published theme carries"] : []),
+    ].join("; "), { mismatched });
+  }
 }
 
 output();

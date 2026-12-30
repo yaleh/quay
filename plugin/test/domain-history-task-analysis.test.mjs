@@ -36,6 +36,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -296,15 +297,19 @@ test("2a a recorded reply replays BYTE-FOR-BYTE through the caller port, and two
 
   // THE CALLER PORT: the adapter answers with the fixture's EXACT bytes, and says it invoked nothing.
   const replayed = adapterFor(snapshot, responsesKeyedTo(frozen.value.inputHash, replies));
+  // The reduce's answer is judged against the MATERIAL ITS PROMPT PRINTED, so the direct calls below
+  // carry the answers the runtime would hand it (`{answers}`) — the same view the prompt is built from.
+  const answersSoFar = new Map();
   for (const shard of plan.value.shards) {
-    const request = replayed.requestFor(shard, frozen.value);
+    const request = replayed.requestFor(shard, frozen.value, { answers: answersSoFar });
     const answer = await replayed.call(request);
     assert.equal(answer.text, replies.get(shard.shardId), `shard ${shard.shardId} was not replayed byte-for-byte`);
     assert.equal(answer.invocations, 0, "a replay is not a model invocation");
     assert.equal(answer.servedModel, null, "a replay names no model");
-    const decoded = replayed.decode(shard, frozen.value, answer.text);
+    const decoded = replayed.decode(shard, frozen.value, answer.text, { answers: answersSoFar });
     assert.equal(decoded.ok, true, `the recorded reply did not decode: ${JSON.stringify(decoded)}`);
     assert.match(decoded.value.digest, /^[0-9a-f]{64}$/);
+    answersSoFar.set(shard.shardId, decoded.value.payload);
   }
 
   // TWO full runs on ONE workspace (the same scope, two run ids): the READINGS must be identical,
@@ -500,7 +505,175 @@ test("7a each injected control failure turns its OWN arm red", () => {
   }
 });
 
-// ══ 8. LEGACY ANTI-ROLLBACK ═════════════════════════════════════════════════════════════════
+// ══ 9. GENERATION (production-shaped, reachable, zero live calls) ════════════════════════════
+
+test("9a the runtime's DEFAULT registry carries the generator, and it runs with an injected caller", async () => {
+  const ws = makeWorkspace("generation");
+  const snapshot = freezeBoundQ2(ws);
+  const source = S.domainSnapshotFrozenSource(snapshot);
+
+  // The generator is REGISTERED (a per-run factory), not constructed by this test.
+  const shipped = S.defaultAnalyzerAdapters();
+  const resolved = A.resolveAnalyzerAdapter(shipped, DOMAIN_KIND, source);
+  assert.equal(resolved.ok, true, `the default registry did not resolve the generator: ${JSON.stringify(resolved)}`);
+  assert.equal(resolved.value.implementation, "model", "a shipping generator is a MODEL transport, not a recorded replay");
+  assert.equal(resolved.value.transport.mode, "model");
+  assert.equal(resolved.value.call, null, "the shipping generator carries no caller of its own — the run supplies one");
+  // ⛔ 「registered」 is not 「runs over anything」: without the run's approved artifact it refuses by name.
+  const withoutArtifact = A.resolveAnalyzerAdapter(shipped, DOMAIN_KIND, null);
+  assert.equal(withoutArtifact.ok, false);
+  assert.equal(withoutArtifact.code, "source-required");
+  assert.equal(A.dispatchAnalyzerAdapter(shipped, DOMAIN_KIND).code, "source-required", "⛔ `unregistered-kind` would say the generator does not exist");
+
+  const frozen = resolved.value.buildFrozenInput(source);
+  assert.equal(frozen.ok, true);
+  const plan = resolved.value.plan(frozen.value, { contextTokens: 120_000, outputReserveTokens: 16_000 });
+  assert.equal(plan.ok, true);
+  const prepared = S.prepareReportRun({
+    root: ws.root,
+    tasks: ws.tasks,
+    provider: "native",
+    namespace: ws.namespace,
+    analyzerKind: DOMAIN_KIND,
+    domainHandoff: {
+      snapshot,
+      plan: plan.value,
+      reference: { ref: snapshot.manifest.authority?.ref ?? null, refSha: snapshot.manifest.authority?.refSha ?? null },
+      protection: S.domainSnapshotProtection(snapshot),
+    },
+  });
+  // An INJECTED caller: the recorded bytes, announced as no invocation ⇒ zero live model calls.
+  const replies = rawReplies();
+  let served = 0;
+  const fakeCall = async (request) => {
+    served += 1;
+    const shardId = String(request.id).slice(String(request.id).indexOf(":") + 1);
+    return { text: replies.get(shardId) ?? null, attempts: 1, invocations: 0, reused: false, servedModel: null, terminal: "ok" };
+  };
+  const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, call: fakeCall });
+  assert.equal(result.run.phase, "succeeded", result.error);
+  const manifest = RM.readRun(ws.root, prepared.runId).run;
+  assert.equal(manifest.analyzer.transport.mode, "model");
+  assert.equal(manifest.progress.modelCalls, 0, "the injected caller invoked no model");
+  assert.equal(served, 3, "every planned shard was answered through the caller port");
+  const artifact = RRS.readAnalyzerArtifact(ws.root, prepared.runId, A.validateDomainArtifact);
+  assert.equal(artifact.state, "ok");
+  assert.equal(artifact.document.themes.items.length, FIXTURE.expected.themes.count, "the generated document is the same synthesis");
+  assert.equal(artifact.document.relations.items.length, FIXTURE.expected.relations.items.length);
+});
+
+test("9b the shard store keeps the COMPLETE raw reply, byte for byte", async () => {
+  const ws = makeWorkspace("raw-reply");
+  const run = await runDomain(ws);
+  assert.equal(run.result.run.phase, "succeeded", run.result.error);
+  const shardDir = path.join(ws.root, ".quay", "reports", "analyzers", DOMAIN_KIND, "shards");
+  const files = fs.readdirSync(shardDir).filter((name) => name.endsWith(".json"));
+  assert.equal(files.length, 3);
+  const replies = rawReplies();
+  for (const name of files) {
+    const record = JSON.parse(fs.readFileSync(path.join(shardDir, name), "utf8"));
+    assert.equal(record.rawText, replies.get(record.shardId), `shard ${record.shardId} did not retain the reply bytes it decoded`);
+    assert.match(record.digest, /^[0-9a-f]{64}$/);
+  }
+});
+
+// ══ 10. SYNTHESIS SEES ITS MAP OUTPUTS (S2) ═════════════════════════════════════════════════
+
+test("10a the reduce prompt carries the map readings, so a re-stated map relation changes its bytes", () => {
+  const ws = makeWorkspace("sees-map");
+  const snapshot = freezeBoundQ2(ws);
+  const observedAt = { basis: "observed", precision: "second", at: snapshot.frozenAt, interval: null };
+  const corpus = TP.buildTaskCorpus(snapshot, observedAt);
+  const units = TP.planTaskUnits(FIXTURE.corpus.tasks.map((task) => task.id));
+  const answersOf = () =>
+    units.map((unit) => {
+      const decoded = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: rawReplies().get(unit.shardId) });
+      assert.equal(decoded.ok, true, JSON.stringify(decoded));
+      return { unitId: unit.unitId, taskIds: unit.taskIds, answer: decoded.value };
+    });
+  const base = TP.taskSynthesisPrompt({ corpus, inputHash: "probe", units: answersOf() });
+  assert.match(base, /the runtime task builds on the frozen corpus/, "the global prompt must print the unit relation notes it is asked to reduce");
+  const edited = answersOf();
+  edited[0].answer.relations[0].note = "the OPPOSITE of what this unit recorded";
+  const changed = TP.taskSynthesisPrompt({ corpus, inputHash: "probe", units: edited });
+  assert.notEqual(changed, base, "a re-stated MAP relation left the global prompt byte-identical — the synthesis never sees its units");
+  const digestOf = (prompt) => JSON.parse(prompt.slice(0, prompt.indexOf("\n}\n") + 2)).corpusDigest;
+  assert.notEqual(digestOf(changed), digestOf(base), "the binding must move with the map material it covers");
+});
+
+// ══ 11. SEMANTIC PRESERVATION (S1 / S3 / S5 / S6) ═══════════════════════════════════════════
+
+test("11a both sides, the stated note and the citation set are judged; a non-object reply is not unwrapped", () => {
+  const ws = makeWorkspace("preservation");
+  const snapshot = freezeBoundQ2(ws);
+  const observedAt = { basis: "observed", precision: "second", at: snapshot.frozenAt, interval: null };
+  const corpus = TP.buildTaskCorpus(snapshot, observedAt);
+  const units = TP.planTaskUnits(FIXTURE.corpus.tasks.map((task) => task.id));
+  const answers = units.map((unit) => {
+    const decoded = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: rawReplies().get(unit.shardId) });
+    assert.equal(decoded.ok, true);
+    return { unitId: unit.unitId, taskIds: unit.taskIds, answer: decoded.value };
+  });
+  const judge = (mutate) => {
+    const payload = JSON.parse(rawReplies().get(FIXTURE.replies.synthesis.shardId));
+    mutate(payload);
+    return TC.decodeSynthesisAnswer({ shardId: "task:synthesis", corpus, units: answers, text: JSON.stringify(payload) });
+  };
+
+  // S1 — the same side's citation repeated is NOT a second side.
+  const duplicated = judge((payload) => {
+    const cross = payload.relations.find((relation) => relation.from === "gap-domain-d" && relation.to === "gap-domain-f");
+    cross.evidence = [cross.evidence[0], { ...cross.evidence[0] }];
+  });
+  assert.equal(duplicated.ok, false);
+  assert.equal(duplicated.code, "answer-multi-evidence-missing", `a duplicated side read as ${duplicated.code}`);
+
+  // S3 — a unit relation re-stated (note or citations) by the reduce is a DIFFERENT claim.
+  const reworded = judge((payload) => { payload.relations[0].note = "the OPPOSITE of what the unit recorded"; });
+  assert.equal(reworded.ok, false);
+  assert.equal(reworded.code, "answer-relation-drift", `a re-worded relation read as ${reworded.code}`);
+  const recitation = judge((payload) => {
+    const first = payload.relations[0];
+    first.evidence = [first.evidence[1], { ...first.evidence[1] }];
+  });
+  assert.equal(recitation.ok, false);
+  assert.equal(recitation.code, "answer-relation-drift", `a re-cited relation read as ${recitation.code}`);
+
+  // S5 — an array-wrapped object and a reply carrying a second document are NOT answers.
+  const unit = units[0];
+  const wrapped = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: `[${rawReplies().get(unit.shardId)}]` });
+  assert.equal(wrapped.ok, false);
+  assert.equal(wrapped.code, "answer-not-an-object", `a list-wrapped reply read as ${wrapped.code}`);
+  const twoDocs = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: `${rawReplies().get(unit.shardId)}{"truncated":` });
+  assert.equal(twoDocs.ok, false);
+  assert.equal(twoDocs.code, "answer-malformed-json", `a reply carrying a second document read as ${twoDocs.code}`);
+
+  // S6 — the endpoint a reply-local theme KEY resolves to IS the theme's own published id.
+  const themeKey = FIXTURE.expected.themes.items[0].key;
+  const publishedId = `theme:${crypto.createHash("sha256").update(themeKey).digest("hex").slice(0, 16)}`;
+  assert.equal(TC.themeSubject(themeKey, null).subjectId, publishedId);
+  assert.equal(TC.themeSubject(themeKey, null).localId, publishedId);
+  assert.equal(TA.themeIdOf(themeKey), publishedId);
+});
+
+// ══ 12. CAPABILITY SURFACE ══════════════════════════════════════════════════════════════════
+
+test("12a the capability document advertises the task-only generator as its OWN operation", () => {
+  const caps = CAP.buildCapabilitiesDocument();
+  assert.equal(caps.ok, true);
+  const domain = caps.document.kinds.find((kind) => kind.kind === DOMAIN_KIND);
+  const op = (name) => domain.operations.find((operation) => operation.operation === name)?.state;
+  assert.equal(op("run-task-only"), "implemented", "the shipped task-only generator must be readable as a capability");
+  // ⛔ and the FULL domain analysis is still refused: five of six families have no collector.
+  assert.equal(op("run"), "unsupported");
+  assert.equal(op("publish"), "unsupported");
+  const taskRow = domain.sources.find((row) => row.source === "task");
+  assert.equal(taskRow.state, "unimported", "the FULL document still collects no family — the task-only slice is a separate operation");
+  // The runtime's registry is not the capability document: one is per-run binding, the other a claim.
+  assert.equal(A.dispatchAnalyzerAdapter(S.defaultAnalyzerAdapters(), DOMAIN_KIND).code, "source-required");
+});
+
+// ══ 13. LEGACY ANTI-ROLLBACK ═════════════════════════════════════════════════════════════════
 
 test("8a a domain run leaves the legacy claims schema, bytes and pointer untouched", async () => {
   const ws = makeWorkspace("antirollback");

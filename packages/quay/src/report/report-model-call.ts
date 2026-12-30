@@ -39,6 +39,7 @@ import { REPORT_CANCELLED_MESSAGE, type ModelAnswer, type ModelCall, type ModelM
 import { finiteNumberOrNull } from "../kernel/finite-number.ts";
 import { readModelShard, writeModelShard } from "./run-store/model-shards.ts";
 import type { ModelCallRecord, ModelShardRecord, TokenReading } from "./run-store/types.ts";
+import type { AnalyzerCall, AnalyzerShardAnswer, AnalyzerShardRequest } from "../semantic/domain-history/analyzer.ts";
 import { resolvePluginScriptExec } from "../core/plugin-root.ts";
 import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE } from "../core/profile-roles.ts";
 
@@ -691,6 +692,98 @@ export function createReportModelCall(
   };
 
   return { call, ledger };
+}
+
+// ── THE RAW-TEXT CALLER (analyzer shards) ────────────────────────────────────────────────────
+//
+// `createReportModelCall` above decodes the launcher's answer as a CLAIM LIST — that is the claims
+// report's reply shape, and forcing a domain answer through it would be exactly the 「把结构塞进
+// claims 字符串」 encoding the domain contract refuses. An analyzer shard answers ONE JSON document
+// with named fields, so its caller returns the launcher's answer TEXT unchanged and the analyzer's
+// codec judges it.
+//
+// ⛔ This is NOT a second transport: it reuses the SAME launcher argv resolution, the SAME configured
+// role (`REPORT_MODEL_ROLE`), the SAME limits, timeout margin and spawn, and reports the same
+// `invocations`/`servedModel`/`terminal` reading. Only the DECODING of the answer differs, because
+// only the answer differs.
+export interface AnalyzerModelCallOptions {
+  root: string;
+  /** The launcher argv prefix (`resolveReportModelHostArgv`). `null` ⇒ the model path is unavailable. */
+  hostArgv: string[] | null;
+  hostUnavailableReason?: string | null;
+  /** The configured ROLE the launcher runs as. Omitted ⇒ this job's own role. */
+  role?: string | null;
+  limits?: Partial<ReportModelLimits>;
+  /** Test seam: defaults to `spawnReportModelHost`. */
+  spawn?: SpawnFn | null;
+  cancelCheck?: (() => boolean) | null;
+  now?: () => Date;
+}
+
+/** The launcher's answer TEXT: the `claims[].text` a claims-shaped launcher printed, or — for a
+ *  launcher that prints the model's document directly — its stdout. `null` ⇔ nothing usable was
+ *  printed, which the caller reports as a NAMED terminal (⛔ never as an empty answer). */
+function rawAnswerText(stdout: string): string | null {
+  const parsed = parseHostAnswer(stdout);
+  if (parsed && Array.isArray(parsed.claims)) {
+    const joined = parsed.claims.map((claim) => (typeof claim?.text === "string" ? claim.text : "")).join("\n").trim();
+    if (joined !== "") return joined;
+  }
+  const trimmed = String(stdout ?? "").trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+export function createAnalyzerModelCall(options: AnalyzerModelCallOptions): AnalyzerCall {
+  const limits: ReportModelLimits = { ...DEFAULT_MODEL_LIMITS, ...(options.limits ?? {}) };
+  const spawnFn: SpawnFn = options.spawn ?? spawnReportModelHost;
+  const now = options.now ?? (() => new Date());
+  const role: string = options.role ?? REPORT_MODEL_ROLE;
+  return async (request: AnalyzerShardRequest): Promise<AnalyzerShardAnswer> => {
+    if (options.cancelCheck?.() === true) throw new Error(REPORT_CANCELLED_MESSAGE);
+    if (!options.hostArgv || options.hostArgv.length === 0) {
+      // Fail closed BY NAME and ⛔ NOT as an invocation: no launcher was started, so the run may not
+      // read this shard as a paid call — and may not read its absence as an empty answer either.
+      return {
+        text: null,
+        attempts: 0,
+        invocations: 0,
+        reused: false,
+        servedModel: null,
+        terminal: "HOST_UNAVAILABLE",
+      };
+    }
+    const argv = [
+      ...options.hostArgv,
+      "--root", options.root,
+      "--call-id", request.id,
+      "--kind", request.kind,
+      "--level", "0",
+      "--role", role,
+      "--max-turns", String(limits.maxTurns),
+      "--timeout-ms", String(limits.timeoutMs),
+      "--max-output-tokens", String(request.maxOutputTokens),
+    ];
+    const r = await spawnFn(argv, { cwd: options.root, timeoutMs: limits.timeoutMs + HOST_PARENT_MARGIN_MS, stdinData: request.prompt });
+    const transport = classifyTransportFailure(r.error);
+    if (transport) return { text: null, attempts: 1, invocations: 1, reused: false, servedModel: null, terminal: transport.terminal };
+    const answer = parseHostAnswer(r.stdout);
+    if (answer && answer.terminal !== "ok") {
+      return { text: null, attempts: 1, invocations: 1, reused: false, servedModel: answer.servedModel ?? null, terminal: answer.terminal };
+    }
+    const text = rawAnswerText(r.stdout);
+    if (text === null) {
+      return { text: null, attempts: 1, invocations: 1, reused: false, servedModel: answer?.servedModel ?? null, terminal: "HOST_UNREADABLE" };
+    }
+    return {
+      text,
+      attempts: 1,
+      invocations: 1,
+      reused: false,
+      servedModel: answer?.servedModel ?? null,
+      usage: answer?.usage ? { actualTokens: finiteNumberOrNull(answer.usage.actualTokens) } : null,
+      terminal: "ok",
+    };
+  };
 }
 
 /** The token reading a model-backed run publishes. Kept here so the service and the adapter cannot

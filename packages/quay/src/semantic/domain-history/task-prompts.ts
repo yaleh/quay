@@ -32,13 +32,14 @@
 // NAMED codec refusal (`answer-fabricated-coverage`) rather than a reading nobody checked.
 
 import { sha256Hex } from "../../kernel/sha256.ts";
+import { isPlainRecord } from "../../kernel/plain-record.ts";
 import { canonicalJson } from "./contract.ts";
 import type { TemporalReading } from "./contract.ts";
 import type { DomainHistorySnapshot, DomainSnapshotSection, DomainSnapshotTask } from "./snapshot.ts";
 
 // ── identity of this producer's bytes ──────────────────────────────────────────────────────
 
-export const TASK_PROMPT_VERSION = "quay-domain-history-task-prompt/v1";
+export const TASK_PROMPT_VERSION = "quay-domain-history-task-prompt/v2";
 export const TASK_UNIT_ANSWER_SCHEMA = "quay-domain-history-task-unit-answer/v1";
 export const TASK_SYNTHESIS_ANSWER_SCHEMA = "quay-domain-history-task-synthesis/v1";
 export const TASK_UNIT_SHARD_PREFIX = "task:units:";
@@ -237,10 +238,43 @@ export function promptTaskOf(task: CorpusTask): PromptTask {
   };
 }
 
+/** The unit reading AS THE PROMPT PRINTS IT: every evidence locator's `workspaceScope` dropped.
+ *  The scope is stated ONCE in the header (`workspaceScope`), and repeating it inside every citation
+ *  would make the prompt bytes — and therefore the binding digest — a fact about WHICH DIRECTORY the
+ *  run happened in. A recording is a reading of the corpus, not of a path, so the material a reduce
+ *  is asked about (and bound to) is scope-free. */
+function withoutLocatorScope(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(withoutLocatorScope);
+  if (!isPlainRecord(node)) return node;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (key === "locator" && isPlainRecord(value)) {
+      const locator: Record<string, unknown> = {};
+      for (const [locatorKey, locatorValue] of Object.entries(value)) {
+        if (locatorKey === "workspaceScope") continue;
+        locator[locatorKey] = locatorValue;
+      }
+      out.locator = locator;
+      continue;
+    }
+    out[key] = withoutLocatorScope(value);
+  }
+  return out;
+}
+
 /** The digest that binds a reply to the material printed beside it. `withExcerpts` distinguishes
  *  the map prompt (full sections) from the global prompt (digested sections) — the two are different
- *  bytes, so they are different bindings. */
-export function corpusDigestOf(tasks: ReadonlyArray<PromptTask>, withExcerpts: boolean): string {
+ *  bytes, so they are different bindings.
+ *
+ *  `units` is the MAP material the global prompt prints: a REDUCE answer is a reading OF ITS MAP
+ *  OUTPUTS, so the binding must cover them. Without it a synthesis recorded against one set of unit
+ *  readings decoded against another whose relation notes/evidence differ — the reduce's input was
+ *  the one thing the binding left out. */
+export function corpusDigestOf(
+  tasks: ReadonlyArray<PromptTask>,
+  withExcerpts: boolean,
+  units?: ReadonlyArray<SynthesisUnitInput>,
+): string {
   const material = [...tasks]
     .sort((a, b) => (a.taskId < b.taskId ? -1 : a.taskId > b.taskId ? 1 : 0))
     .map((task) => ({
@@ -261,7 +295,19 @@ export function corpusDigestOf(tasks: ReadonlyArray<PromptTask>, withExcerpts: b
         ...(withExcerpts ? { chars: section.chars } : {}),
       })),
     }));
-  return sha256Hex(canonicalJson({ schema: "quay-domain-history-task-corpus/v1", material }));
+  const digestMaterial = {
+    schema: "quay-domain-history-task-corpus/v1",
+    material,
+    ...(units === undefined
+      ? {}
+      : {
+          units: [...units]
+            .slice()
+            .sort((a, b) => (a.unitId < b.unitId ? -1 : a.unitId > b.unitId ? 1 : 0))
+            .map((unit) => ({ unitId: unit.unitId, taskIds: [...unit.taskIds], answer: unit.answer === null || unit.answer === undefined ? null : withoutLocatorScope(unit.answer) })),
+        }),
+  };
+  return sha256Hex(canonicalJson(digestMaterial));
 }
 
 // ── the prompts ───────────────────────────────────────────────────────────────────────────
@@ -355,15 +401,25 @@ export function taskUnitPrompt(input: TaskUnitPromptInput): string {
   ].join("\n");
 }
 
+export interface SynthesisUnitInput {
+  unitId: string;
+  taskIds: readonly string[];
+  /** The DECODED map answer for this unit — the reduce's own input. `null` ⇔ the unit has not been
+   *  answered yet (a plan-time estimate), which is NOT the same as an empty answer. */
+  answer: unknown;
+}
+
 export interface TaskSynthesisPromptInput {
   corpus: TaskCorpus;
   inputHash: string;
-  units: ReadonlyArray<{ unitId: string; taskIds: readonly string[] }>;
+  /** The unit readings this global pass reduces. A prompt built from the unit IDS alone asks the
+   *  model to synthesise material it was never shown — so the decoded answers travel here. */
+  units: ReadonlyArray<SynthesisUnitInput>;
 }
 
 /** The GLOBAL prompt: the whole corpus DIGESTED (no section excerpts — the global pass judges
- *  relationships, it does not re-read prose), so it stays small as the corpus grows while still
- *  letting the reply cite real sections by heading + excerpt hash. */
+ *  relationships, it does not re-read prose) PLUS the decoded unit readings it is supposed to
+ *  reduce, so the synthesis can see the relations/notes/theme keys each unit already recorded. */
 export function taskSynthesisPrompt(input: TaskSynthesisPromptInput): string {
   const tasks = input.corpus.tasks.map(promptTaskOf);
   const digested = tasks
@@ -384,6 +440,10 @@ export function taskSynthesisPrompt(input: TaskSynthesisPromptInput): string {
         excerptHash: section.excerptHash,
       })),
     }));
+  const units = [...input.units]
+    .slice()
+    .sort((a, b) => (a.unitId < b.unitId ? -1 : a.unitId > b.unitId ? 1 : 0))
+    .map((unit) => ({ unitId: unit.unitId, taskIds: [...unit.taskIds], answer: unit.answer === null || unit.answer === undefined ? null : withoutLocatorScope(unit.answer) }));
   const header = {
     prompt: TASK_PROMPT_VERSION,
     pass: "task-synthesis",
@@ -391,8 +451,8 @@ export function taskSynthesisPrompt(input: TaskSynthesisPromptInput): string {
     shardId: TASK_SYNTHESIS_SHARD_ID,
     inputHash: input.inputHash,
     workspaceScope: input.corpus.scope,
-    corpusDigest: corpusDigestOf(tasks, false),
-    units: input.units.map((unit) => ({ unitId: unit.unitId, taskIds: [...unit.taskIds] })),
+    corpusDigest: corpusDigestOf(tasks, false, units),
+    units,
     tasks: digested,
   };
   const answer = {
@@ -425,7 +485,7 @@ export function taskSynthesisPrompt(input: TaskSynthesisPromptInput): string {
     SCOPE_STATEMENT,
     ...SHARED_RULES.map((rule) => `- ${rule}`),
     "- This is the GLOBAL pass over the units listed above: a relation whose two endpoints sit in DIFFERENT units is exactly what this pass exists to record.",
-    "- Every relation a unit pass recorded must be carried here too, with the same kind/from/to/note — the global pass REDUCES the units, it does not drop their readings.",
+    "- Every relation a unit pass recorded must be carried here UNCHANGED — same kind, direction, from, to, note and evidence references. The global pass REDUCES the units, it does not rewrite or drop their readings; a re-worded note is a different claim and is refused by name.",
     "- Each theme names at least one label, and each of its members lists the frozen labels that put it there.",
     "- If you group a theme by a label or a dependency edge, say so in `basis`; a theme grouped by nothing says `{\"kind\":\"none\",\"value\":null}`.",
     "",
