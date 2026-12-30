@@ -2,7 +2,7 @@
 id: gap-domain-history-production-execution-binding
 title: Bind production domain requests to accepted model/config and dynamic
   context budget
-status: todo
+status: ready
 labels:
   - gap
   - defect
