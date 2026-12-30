@@ -50,42 +50,49 @@ Execute the separately user-approved real-model evaluation stage for GOAL-932 / 
 
 **The evaluation ran for real and its required arms did NOT pass.** Three real corpora were evaluated with the real configured model through the PUBLIC CLI; in all three the shipping codec refused the model's reply **by name**, so no domain-history report was published.
 
-| evaluation | corpus | outcome | named refusal |
-|---|---|---|---|
-| `wesep-js` (principal) | wesep-js, all 32 tasks | refused | `answer-unlabelled-member` — the reduce assigned label `gap:goal-ac-evidence-carrier` to a task whose frozen row carries `["gap"]` |
-| `plantuml-js` (real small project) | plantuml-js, all 72 tasks | refused | `answer-missing-ref` — a unit cited a `Proposal` section that `gap-harness-render-via-public-pipeline` does not have |
-| `quay-cohort` | quay, the 10 declared GOAL-932 roots | refused | `answer-theme-basis-mismatch` — the reduce asserted a dependency edge the frozen corpus does not carry |
-| `quay-larger-plan` | quay, the 104-task GOAL-9xx cohort | plan only (0 model calls) | — (27 shards, 244,520 estimated tokens) |
+| evaluation | corpus | outcome | named refusal | attribution (re-derived) |
+|---|---|---|---|---|
+| `wesep-js` (principal) | wesep-js, all 32 tasks | refused | `answer-unlabelled-member` — the reduce assigned label `gap:goal-ac-evidence-carrier` to a task whose frozen row carries `["gap"]` | **model-error** |
+| `plantuml-js` (real small project) | plantuml-js, all 72 tasks | refused | `answer-missing-ref` — a unit cited a `Proposal` section that `gap-harness-render-via-public-pipeline` does not have | **model-error** |
+| `quay-cohort` | quay, the 10 declared GOAL-932 roots | refused | `answer-theme-basis-mismatch` — the reduce asserted a dependency edge the frozen corpus does not carry | **VALIDATOR-DEFECT** |
+| `quay-larger-plan` | quay, the 104-task GOAL-9xx cohort | plan only (0 model calls) | — (27 shards, 244,520 estimated tokens) | — |
 
+- **Correction to the previous round's finding.** That round recorded 「each refusal is correct」. It was **wrong for the third**: the frozen row `gap-domain-history-shared-report-runtime` carries `dependsOn = ["gap-domain-history-contract-capabilities","gap-domain-history-authority-aware-snapshot"]` — exactly the edge the refusal says the corpus does not carry. The reply wrote the edge `A → B`; the shipping codec splits a `dependency-edge` basis on the ASCII `->` only (`packages/quay/src/semantic/domain-history/task-codec.ts`, dependency-edge branch), so `to` is `undefined` and the refusal fires with a message that blames the **corpus** for what is a **parse** failure (硬规则 3b: 「读不懂」 must not be reported as 「检查失败」). The synthesis prompt never states an ASCII format (`task-prompts.ts`: `value: "<the label or edge you grouped by, or null>"`) and spells event chains with `→`. **The model was right; the validator was wrong.**
+- **The attribution is now derived, not asserted.** New `scripts/analysis/domain-history-refusal-attribution.mjs` parses the assertion the validator itself quoted, re-checks it against the frozen rows, and returns `model-error` (corpus contradicts the claim) / `validator-defect` (corpus carries it) / `evaluated:false` (unreadable — ⛔ never a pass). `--check` requires each refused evaluation to RECORD that attribution and fails when the record and the derivation disagree (new arm `<ev>/REFUSAL-ATTRIBUTION`, 4 arms). The detector is pinned by `implementation.refusalAttributionSha256` alongside the checker and producer hashes.
 - Each refusal was **reproduced** on a second run with the already-answered shards reused (wesep 8 reused/2 attempts, plantuml 2 reused/2 attempts): deterministic, not a flake.
 - The model really was invoked: `transport=model`, `modelBinding.state=bound` (`model:report-synthesizer:<argv digest>`), per-call `servedModel=v4.1flash`, real usage (wesep first run `actual=175,865` tokens), each workspace's OWN `report-synthesizer` role (no peer profile was modified).
-- Each refusal is **correct**: the frozen rows were opened directly and carry no such label / section / edge. The validator refusing an assigned label is the product behaving properly (硬规则 3b); it also means the feature cannot yet publish a real report with this model on these corpora.
 - Nothing was published and nothing moved: no analyzer artifact on a refused run, no kind pointer moved, all three claims `latest.json` byte-identical before/after, the selected task/goal files unchanged.
 - Scope/protection: the whole 3,959-task Quay store was **not** launched — its plan is refused by name (`plan-unbuildable: the shard needs 2,105,373 token(s) but the budget allows 60,000`). The shipping DEFAULT budget also binds on wesep: the late-bound reduce needs 147,658 tokens and is refused (`request-envelope-exceeded`), so the three evaluations declare ONE accepted budget (500k/32k, inside the role's 917k window) with a per-evaluation `budgetDecision`.
-- `node scripts/analysis/domain-history-real-evaluation.mjs --check` → **exit 1**, `52 pass / 1 fail / 1 not-evaluated`, the one fail being `REQUIRED-ARMS` ("the principal-requested-corpus arm is not PUBLISHED … the real-small-project arm is not PUBLISHED"), the not-evaluated being `CONTROL-CITATION-MISMATCH` (nothing published ⇒ no citation to forge ⇒ reported as not-evaluated, never a hollow pass).
-- `bash scripts/test.sh plugin/test/domain-history-evaluation-checker.test.mjs` → **12/12 pass, exit 0** (private complete positive control passes; absent/malformed/swapped evidence, replay-only, preimplementation, altered scope, citation mismatch, moved source store, empty sample review and a deleted artifact are each rejected or not-evaluated by name; `--inject-control-failure replay-only` turns the criterion red).
-- Evidence document: `docs/evidence/domain-history-real-evaluation.json` (+ `.md`), with per-evaluation bundles under each project's `.quay/domain-history-evaluation/<id>-<stamp>/` (handoff, snapshot, plan, verbatim public-command transcripts, `producer.json`) and the shipping run/shard/snapshot carriers under `.quay/reports/`.
+- `node scripts/analysis/domain-history-real-evaluation.mjs --check` → **exit 1**, `56 pass / 1 fail / 1 not-evaluated`, the one fail being `REQUIRED-ARMS` ("the principal-requested-corpus arm is not PUBLISHED … the real-small-project arm is not PUBLISHED"), the not-evaluated being `CONTROL-CITATION-MISMATCH` (nothing published ⇒ no citation to forge ⇒ reported as not-evaluated, never a hollow pass).
+- `bash scripts/test.sh plugin/test/domain-history-evaluation-checker.test.mjs` → **16/16 pass, exit 0** (private complete positive control passes; absent/malformed/swapped evidence, replay-only, preimplementation, altered scope, citation mismatch, moved source store, empty sample review and a deleted artifact are each rejected or not-evaluated by name; `--inject-control-failure replay-only` turns the criterion red; tests 13–16 pin the attribution detector: a contradicted claim ⇒ model-error, a carried edge with `→` ⇒ validator-defect + parse cause, an unreadable refusal ⇒ not-evaluated, a recorded attribution that disagrees ⇒ rejected).
+- Evidence document: `docs/evidence/domain-history-real-evaluation.json` (+ `.md`), with per-evaluation bundles under each project's `.quay/domain-history-evaluation/<id>-<stamp>/` and the shipping run/shard/snapshot carriers under `.quay/reports/`.
 
 ## Blocker / why this task stays UNFINISHED
 
-AC1–AC3 require `--check` to exit 0 on **published** real-model evaluations, and it honestly exits 1: the configured model's replies are refused by the shipping validator on all three declared corpora. A refused run is recorded as a real-model evaluation with a named outcome and IS verified (presence of real invocations, the exact code, no publication, answered shards intact) — but it is **not** a published evaluation, so it cannot satisfy a real-run arm. Declaring it a pass would be the "missing evidence declared a pass" this task forbids.
+AC1–AC3 require `--check` to exit 0 on **published** real-model evaluations, and it honestly exits 1: the configured model's replies are refused by the shipping validator on all three declared corpora. A refused run is recorded as a real-model evaluation with a named outcome and IS verified (real invocations, the exact code, its attribution against the frozen rows, no publication, answered shards intact) — but it is **not** a published evaluation, so it cannot satisfy a real-run arm. Declaring it a pass would be the "missing evidence declared a pass" this task forbids.
+
+The three refusals are **two different blockers**:
+
+1. **`quay-cohort` — a PRODUCT DEFECT with a named, cheap fix (not this task's write set).** The codec's `dependency-edge` basis parser accepts ASCII `->` only and reports an unparseable value as 「the frozen corpus carries no dependency edge」, i.e. a parse failure disguised as a corpus fact. Fix = accept `→` (or any `\s*(->|→)\s*`) **or** give an unparseable basis its own refusal code. It belongs to the synthesis codec's own task; `packages/**` is outside this task's `## Touches`, and changing it would invalidate the implementation boundary this evidence is pinned to.
+2. **`wesep-js` + `plantuml-js` — model-compliance failures.** The configured model assigns a label and cites a section the frozen rows do not carry. Nothing in this evaluation can make that model comply.
 
 To close this task, one of these must happen (each is a change of definition or of the product, not something this executor may declare):
 
-1. the analyzer's prompts/decoding are changed so the configured model's replies comply with the frozen material (product change, with its own acceptance); or
-2. a model that complies with the frozen-only rule is configured for the evaluation and recorded as the declared producer; or
+1. the analyzer's prompts/decoding are changed so the configured model's replies comply with the frozen material — **and** the `→` parse defect above is fixed (product change, with its own acceptance); or
+2. a model that complies with the frozen-only rule is configured for the evaluation and recorded as the declared producer (a producer choice for the owner, not one this executor makes after seeing which model passes); or
 3. the owner re-scopes the AC to accept a named refusal as the terminal evaluation outcome.
 
 Re-run recipe once one holds: `node scripts/analysis/domain-history-real-evaluation-produce.mjs --only <id>` (writes a new bundle under the project's runtime dir), then rebuild `docs/evidence/domain-history-real-evaluation.json` from the bundles and re-run `--check`.
 
 ## Dark-axis record (ADR-007)
 
-- 该轴仍暗,理由:本轮只新增一个只读判定脚本、一个执行脚本与一个 node:test 见证文件（外加证据文档），没有改动 packages/ 的任何源文件，因此没有产生新的包依赖边或重复实现可供 L_D/L_G 测量；架构读数与上一轮（gap-domain-history-public-query-evidence）相同。
+- 该轴仍暗,理由:本轮只在 scripts/analysis/ 下新增一个只读判定脚本、一个执行脚本、一个归因判定模块与一个 node:test 见证文件（外加证据文档），没有改动 packages/ 的任何源文件，因此没有产生新的包依赖边或重复实现可供 L_D/L_G 测量；架构读数与上一轮（gap-domain-history-public-query-evidence）相同。归因模块被 checker 与见证文件同时 import，不是第二套实现。
 
 ## Touches
 
 - scripts/analysis/domain-history-real-evaluation.mjs (new)
 - scripts/analysis/domain-history-real-evaluation-produce.mjs (new)
+- scripts/analysis/domain-history-refusal-attribution.mjs (new)
 - docs/evidence/domain-history-real-evaluation.json (new)
 - docs/evidence/domain-history-real-evaluation.md (new)
 - plugin/test/domain-history-evaluation-checker.test.mjs (new)
