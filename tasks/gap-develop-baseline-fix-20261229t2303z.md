@@ -87,11 +87,3 @@ develop 基线已经连续 **2** 次求值非 clean（起点 `2026-12-29T23:03:4
 - 机制缺口（**本任务 Touches 外，未改**，留给 manager 立案）：`plugin/scripts/suite-scheduler.ts` 的 `driveFile`
   只等 `run()` 的 `end` 事件、**没有 per-file 超时**；而测试进程只要还持有一个未退出的子进程（`spawn(..., stdio:"pipe")`）
   就不退出 ⇒ 整个 suite 只能等外层 silence watchdog 收尸。本轮 15 分钟静默 = 该缺口的一次现场。
-
-## Blocker
-
-**2026-12-30T00:55:57.677Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: ✖ DoD — 下一个 anchor 启动时把上一个 anchor 的 unrecorded-exit 报出来（⛔ 不是只给夹具看） (312.831086ms)
-- run_id：wk-prod-anchor
-- session_id：952d9772-ab40-4967-86b3-628f724dea4e
