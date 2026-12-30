@@ -22,7 +22,13 @@
 //      included), `rawHash`/`excerptHash` hash the SLICE, and the canonicalized text is kept BESIDE
 //      them — a canonicalized stand-in cited as raw source is refused by name.
 //   F  the legacy claims snapshot (schema, id, latest path, default analysis kind) and the shipped
-//      capability advertisement are UNCHANGED.
+//      capability advertisement are UNCHANGED — and the AC-1102 CRITERION ITSELF IS RE-RUN HERE:
+//      `node scripts/analysis/domain-history-snapshot.mjs --check` exits 0 and its ANTIROLLBACK arm
+//      prints BOTH dependency-direction readings (0 edges into `packages/quay/src/report/`; the
+//      carrier SHAPE sourced from the semantic leaf) plus its own injected controls as DETECTED.
+//      Without this arm the criterion is asserted by nobody: when the report edge moved (AC-1103)
+//      the checker went red and stayed red for two commits — 2 commits and no re-run, because the
+//      criterion lived in no test, no CI job and no sibling AC's command set.
 //
 // ── WHY THE FIXTURES ARE REAL WORKSPACES ──────────────────────────────────────────────────────
 // The authority split is not a shape this file can invent: it is what `packages/quay-native`'s read
@@ -46,6 +52,10 @@ import { makeTmpDir } from "./helpers/tmp-workspace.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..", "..");
 const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
+// AC-1102's criterion script. Arm F2 RE-RUNS it (`domain-history-snapshot.mjs --check`) instead of
+// trusting that somebody else does — the report-layer edge moved 2 commits after the arm asserting
+// it was written, and nothing ever re-ran it (硬规则 12b: 「已经绿过」 is a past-tense reading).
+const CRITERION = path.join(REPO_ROOT, "scripts", "analysis", "domain-history-snapshot.mjs");
 
 const SNAP = await import(mod("packages/quay/src/semantic/domain-history/snapshot.ts"));
 const CONTRACT = await import(mod("packages/quay/src/semantic/domain-history/contract.ts"));
@@ -743,6 +753,50 @@ test("F1 the legacy claims snapshot/schema/latest/default are unchanged, and no 
   const domain = capabilities.document.kinds.find((kind) => kind.kind === "domain-history");
   assert.equal(domain.operations.find((op) => op.operation === "run").state, "unsupported");
   assert.ok(domain.sources.every((source) => !source.state.startsWith("evaluated")), "no source family may be advertised as collected");
+});
+
+// F2 — the criterion is RE-RUN, and its two direction readings are READ (not assumed). The failure
+// this closes is not a wrong assertion but an UNRUN one: `scripts/analysis/domain-history-snapshot.mjs`
+// asserted that `snapshot.ts` carried ONE `report/report-snapshot.ts` edge; AC-1103 moved the
+// carrier SHAPE to `semantic/carrier-types.ts` two commits later, and no test / CI job / sibling AC
+// ever executed the checker again. Exit 0 here is therefore a claim about the SHIPPING tree on
+// every run of this suite, and the arm's injected controls are asserted as DETECTED so a predicate
+// that reports nothing cannot read as green.
+test("F2 the AC-1102 criterion is re-run here: `--check` exits 0 with both dependency-direction readings", () => {
+  const run = spawnSync(process.execPath, ["--no-warnings", CRITERION, "--check", "--json"], { encoding: "utf8", timeout: 240_000 });
+  assert.equal(run.status, 0, `the criterion must exit 0 on the real tree (stdout:\n${run.stdout}\nstderr:\n${run.stderr})`);
+  const doc = JSON.parse(run.stdout);
+  assert.equal(doc.evaluated, true, `evaluated must be true (summary ${JSON.stringify(doc.summary)})`);
+  assert.equal(doc.summary.fail, 0, JSON.stringify(doc.arms.filter((arm) => arm.state !== "pass")));
+  assert.equal(doc.summary.notEvaluated, 0, JSON.stringify(doc.arms.filter((arm) => arm.state === "not-evaluated")));
+
+  const arm = doc.arms.find((entry) => entry.arm === "ANTIROLLBACK");
+  assert.ok(arm, `the ANTIROLLBACK arm must be reported (arms: ${doc.arms.map((a) => a.arm).join(", ")})`);
+  assert.equal(arm.state, "pass", arm.detail);
+
+  // reading ① — edges INTO the report LAYER, counted by RESOLVED PATH. 0 is the invariant: the
+  // dependency runs report → semantic/domain-history, so a type edge back would close a directory
+  // cycle (`packages/quay/test/directory-cycle.test.mjs`).
+  assert.equal(arm.reportLayerEdges, 0, `expected 0 report-layer edges, saw ${JSON.stringify(arm.reportLayerEdgeSpecs)}`);
+  // path, not text — the semantic leaf `../report-plan.ts` must NOT be read as a report edge.
+  assert.deepEqual(
+    arm.pathNotSubstring,
+    { spec: "../report-plan.ts", resolved: "packages/quay/src/semantic/report-plan.ts", reportLayer: false },
+    "the predicate must resolve specifiers, not match the substring /report/",
+  );
+  // reading ② — the carrier SHAPE is REUSED from the semantic leaf.
+  assert.equal(arm.carrierShapeSource, "packages/quay/src/semantic/carrier-types.ts");
+  assert.match(String(arm.carrierShapeImport), /\bAuthorityCarrier\b/, "the SHAPE itself, not just the path, must be imported");
+  // The arm's OWN injected controls, asserted as DETECTED: old report edge → named red, local
+  // carrier shape → named red, unresolvable specifier → named unreadable (硬规则 3b).
+  assert.deepEqual(arm.controls, {
+    injectedOldReportEdgeNamed: true,
+    unresolvableSpecifierReadAsUnreadable: true,
+    localCarrierShapeNamedRed: true,
+  });
+  // And the detail line carries BOTH readings by name, so a reader sees WHY it is green.
+  assert.match(arm.detail, /edges into packages\/quay\/src\/report\/ = 0/);
+  assert.match(arm.detail, /carrier SHAPE source = packages\/quay\/src\/semantic\/carrier-types\.ts/);
 });
 
 // ══ G. Q2 COUNTEREXAMPLES (independent refutation, 2026-12-30) ════════════════════════════════
