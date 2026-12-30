@@ -49,7 +49,6 @@ import {
   analyzerRequestEnvelope,
   requestEnvelopeProblem,
   validatePlannerBudget,
-  domainSnapshotFrozenSource,
   type AnalyzerAdapter,
   type AnalyzerAdapterRegistry,
   type AnalyzerCall,
@@ -66,6 +65,7 @@ import {
 } from "../semantic/domain-history/analyzer.ts";
 import { TASK_DOMAIN_ANALYZER_FACTORY } from "../semantic/domain-history/task-analyzer.ts";
 import {
+  domainSnapshotFrozenSource,
   verifyDomainHistorySnapshot,
   type DomainHistorySnapshot,
 } from "../semantic/domain-history/snapshot.ts";
@@ -394,8 +394,8 @@ function handoffFrozenSourceFor(snapshot: unknown): AnalyzerFrozenSource | null 
   return domainSnapshotFrozenSource(snapshot as DomainHistorySnapshot);
 }
 
-/** The frozen source an APPROVED domain snapshot contributes — ONE definition, in the analyzer's
- *  own module (`semantic/domain-history/analyzer.ts`), so the factful generation service can build a
+/** The frozen source an APPROVED domain snapshot contributes — ONE definition, in the artifact's
+ *  own module (`semantic/domain-history/snapshot.ts`), so the factful generation service can build a
  *  plan from it without importing this module (which would close a `semantic/domain-history` ⇄
  *  `report` directory cycle). This binding is a RE-EXPORT, ⛔ not a second implementation. */
 export { domainSnapshotFrozenSource };

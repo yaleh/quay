@@ -32,6 +32,7 @@ import {
 import {
   DEFAULT_SNAPSHOT_REQUEST,
   bindPlanToSnapshot,
+  domainSnapshotFrozenSource,
   freezeDomainHistorySnapshot,
   planFromFrozenSnapshot,
   type DomainHistorySnapshot,
@@ -40,7 +41,6 @@ import {
 } from "./snapshot.ts";
 import {
   DOMAIN_ANALYZER_KIND,
-  domainSnapshotFrozenSource,
   resolveAnalyzerAdapter,
   type AnalyzerAdapterRegistry,
   type AnalyzerFrozenInput,

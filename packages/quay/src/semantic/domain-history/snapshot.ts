@@ -109,6 +109,36 @@ import type { AuthorityCarrier, CarrierTaskFields } from "../carrier-types.ts";
 // nothing from this module, so the two artifacts stay one-directional (a cycle would let the freeze
 // depend on a re-read of the live carriers it is supposed to freeze).
 import { factCoverageRows, verifyDomainFacts, type DomainFactsBundle } from "./facts.ts";
+// The frozen-source SEAM shape, TYPE-ONLY. The edge is downward (derive → primitives), legal under
+// the layering guard; `analyzer.ts` imports nothing from here, so no cycle exists either way.
+// This function lives HERE, not in `analyzer.ts` (which would turn it into a primitives→derive UPWARD
+// edge, `packages/quay/test/domain-history-layering.test.mjs` L2) and not in `report-service.ts`
+// (which the factful generation service must not import — that would close a
+// `semantic/domain-history` ⇄ `report` DIRECTORY cycle). The report service re-exports this binding,
+// so every existing caller path is unchanged.
+import type { AnalyzerFrozenSource } from "./analyzer.ts";
+
+/** The frozen source an APPROVED domain snapshot contributes. `manifestHash` is folded into the
+ *  input address, so this input can never collide with a legacy projection of the same rows.
+ *  `domainSnapshot` carries the ARTIFACT ITSELF (not its hash): a generator whose prompts print the
+ *  frozen rows/themes binds its corpus from here, per run — ⛔ never from a module-global holder and
+ *  ⛔ never by re-reading the moving store. */
+export function domainSnapshotFrozenSource(snapshot: DomainHistorySnapshot): AnalyzerFrozenSource {
+  return {
+    snapshotId: snapshot.snapshotId,
+    frozenAt: snapshot.frozenAt,
+    workspaceScope: snapshot.manifest.workspaceScope,
+    complete: snapshot.manifest.complete === true,
+    tasks: snapshot.tasks.map((task) => ({
+      taskId: task.taskId,
+      recordHash: task.recordHash,
+      bodyHash: task.body && typeof task.body.hash === "string" ? task.body.hash : "",
+    })),
+    malformed: Array.isArray(snapshot.manifest?.malformed) ? snapshot.manifest.malformed : [],
+    manifestHash: snapshot.manifestHash,
+    domainSnapshot: snapshot,
+  };
+}
 
 // ── identity of the artifacts ────────────────────────────────────────────────────────────────
 
