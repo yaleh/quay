@@ -17,10 +17,10 @@ AC-1115's inline terminal set enumerates five doc→develop event names and omit
 本轮读数（syncHealth.semanticTakeDevelopRefusedDebounced）= `30`，采于 2026-12-30T21:56:48Z，由 meta-driver 机械采集。
 涉及机制关键词：`TAKE_DEVELOP_REFUSED_EVENT`（立案前已搜既有任务，无人认领）。
 
-## AC（draft）
+## Acceptance Criteria
 - [x] `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1115` ⇒ A passing run means AC-1115's gate exits 0 in the same 200-line window where it currently fails — i.e. its terminal vocabulary recognizes the debounced refusal terminal, so 31 begins close against 1 resolved + 30 debounced refusals instead of against 1.
 
-## DoD（draft）
+## Definition of Done
 - [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
 - [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
 
@@ -36,7 +36,7 @@ AC-1115's inline terminal set enumerates five doc→develop event names and omit
 
 ```
 $ git show goal/GOAL-927:goals/AC-1115-….md | grep -c take-develop-refused-debounced   → 3   (修好的文本)
-$ git show develop:goals/AC-1115-….md            | grep -c take-develop-refused-debounced   → 0   (gate 实际读的文本)
+$ git show develop:goals/AC-1115-….md       | grep -c take-develop-refused-debounced   → 0   (gate 当时实际读的文本)
 $ quay goal show AC-1115 --json --root /data/home/yale/work/quay  → criterion 1782 B / expect 219 B（5 个名字）
 $ quay goal show AC-1115 --json --root <goal 分支侧>              → criterion 2708 B / expect 908 B（6 个名字）
 ```
