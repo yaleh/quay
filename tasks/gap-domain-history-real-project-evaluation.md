@@ -2,7 +2,7 @@
 id: gap-domain-history-real-project-evaluation
 title: Real-project domain-history model evaluation through standalone public
   Quay commands
-status: ready
+status: needs-human
 labels:
   - gap
   - domain-history
@@ -192,3 +192,16 @@ The human directly requested: “请在 GOAL-932 下按机制查重后创建修�
 The offline repair is carried by a concrete same-store dependency. Returning this task to todo arms the ordinary promotion path ONLY after that repair is done; it does not directly set ready, start a worker/driver, initiate a model, approve an unknown budget, change a profile or complete this task. Promotion, worker preflight, real execution, independent sample review and final evidence remain distinct. If the offline dependency or zero-model scope/cost/configuration preflight is unsatisfied, paid execution must not occur. There is no dependency on the release task and no relaxation of its required successful evaluation prerequisite.
 
 <!-- dedup-ref --> Traceability: gap-domain-history-q8-offline-readiness is the hard offline dependency declared in top-level depends_on, alongside the preserved gap-domain-history-public-query-evidence dependency. The offline repair must actually complete before this conditional evaluation can become author-to-ready eligible; offline readiness does not satisfy any of this task's real-evaluation AC/DoD.
+
+## Needs-Human
+
+**执行 2026-12-31 — 第六轮：需要人类裁定（owner decision required）**
+
+- 阻碍原因：AC1–AC3 都要求 `node scripts/analysis/domain-history-real-evaluation.mjs --check` 在**已发布**的真实模型评估之上退出 0，而它在三个已声明语料上一律诚实地退出 `1`（`102 pass / 1 fail / 3 not-evaluated`，fail = `REQUIRED-ARMS`；`CONTROL-CITATION-MISMATCH` 因没有任何已发布报告而报 not-evaluated，⛔ 不是空过）。本轮复核确认：本任务发现过的**唯一 validator 缺陷**——codec 的 `dependency-edge` 只认 ASCII `->`、把解析失败说成「语料没有这条边」——已由 Q8 离线修复（commit `02fa6f37a`，`packages/quay/src/semantic/domain-history/task-codec.ts:735-746` 的 `DEPENDENCY_EDGE_ARROWS = ["->", "→"]`）永久修好，且 `git show develop:...task-codec.ts | grep -c DEPENDENCY_EDGE_ARROWS` = `2`，develop 上仍在；**因此剩余的三个拒绝全部在回复侧**（`wesep-js` = `model-error`，由归因仪器从冻结行重算；`plantuml-js` 与 `quay-cohort` = 直接读原始字节判定的回复侧，见证据文档 §9）。本执行器既不能在看到哪个模型通过之后再挑模型，也不能改 `packages/**`（会破坏本证据钉住的实现边界），更不能改写自己的 AC——所以这条红不是本轮能修的。
+- 恢复前置（三选一，即本任务 Blocker 段的原文三条）：(1) 配置并记录一个遵守 frozen-only 引用/答案形状契约的模型（owner 决定）；(2) 简化答案形状，使当前配置的模型能遵守（产品改动，须有自己的验收；`task-prompts.ts` + codec）；(3) 由 owner 重新界定 AC1–AC3，接受具名拒绝作为终态评估结果。
+- 选项 (2) 目前**没有 owner**（可核读数）：`grep -ln "answer-shape|answer shape|task-prompts\.ts" tasks/*.md` 命中 6 个任务文件，其中 5 个是 `status: done`（goal-commit-attempt-facts、production-execution-binding、q8-offline-readiness、task-theme-synthesis、routine-architecture-analysis-god-package-semantic-domain-history-354-entities），第 6 个就是本任务——所以走这条要先有人（人/manager）立案，再谈派发。
+- 恢复后执行（recipe 不变）：`node scripts/analysis/domain-history-real-evaluation-produce.mjs --only <id>` 产生新 bundle → 从 bundle 重建 `docs/evidence/domain-history-real-evaluation.json` → 重跑 `--check`。
+- 本轮读数（全部在本任务 worktree 内、已合并 develop `59225aa74` 后取得）：`--check` exit `1`（`102 pass / 1 fail / 3 not-evaluated`）；`bash scripts/test.sh --for-task … --allow-thin` exit `0`（含 `early-import-graph-check`、delta bare-filename scan、test-isolation 基线、`tmp-root-telemetry … leaked=0`）；`bash scripts/test.sh plugin/test/domain-history-evaluation-checker.test.mjs` `tests 16 / pass 16 / fail 0`；`registry-bare-filename-scan.ts --check` exit `0`（`… none in dead set (after=15)`）；`anti-drift-touches-check.ts --merge-target develop` exit `0`（`3 actual file(s), all within declared Touches (7 glob(s))`）。
+- AC/DoD 处置（逐条）：AC1 / AC2 / AC3 — **未满足**，不得勾（它们各自要求 `--check` 退出 0，而它诚实退出 1；具名拒绝不是已发布评估）。AC4 — **已勾且本轮重跑为绿**。DoD1 / DoD2 — **未满足**（无已发布报告 ⇒ 无样本可独立复核；required arms 不通过）。DoD3 — **已勾**。
+- 本轮**没有**发起任何模型调用（既有的第二次尝试已证明同一 shard 的第二次回复与第一次逐字节相同，重试不可能改变结果），因此没有新增花费。
+- 保留（⛔ 不删）：分支 `task/gap-domain-history-real-project-evaluation`、worktree、三个语料的冻结快照、每次拒绝的 raw bytes 与 attribution、以及 `docs/evidence/domain-history-real-evaluation.md` §10（本轮书面记录）。
