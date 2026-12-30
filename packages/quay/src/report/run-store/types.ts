@@ -335,7 +335,7 @@ export interface AnalyzerRunState {
    *  (no launcher/model could be resolved) makes a run non-cacheable: its identity would otherwise
    *  be shared by every other unresolved producer, so a hit would be 「another producer's answer」
    *  and a write would poison that shared slot. ABSENT ⇔ predates the reading (⛔ not `cacheable`). */
-  cacheability?: { cacheable: boolean; reason: string | null };
+  cacheability?: { cacheable: boolean; reason: string | null } | null;
   shards: AnalyzerShardReading | null;
   /** The immutable artifact this run installed (kind-isolated; ⛔ never the legacy claims report). */
   publication: { file: string; reportId: string; reportHash: string } | null;
