@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-public-query-evidence
 title: Public domain-history CLI, snapshot-bound queries and frozen raw evidence
-status: ready
+status: done
 labels:
   - gap
   - domain-history
