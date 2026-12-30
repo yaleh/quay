@@ -81,11 +81,3 @@ Shipped (5 files, all inside `## Touches`): `packages/quay/src/semantic/domain-h
 ## Filing boundary
 
 Scope correction before execution while todo: mandatory work is DOMAIN identity plus lossless legacy DOMAIN import only. Parent null, goal_ac AC-1106 and the original exact same-store dependencies are unchanged. Existing drivers decide readiness; this task is not graph integration, live-project evaluation, consumer acceptance, release or full-goal adjudication.
-
-## Blocker
-
-**2026-12-30T08:04:02.633Z — worker 未落地（exited-not-landed）** — RESOLVED by the repair recorded in `## Evidence` (string-array single-source red fixed by importing the leaf; commit `fc9e377e6`).
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: The input did not match the regular expression /answer-malformed-json/. Input: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/semantic-graph-string-array.test.mjs,packages/quay/test/semantic-graph-string-array.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：bd33a431-4022-4d83-ac06-71288db1ad2b
