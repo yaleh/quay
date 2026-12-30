@@ -3,7 +3,7 @@ id: AC-1114
 title: A gap the goal driver reads as spawn-eligible must either get a carrier
   or be recorded as routed to an open adjudication — it must not persist unowned
   while the meta reading calls it 'absent'
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const
@@ -63,4 +63,15 @@ origin: "divergences AC-1072 (kind achieved-but-failing, handler.state
   declaring goal_ac: AC-1072 at all; AC-1101 shows the same goal-driver state
   but IS exempt here because goalAcTasks.links shows a live ready carrier, which
   isolates the invariant to the genuinely unowned case."
+activatedAt: 2026-12-30T13:48:25.927Z
+statusLog:
+  - at: 2026-12-30T13:48:25.927Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-30T13:48:25.927Z
 ---
