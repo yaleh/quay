@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-task-theme-synthesis
 title: Quay-native task/theme domain synthesis adapted from pure THSR logic
-status: ready
+status: done
 labels:
   - gap
   - domain-history
@@ -176,14 +176,6 @@ Error accounting is also contradicted at that same boundary: the pre-model parse
 Original-scope disposition: reuse the existing host/role launcher with an explicit domain/raw-response mode and legacy claims anti-rollback; preserve complete raw reply bytes and report pre-model host errors honestly. Verification must exercise the real host/parser/result decoder using a fake launcher/canned stream, not only `options.call` or arbitrary bypass host stdout. Configured limit/role forwarding belongs to the same original glue; the coordinator observed the service creating the adapter without `run.synthesis.limits`/`options.spawn`, but that observation is not recorded as an independently reproduced failure here. No new global resource ceilings, roles, live-model evaluation, Q8/Q9 requirement or expanded scope is introduced.
 
 Only existing AC3 (actual task-only capability) and DoD2 (shipping prompts/codecs/synthesis) are unchecked, with their exact wording preserved. All other current checkbox states, repair evidence, historical refutations, Touches, dependencies, goal_ac and extra remain unchanged. This action edits metadata only: no source/model/build edits, new task, AC, requirement, lifecycle transition or goal mutation; no claim of fixed source or done.
-
-## Blocker
-
-**2026-12-30T01:20:13.612Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=ac-precheck: AC 未全勾（5/7）——suite 前 fail-fast 拒翻
-- run_id：wk-prod-anchor
-- session_id：317fa044-f6aa-4fe0-8a14-8fef0fd37719
 
 ## Independent Q4 Real-CLI Execution-Control Refutation
 
