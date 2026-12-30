@@ -2,7 +2,7 @@
 id: gap-meta-refusetakedevelop
 title: Every semantic doc→develop round must record a terminal even when its
   refusal is debounced
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
