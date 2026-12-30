@@ -4241,7 +4241,6 @@ async function runRoutineWithWatchdog(
   const settleOwnInflight = (): void => {
     if (inflight) clearRoutineRoundInflight(inflight.root, { kind: inflight.kind, routine: r.name });
   };
-  if (inflight) markRoutineRoundInflight(inflight.root, { kind: inflight.kind, routine: r.name });
   // 例程自己的 Facts ⇒ 调用方**没有**放弃等待（abandonedMidRound:false）。放弃的两条调用方通道
   // （看门狗超界 / 停机宽限到期）在下面各自交 `abandonedMidRound:true` 的 outcome。
   //
@@ -4249,6 +4248,24 @@ async function runRoutineWithWatchdog(
   // 例程自己的 `durationMs` 随它的 Facts 一起被丢掉，而调用方的计时是它**本来就知道**的量。⛔ 不把这个
   // 量丢掉——丢掉它，「轮被杀了多久」在任何载体上都不可查，界只能拿自己当输入（自证）。
   const startedAtMs = Date.now();
+  // ── 声明**带上自己解析出来的界**（tasks/gap-meta-routineroundinflightrecord）────────────────────
+  //
+  // `watchdogMs` 就是本例程这一轮的界：上游 `resolveRoutineWatchdog` 刚按「本轮要跑的判据集合」派生完
+  // （meta 实测 7 575 000ms ≈ 126 分钟），而 anchor 的推迟窗是全局 `anchor.refresh_defer_max_ms`
+  // （10 分钟）⇒ 声明只说「我在飞」时，推迟必然在 10 分钟到期、把仍在 during-criteria 的轮停掉
+  // （轮记录 `value.stop.by=anchor-kind-stop:self-refresh`）。⛔ 修法不是抬高那个字面量，而是把这里
+  // **已经算出来的**界一起写进声明（与 dispatch 记录的 `timeoutDeadlineMs` 同形：绝对截止）。
+  // `Infinity` / `≤0`（显式不设限，测试负控制用）⇒ `0` = 未声明界 ⇒ 读侧回落全局 cap（⛔ 不把
+  // 「不设限」写成 `Infinity` 进 JSON：JSON 里它会变成 `null`，与「没有这个字段」同形）。
+  const watchdogDeadlineMs = Number.isFinite(watchdogMs) && watchdogMs > 0 ? startedAtMs + watchdogMs : 0;
+  if (inflight) {
+    markRoutineRoundInflight(inflight.root, {
+      kind: inflight.kind,
+      routine: r.name,
+      startedAtMs,
+      watchdogDeadlineMs,
+    });
+  }
   const runP: Promise<RoutineRunOutcome> = Promise.resolve()
     .then(() => r.run(runCtx))
     .then(
