@@ -19,25 +19,50 @@ criterion: "node -e 'const
   .error(\"NOT-EVALUATED: sync carrier unreadable at \"+f+\"
   (\"+e.code+\")\");process.exit(3)}const win=lines.slice(-200);const T=new
   Set([\"doc-develop-sync-semantic-resolved\",\"doc-develop-sync-semantic-take-\
-  develop-refused\",\"doc-develop-sync-semantic-take-develop-failed\",\"doc-dev\
-  elop-sync-semantic-align-failed\",\"doc-develop-sync-semantic-ff-failed\"]);l\
-  et begins=0,terminals=0,inFlight=false;for(let i=0;i<win.length;i++){let
+  develop-refused\",\"doc-develop-sync-semantic-take-develop-refused-debounced\
+  \",\"doc-develop-sync-semantic-take-develop-failed\",\"doc-develop-sync-seman\
+  tic-align-failed\",\"doc-develop-sync-semantic-ff-failed\"]);const
+  NONTERMINAL=new Set([\"doc-develop-sync-semantic-conflict\"]);let
+  begins=0,terminals=0,open=0,orphanTerminals=0,lastBegin=-1,lastTerminal=-1;co\
+  nst unknown=new Set();for(let i=0;i<win.length;i++){let
   r;try{r=JSON.parse(win[i])}catch(e){continue}const
-  ev=String(r.event||\"\");if(ev===\"doc-develop-sync-semantic\"){if(i===win.le\
-  ngth-1)inFlight=true;else begins++}else
-  if(T.has(ev))terminals++}if(begins+terminals===0){console.error(\"NOT-EVALUAT\
-  ED: no semantic sync event in the last \"+win.length+\" carrier lines at
-  \"+f);process.exit(3)}if(begins!==terminals){console.error(\"UNMET:
-  \"+begins+\" semantic doc->develop round(s) began with no recorded terminal in
-  the same window (\"+terminals+\" terminal event(s) among
-  resolved/take-develop-refused/take-develop-failed/align-failed/ff-failed) -
-  such a round is indistinguishable from one still in flight, so its outcome
-  cannot be
+  ev=String(r.event||\"\");if(ev===\"doc-develop-sync-semantic\"){begins++;open\
+  ++;lastBegin=i}else
+  if(T.has(ev)){terminals++;lastTerminal=i;if(open>0)open--;else
+  orphanTerminals++}else
+  if(ev.indexOf(\"doc-develop-sync-semantic-\")===0&&!NONTERMINAL.has(ev))unkno\
+  wn.add(ev)}if(begins+terminals===0){console.error(\"NOT-EVALUATED: no semantic
+  sync event in the last \"+win.length+\" carrier lines at
+  \"+f);process.exit(3)}if(unknown.size>0){console.error(\"NOT-EVALUATED: the
+  criterion vocabulary is stale - the carrier holds semantic event name(s) this
+  criterion does not classify, so their rounds can be counted neither as begun
+  nor as ended: \"+Array.from(unknown).join(\", \")+\" (in the last
+  \"+win.length+\" carrier lines at \"+f+\")\");process.exit(3)}const
+  trailingInFlight=open===1&&lastBegin>lastTerminal;const
+  unattributed=open-(trailingInFlight?1:0);if(unattributed!==0){console.error(\
+  \"UNMET: \"+unattributed+\" semantic doc->develop round(s) began with no
+  recorded terminal in the same window (\"+begins+\" begin(s); \"+terminals+\"
+  terminal event(s) among
+  resolved/take-develop-refused/take-develop-refused-debounced/take-develop-fai\
+  led/align-failed/ff-failed; \"+orphanTerminals+\" terminal(s) belong to a
+  round begun before the window) - such a round is indistinguishable from one
+  still in flight, so its outcome cannot be
   attributed\");process.exit(1)}console.log(JSON.stringify({window:win.length,b\
-  egins:begins,terminals:terminals,trailingInFlight:inFlight}))'"
+  egins:begins,terminals:terminals,orphanTerminals:orphanTerminals,open:open,tr\
+  ailingInFlight:trailingInFlight}))'"
 expect: A passing run means every semantic doc→develop round in the last 200
-  carrier lines reached one of the five recorded terminals (at most one trailing
-  round may still be in flight), so no round's outcome is unattributable.
+  carrier lines was paired with its own recorded terminal — one of the five
+  names the writer emits today (resolved, take-develop-refused,
+  take-develop-failed, align-failed, ff-failed; since
+  gap-meta-semantic-round-terminal-invariant a debounced refusal round ends on
+  take-develop-refused itself, marked `debounced:true`) — plus the RETIRED
+  per-round name `doc-develop-sync-semantic-take-develop-refused-debounced`,
+  which is what debounced rounds wrote before that change and which the
+  append-only carrier still holds (31 of them when this criterion was fixed); at
+  most one trailing round may still be in flight (its begin is the last semantic
+  event). A round whose terminal is missing exits 1 with the unattributed count,
+  and a semantic event name this criterion does not classify exits 3
+  (NOT-EVALUATED) instead of being counted either way.
 origin: "syncHealth this round: semanticBegin=21 against terminals
   semanticResolved=4 + semanticTakeDevelopRefused=2 + semanticAlignFailed=0 +
   semanticFfFailed=0 (semanticTakeDevelopFailed=0 too) — 21 rounds entered the
