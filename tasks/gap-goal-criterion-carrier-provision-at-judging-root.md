@@ -49,23 +49,115 @@ UNMET: 1 of 5 in-scope AC(s) are achieved while their criterion cannot be evalua
 3. 对既有 goal worktree 跑一次 provision（GOAL-926、GOAL-927），把读数落盘。
 4. 新增 `plugin/test/worktree-runtime-carrier-provision.test.mjs` 三条臂：正臂（新 goal worktree 建好后载体在）、负臂（删载体且不 provision ⇒ AC-1110 判据复红，证明可假）、源缺失臂（主检出无该载体 ⇒ `source-absent`，不静默成功）。
 
+## 实施偏移（Plan → 实际落点，2026-12-31）
+
+Plan 的落点写的是 `packages/quay/src/worktree-deps.ts` + `packages/quay/src/goal-preview.ts`；实际落点是 `plugin/scripts/goal-driver.ts`，理由是**缝已经在那一侧**：goal worktree 的唯一创建/刷新落点是 `ensureGoalCriterionWorktree`（`goal-driver.ts`），goal 分支上的 c9a5ce9be 已把逐 (AC, 载体) 的处置挂在那里（`declaredQuayCarriers` / `provisionCriterionCarrier`）。在 `goal-preview.ts` 再写一份 `ensureWorktreeRuntimeCarriers` 就是**第二份实现**（⛔ 与「ONE implementation, two callers」相悖）；`ensureWorktreeNodeModules` 只是**同一范式**的先例（idempotent / non-throwing / 枚举读数 / lstat 语义），不是这条缝的所在。故本轮：
+- 把已存在的闭包抽成 `provisionDeclaredCarriers(root, wtPath, goalId, acs)` —— 装配路径与运维入口调用**同一个函数**；
+- 新增运维入口 `plugin/scripts/goal-criterion-carriers-provision.ts`（既有 worktree 不必等一整轮即可补齐，读数可单独取；退出码四态 0/1/3）；
+- `worktree-deps.ts` / `goal-preview.ts` **未改动**（Touches 里保留，是本任务声明面的上界，⛔ 不是「改过」）。
+
 ## AC
 
-- [ ] AC-1110 判据**原文**（`goal show AC-1110 --json` 取 `.criterion` 后 `sh -c`，⛔ 不手抄）exit 0，且 stdout 末行 `undecidable===0` 且 `judged>=1`
-- [ ] 绿不是手工放的：删除 `/data/home/yale/work/quay-worktrees/goal-GOAL-926/.quay/gate-events.jsonl` 后跑一次 provision 入口（打印其读数），载体重新出现，再跑判据仍 exit 0 —— 两次读数都贴进任务
-- [ ] 可假（负臂）：删载体且**不**跑 provision ⇒ AC-1110 判据 exit 1（证明这条 AC 不是恒真，也证明它是测量而不是回显）
-- [ ] 类覆盖（读生产载体，不只读 fixture）：对 `git worktree list` 里每个 `goal-*` 根，其 goal 的 achieved AC 提到的每个 `.quay/<name>.<ext>` 都在该根存在（打印根数、引用数、缺失清单；缺失清单须为空）
+- [x] AC-1110 判据**原文**（`goal show AC-1110 --json` 取 `.criterion` 后 `sh -c`，⛔ 不手抄）exit 0，且 stdout 末行 `undecidable===0` 且 `judged>=1`
+- [x] 绿不是手工放的：删除 `/data/home/yale/work/quay-worktrees/goal-GOAL-926/.quay/gate-events.jsonl` 后跑一次 provision 入口（打印其读数），载体重新出现，再跑判据仍 exit 0 —— 两次读数都贴进任务
+- [x] 可假（负臂）：删载体且**不**跑 provision ⇒ AC-1110 判据 exit 1（证明这条 AC 不是恒真，也证明它是测量而不是回显）
+- [x] 类覆盖（读生产载体，不只读 fixture）：对 `git worktree list` 里每个 `goal-*` 根，其 goal 的 achieved AC 提到的每个 `.quay/<name>.<ext>` 都在该根存在（打印根数、引用数、缺失清单；缺失清单须为空）
 
 ## DoD
 
-- [ ] 机制在代码里、有测试、由 goal worktree 装配路径调用；⛔ 不是一次性 symlink（GOAL-927 那种手工链接不算完成）
-- [ ] `goal-GOAL-926` 与 `goal-GOAL-927` 均满足，且**新建**的 goal worktree 自带载体（不能只修既有那两根）
-- [ ] 在飞任务 `gap-meta-frontmatter-ref-extraction` 被明确处置：按本机制重定范围，或退休它 —— ⛔ 不让「收窄到空集 ⇒ exit 3」的形态落地
-- [ ] AC-1110 记录文件一字未改（`git diff goals/AC-1110-*.md` 为空）；绿来自执行根有了载体，不是来自改判据或缩小人口
+- [x] 机制在代码里、有测试、由 goal worktree 装配路径调用；⛔ 不是一次性 symlink（GOAL-927 那种手工链接不算完成）
+- [x] `goal-GOAL-926` 与 `goal-GOAL-927` 均满足，且**新建**的 goal worktree 自带载体（不能只修既有那两根）
+- [x] 在飞任务 `gap-meta-frontmatter-ref-extraction` 被明确处置：按本机制重定范围，或退休它 —— ⛔ 不让「收窄到空集 ⇒ exit 3」的形态落地
+- [x] AC-1110 记录文件一字未改（`git diff goals/AC-1110-*.md` 为空）；绿来自执行根有了载体，不是来自改判据或缩小人口
+
+## Evidence（2026-12-31，worker 第 1 轮）
+
+**E1 · AC1 —— 判据原文（现取，⛔ 不手抄）在判据求值根上 exit 0**
+
+```
+$ node --no-warnings --experimental-strip-types packages/quay/bin/quay.ts goal show AC-1110 --json --root /data/home/yale/work/quay   # 取 .criterion（2134 B）
+$ cd /home/yale/work/quay-worktrees/goal-GOAL-927 && sh -c "<该文本>"
+{"judged":4,"undecidable":0}
+EXIT=0
+```
+
+**E2 · AC3 取假臂 → AC2 重新 provision（两次读数都在此）**
+
+```
+[0] 初始：ls -la .../goal-GOAL-926/.quay/gate-events.jsonl
+    lrwxrwxrwx ... -> /data/home/yale/work/quay/.quay/gate-events.jsonl
+[1] 判据（E1 同一文本）                                  ⇒ {"judged":4,"undecidable":0}   EXIT=0
+[2] rm 该链接；**不**跑 provision；重跑判据
+    UNMET: 1 of 4 in-scope AC(s) are achieved ... AC-1061 reads .quay/gate-events.jsonl
+    which is absent at the judging root /home/yale/work/quay-worktrees/goal-GOAL-926    EXIT=1
+[3] 跑入口（读数一）
+    $ node --no-warnings --experimental-strip-types plugin/scripts/goal-criterion-carriers-provision.ts --root /data/home/yale/work/quay
+    goal-criterion-carriers-provision: root=/data/home/yale/work/quay goals=15 carriers=6 unmet=0
+      GOAL-926 provisioned /home/yale/work/quay-worktrees/goal-GOAL-926
+        linked   AC-1061 .quay/gate-events.jsonl
+        readable AC-1061 .quay/needs-human-parking-recheck.json
+      GOAL-927 provisioned /home/yale/work/quay-worktrees/goal-GOAL-927
+        readable AC-1069 .quay/gate-events.jsonl
+        readable AC-1072 .quay/gate-events.jsonl
+        readable AC-1110 .quay/gate-events.jsonl
+        readable AC-1114 .quay/goal-round.jsonl
+    EXIT=0
+[4] 载体重新出现：lrwxrwxrwx .../goal-GOAL-926/.quay/gate-events.jsonl -> /data/home/yale/work/quay/.quay/gate-events.jsonl
+[5] 再跑判据（读数二）                                   ⇒ {"judged":4,"undecidable":0}   EXIT=0
+```
+
+[2] 与 [5] 是「两次读数」；探针是**入口本身**（调 `provisionDeclaredCarriers`），⛔ 不是手工 symlink。
+
+**E3 · AC4 类覆盖（读生产载体，不只读 fixture）**
+
+```
+root /home/yale/work/quay-worktrees/goal-GOAL-926 goal=GOAL-926 achievedACs=12 refs=2
+root /home/yale/work/quay-worktrees/goal-GOAL-927 goal=GOAL-927 achievedACs=15 refs=4
+{"goalWorktreeRoots":2,"referencedCarriers":6,"missingCount":0,"missing":[]}
+EXIT=0
+```
+
+口径 = AC-1110 判据同一套（整条 frontmatter 抽 `.quay/<name>.<ext>`，逐根 `existsSync`）；缺失清单**为空**。
+
+**E4 · DoD1 / DoD2 —— 机制在装配路径、有测试、新建 worktree 自带载体**
+
+- 装配路径：`ensureGoalCriterionWorktree` 每一轮（含 `current`——判据 worktree 常年停 tip，只在建/刷时处置等于永不处置）都调 `provisionDeclaredCarriers`；本任务把它从闭包抽成**导出函数**，入口与装配路径共用。
+- `node --test plugin/test/worktree-runtime-carrier-provision.test.mjs` ⇒ 4/4 pass（类覆盖 / 取假 / 源缺失不造桩 / 零主体 ⇒ exit 3）。
+- `node --test plugin/test/goal-driver-criterion-worktree.test.mjs` ⇒ 16/16 pass；其中 `AC-1110-carrier` 臂正是**新建** worktree：`runGoalRound` 建出判据 worktree 后 `carriers[AC-905].state === "linked"`，内容经链接与源逐字相等，且刷新时快照让路（⛔ 不沿链接截断活账本）。
+- 既有两根见 E2 入口读数：GOAL-926 / GOAL-927 均 `provisioned`。
+
+**E5 · DoD3 —— 在飞任务处置（独立复核，⛔ 不采信自述）**
+
+`gap-meta-frontmatter-ref-extraction` 在本轮期间已落地（`goal/GOAL-927` = `42948689d`，status `done`）。处置 = **按本机制重定范围，不退休**，依据两条独立读数：
+1. 它**没有**落成 DoD 禁止的「收窄到空集 ⇒ exit 3」形态：把它的新判据文本从 goal 分支记录经 YAML 解析取出（2785 B，与其自报 `byteEqual` 一致），在 `goal/GOAL-927` 的一次性 worktree 上跑 ⇒ `{"judged":30,"undecidable":0}` EXIT=0（它为「没有 goal worktree 的 AC」补了 mainRoot 回退）。
+2. 分工边界（本机制定）：**它**决定「哪些 `.quay/` 引用算数」（只看 `criterion:` 字段）；**本机制**保证「算数的引用在判据根上可读」。driver 侧的 `declaredQuayCarriers` 是**故意超集**（扫整条记录的全部字符串），两端口径不同是设计不是漂移（该任务自己也写明了这一点，未去收窄它）。
+今天的在域人口里恰好没有 branch-mode goal 的 criterion 字段读 `.quay/`，所以两半今日互不重叠、也互不替代；本任务覆盖的正是它明确不解的那一侧。⛔ 未改该任务的记录（其 body/status 由它自己的 fan-in 决定），处置记录留在本任务体内并附独立复核读数。
+
+**E6 · DoD4 —— AC-1110 记录未改**
+
+`git diff $(git merge-base goal/GOAL-927 HEAD)...HEAD -- goals/` **为空**（本任务 3 个提交不碰 `goals/`）。绿来自执行根有载体：E2 的 [2]→[3]→[5] 就是取假 / 复绿对照。
+如实记（硬规则 5b 的镜像面）：AC-1110 的记录在**本任务 fork 之后**被上面那条已落地任务在 goal 线上改写（`42948689d`）。develop（生产判据文本的来源）仍是原文，故 E1–E2 按原文读数；两条文本下本机制都成立 —— 原文下它是决定性的（E2），改写后它覆盖 branch-mode 的那一半（E5 的第 2 条）。
+
+**E7 · scoped gate（与 driver fan-in 同一个命令）**
+
+```
+$ bash scripts/test.sh --for-task gap-goal-criterion-carrier-provision-at-judging-root --allow-thin
+ℹ tests 82   ℹ pass 82   ℹ fail 0
+EXIT=0
+```
+
+（首次跑是 exit 3 = `PREBUILT_DIST_MISSING`；按 fan-in 的同一入口 `ensurePrebuiltDist` 产出 dist 后复跑 ⇒ 0。⛔ 不是把红改绿，是把缺产物补齐。）
+
+## ADR-007 暗轴记录
+
+- L_D import-graph-check: files=869 edges=2892 valueEdges=2632 valueSccs=0 typeSccs=0
+- 该轴仍暗,理由: L_G 需要 archguard 的全仓包/模块边界分析；本轮只新增一个薄入口脚本、并把一条已存在的闭包抽成导出函数，未新增/移动包或模块边界，故未取该轴读数。
 
 ## Touches
 
 - `packages/quay/src/worktree-deps.ts`
 - `packages/quay/src/goal-preview.ts`
+- `plugin/scripts/goal-driver.ts`
+- `plugin/scripts/goal-criterion-carriers-provision.ts`
 - `plugin/test/worktree-runtime-carrier-provision.test.mjs`
 - `tasks/gap-goal-criterion-carrier-provision-at-judging-root.md`
