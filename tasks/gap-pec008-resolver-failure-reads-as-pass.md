@@ -58,11 +58,11 @@ $ sed -n '1904,1918p' scripts/analysis/pec-008-009-projection-scale.mjs
 ## DoD
 
 - 干净仓库：`node scripts/analysis/pec-008-009-projection-scale.mjs --check` exit 0 且 `not-evaluated=0`；注入面：exit 3（或 blocking ≥1）。两读逐字进 Evidence。
-- 判据不得被放宽：25 条臂名逐字不变（`diff` 为空），`grep -c 'problems\.push('` 不下降。
+- 判据不得被放宽：25 条臂名逐字不变（`diff` 为空），`grep -c 'problems.push('` 不下降。
 - 新负控可证伪：先贴未修时的红、再贴修后的绿（同一测试文件）。
 
 ## Touches
 
+- tasks/gap-pec008-resolver-failure-reads-as-pass.md
 - scripts/analysis/pec-008-009-projection-scale.mjs
 - plugin/test/pec-checker-specifier-resolution.test.mjs
-- tasks/gap-pec008-resolver-failure-reads-as-pass.md
