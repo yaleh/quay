@@ -725,6 +725,70 @@ test("A3 [control]: an empty output is named explicitly, not left as a bare pref
 });
 
 // ===========================================================================
+// A4 — ARM attribution: a multi-arm criterion prints one `PASS|FAIL <arm>` line
+// per arm and its SUMMARY last. Both ends of a tail-only stdout keep are arm
+// detail, so the ONE line naming the failed arm is structurally absent from the
+// excerpt: the reason said "1 fail" for three rounds without ever naming WHICH
+// (gap-meta-boundedexcerpt-2 / AC-1101). A self-labelling failure line is kept
+// wherever it sits — the tail summary must survive alongside it, not instead.
+// ===========================================================================
+
+const ARM_DETAIL = "detail-".repeat(20);
+
+function armRun({ fails = ["DOCS DOC-ARM-TOKEN"], head = "domain-history contract --check" } = {}) {
+  const lines = [head];
+  for (const arm of ["IMPORT", "SURFACE", "FIXTURE", "REFUTATION"]) lines.push(`PASS          ${arm} ${ARM_DETAIL}`);
+  for (const arm of fails) lines.push(`FAIL          ${arm} ${ARM_DETAIL}`);
+  for (const arm of ["CAPABILITIES", "NEGATIVE", "ANTIROLLBACK"]) {
+    lines.push(`PASS          ${arm} ${ARM_DETAIL}${ARM_DETAIL}`);
+  }
+  lines.push("", "domain-history contract: 7 pass · 1 fail · 0 not-evaluated (exit 1)");
+  return lines.join("\n");
+}
+
+test("A4 [AC-1101]: a MID-STREAM FAIL arm line survives the excerpt", () => {
+  const reason = withFailureOutput("acceptance failed (exit 1)", { stdout: armRun(), stderr: "" });
+  assert.ok(reason.includes("DOC-ARM-TOKEN"), `the failing arm's name was dropped by the excerpt: ${reason}`);
+  assert.ok(reason.includes("FAIL DOCS DOC-ARM-TOKEN"), `the FAIL arm LINE (not just its token) was not kept: ${reason}`);
+  assert.ok(reason.includes("[truncated,"), `the cut must stay MARKED, not silent: ${reason}`);
+  assert.ok(
+    reason.length <= FAILURE_REASON_MAX_CHARS,
+    `reason ${reason.length} exceeds FAILURE_REASON_MAX_CHARS ${FAILURE_REASON_MAX_CHARS}: ${reason}`
+  );
+  assert.ok(reason.includes("7 pass · 1 fail"), `the tail summary was evicted by the arm name: ${reason}`);
+});
+
+test("A4 [counter-arm]: a stdout with NO self-labelling failure line stays tail-only", () => {
+  const stdout = armRun({
+    fails: [],
+    head: "HEAD-ONLY-TOKEN domain-history contract --check",
+  }).replace("7 pass · 1 fail", "7 pass · 0 fail");
+  const reason = withFailureOutput("acceptance failed (exit 1)", { stdout, stderr: "" });
+  assert.ok(!reason.includes("HEAD-ONLY-TOKEN"), `the head was lifted in although no failure line exists: ${reason}`);
+  assert.ok(reason.includes("7 pass · 0 fail"), `the tail summary was lost: ${reason}`);
+  assert.ok(reason.includes("[truncated,"), `the cut must stay MARKED, not silent: ${reason}`);
+});
+
+test("A4 [control]: 'FAIL' inside a PASS line's detail is not treated as an arm name", () => {
+  const stdout = `PASS          NOTE detail mentions FAIL-but-not-an-arm\n${"noise ".repeat(400)}TAIL-SUMMARY`;
+  const reason = withFailureOutput("acceptance failed (exit 1)", { stdout, stderr: "" });
+  assert.ok(!reason.includes("FAIL-but-not-an-arm"), `position-blind matching promoted a PASS detail: ${reason}`);
+  assert.ok(reason.includes("TAIL-SUMMARY"), `the tail summary was lost: ${reason}`);
+});
+
+test("A4 [control]: many long failure lines stay within the reason budget, marker visible", () => {
+  const fails = Array.from({ length: 8 }, (_, i) => `ARM-${i} ${"y".repeat(300)}`);
+  const reason = withFailureOutput("acceptance failed (exit 1)", { stdout: armRun({ fails }), stderr: "" });
+  assert.ok(reason.includes("ARM-0"), `no arm name survived an over-long arm set: ${reason}`);
+  assert.ok(reason.includes("[truncated,"), `the cut must stay MARKED, not silent: ${reason}`);
+  assert.ok(
+    reason.length <= FAILURE_REASON_MAX_CHARS,
+    `reason ${reason.length} exceeds FAILURE_REASON_MAX_CHARS ${FAILURE_REASON_MAX_CHARS}: ${reason}`
+  );
+  assert.ok(reason.includes("7 pass · 1 fail"), `the tail summary was evicted by the arm names: ${reason}`);
+});
+
+// ===========================================================================
 // E — gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv: a criterion /bin/sh cannot PARSE
 // never ran, so the acceptance GATE must not record it as a violated requirement (`fail`).
 // These are the TASK-gate write points (Phase C's workspace + real `quay gate`); the goal-entry
