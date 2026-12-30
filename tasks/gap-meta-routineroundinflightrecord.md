@@ -2,7 +2,7 @@
 id: gap-meta-routineroundinflightrecord
 title: Give the in-flight routine record its own bound so the anchor's refresh
   deferral can outlast one routine round
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
