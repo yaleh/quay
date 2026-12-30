@@ -50,16 +50,16 @@ Repair the four Q8-discovered gaps as ONE offline end-to-end readiness deliverab
 ## Definition of Done
 
 - [x] Evidence records source revision, original counterexamples and discriminating controls, exact offline launcher identity, frozen task/fact scopes/hashes, rejected and accepted raw reply carriers, public validation/query/evidence results and command exits. Original paid failed runs are preserved with their old source/producer binding, never overwritten or fabricated into full raw replay.
-  - evidence: `docs/evidence/domain-history-offline-readiness.{json,md}` (branch/head, implementation digest, 4 arms, 4 control runs with exits, offline launcher identity `offline-launcher:generated`, limitations); `docs/evidence/domain-history-q8-baseline-refusals.{json,md}` pins the ORIGINAL task/branch/head `7cc804daf…` and the ORIGINAL implementation digest, copied verbatim with the note that new hashes are not substituted. Historical rejected bytes are stated UNAVAILABLE, not reconstructed.
+  - evidence: `docs/evidence/domain-history-offline-readiness.{json,md}` (branch/head, implementation digest + its inline `digestRecipe` so the reading is re-derivable rather than trusted, 4 arms, 4 control runs with exits, offline launcher identity `offline-launcher:generated`, limitations); `docs/evidence/domain-history-q8-baseline-refusals.{json,md}` pins the ORIGINAL task/branch/head `7cc804daf…` and the ORIGINAL implementation digest, copied verbatim with the note that new hashes are not substituted. Historical rejected bytes are stated UNAVAILABLE, not reconstructed.
 - [x] Implementation, hermetic node:test witnesses and criterion run through the existing driver and genuine fan-in with no new directory/type cycles, global policy/model configuration change, second report engine, Cloudpit dependency, live models or nested build tests. All required offline acceptance genuinely passes; unmeasured architecture axes are named, not invented.
-  - evidence: `tsc -p tsconfig.json --noEmit` clean. No new directory cycle by construction: `collection-service.ts` does not import `report/`, and `domainSnapshotFrozenSource` was MOVED into `semantic/domain-history/analyzer.ts` with `report-service.ts` re-exporting it (no second definition). No provider/model/profile/config change; no second report engine; no Cloudpit/graph input; no live model in any test or checker; `dist` was produced as a SEPARATE real build step (`build-dist.mjs` ×2 + `sync-vendor --sync-dist`), never inside a test.
+  - evidence: `tsc -p tsconfig.json --noEmit` clean. No new directory cycle: `collection-service.ts` does not import `report/`, and `domainSnapshotFrozenSource` is ONE definition living in `semantic/domain-history/snapshot.ts` (the artifact's own module) with `report-service.ts` RE-EXPORTING it. That placement is the executable layering claim, not a prose one: the develop-side guard `packages/quay/test/domain-history-layering.test.mjs` (added after this branch forked) first read L1 (the new `collection-service.ts` was unclassified ⇒ silently outside the guard) and L2 (`analyzer.ts`, PRIMITIVES, imported `./snapshot.ts`, DERIVE — an upward edge) in this branch's tree; both are now fixed structurally rather than by relaxing the guard — the builder moved DOWN to `snapshot.ts` (which needs only `type AnalyzerFrozenSource`, a legal derive→primitives edge) and `collection-service.ts` is declared `surface` (imports facts/snapshot/analyzer; imported by nobody inside the directory). The guard now passes 8/8 including its fixture arms (upward edge / same-layer cycle / unclassified file each still take it false). No provider/model/profile/config change; no second report engine; no Cloudpit/graph input; no live model in any test or checker; `dist` was produced as a SEPARATE real build step (`build-dist.mjs` ×2 + `sync-vendor --sync-dist`), never inside a test.
 - [x] The retained evaluation tooling is made available without discarding its failed-run evidence; source ready, offline-ready, real evaluated and released remain independent. The repaired producer can preflight the next bounded Q8 evaluation with declared roots/IDs/exclusions, fact coverage, model/config identity, context/output/retry/wall protection and estimate. This task never launches that paid evaluation, completes Q8/Q9, or weakens their AC/DoD.
   - evidence: the six retained files are adopted VERBATIM (`domain-history-real-evaluation.mjs`, `-produce.mjs`, `domain-history-refusal-attribution.mjs`, `domain-history-evaluation-checker.test.mjs`, and both `docs/evidence/domain-history-real-evaluation.*`); its witness passes 16/16 in this worktree. Its `IMPLEMENTATION` arm now reads drift BY DESIGN (the historical receipt is pinned to the pre-repair code) and is deliberately ⛔ not used as readiness. The producer preflights with declared roots/selection, the ACCEPTED budget, fact coverage and launcher identity, and no invocation in this task reached `--launch`.
 
 ## Architecture axis (ADR-007)
 
 - L_D / L_G (archguard): 未测量
-该轴仍暗,理由: 本会话 archguard MCP 未连接（ToolSearch 对 archguard_detect_cycles / archguard_summary 返回零结果 —— 硬规则 10 所述的真故障信号），因此没有 L_D/L_G 的数值读数；本轮只有一条设计性不变量被遵守（collection-service 不 import report/，domainSnapshotFrozenSource 迁入 analyzer.ts 由 report-service re-export），环与度均未测量。
+该轴仍暗,理由: archguard MCP 未连接（ToolSearch 对 archguard_detect_cycles / archguard_summary 返回零结果 —— 硬规则 10 所述的真故障信号），因此没有 L_D/L_G 的数值读数；环与度均未测量。本轮唯一可执行的替代读数来自新落地的文件级分层守卫 `packages/quay/test/domain-history-layering.test.mjs`（L3 = 目录内文件级 SCC 为空，arm 2 实测通过，8/8）—— 那是文件级无环，⛔ 不是 archguard 的包级 L_D/L_G，故本轴仍记为未评估。
 
 ## Touches
 
@@ -80,6 +80,7 @@ Repair the four Q8-discovered gaps as ONE offline end-to-end readiness deliverab
 - packages/quay/src/cli/report.ts
 - packages/quay/src/cli/help.ts
 - packages/quay/src/semantic/domain-history/capabilities.ts
+- packages/quay/test/domain-history-layering.test.mjs
 - plugin/test/domain-history-offline-readiness.test.mjs (new)
 - plugin/test/fixtures/domain-history-q8-refusal-cases.json (new)
 - plugin/test/domain-history-task-analysis.test.mjs
@@ -106,3 +107,11 @@ Repair the four Q8-discovered gaps as ONE offline end-to-end readiness deliverab
 ## Filing boundary
 
 Create todo, parent null, labels gap/defect/domain-history, goal_ac AC-1107, depends_on only the already completed public-query task. All checkboxes start unchecked. The same-session human authorized offline repair before more model expenditure and conditional Q8 recovery. Do not interpret that as permission to change provider/model profiles, call models inside this repair, publish a release or waive any current Q8 failure. No external task IDs or reverse dependency on the evaluation are introduced.
+
+## Blocker
+
+**2026-12-30T17:41:16.137Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: unclassified module(s): assign each to a layer in LAYERS (base/primitives/derive/surface/task) — an unlisted file is silently outside this guard [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/domain-history-layering.test.mjs,packages/quay/test/domain-history-layering.test.mjs,packages/quay/test/domain-history-layering.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- 已在本轮修复（结构修复，⛔ 非放宽守卫）：`domainSnapshotFrozenSource` 下移到 `semantic/domain-history/snapshot.ts`（derive），`analyzer.ts` 不再 import `./snapshot.ts`（消除 primitives→derive 上行边）；新增的 `collection-service.ts` 在守卫的 LAYERS 里声明为 surface。`node --test packages/quay/test/domain-history-layering.test.mjs` 8/8 通过（含三条取假 arm）。
