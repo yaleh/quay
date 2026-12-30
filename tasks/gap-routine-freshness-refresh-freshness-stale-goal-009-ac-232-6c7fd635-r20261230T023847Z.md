@@ -161,8 +161,9 @@ EXIT=0
 
 ### ⑧ 收尾 gate 的读数（本 worktree，逐字）
 
-- `worker-driver.ts --verify-run` ⇒ `{"exitCode":0,"wallMs":51090,"classification":"green","mustFix":[],"baselineRed":[],"globalSurface":[],"baselineAvailable":true}`
-  （argv 即 `bash <本 worktree>/scripts/test.sh --for-task <本任务> --allow-thin`）。
+- `worker-driver.ts --verify-run`（两次：合并 `author` 前后各一次）⇒ 均
+  `{"exitCode":0,"classification":"green","mustFix":[],"baselineRed":[],"globalSurface":[],"baselineAvailable":true}`、
+  `wallMs=51090` / `wallMs=45080`（argv 即 `bash <本 worktree>/scripts/test.sh --for-task <本任务> --allow-thin`）。
 - `scripts/test.sh --for-task <本任务> --allow-thin` ⇒ **exit 0**：`selector selected 0 test files (thin allowed); nothing to run, full suite still runs at fan-in`；
   静态检查全 PASS —— `import-graph` `valueSccs=0 typeSccs=0 reverseEdges=0`、`sh-census` `duplicateCopies=0 symlinkedCopies=61`
   （`embeddedInterpreterLines=6907 ≤ 6907`）、`tmp-root-telemetry leaked=0 evaluated=true`。
@@ -170,6 +171,18 @@ EXIT=0
 - `anti-drift-touches-check.ts --task <本任务> --worktree <本 worktree> --merge-target develop` ⇒ **exit 0**：
   提交后读数 `1 actual file(s)`（`plugin/freshness-producers.json`），`all within declared Touches`；提交前为 `0 actual file(s)`
   （该检查读的是**已提交**的 delta，硬规则 4b：未提交的改动不在它的读数里）。
+- fan-in 的 ac-precheck 本人预先跑过（同一脚本同一 argv）⇒ `fan-in-ac-completion-gate.ts --task <本任务> --worktree <本 worktree> --json`
+  ⇒ `{"ok":true,"status":"pass","total":4,"checked":4,"unchecked":0,"message":"AC 全勾（4/4）——可翻 done"}`。
+
+### ⑨ 勾选是怎么到达 worktree 的（branch-aware 的实证，⛔ 无手改）
+
+- AC/DoD 的 4 个 `- [x]` 全部由 **Provider ABI** 写入（`task_check` → `task_write`），落成提交 `a164c980d`
+  （`tasks: … task_write by cli:2752887`）。该提交由 store 的 branch-aware 规则落在**写面分支**（`author`），
+  且 `commitTaskWrite` 对 `task_write`+`self-only` 明确 **不** ff 到 develop（`packages/quay-native/src/store.ts:1836-1841`：
+  「the task's own fan-in carries it to develop with the worktree branch」）。
+- 而 fan-in 的 ac-precheck 读的是 **worktree 内**的 `tasks/<id>.md`（`fan-in-ac-completion-gate.ts:110`），不是 develop。
+  ⇒ 本 worker 在本 worktree 里 `git merge --no-edit author` 把上面那条 ABI 提交带进任务分支（`7adf759e6`），
+  **⛔ 没有任何一处手写 `- [x]`**；此后 `git show HEAD:tasks/<id>.md` 的勾选与 ABI 写入逐字相同，`fan-in-ac-completion-gate` 读 4/4。
 
 ### ADR-007（暗轴）
 
