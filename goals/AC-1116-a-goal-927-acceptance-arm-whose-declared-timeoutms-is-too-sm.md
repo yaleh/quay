@@ -3,7 +3,7 @@ id: AC-1116
 title: A GOAL-927 acceptance arm whose declared timeoutMs is too small to run
   must be reported as uncalibrated, and a run SIGKILLed at its own bound must
   never count as a verdict
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -49,4 +49,15 @@ origin: "criteria: AC-1065 (spawn timeout after 45000ms), AC-1068 (30000ms),
   only requires a bound to be DECLARED and passes on the very records that were
   killed; AC-1050 proves the reading works but its criterion tests `goal:
   GOAL-918` only."
+activatedAt: 2026-12-30T20:20:22.751Z
+statusLog:
+  - at: 2026-12-30T20:20:22.751Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-30T20:20:22.751Z
 ---
