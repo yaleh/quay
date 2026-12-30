@@ -32,17 +32,17 @@ Extend the task-only interim analyzer with actual Quay goal/AC/task links, git c
 
 ## Acceptance Criteria
 
-- [ ] `bash scripts/test.sh plugin/test/domain-history-facts.test.mjs` exits 0; production collectors enumerate goal/AC/task links, actual git objects, task/goal/gate events and worker attempts across pages with exact selected counts, source authority and evidence. Captured analyzer requests contain each enabled fact family and replay output cites those facts.
-- [ ] `bash scripts/test.sh plugin/test/domain-history-facts.test.mjs` exits 0; parser cases preserve available dispatch/process-exit/fan-in times, distinguish observed ended_at and open observedThrough intervals, and keep process final_state, fan-in outcome, task done and goal achieved independent under adversarial combinations.
-- [ ] `bash scripts/test.sh plugin/test/domain-history-facts.test.mjs` exits 0; repeated wk-prod-anchor run IDs remain distinct attempts, stable source identity survives supported rereads, rotation/truncation/failure/unsupported provider are explicit, opaque session refs carry scope without session content, and live-asOf changes cannot mutate frozen facts.
-- [ ] `bash scripts/test.sh plugin/test/domain-history-facts.test.mjs` exits 0; anti-rollback cases preserve legacy observation parser fields, claims schema/default/latest behavior and task-only historical artifacts. Removing a fact family from the model-input path or inventing an end time makes the corresponding negative control fail.
-- [ ] `node scripts/analysis/domain-history-facts.mjs --check` exits 0 only on actually collected and consumed facts with auditable matching/evidence; malformed/missing required source, duplicate attempt identity and changed source span/hash each yield named fail/not-evaluated nonzero.
+- [x] `bash scripts/test.sh plugin/test/domain-history-facts.test.mjs` exits 0; production collectors enumerate goal/AC/task links, actual git objects, task/goal/gate events and worker attempts across pages with exact selected counts, source authority and evidence. Captured analyzer requests contain each enabled fact family and replay output cites those facts.
+- [x] `bash scripts/test.sh plugin/test/domain-history-facts.test.mjs` exits 0; parser cases preserve available dispatch/process-exit/fan-in times, distinguish observed ended_at and open observedThrough intervals, and keep process final_state, fan-in outcome, task done and goal achieved independent under adversarial combinations.
+- [x] `bash scripts/test.sh plugin/test/domain-history-facts.test.mjs` exits 0; repeated wk-prod-anchor run IDs remain distinct attempts, stable source identity survives supported rereads, rotation/truncation/failure/unsupported provider are explicit, opaque session refs carry scope without session content, and live-asOf changes cannot mutate frozen facts.
+- [x] `bash scripts/test.sh plugin/test/domain-history-facts.test.mjs` exits 0; anti-rollback cases preserve legacy observation parser fields, claims schema/default/latest behavior and task-only historical artifacts. Removing a fact family from the model-input path or inventing an end time makes the corresponding negative control fail.
+- [x] `node scripts/analysis/domain-history-facts.mjs --check` exits 0 only on actually collected and consumed facts with auditable matching/evidence; malformed/missing required source, duplicate attempt identity and changed source span/hash each yield named fail/not-evaluated nonzero.
 
 ## Definition of Done
 
-- [ ] Evidence records concrete collector/reader call sites, exact frozen scope/counts/pages/coverage, source-to-request-to-citation examples, clock/attempt identity readings and all command exits. Do not claim a model examined data that was only attached to a manifest.
-- [ ] Tests use node:test with declared group and scripts/test.sh only, isolated configured stores/git/JSONL carriers, deterministic replay and no live models/builds. Parser extensions preserve existing consumer behavior and are tested against old/new rows.
-- [ ] Final criterion and semantic negative controls pass on implementation; all required families are genuinely consumed or remain honestly incomplete. No external repository/task/goal status mutation, consumer dependency or global provider policy change. Record relevant architecture direction checks or unmeasured axes.
+- [x] Evidence records concrete collector/reader call sites, exact frozen scope/counts/pages/coverage, source-to-request-to-citation examples, clock/attempt identity readings and all command exits. Do not claim a model examined data that was only attached to a manifest.
+- [x] Tests use node:test with declared group and scripts/test.sh only, isolated configured stores/git/JSONL carriers, deterministic replay and no live models/builds. Parser extensions preserve existing consumer behavior and are tested against old/new rows.
+- [x] Final criterion and semantic negative controls pass on implementation; all required families are genuinely consumed or remain honestly incomplete. No external repository/task/goal status mutation, consumer dependency or global provider policy change. Record relevant architecture direction checks or unmeasured axes.
 
 ## Touches
 
@@ -53,6 +53,8 @@ Extend the task-only interim analyzer with actual Quay goal/AC/task links, git c
 - packages/quay/src/semantic/domain-history/task-prompts.ts (new)
 - packages/quay/src/semantic/domain-history/task-codec.ts (new)
 - packages/quay/src/semantic/domain-history/capabilities.ts (new)
+- packages/quay/src/semantic/domain-history/analyzer.ts (the frozen-input seam: a fact family is one INPUT ROW, so removing a family moves the accepted plan's address)
+- packages/quay/src/semantic/domain-history/registry.ts (the interim operation's note now states that the artifact — not the registry — decides the collected families)
 - plugin/test/domain-history-facts.test.mjs (new)
 - scripts/analysis/domain-history-facts.mjs (new)
 - tasks/gap-domain-history-goal-commit-attempt-facts.md
@@ -72,3 +74,85 @@ Initially todo, parent null, strict same-store dependency only. Drivers control 
 - 未落地原因：AC 未全勾（checked 0/8，剩余未勾 8）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
 - session_id：d68f143d-4492-40b2-9631-f28f952b5bdd
+
+## ADR-007 dark-axis record
+
+- L_D import-graph-check (`node --experimental-strip-types plugin/scripts/import-graph-check.ts` in this worktree): files=847, edges=2822 (value 2572 / type 250), valueSccs=0, typeSccs=0, reverseEdges=0, kernelViolations=0, gateLayerViolations=0, retiredShimHits=0 ⇒ PASS. The new `facts.ts` adds no value/type cycle and no gate-layer edge.
+- L_G archguard: godPackages=1 — `(root)` of `packages/quay/src/semantic/domain-history`: fanOut=94, entityCount=250, fileCount=9, reasons=`highFanOut`+`tooManyEntities`. This is the MODULE DIRECTORY counted as one package (a pre-existing 8-file concentration plus the one leaf file this task added), ⛔ not a new package and ⛔ not a cycle (`valueSccs=0`). Recorded as an open structural reading, not discharged.
+
+## Evidence (AC-1105 run, 2026-12-30)
+
+Every reading below is a command's output, not a claim. Worktree
+`/data/home/yale/work/quay-worktrees/gap-domain-history-goal-commit-attempt-facts`, branch
+`task/gap-domain-history-goal-commit-attempt-facts`.
+
+### What was built (call sites)
+
+- `packages/quay/src/semantic/domain-history/facts.ts` (new) — five collectors registered through the
+  Q1 seam (`registerFactSource`/`dispatchFactSource`): `collectGoalFacts` (via
+  `core/goal-store-reads.ts#createGoalReads`, including each record's `statusLog`),
+  `collectCommitFacts` (`git log` over the workspace's own repository — object SHAs, parents,
+  author/committer clocks, and an AUDITABLE match basis), `collectEventFacts`
+  (`.quay/gate-events.jsonl`, streamed in 1 MiB chunks so a 300 MB carrier is not a 700 MB
+  allocation), `collectAttemptFacts` (`observation/records.ts#readFanInAttempts` — the ONE reader),
+  `collectSessionRefFacts` (a `sha256(scope NUL id)` digest: ⛔ no session content, no message text,
+  no UI id). `collectDomainFacts` freezes them into `DomainFactsBundle` with a `factsHash`.
+- `packages/quay/src/observation/records.ts` — the parser now ALSO preserves `dispatched_at`,
+  `worker_exited_at`, `fanin_ended_at`, `lock_acquired_at`, `suite_started_at`, `suite_ended_at`
+  (ADDED; every pre-existing key keeps its exact meaning).
+- `snapshot.ts` — `FreezeInput.facts`, `manifest.facts` (the bundle's address, folded into
+  `manifestHashInput`), `snapshot.facts`, coverage rows derived from the COLLECTED readings, and a
+  re-derivation in `verifyDomainHistorySnapshot` (bundle hash, scope, selection, per-family
+  state/count). A snapshot frozen WITHOUT a bundle is byte-identical to the pre-AC-1105 shape (the
+  `facts` key is OMITTED from the hash input, so historical snapshot ids still re-derive).
+- `analyzer.ts` — `AnalyzerFrozenSource.factRows`: one INPUT ROW per family
+  (`fact:<source>`, state, family digest, exact count), inside `inputHash`.
+- `task-prompts.ts` (prompt v3) — `TaskCorpus.facts`, `PromptFacts`, `unitFactMaterial` /
+  `synthesisFactMaterial`, a `FACT FAMILIES` block in BOTH prompts, a scope sentence DERIVED from
+  the corpus, and a digest that covers the printed facts (`familyDigest`, counts, per-fact ids).
+- `task-codec.ts` (codec v2) — the digest covers the facts; `coverageClaimProblem` judges coverage
+  claims against what THIS corpus collected (state AND exact count), so a fabricated family claim is
+  `answer-fabricated-coverage`.
+- `task-analyzer.ts` — `factMechanicalItems` projects the frozen facts into the report: goal↔task
+  relations, commit→task relations, an open item per unachieved goal/criterion, per failing gate
+  event and per non-landed attempt, each citing the FACT's own bytes. A session ref is cited on the
+  attempt whose record carried it. Fact-derived items are capped with `omitted` stated.
+- `scripts/analysis/domain-history-facts.mjs` (new) — the criterion: 14 arms + 5 injectable controls.
+- `plugin/test/domain-history-facts.test.mjs` (new) — 20 node:test cases.
+
+### Readings
+
+- `bash scripts/test.sh plugin/test/domain-history-facts.test.mjs` ⇒ exit 0, **20 node:test cases**
+  (collectors/pages/times/identity/states/frozen/model-input/citations/anti-rollback/criterion).
+- `node scripts/analysis/domain-history-facts.mjs --check` ⇒ exit 0, **14 passed / 0 failed /
+  0 not-evaluated**, including `COLLECT-LIVE` on THIS checkout: `goal=evaluated-nonzero(501)
+  commit=truncated(20) event=absent(no count)` — a family this checkout never wrote on this surface
+  reads `absent` BY NAME, never `evaluated-zero`.
+- `--inject-control-failure family-dropped|invented-end|duplicate-identity|span-hash|unmatched-link`
+  ⇒ exit 1 each, with EXACTLY the injected arm red (`13 passed, 1 failed`).
+- Model input: 5 fact rows in the accepted input; 2/2 captured shard requests print all five
+  families and echo the frozen `factsHash`; dropping the commit family moves `inputHash` AND makes
+  the full-material recording `answer-corpus-drift`.
+- Citations: the report cites `goal`/`commit`/`event`/`attempt`/`session-ref`; every span re-derives
+  (`sha256(excerpt) === excerptHash === rawHash` = the fact's frozen bytes); coverage rows equal the
+  readings; AC-9102 stays open while a sibling task reads `done`; the achieved AC-9101 is not open.
+- Attempt identity: 3 attempts under the SAME `wk-prod-anchor` are 3 distinct identities
+  (`<task>#<carrier-position>-<content-fingerprint>`), a reread reproduces them and the bundle
+  address, and a duplicate is `facts-duplicate-identity`.
+- Times: dispatch 08:00 / process-exit 08:10 / fan-in 08:12 / suite 08:10:30–08:11:30 preserved;
+  `endedAtBasis=process-exit` on the landed attempt, `unknown` on the running one, whose interval
+  stays OPEN against `observedThrough`; process/fan-in/task/goal never collapse (a `done` task under
+  an exited-not-landed attempt under an unachieved criterion).
+- Frozen: a live gate-event/git/goal change after the freeze left `snapshot.facts` and its address
+  untouched; a one-character change to a fact's bytes is `facts-raw-hash-mismatch`; the freeze
+  refuses a tampered bundle with `facts-invalid`.
+- Anti-rollback: `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs
+  plugin/test/domain-history-snapshot.test.mjs plugin/test/domain-history-runtime.test.mjs
+  plugin/test/domain-history-task-analysis.test.mjs` ⇒ exit 0 (90 cases); the claims capabilities,
+  the default kind, latest-pointer and the task-only artifacts are unchanged; the SHIPPING
+  fact-source registry still carries no collector (the five families stay `unimported` there).
+- `npx tsc --noEmit -p packages/quay` ⇒ 0 errors.
+- `bash scripts/test.sh --for-task gap-domain-history-goal-commit-attempt-facts --allow-thin` ⇒ exit
+  0 (98 cases; the scoped selection includes all five domain-history test files).
+- ⛔ Not claimed: model quality, release readiness, full GOAL-932 completion (Q8/Q9 remain); no live
+  model call was made; no external repository, task, goal or consumer UI was mutated.
