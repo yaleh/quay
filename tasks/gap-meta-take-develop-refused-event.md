@@ -2,7 +2,7 @@
 id: gap-meta-take-develop-refused-event
 title: AC-1115's criterion must count the debounced refusal terminal the
   producer writes every round
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
