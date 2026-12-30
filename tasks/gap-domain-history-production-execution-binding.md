@@ -101,11 +101,28 @@ Readings that discharge the two defects (all reproduced here, none echoed from a
   ledger usage preserved, no artifact and no pointer move. Raising ONLY `contextTokens` to 12785
   succeeds, publishes and moves the pointer.
 
+Round 2 (cycle fix, recorded in the evidence file's `refresh` field): this task had introduced the
+directory SCC `{report, report/run-store}` — `run-store/types.ts` → `../analyzer-execution-binding.ts`
+while `report/*.ts` → `./run-store/*` — which the AC-916 standing guard
+(`packages/quay/test/directory-cycle.test.mjs`) reported as a NEW cycle and fan-in refused. The
+persisted-binding vocabulary now lives in the leaf `run-store/types.ts` and is re-exported unchanged
+from the binding module; behaviour is unchanged, the guard reads 13/13 with live SCC set `[]`, the
+criterion still returns 12/12 pass, and every source hash in the evidence was re-taken at the fix head.
+
 Controls that can go red: `--inject-control-failure forged-binding|constant-identity|over-envelope`
 each turns exactly its own arm red (exit 1), verified in
 `plugin/test/domain-history-execution-binding.test.mjs#4b`.
 
 ## ADR-007 dark-axis record
 
-- L_D dependency-direction: semantic→report-import-edges=0 (grep 命中 0; the new report/analyzer-execution-binding.ts imports only kernel + semantic, and report/run-store/types.ts imports it, so the new edge stays inside report/ and no back-edge was created)
+- L_D dependency-direction: directory-cycles=0 run-store→report-root-import-edges=0 semantic→report-import-edges=0 report-root→run-store-import-edges=23 (measured at the fix head: `packages/quay/test/directory-cycle.test.mjs` 13/13 pass with live SCC set `[]`; `import-graph-check` valueSccs=0 typeSccs=0 reverseEdges=0; the upward-edge predicate matches the PRE-fix `run-store/types.ts` exactly 1× — `import type { PersistedModelBinding } from "../analyzer-execution-binding.ts"` — which is the SCC this round closed; the 23 edges are the legal report→run-store direction)
 - L_G 该轴仍暗,理由:this worktree carries no archguard index and the change adds no package-layer edge — L_G is not re-taken here rather than being claimed from a stale main-checkout index
+
+## Blocker
+
+**2026-12-30T06:47:27.142Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: NEW directory cycle(s) under packages/quay/src: [["report","report/run-store"]] — read: [["report","report/run-store"]]; known shrink-only set: [] [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/directory-cycle.test.mjs,packages/quay/test/directory-cycle.test.mjs,packages/quay/test/directory-cycle.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：97820a71-8329-47b3-a30f-bc910ebcd37d
+- 处理：round 2 已闭合该 SCC（见 `## Evidence` 的 Round 2 段与 `## ADR-007 dark-axis record` 的实测读数）；本段保留为历史，不再是当前阻塞。
