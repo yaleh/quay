@@ -46,9 +46,17 @@ AC-1101 (GOAL-932 Q1) is `achieved` while its own criterion is red: `node script
   没有新建并行机制，也没有放宽判据。
 
 ## ADR-007 dark-axis
-- L_D/L_G：该轴仍暗,理由:本任务只把 docs/references/domain-history-contract.md 的 capability 示例重新锚定到 shipping 文档（实际改动 1 个 doc 文件、零源码改动），未新增/移动模块或依赖边，archguard 结构轴本轮无可支付的新读数。
+- L_G：该轴仍暗,理由:本任务只把 docs/references/domain-history-contract.md 的 capability 示例重新锚定到 shipping 文档；`git diff develop...HEAD --stat` 显示仅 1 个 doc 文件改动，零源码/零模块/零依赖边改动，故 archguard 结构轴本轮取不到与本改动相关的新读数。
 
 ## Touches
 - `docs/references/domain-history-contract.md`
 - `packages/quay/src/semantic/domain-history/capabilities.ts`
 - `tasks/gap-meta-doc-capability-example-stale.md`
+
+## Blocker
+
+**2026-12-30T06:03:41.720Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
+- run_id：wk-prod-anchor
+- session_id：1cb566cd-40b5-4bfb-91a7-780d963b379d
