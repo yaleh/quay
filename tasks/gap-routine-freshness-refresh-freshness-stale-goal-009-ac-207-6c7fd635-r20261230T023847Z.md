@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-207-6c7fd635-r2026
 title: "freshness-refresh: AC-207's newest evidence is 2026-12-23T15:52:59Z
   (carrier line 562) and the 2026-12-28 coldstart run refreshed only AC-201, so
   this subject was left on the older"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
