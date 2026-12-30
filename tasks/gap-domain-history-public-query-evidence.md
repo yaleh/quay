@@ -75,3 +75,11 @@ Expose supported headless domain-history plan/run/status/show/query/evidence/val
 ## Filing boundary
 
 Initially todo, parent null, strict same-store dependencies. Drivers decide readiness. Public replay/implementation evidence does not substitute for the real-project model evaluation or actual release tasks.
+
+## Blocker
+
+**2026-12-30T09:31:12.792Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: The input did not match the regular expression /usage: quay report <plan\|run\|status\|cancel\|show\|latest\|validate\|preview>/. Input: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/full-suite-runner-cgroup.test.mjs,plugin/test/full-suite-runner-cgroup.test.mjs,plugin/test/quay-semantic-store-replay.test.mjs,plugin/test/quay-semantic-store-replay.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：b55de88c-b361-4177-87b0-c6a995e36020
