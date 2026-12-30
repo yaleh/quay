@@ -1,0 +1,149 @@
+{
+  "schema": "quay-domain-history-offline-readiness/v1",
+  "task": "gap-domain-history-q8-offline-readiness",
+  "goalAc": "AC-1107",
+  "recordedAt": "2026-12-30T15:57:36.320Z",
+  "revision": {
+    "branch": "task/gap-domain-history-q8-offline-readiness",
+    "head": "e1c0f71034151802286a34b098ed4042e8d471f6",
+    "forkPoint": "47d59f718d2ce10263c92535f8f39f6c2c501add"
+  },
+  "implementation": {
+    "digest": "822d17d635347676362fdbabe82b9ec1df39c537111fd31403a7367e214450a3",
+    "sources": [
+      "packages/quay/src/semantic/domain-history/task-codec.ts",
+      "packages/quay/src/semantic/domain-history/task-prompts.ts",
+      "packages/quay/src/semantic/domain-history/task-analyzer.ts",
+      "packages/quay/src/semantic/domain-history/analyzer.ts",
+      "packages/quay/src/semantic/domain-history/snapshot.ts",
+      "packages/quay/src/semantic/domain-history/facts.ts",
+      "packages/quay/src/semantic/domain-history/collection-service.ts",
+      "packages/quay/src/report/report-service.ts",
+      "packages/quay/src/report/report-readings.ts",
+      "packages/quay/src/report/domain-validation.ts",
+      "packages/quay/src/report/run-store/analyzer-attempts.ts",
+      "packages/quay/src/cli/report.ts",
+      "scripts/analysis/domain-history-offline-readiness.mjs"
+    ]
+  },
+  "statement": [
+    "OFFLINE READINESS IS NOT A REAL EVALUATION, NOT Q8 SEMANTIC SUCCESS AND NOT A RELEASE.",
+    "Every arm below was produced by executing the SHIPPING mechanisms over isolated mkdtemp workspaces; the offline launcher is a GENERATED caller that announces its own identity and spawns nothing.",
+    "The four Q8 historical refusals are preserved with their ORIGINAL implementation binding in domain-history-q8-baseline-refusals.json; no new implementation hash is substituted into those receipts."
+  ],
+  "command": "node scripts/analysis/domain-history-offline-readiness.mjs --check",
+  "witness": "bash scripts/test.sh plugin/test/domain-history-offline-readiness.test.mjs",
+  "arms": [
+    {
+      "arm": "CODEC-GROUNDED",
+      "state": "pass",
+      "detail": "the REAL edge gap-domain-history-shared-report-runtime -> gap-domain-history-authority-aware-snapshot decodes with ASCII and Unicode spellings; 8 readings each produced their own code (accepted, answer-edge-syntax-invalid, answer-theme-basis-mismatch, answer-unlabelled-member, answer-missing-ref, answer-excerpt-mismatch, answer-cross-scope-ref)",
+      "readings": [
+        {
+          "spelling": "gap-domain-history-shared-report-runtime->gap-domain-history-authority-aware-snapshot",
+          "accepted": true,
+          "code": null,
+          "reason": null
+        },
+        {
+          "spelling": "gap-domain-history-shared-report-runtime → gap-domain-history-authority-aware-snapshot",
+          "accepted": true,
+          "code": null,
+          "reason": null
+        },
+        {
+          "spelling": "gap-domain-history-shared-report-runtime->gap-domain-history-authority-aware-snapshot->gap-domain-history-authority-aware-snapshot",
+          "accepted": false,
+          "code": "answer-edge-syntax-invalid",
+          "reason": "\"gap-domain-history-shared-report-runtime->gap-domain-history-authority-aware-snapshot->gap-domain-history-authority-aware-snapshot\" is not one dependency edge in a declared spelling — write exactly two non-empty endpoints joined by \"->\" or \"→\" (e.g. \"from->to\" or \"from→to\"); ⛔ a syntactically valid edge the corpus does not carry is a DIFFERENT refusal (the corpus is never blamed for a parse)"
+        },
+        {
+          "spelling": "gap-domain-history-authority-aware-snapshot->gap-domain-history-shared-report-runtime",
+          "accepted": false,
+          "code": "answer-theme-basis-mismatch",
+          "reason": "the frozen corpus carries no dependency edge \"gap-domain-history-authority-aware-snapshot\"->\"gap-domain-history-shared-report-runtime\" — a basis must be a frozen fact, ⛔ never an assertion"
+        },
+        {
+          "spelling": "gap-domain-history-shared-report-runtime->gap-domain-history-authority-aware-snapshot",
+          "accepted": false,
+          "code": "answer-unlabelled-member",
+          "reason": "member \"gap-domain-history-shared-report-runtime\" claims label \"invented-q8-label\" but the frozen row carries [\"gap\",\"domain-history\"] — a member's label set is READ, never assigned"
+        },
+        {
+          "spelling": "gap-domain-history-shared-report-runtime->gap-domain-history-authority-aware-snapshot",
+          "accepted": false,
+          "code": "answer-missing-ref",
+          "reason": "task \"gap-domain-history-shared-report-runtime\" carries no frozen section heading \"Nonexistent Section Q8\" — a citation must name a section the artifact actually froze"
+        },
+        {
+          "spelling": "gap-domain-history-shared-report-runtime->gap-domain-history-authority-aware-snapshot",
+          "accepted": false,
+          "code": "answer-excerpt-mismatch",
+          "reason": "excerptHash \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\" is neither the frozen excerpt hash (6de69fe855bd…) nor the section's canonical content hash (013f94e1f7c7…) of \"Proposal\" — a cited excerpt must hash the bytes it points at"
+        },
+        {
+          "spelling": "gap-domain-history-shared-report-runtime->gap-domain-history-authority-aware-snapshot",
+          "accepted": false,
+          "code": "answer-cross-scope-ref",
+          "reason": "the reference names workspace \"ws://another\" but this analysis froze \"ws:f68c9d7e7fab52fd\" — a reply may not cite another workspace's bytes"
+        }
+      ]
+    },
+    {
+      "arm": "REJECTED-RAW",
+      "state": "pass",
+      "detail": "attempt 1 of task:units:u000-1b7848e46c92 kept 15 byte(s) (sha256 92628a747890…) with refusal answer-malformed-json; no cache shard, artifact or pointer came from it",
+      "path": "/tmp/quay-q8-check-raw-t2cz7c/.quay/reports/runs/rep-20261230T155718Z-b78001/analyzer-attempts/task_units_u000-1b7848e46c92--e2-a1.json"
+    },
+    {
+      "arm": "DOMAIN-VALIDATE",
+      "state": "pass",
+      "detail": "the domain artifact validated evaluated (47/47 evidence id(s)); unknown-kind, run-kind-mismatch, forged-evidence and frozen-snapshot-absent are four DIFFERENT nonpasses; the legacy claims validator is unchanged"
+    },
+    {
+      "arm": "FACTFUL-COVERAGE",
+      "state": "pass",
+      "detail": "all five families (goal, commit, event, attempt, session-ref) plus 3 task(s) froze into dh-snap:db7e7af2a6cb…; the goal family re-derives over 2 pages; 2 captured request(s) print the roster; task-only is a different address"
+    }
+  ],
+  "controls": {
+    "false-edge-acceptance": {
+      "exit": 1,
+      "redArms": [
+        "CODEC-GROUNDED"
+      ],
+      "controlArm": "pass",
+      "detail": "the injected control false-edge-acceptance turned CODEC-GROUNDED red as required"
+    },
+    "rejected-raw-loss": {
+      "exit": 1,
+      "redArms": [
+        "REJECTED-RAW"
+      ],
+      "controlArm": "pass",
+      "detail": "the injected control rejected-raw-loss turned REJECTED-RAW red as required"
+    },
+    "claims-fallback-validation": {
+      "exit": 1,
+      "redArms": [
+        "DOMAIN-VALIDATE"
+      ],
+      "controlArm": "pass",
+      "detail": "the injected control claims-fallback-validation turned DOMAIN-VALIDATE red as required"
+    },
+    "fact-family-omission": {
+      "exit": 1,
+      "redArms": [
+        "FACTFUL-COVERAGE"
+      ],
+      "controlArm": "pass",
+      "detail": "the injected control fact-family-omission turned FACTFUL-COVERAGE red as required"
+    }
+  },
+  "limitations": [
+    "No live model was invoked for any arm; a real Q8 re-evaluation remains a separately authorized, paid step.",
+    "The codec arm freezes the REAL frozen dependency from this checkout's own task files; it does not re-run the Q8 evaluation's model.",
+    "The public CLI `report plan/validate/query/evidence` path is exercised by the witness file; this criterion exercises the same service entry points those commands call.",
+    "Historical rejected raw bytes from the Q8 runs were never persisted and cannot be reconstructed from a refusal reason; the fixtures here are explicitly diagnostic-derived from frozen material."
+  ]
+}

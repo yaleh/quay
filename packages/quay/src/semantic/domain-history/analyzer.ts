@@ -58,6 +58,9 @@ import {
   type ValidationIssue,
 } from "./contract.ts";
 import { sha256Hex } from "../../kernel/sha256.ts";
+// TYPE-ONLY: the frozen source builder below reads the artifact's shape, while `snapshot.ts`
+// imports this module's types. A value import here would be a runtime cycle for no gain.
+import type { DomainHistorySnapshot } from "./snapshot.ts";
 // The ONE plain-object narrowing (kernel leaf). A private copy in this module was caught by
 // `packages/quay/test/kernel-record-narrow.test.mjs` (arm ①b): the leaf is the only home.
 import { isPlainRecord } from "../../kernel/plain-record.ts";
@@ -171,6 +174,10 @@ export type AnalyzerRefusalCode =
   | "answer-fabricated-coverage"
   | "answer-unlabelled-member"
   | "answer-theme-basis-mismatch"
+  // A SYNTAX reading and a FACT reading are different readings (Q8): a basis value the codec cannot
+  // PARSE is not evidence that the corpus lacks the edge. Folding the two made a `A → B` reply report
+  // 「the frozen corpus carries no dependency edge」 — blaming the data for the parser (硬规则 3b).
+  | "answer-edge-syntax-invalid"
   | "answer-duplicate-theme"
   | "answer-empty-synthesis";
 
@@ -196,6 +203,33 @@ export function refuseAnalyzer(code: AnalyzerRefusalCode, subject: string, reaso
  *  refusal (硬规则 3b: 「读不懂」 must not be read as 「合格」). */
 export function isAnalyzerRefusal(result: { ok: boolean } | null | undefined): result is AnalyzerRefusal {
   return !result || result.ok !== true;
+}
+
+/** The frozen source an APPROVED domain snapshot contributes. `manifestHash` is folded into the
+ *  input address, so this input can never collide with a legacy projection of the same rows.
+ *  `domainSnapshot` carries the ARTIFACT ITSELF (not its hash): a generator whose prompts print the
+ *  frozen rows/themes binds its corpus from here, per run — ⛔ never from a module-global holder and
+ *  ⛔ never by re-reading the moving store.
+ *
+ *  It lives HERE (the analyzer's own module) rather than in `report-service.ts` because the FACTFUL
+ *  GENERATION SERVICE (`collection-service.ts`) builds a plan from it and must not import the report
+ *  orchestration: that would make `semantic/domain-history` ⇄ `report` a DIRECTORY cycle. The report
+ *  service re-exports this binding, so every existing caller path is unchanged. */
+export function domainSnapshotFrozenSource(snapshot: DomainHistorySnapshot): AnalyzerFrozenSource {
+  return {
+    snapshotId: snapshot.snapshotId,
+    frozenAt: snapshot.frozenAt,
+    workspaceScope: snapshot.manifest.workspaceScope,
+    complete: snapshot.manifest.complete === true,
+    tasks: snapshot.tasks.map((task) => ({
+      taskId: task.taskId,
+      recordHash: task.recordHash,
+      bodyHash: task.body && typeof task.body.hash === "string" ? task.body.hash : "",
+    })),
+    malformed: Array.isArray(snapshot.manifest?.malformed) ? snapshot.manifest.malformed : [],
+    manifestHash: snapshot.manifestHash,
+    domainSnapshot: snapshot,
+  };
 }
 
 /** The structural source a frozen input is built from (the report snapshot satisfies it). */

@@ -28,6 +28,7 @@
 //   answer-fabricated-coverage   the reply claims a coverage reading it cannot have made
 //   answer-unlabelled-member     a theme member carries a label the frozen row does not have
 //   answer-theme-basis-mismatch  a theme's stated basis (label/edge) is not true of its members
+//   answer-edge-syntax-invalid   a dependency-edge basis value is not ONE edge in a declared spelling
 //   answer-duplicate-theme       two themes claim the same key
 //   answer-empty-synthesis       the global pass returned no theme and no relation
 //
@@ -718,6 +719,46 @@ function relationIdentity(relation: RawRelation): string {
   return [relation.kind, relation.direction, relation.fromRef, relation.toRef, relation.note ?? "", cited.join("\u0001")].join("\u0000");
 }
 
+// ── DEPENDENCY-EDGE SYNTAX: THE DECLARED SPELLINGS, AND ONLY THEM ─────────────────────────
+//
+// A theme's `basis.value` names a frozen edge. Q8 measured the cost of an UNDECLARED format: the
+// reduce wrote `A → B`, the codec split on `->` only, `to` stayed `undefined`, and the refusal said
+// 「the frozen corpus carries no dependency edge A → B」 — a FALSE CORPUS ASSERTION standing in for a
+// parse failure (硬规则 3b). Two readings must never share one code:
+//
+//   answer-edge-syntax-invalid   the value is not ONE edge in a DECLARED spelling (a PARSE reading)
+//   answer-theme-basis-mismatch  the value parses, and the frozen corpus does not carry that edge
+//                                (a FACT reading)
+//
+// The endpoint charset EXCLUDES the arrow characters on purpose: `a->b->c` would otherwise "parse"
+// as `a → b->c` and an existing `a->b` edge would silently accept a malformed multi-edge value.
+const DEPENDENCY_EDGE_ARROWS = ["->", "→"] as const;
+const DEPENDENCY_EDGE_PATTERN = /^\s*([^\s>→]+)\s*(?:->|→)\s*([^\s>→]+)\s*$/u;
+
+/** Split a declared edge spelling into its two endpoints, or refuse BY NAME. ⛔ Never a guess: the
+ *  value must carry exactly one arrow and exactly two non-empty endpoints. */
+export function parseDependencyEdge(value: string): AnalyzerOk<{ from: string; to: string }> | AnalyzerRefusal {
+  const match = DEPENDENCY_EDGE_PATTERN.exec(value);
+  if (match === null) {
+    return refuseAnalyzer(
+      "answer-edge-syntax-invalid",
+      "basis.value",
+      `${JSON.stringify(value)} is not one dependency edge in a declared spelling — write exactly two non-empty endpoints joined by ${DEPENDENCY_EDGE_ARROWS.map((arrow) => JSON.stringify(arrow)).join(" or ")} (e.g. "from->to" or "from→to"); ⛔ a syntactically valid edge the corpus does not carry is a DIFFERENT refusal (the corpus is never blamed for a parse)`,
+    );
+  }
+  const from = match[1] as string;
+  const to = match[2] as string;
+  // The pattern already excludes whitespace/arrows, so the two guards below are the DECLARED
+  // contract stated where a reader (and a test) can see it: two non-empty, distinct endpoints.
+  if (from === "" || to === "") {
+    return refuseAnalyzer("answer-edge-syntax-invalid", "basis.value", `one endpoint of ${JSON.stringify(value)} is empty — a dependency edge joins two non-empty task ids`);
+  }
+  if (from === to) {
+    return refuseAnalyzer("answer-edge-syntax-invalid", "basis.value", `${JSON.stringify(value)} has the SAME task on both sides — a self edge is not a dependency edge`);
+  }
+  return { ok: true, value: { from, to } };
+}
+
 /** Decode the GLOBAL (reduce) answer from TEXT: parse, refuse claims-encoded structure, then judge the
  *  payload against the corpus and the unit readings. */
 export function decodeSynthesisAnswer(input: SynthesisDecodeInput): AnalyzerOk<DecodedSynthesisAnswer> | AnalyzerRefusal {
@@ -836,13 +877,19 @@ export function checkSynthesisPayload(input: SynthesisCheckInput): AnalyzerOk<De
       }
     } else if (basisKind.value === "dependency-edge") {
       if (basisValue.value === null) return refuseAnalyzer("answer-theme-basis-mismatch", `${at}.basis`, "a dependency-edge basis must name the edge (from->to)");
-      const [from, to] = basisValue.value.split("->");
-      const source = from === undefined ? undefined : input.corpus.byId.get(from.trim());
-      if (!source || to === undefined || !source.dependsOn.includes(to.trim())) {
+      // ── PARSE, THEN JUDGE — two readings, two codes ──────────────────────────────────────
+      // The Q8 defect lived exactly here: `split("->")` turned a `A → B` spelling into
+      // `to = undefined` and the branch below then asserted the CORPUS lacked the edge. A value
+      // this codec cannot parse is a FORMAT refusal (`answer-edge-syntax-invalid`); only a value
+      // that parses is a claim the frozen rows can confirm or contradict.
+      const edge = parseDependencyEdge(basisValue.value);
+      if (isAnalyzerRefusal(edge)) return edge;
+      const source = input.corpus.byId.get(edge.value.from);
+      if (source === undefined || !source.dependsOn.includes(edge.value.to)) {
         return refuseAnalyzer(
           "answer-theme-basis-mismatch",
           `${at}.basis`,
-          `the frozen corpus carries no dependency edge ${JSON.stringify(basisValue.value)} — a basis must be a frozen fact, ⛔ never an assertion`,
+          `the frozen corpus carries no dependency edge ${JSON.stringify(edge.value.from)}->${JSON.stringify(edge.value.to)} — a basis must be a frozen fact, ⛔ never an assertion`,
         );
       }
     }

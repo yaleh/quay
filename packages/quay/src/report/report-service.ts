@@ -36,6 +36,7 @@ import { danglingStartedPhase, executorAlive, resumedFromPhaseOf } from "./run-s
 import { isCancelRequested } from "./run-store/cancel-fact.ts";
 import { writeAnalyzerLatest, writeLatest } from "./run-store/latest-pointer.ts";
 import { analyzerShardCacheKey, readAnalyzerShard, writeAnalyzerShard, ANALYZER_SHARD_SCHEMA, type AnalyzerShardIdentity } from "./run-store/model-shards.ts";
+import { ANALYZER_ATTEMPT_SCHEMA, writeAnalyzerAttempt, type AnalyzerAttemptRecord } from "./run-store/analyzer-attempts.ts";
 import { analyzerReportFilePath, domainSnapshotFilePath } from "./run-store/layout.ts";
 import {
   LEGACY_CLAIMS_KIND,
@@ -48,6 +49,7 @@ import {
   analyzerRequestEnvelope,
   requestEnvelopeProblem,
   validatePlannerBudget,
+  domainSnapshotFrozenSource,
   type AnalyzerAdapter,
   type AnalyzerAdapterRegistry,
   type AnalyzerCall,
@@ -392,27 +394,11 @@ function handoffFrozenSourceFor(snapshot: unknown): AnalyzerFrozenSource | null 
   return domainSnapshotFrozenSource(snapshot as DomainHistorySnapshot);
 }
 
-/** The frozen source an APPROVED domain snapshot contributes. `manifestHash` is folded into the
- *  input address, so this input can never collide with a legacy projection of the same rows.
- *  `domainSnapshot` carries the ARTIFACT ITSELF (not its hash): a generator whose prompts print the
- *  frozen rows/themes binds its corpus from here, per run — ⛔ never from a module-global holder and
- *  ⛔ never by re-reading the moving store. */
-export function domainSnapshotFrozenSource(snapshot: DomainHistorySnapshot): AnalyzerFrozenSource {
-  return {
-    snapshotId: snapshot.snapshotId,
-    frozenAt: snapshot.frozenAt,
-    workspaceScope: snapshot.manifest.workspaceScope,
-    complete: snapshot.manifest.complete === true,
-    tasks: snapshot.tasks.map((task) => ({
-      taskId: task.taskId,
-      recordHash: task.recordHash,
-      bodyHash: task.body && typeof task.body.hash === "string" ? task.body.hash : "",
-    })),
-    malformed: Array.isArray(snapshot.manifest?.malformed) ? snapshot.manifest.malformed : [],
-    manifestHash: snapshot.manifestHash,
-    domainSnapshot: snapshot,
-  };
-}
+/** The frozen source an APPROVED domain snapshot contributes — ONE definition, in the analyzer's
+ *  own module (`semantic/domain-history/analyzer.ts`), so the factful generation service can build a
+ *  plan from it without importing this module (which would close a `semantic/domain-history` ⇄
+ *  `report` directory cycle). This binding is a RE-EXPORT, ⛔ not a second implementation. */
+export { domainSnapshotFrozenSource };
 
 /** The protection values a snapshot actually carries (counts, never claims). */
 export function domainSnapshotProtection(snapshot: DomainHistorySnapshot): DomainHandoffProtection {
@@ -1607,6 +1593,11 @@ const RETRYABLE_ANALYZER_TERMINALS = new Set(["THREW", "SCHEMA_INVALID", "PAYLOA
 const NON_RETRYABLE_ANALYZER_TERMINALS = new Set(["HOST_UNAVAILABLE", "HOST_REJECTED", "LAUNCHER_UNAVAILABLE", "PRODUCER_DRIFT"]);
 
 async function answerAnalyzerShard(args: {
+  /** The workspace root the RUN lives under — the attempt carrier is run-scoped. */
+  root: string;
+  /** The producer identity this attempt is made under (six cache axes). Recorded on the attempt so
+   *  a rejected reply can be joined to the plan/model/prompt that produced it without the manifest. */
+  identity: AnalyzerShardIdentity;
   adapter: AnalyzerAdapter;
   port: AnalyzerCall;
   shard: AnalyzerShardPlan;
@@ -1750,6 +1741,62 @@ async function answerAnalyzerShard(args: {
       if (!Array.isArray(args.run.modelCalls)) args.run.modelCalls = [];
       args.run.modelCalls.push(record);
     }
+    // ── THE RAW REPLY IS DURABLE FOR *EVERY* ATTEMPT, ACCEPTED OR NOT ────────────────────────
+    // This is the Q8 repair. The shared shard cache keeps the bytes of an ACCEPTED answer; a
+    // REJECTED one used to survive only as a sentence on the ledger, so 「模型到底回了什么」 was
+    // unrecoverable and the format-vs-fact attribution could not be re-derived without paying for
+    // another evaluation. The write happens HERE — after this attempt's outcome is fixed, before
+    // the retry decision below can start the next attempt or throw out of the loop.
+    // ⛔ Not a cache: `readAnalyzerShard` never reads this directory, so a refused reply cannot
+    //    become a hit; `writeAnalyzerShard` (below) runs only on success.
+    const rawText = typeof answer.text === "string" ? answer.text : null;
+    const refusalRecord = decoded !== null && isAnalyzerRefusal(decoded)
+      ? { code: decoded.code as string, subject: decoded.subject as string, reason: decoded.reason as string }
+      : null;
+    const attemptOutcome = failure === null
+      ? "accepted"
+      : threw !== null
+        ? "threw"
+        : terminal !== "ok"
+          ? "terminal"
+          : "refused";
+    writeAnalyzerAttempt(args.root, {
+      schema: ANALYZER_ATTEMPT_SCHEMA,
+      runId: args.run.runId,
+      shardId: args.shard.shardId,
+      shardKind: args.shard.kind,
+      level: args.shard.level,
+      // WHICH EXECUTION (a resumed execution restarts the per-shard retry counter, so `attempt`
+      // alone would collide with the dead execution's history — see `analyzer-attempts.ts`).
+      execution: typeof args.run.executionAttempts === "number" && args.run.executionAttempts > 0 ? args.run.executionAttempts : 1,
+      attempt,
+      inputHash: args.input.inputHash,
+      cacheKey: args.cacheKey,
+      producer: {
+        kind: args.identity.kind,
+        schema: args.identity.schema,
+        codecVersion: args.identity.codecVersion,
+        promptVersion: args.identity.promptVersion,
+        model: args.identity.model,
+        planFingerprint: args.identity.planFingerprint,
+      },
+      transport: String(args.adapter.transport?.mode ?? "unknown"),
+      outcome: attemptOutcome as AnalyzerAttemptRecord["outcome"],
+      rawText,
+      rawHash: rawText === null ? null : sha256Hex(rawText),
+      rawChars: rawText === null ? null : rawText.length,
+      rawAbsence: rawText !== null
+        ? null
+        : threw !== null
+          ? `the caller threw before returning any text: ${threw.slice(0, 200)}`
+          : `the caller reported terminal ${JSON.stringify(terminal)} with no text`,
+      refusal: refusalRecord,
+      terminal: threw !== null ? `THREW: ${threw.slice(0, 200)}` : terminal !== "ok" ? String(terminal) : null,
+      usage: { invocations: attemptInvocations, actualTokens: reported, reported: reported !== null },
+      startedAt,
+      endedAt: args.now().toISOString(),
+      recordedAt: args.now().toISOString(),
+    });
     // PERSIST NOW, ⛔ not when the shard finally returns: the record is already on
     // `run.modelCalls`, and the next attempt is a SEPARATE spend. Writing only after the retry
     // loop left a killed run with `ledger=0` and no failed record, so the resumed run looked
@@ -2126,6 +2173,8 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
         const attemptsBeforeShard = attempts;
         const invocationsBeforeShard = invocations;
         const outcome = await answerAnalyzerShard({
+          root,
+          identity,
           adapter,
           port,
           shard,

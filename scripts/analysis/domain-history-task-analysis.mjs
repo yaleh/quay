@@ -660,6 +660,12 @@ if (produced === null) {
     ["fabricated coverage", "answer-fabricated-coverage", mutateSynthesis((payload) => { payload.coverage = { goal: { state: "evaluated-zero", recordCount: 0 } }; })],
     ["unlabelled member", "answer-unlabelled-member", mutateSynthesis((payload) => { payload.themes[0].members[0].labels = ["runtime"]; })],
     ["theme basis mismatch", "answer-theme-basis-mismatch", mutateSynthesis((payload) => { payload.themes[0].basis = { kind: "label", value: "report" }; })],
+    // ── Q8 (task gap-domain-history-q8-offline-readiness): a MALFORMED edge spelling is a PARSE
+    //    reading, ⛔ never the claim 「the corpus carries no such edge」. The spelling below is the
+    //    measured Q8 shape (multiple endpoints); the shipping codec refused it BEFORE the fix by
+    //    reporting the corpus, which the evidence could only explain by re-running the model.
+    ["edge format not a fact", "answer-edge-syntax-invalid", mutateSynthesis((payload) => { payload.themes[0].basis = { kind: "dependency-edge", value: "gap-domain-a -> gap-domain-b -> gap-domain-c" }; })],
+    ["unicode edge is a declared spelling", "answer-theme-basis-mismatch", mutateSynthesis((payload) => { payload.themes[0].basis = { kind: "dependency-edge", value: "gap-domain-a → gap-domain-zzz" }; })],
     ["duplicate theme key", "answer-duplicate-theme", mutateSynthesis((payload) => { payload.themes[1].key = payload.themes[0].key; })],
     ["unknown endpoint", "answer-unknown-endpoint", mutateSynthesis((payload) => { payload.relations[0].to = "gap-domain-zzz"; })],
     ["self relation", "answer-self-relation", mutateSynthesis((payload) => { payload.relations[0].to = payload.relations[0].from; })],

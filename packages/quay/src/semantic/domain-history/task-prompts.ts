@@ -40,7 +40,10 @@ import type { AttemptFact, CommitFact, DomainFact, DomainFactsBundle, EventFact,
 
 // ── identity of this producer's bytes ──────────────────────────────────────────────────────
 
-export const TASK_PROMPT_VERSION = "quay-domain-history-task-prompt/v3";
+// v4: the synthesis prompt DECLARES the dependency-edge spelling (`->` / `→`, exactly two endpoints)
+// and the basis shape states the format. The prompt bytes are a cache axis, so a reply produced
+// against v3's silent format must not be read as an answer to v4's stated one.
+export const TASK_PROMPT_VERSION = "quay-domain-history-task-prompt/v4";
 export const TASK_UNIT_ANSWER_SCHEMA = "quay-domain-history-task-unit-answer/v1";
 export const TASK_SYNTHESIS_ANSWER_SCHEMA = "quay-domain-history-task-synthesis/v1";
 export const TASK_UNIT_SHARD_PREFIX = "task:units:";
@@ -739,7 +742,7 @@ export function taskSynthesisPrompt(input: TaskSynthesisPromptInput): string {
       summary: "<one or two sentences>",
       labels: ["<the cluster's labels; each must appear on at least one member>"],
       members: [{ taskId: "<id>", labels: ["<that member's ORIGINAL labels for this theme>"] }],
-      basis: { kind: "label | dependency-edge | none", value: "<the label or edge you grouped by, or null>" },
+      basis: { kind: "label | dependency-edge | none", value: "<a label, or an edge written \"from->to\" / \"from→to\", or null>" },
       evidence: [{ taskId: "<id>", section: "<heading>", excerptHash: "<that section's excerptHash>" }],
     }],
     relations: [{
@@ -763,6 +766,10 @@ export function taskSynthesisPrompt(input: TaskSynthesisPromptInput): string {
     "- Every relation a unit pass recorded must be carried here UNCHANGED — same kind, direction, from, to, note and evidence references. The global pass REDUCES the units, it does not rewrite or drop their readings; a re-worded note is a different claim and is refused by name.",
     "- Each theme names at least one label, and each of its members lists the frozen labels that put it there.",
     "- If you group a theme by a label or a dependency edge, say so in `basis`; a theme grouped by nothing says `{\"kind\":\"none\",\"value\":null}`.",
+    // THE DECLARED EDGE SPELLING — stated here so the reply is not judged on a format the prompt never
+    // gave (Q8: the product refused a `A → B` basis by blaming the corpus; the prompt printed edges
+    // with `→` and named no spelling at all). Two declared forms, exactly two endpoints, one arrow.
+    "- A `dependency-edge` basis names ONE frozen edge, exactly two non-empty task ids joined by ONE arrow: either ASCII `->` or the Unicode right arrow `→` (e.g. `gap-a->gap-b` or `gap-a → gap-b`). Any other spelling is refused as a format error; an edge the frozen corpus does not carry is refused as a false claim.",
     "",
     "ANSWER SHAPE (a description, not a schema; the codec is the authority):",
     JSON.stringify(answer, null, 2),
