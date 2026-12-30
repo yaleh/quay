@@ -255,14 +255,76 @@ function flattenOutput(text: string): string {
  * cause sits: on short output nothing is cut, and on long output the head still carries a cause
  * stated up front while the tail carries one pushed back by the runtime preamble.
  *
- * `"tail"` (stdout): a command summarises at the tail, so only the tail is kept there — unchanged.
+ * `"tail"` (stdout): a command summarises at the tail, so the tail is kept there — PLUS any
+ * self-labelling failure line, wherever it sits (see `salientFailureLines`). A multi-arm criterion
+ * prints one `PASS|FAIL <arm>` line per arm and its summary LAST; both ends of a tail-only keep are
+ * arm detail, so the ONE line naming the failed arm is structurally absent from the excerpt
+ * (gap-meta-boundedexcerpt-2 / AC-1101: the reason said "1 fail" for three rounds without ever
+ * naming the arm).
  */
 type ExcerptEnds = "both" | "tail";
 
+/**
+ * A line that names a failure BY ITSELF: a multi-arm criterion's per-arm verdict (`FAIL <arm> …`),
+ * TAP (`not ok 1 …`), the ✖/✗/✘ reporters. Position matters (hard rule 2) — only a line STARTING
+ * with the token counts; a "FAIL" mentioned inside a PASS line's detail does not.
+ */
+const FAILURE_LINE = /^\s*(?:FAIL(?:ED|URE)?\b|not\s+ok\b|✖|✗|✘)/i;
+
+/** Caps for the failure lines lifted out of the head/tail split. */
+const SALIENT_MAX_LINES = 4;
+const SALIENT_MAX_LINE_CHARS = 200;
+const EXCERPT_SEPARATOR = " … ";
+
+/**
+ * The failure lines of `raw`, flattened, capped, in output order.
+ *
+ * Kept out of the head/tail budget on purpose: "which arm failed" and "how bad was it" are two
+ * different questions, and the tail summary only answers the second. Extracted from the RAW text,
+ * before `flattenOutput` collapses every newline — line boundaries are the only thing that makes
+ * "a line that names a failure" decidable.
+ */
+function salientFailureLines(raw: string): string[] {
+  const kept: string[] = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (!FAILURE_LINE.test(line)) continue;
+    const flat = flattenOutput(line);
+    if (flat) {
+      kept.push(
+        flat.length > SALIENT_MAX_LINE_CHARS
+          ? `${flat.slice(0, SALIENT_MAX_LINE_CHARS - 1)}…`
+          : flat,
+      );
+    }
+    if (kept.length === SALIENT_MAX_LINES) break;
+  }
+  return kept;
+}
+
 /** Bound `text` to `budget` chars, MARKING the cut rather than hiding it. */
-function boundedExcerpt(text: string, source: string, budget: number, ends: ExcerptEnds): string {
+function boundedExcerpt(
+  text: string,
+  source: string,
+  budget: number,
+  ends: ExcerptEnds,
+  salient: string[] = [],
+): string {
   if (text.length <= budget) return text;
   const marker = `[truncated, ${text.length} chars of ${source} omitted]`;
+  if (salient.length > 0) {
+    // Arm names first, then the cut marker, then the tail summary. The names get at most half the
+    // room so the summary cannot be evicted by them — and when the budget cannot hold both, this
+    // branch declines and the plain end-keep below takes over (never an unmarked silent cut).
+    const room = budget - marker.length - EXCERPT_SEPARATOR.length * 2;
+    const namesCap = Math.floor(room / 2);
+    if (namesCap > 0) {
+      const names = salient.join(" | ");
+      const keptNames =
+        names.length > namesCap ? `${names.slice(0, namesCap - 1)}…` : names;
+      const tailRoom = room - keptNames.length;
+      return `${keptNames}${EXCERPT_SEPARATOR}${marker}${EXCERPT_SEPARATOR}${text.slice(text.length - tailRoom)}`;
+    }
+  }
   if (ends === "tail") {
     const keep = Math.max(0, budget - marker.length - 4); // "… " + marker + " "
     return `… ${marker} ${text.slice(text.length - keep)}`;
@@ -287,6 +349,9 @@ function boundedExcerpt(text: string, source: string, budget: number, ends: Exce
  * stderr keeps BOTH ends (see `boundedExcerpt`): the runtime's own pre-criterion warnings can fill a
  * head-only budget, and which one of the two is noise vs. cause is not a fact this function can read.
  *
+ * stdout keeps its tail summary AND every self-labelling failure line (`salientFailureLines`): a
+ * multi-arm criterion's failing arm is named in the MIDDLE of its output, which neither end reaches.
+ *
  * The prefix is preserved verbatim: `driver-cli-ac2-regression.test.mjs:24` matches `/FAIL — acceptance failed/`.
  */
 export function withFailureOutput(
@@ -294,14 +359,15 @@ export function withFailureOutput(
   r: { stdout?: string | null; stderr?: string | null },
 ): string {
   const errText = flattenOutput(String(r.stderr ?? ""));
-  const outText = flattenOutput(String(r.stdout ?? ""));
+  const outRaw = String(r.stdout ?? "");
+  const outText = flattenOutput(outRaw);
   const sep = " — ";
   const budget = FAILURE_REASON_MAX_CHARS - prefix.length - sep.length;
   if (budget <= 0) return prefix.slice(0, FAILURE_REASON_MAX_CHARS);
   const body = errText
     ? boundedExcerpt(errText, "stderr", budget, "both")
     : outText
-      ? boundedExcerpt(outText, "stdout", budget, "tail")
+      ? boundedExcerpt(outText, "stdout", budget, "tail", salientFailureLines(outRaw))
       : "criterion wrote no output to stderr/stdout";
   return prefix + sep + body;
 }
