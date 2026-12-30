@@ -3,7 +3,7 @@ id: AC-1061
 title: A goal criterion that judges a `.quay/` runtime carrier must not be green
   on a carrier produced for a different evaluation root (stale/foreign copy), or
   AC-1060-style guards fail silently
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-926
 criterion: node --test plugin/test/goal-criterion-runtime-carrier-root.test.mjs
@@ -29,6 +29,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-30T15:59:15.121Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
