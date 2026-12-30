@@ -2,7 +2,7 @@
 id: gap-domain-history-q8-offline-readiness
 title: "Offline domain-history evaluation readiness: grounded codec, rejected
   raw replies, kind validation and full facts"
-status: ready
+status: done
 labels:
   - gap
   - defect
