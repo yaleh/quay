@@ -67,8 +67,8 @@ Initially todo, parent null, strict same-store dependency only. Drivers control 
 
 ## Blocker
 
-**2026-12-30T00:03:27.646Z — worker 未落地（exited-not-landed）**
+**2026-12-30T01:57:56.252Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：task status=todo (not done)
+- 未落地原因：AC 未全勾（checked 0/8，剩余未勾 8）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
-- session_id：f9744e5f-a247-464a-bff1-a68f8d1bf359
+- session_id：d68f143d-4492-40b2-9631-f28f952b5bdd
