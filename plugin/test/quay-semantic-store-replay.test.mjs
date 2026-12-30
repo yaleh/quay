@@ -482,9 +482,16 @@ test("F1 `quay report plan --root <workspace> --json` prints ONE evaluated docum
       { encoding: "utf8", cwd: root },
     );
     assert.equal(unsupported.status, 2);
-    // The family list is pinned exactly: `preview` joined it in gap-quay-partial-report-during-warmup,
-    // so the pin moves with the shipped verb set (the `archive` probe still proves an unknown verb is named).
-    assert.match(unsupported.stderr, /usage: quay report <plan\|run\|status\|cancel\|show\|latest\|validate\|preview>/);
+    // The family list is pinned exactly, so the pin moves with the shipped verb set (the `archive`
+    // probe still proves an unknown verb is named). This has moved TWICE now:
+    //   1st: `preview` joined it in gap-quay-partial-report-during-warmup.
+    //   2nd: `query` and `evidence` joined it on 2026-12-30 in 7be52a09e (AC-1107,
+    //        gap-domain-history-public-query-evidence) — which did not move this pin, so the
+    //        AC-1011 replay went red on a usage line whose product side was correct.
+    // The single source of truth for the intended order is the usage line in
+    // packages/quay/src/cli/report.ts:1124 — when you add a public `quay report` verb there,
+    // move this pin to match in the SAME change.
+    assert.match(unsupported.stderr, /usage: quay report <plan\|run\|status\|cancel\|show\|latest\|validate\|query\|evidence\|preview>/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
