@@ -3,7 +3,7 @@ id: AC-1115
 title: Every semantic doc→develop round in the carrier must record one terminal
   outcome, so a fallback round that ends silently cannot read as a round still
   in flight
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const
@@ -86,6 +86,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-30T22:44:46.711Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
