@@ -83,3 +83,10 @@ traceability only: 相邻载体 `tasks/gap-ac1087-goal-ac-cost-calibration-store
 - `packages/quay/test/goal-store.test.mjs`
 - `packages/quay/test/acceptance.test.mjs`
 - `tasks/gap-ac1116-bound-kill-arm-unparsable-and-cause-inverted.md`
+
+## Blocker
+
+**2026-12-30T21:03:00.203Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（任务体读不懂：tasks/gap-ac1116-bound-kill-arm-unparsable-and-cause-inverted.md 缺失或不可读）——续做需补齐并勾选 AC
+- run_id：wk-prod-anchor
