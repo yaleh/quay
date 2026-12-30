@@ -287,3 +287,11 @@ $ node worker-driver.ts --write-scoped-gate-cache --task gap-ac1114-… --develo
 - `tasks/gap-ac1114-deadend-carrier-arm-never-runs.md`
 
 （运行期创建的载体 `tasks/gap-meta-call-deadend-ac-1064-goal-927.md` 的 id 在立案时即可确定，但它是**本任务的产物**而非本任务的 diff —— 由机械臂落盘。其路径写进 Evidence 与 `filing_deadend_carriers.entries[].carrier`。）
+
+## Blocker
+
+**2026-12-30T23:09:09.075Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 4/13，剩余未勾 9）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：11ac5094-f869-40fb-9eb6-99530d47e846
