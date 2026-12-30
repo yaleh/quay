@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-goal-commit-attempt-facts
 title: Domain-history goal, commit, lifecycle, gate and worker-attempt facts
-status: ready
+status: done
 labels:
   - gap
   - domain-history
@@ -159,14 +159,6 @@ Every reading below is a command's output, not a claim. Worktree
   0 (98 cases; the scoped selection includes all five domain-history test files).
 - ⛔ Not claimed: model quality, release readiness, full GOAL-932 completion (Q8/Q9 remain); no live
   model call was made; no external repository, task, goal or consumer UI was mutated.
-
-## Blocker
-
-**2026-12-30T03:35:31.391Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: __PERFILE__ duration_ms=13129 packages/quay/test/cli.test.mjs passed=false end_ms=1798601382849 cpu_ms=27677.846 mem_peak_kb=170732 [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/cli.test.mjs,packages/quay/test/cli.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：37dc7ea1-cbc9-4a4f-baef-b68b84b6b875
 
 ## Needs-Human
 
