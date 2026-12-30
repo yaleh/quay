@@ -1097,8 +1097,12 @@ function prepareWithSynthesis(ws, synthesis) {
   return { prepared, snapshot };
 }
 
-/** A host-shaped answer document carrying the reply bytes this test wants the codec to judge. */
-function hostDocFor(argv, rawAnswer) {
+/** A host-shaped answer document carrying the reply bytes this test wants the codec to judge.
+ *  `launcher` is the producer the run was ACCEPTED under (`makeFakeLauncher`'s script, which is what
+ *  `.quay/profiles.yml` names): the host reports the launcher it really built, and a doc naming any
+ *  other producer is refused by name (PRODUCER_DRIFT) before the codec ever judges its bytes —
+ *  so a fabricated doc MUST carry the accepted identity to reach the answer judge at all. */
+function hostDocFor(argv, rawAnswer, launcher) {
   return {
     schema: "quay-report-model-call/v1",
     ok: true,
@@ -1115,7 +1119,7 @@ function hostDocFor(argv, rawAnswer) {
     stopReason: null,
     terminal: "ok",
     reason: null,
-    launcher: "fake",
+    launcher: typeof launcher === "string" && launcher !== "" ? launcher : null,
     argv,
     promptChars: 0,
     promptViaStdin: true,
@@ -1154,7 +1158,7 @@ test("15a an explicit zero-model plan never launches a domain synthesis (C1)", a
 
 test("15b the run's declared retry policy bounds the shard, and the malformed answer is not re-asked (C2)", async () => {
   const ws = makeWorkspace("retries-zero");
-  makeFakeLauncher(ws.root);
+  const launcherPath = makeFakeLauncher(ws.root);
   const limits = (retries) => ({ timeoutMs: 60_000, maxTurns: 3, concurrency: 1, retries, maxWallMs: 0, retryBackoffMs: 0 });
   const { prepared } = prepareWithSynthesis(ws, { source: "model", role: "report-synthesizer", limits: limits(0) });
 
@@ -1162,7 +1166,7 @@ test("15b the run's declared retry policy bounds the shard, and the malformed an
   let spawns = 0;
   const malformed = async (argv) => {
     spawns += 1;
-    return { status: 0, stdout: JSON.stringify(hostDocFor(argv, "<<<not json>>>")) + "\n", stderr: "", error: null };
+    return { status: 0, stdout: JSON.stringify(hostDocFor(argv, "<<<not json>>>", launcherPath)) + "\n", stderr: "", error: null };
   };
   const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, hostArgv: HOST_ARGV, spawn: malformed });
   assert.equal(result.run.phase, "failed", "a malformed reply published a run");
@@ -1181,7 +1185,7 @@ test("15b the run's declared retry policy bounds the shard, and the malformed an
   // The same malformed answer under the default `retries: 1` is asked TWICE (the legacy behaviour),
   // so the arm above measures the RUN's policy rather than a lowered hard-coded ceiling.
   const ws2 = makeWorkspace("retries-default");
-  makeFakeLauncher(ws2.root);
+  const launcherPath2 = makeFakeLauncher(ws2.root);
   const second = prepareWithSynthesis(ws2, { source: "model", role: "report-synthesizer", limits: limits(1) });
   let spawns2 = 0;
   const result2 = await S.executeReportRun({
@@ -1190,7 +1194,7 @@ test("15b the run's declared retry policy bounds the shard, and the malformed an
     hostArgv: HOST_ARGV,
     spawn: async (argv) => {
       spawns2 += 1;
-      return { status: 0, stdout: JSON.stringify(hostDocFor(argv, "<<<not json>>>")) + "\n", stderr: "", error: null };
+      return { status: 0, stdout: JSON.stringify(hostDocFor(argv, "<<<not json>>>", launcherPath2)) + "\n", stderr: "", error: null };
     },
   });
   assert.equal(result2.run.phase, "failed");
