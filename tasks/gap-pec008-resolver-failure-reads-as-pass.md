@@ -65,3 +65,4 @@ $ sed -n '1904,1918p' scripts/analysis/pec-008-009-projection-scale.mjs
 
 - scripts/analysis/pec-008-009-projection-scale.mjs
 - plugin/test/pec-checker-specifier-resolution.test.mjs
+- tasks/gap-pec008-resolver-failure-reads-as-pass.md
