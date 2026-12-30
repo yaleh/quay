@@ -34,10 +34,10 @@ Implement Quay-owned task/theme synthesis on the shared report runtime for GOAL-
 
 ## Acceptance Criteria
 
-- [ ] `bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs` exits 0 with nonzero node:test cases; replay exercises the actual analyzer through the shared runtime and preserves taskSemantics, 16-theme multilabel memberships, cross-unit/global relations, developments/openItems, mechanical comparison and multiple source refs without claim-string encoding.
-- [ ] `bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs` exits 0; expected semantics and frozen citations are checked, and misleading/missing/wrong-scope refs, omitted relations, malformed/truncated raw replies and fabricated zero coverage each produce the named adverse result. Full raw-reply replay makes zero live model calls.
+- [x] `bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs` exits 0 with nonzero node:test cases; replay exercises the actual analyzer through the shared runtime and preserves taskSemantics, 16-theme multilabel memberships, cross-unit/global relations, developments/openItems, mechanical comparison and multiple source refs without claim-string encoding.
+- [x] `bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs` exits 0; expected semantics and frozen citations are checked, and misleading/missing/wrong-scope refs, omitted relations, malformed/truncated raw replies and fabricated zero coverage each produce the named adverse result. Full raw-reply replay makes zero live model calls.
 - [ ] `bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs` exits 0; output/capabilities label task-only interim coverage, unsupported other families cannot be counted as evaluated-zero/full-goal evidence, and legacy claims schema/default/latest/transport anti-rollback cases pass.
-- [ ] `node scripts/analysis/domain-history-task-analysis.mjs --check` exits 0 only on actual shipping replay results and a complete source/license/provenance mapping; semantic-field removal or citation/provenance tampering produces named nonpass. No runtime import or configuration dependency reaches into Cloudpit.
+- [x] `node scripts/analysis/domain-history-task-analysis.mjs --check` exits 0 only on actual shipping replay results and a complete source/license/provenance mapping; semantic-field removal or citation/provenance tampering produces named nonpass. No runtime import or configuration dependency reaches into Cloudpit.
 
 ## Definition of Done
 
@@ -62,6 +62,35 @@ Implement Quay-owned task/theme synthesis on the shared report runtime for GOAL-
 - Gates: `bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs` 10/10 node:test cases pass; `bash scripts/test.sh --for-task gap-domain-history-task-theme-synthesis --allow-thin` exit 0 (88/88, static-check tier green, no build inside the suite — dist provisioned by `ensurePrebuiltDist` before the gate); `tsc --noEmit` 0 errors; anti-drift Touches 9 changed files all declared; `registry-bare-filename-scan --check` PASS.
 - Not claimed: model quality, release readiness, or full GOAL-932 completion (Q5–Q9 remain); no old task/goal record, source file or consumer UI was changed.
 
+## Repair evidence (Q4 counterexample repair, 2026-12-30)
+
+The landed Q4 revision `1ef7e935e` was retreated because G and S1–S6 were true of its source. This revision repairs them; every reading below is a command's output, not a claim. Candidate commit + full command transcripts are recorded in the worktree before it was handed to the driver.
+
+### G — reachable, production-shaped generation (not a replay-only seam)
+
+- `createTaskDomainAnalyzer` now takes an explicit `transport`: `replay` (recorded replies) or `model` (the shared async caller port). A shipping model adapter carries NO caller of its own, so the RUN supplies the caller — the configured role's launcher in production, a fake/recorded caller in a test.
+- `report-service.ts#defaultAnalyzerAdapters()` registers `TASK_DOMAIN_ANALYZER_FACTORY` as a PER-RUN factory: the generator is built from the run's APPROVED artifact carried on the frozen source (`domainSnapshotFrozenSource`). Resolution without an artifact is `source-required` — a registered generator that needs its corpus, ⛔ NOT `unregistered-kind` (「不存在」).
+- Reading (criterion arm GENERATION): the approved Q2 handoff + NO recorded replies + an injected fake caller ⇒ phase `succeeded`, 3 shards answered through the caller port, `progress.modelCalls=0`, artifact published, and readings IDENTICAL to the replay's (one synthesis, two transports). `report run --kind domain-history` without an artifact ⇒ `source-required` (⛔ not `unimplemented-kind`).
+- `report run --kind domain-history --domain-handoff <file>` is the CLI entry that binds the artifact; the runtime validates the artifact, the plan binding, the reference and the protection counts itself.
+- Capability: the task-only generator is advertised as its OWN operation `run-task-only: implemented`; `run`/`publish` stay `unsupported` (five of six source families have no collector). The capability example in `docs/references/domain-history-contract.md` was re-derived from the shipping document (Q1's staleness check).
+
+### S1–S6 — the six semantic gaps
+
+- S1 both sides: a relation that spans two subjects needs a citation from EACH endpoint (`sideTaskIds`), not merely two array entries. Duplicating one side's citation ⇒ `answer-multi-evidence-missing` (criterion: same-side evidence duplicated).
+- S2 reduce sees its map: the global prompt now prints the decoded unit readings (relations, notes, citations) and its `corpusDigest` covers them. Reading: editing a MAP relation note changes the prompt bytes AND the binding (criterion arm SYNTHESIS-SEES-MAP). Prompt/codec version bumped to `v2`; the recording was re-bound (only the echoed digests changed).
+- S3 no silent re-statement: the reduce must carry a unit relation unchanged — kind, direction, endpoints, NOTE and cited references. A re-worded or re-cited relation ⇒ `answer-relation-drift` (criterion: relation note inverted / relation citation replaced).
+- S4 raw bytes retained: the analyzer shard record carries `rawText`, the COMPLETE reply the caller returned; a shard without it is `unreadable` (⛔ never a hit). Reading: 3/3 shards byte-identical to the reply the caller returned (criterion arm RAW-REPLY).
+- S5 strict reply parsing: only the WHOLE reply as ONE JSON object (or one fenced block) is an answer. A list-wrapped object ⇒ `answer-not-an-object`; a complete object followed by more content ⇒ `answer-malformed-json`; an unclosed structure ⇒ `answer-truncated`. The brace-slicing fallback is gone.
+- S6 theme endpoints join: `themeIdOf(key)` is the ONE derivation, used by the theme record and by `themeSubject`, so `t01-gap-backlog` resolves to `theme:fba237c7c5a28a57` — the published themeId — instead of `theme:<reply key>`.
+
+### Gates (this revision)
+
+- `bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs` ⇒ exit 0, 15 node:test cases.
+- `node scripts/analysis/domain-history-task-analysis.mjs --check` ⇒ exit 0, 17 passed / 0 failed / 0 not-evaluated; `--inject-control-failure citation|semantic-field|provenance` ⇒ exit 1 with exactly the injected arm red.
+- `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs plugin/test/domain-history-runtime.test.mjs plugin/test/domain-history-snapshot.test.mjs` ⇒ exit 0 (67 cases); the Q3 assertions that read `unimplemented-kind` were updated to `source-required` (same property — a NAMED refusal that mints no run — with the successor reading).
+- `npx tsc --noEmit -p packages/quay` ⇒ 0 errors.
+- ⛔ Not claimed: model quality, release readiness, or full GOAL-932 completion (Q5–Q9 remain); no Cloudpit source/UI/config was touched and no live model call was made.
+
 ## Touches
 
 - packages/quay/src/semantic/domain-history/task-analyzer.ts (new)
@@ -74,6 +103,15 @@ Implement Quay-owned task/theme synthesis on the shared report runtime for GOAL-
 - plugin/test/domain-history-task-analysis.test.mjs (new)
 - scripts/analysis/domain-history-task-analysis.mjs (new)
 - tasks/gap-domain-history-task-theme-synthesis.md
+- packages/quay/src/semantic/domain-history/analyzer.ts (per-run adapter factories + shard context + refusal codes)
+- packages/quay/src/semantic/domain-history/registry.ts (task-only generator advertised as its OWN operation)
+- packages/quay/src/report/report-service.ts (bind the generator per run; answers context; raw reply persisted)
+- packages/quay/src/report/report-model-call.ts (raw-text analyzer caller over the SAME host/role transport)
+- packages/quay/src/report/run-store/model-shards.ts (the shard record keeps the complete raw reply)
+- packages/quay/src/cli/report.ts (--domain-handoff: the approved artifact a domain run is bound to)
+- docs/references/domain-history-contract.md (capability example re-derived from the shipping document)
+- plugin/test/domain-history-runtime.test.mjs (Q3 witness: the refusal moved to source-required)
+- scripts/analysis/domain-history-runtime.mjs (Q3 criterion: same)
 
 ## Filing boundary
 
@@ -101,3 +139,17 @@ Disposition: only the existing AC1, AC2, AC3 and DoD2 are unchecked, with their 
 2026-12-30 — Corrected premature completion through the lifecycle ABI, Q4 done→ready. Reason: pre-landing independent generation/semantic counterexamples persist unchanged in landed source; original Q4 acceptance is absent. The coordinator reports Q4 landed as `1ef7e935e533dca93ceb6c9349f933ed8f354cb2` at 23:58:39Z and its source/tests/checker diff from `7d3335164` is empty. This is a correction of acceptance failures observed before integration, not new/regressed scope or a new task: merge is not done. Historical source Evidence and every refutation above remain preserved, including the earlier checkbox disposition as history. The lifecycle reset AC4, so the current AC state is 0/4 checked; no reset checkbox is re-ticked. DoD remains 2/3 checked as left by retreat.
 
 Removed only the lifecycle-inserted leading retreat banner, preserving its reason here so it cannot trap the original repair outside the worker's candidate pool. Q4 remains ready for original-scope repair with its unchanged dependencies; Q5 has been retreated ready→todo and must await its unchanged Q4 dependency through normal promotion. No implementation/source rollback, new AC/requirement, goal mutation, process/config action or active-worker termination was performed. This correction does not claim passed acceptance, a source fix or done.
+
+## Independent Q4 Production Host Boundary Refutation
+
+2026-12-30 — Metadata-only review of the original Q4 production host boundary on implementation `5db366675`, candidate HEAD `8de9e6ac73e4684bec9ee80eb27191211bc382fd`. The coordinator reports the narrow independent tests in `/tmp/quay-q4-5db-independent-tests-20261230.txt` exited 0; no test count is asserted here. Prior repair evidence, including semantic S1–S6 repairs and their recorded green checks, remains preserved. Independent semantic re-review is pending: this section does not declare S1–S6 red or green. No probe/test was executed by this metadata editor.
+
+The independent host-boundary probe `/tmp/quay-q4-5db-host-boundary-probe.mjs` (reported exit 1) produced `/tmp/quay-q4-5db-host-boundary-probe.json`, which was read for this update. It records `realModelCalls=0`, `capturedKind=analyzer-shard`; a fake spawn returning arbitrary domain stdout yields `terminal=ok`, but the actual shipped host parser exits 2 with `--call-id and --kind <map|reduce> are required`. The known-invalid-kind control also exits 2. Source references supplied by the coordinator: `packages/quay/src/report/report-model-call.ts:755-765`, `packages/quay/src/report/report-service.ts:1653-1664`, `plugin/scripts/report-model-host.ts:599,396-398`. `createAnalyzerModelCall` sends `--kind analyzer-shard`, while the existing host accepts only map/reduce and refuses before stdin/profile/model launch. A successful fake `options.call` covering three shards, or a fake spawn bypassing the host stdout contract, therefore does not exercise the incompatible production host boundary. The independent direct host execution was guarded by an exact reject-before-launch source check and invoked no model.
+
+The separate pure codec probe `/tmp/quay-q4-5db-host-codec-probe.json`, also read for this update, records `realModelCalls=0`: real `parseReportModelStream` accepts the positive claims control with `terminal=ok`, but refuses a valid recorded domain-unit response with `terminal=SCHEMA_INVALID`, reason `the payload has no claims array`. Merely changing the argv kind to map cannot repair transport: the actual host still applies the claims codec to domain JSON.
+
+Error accounting is also contradicted at that same boundary: the pre-model parser failure returns adapter `attempts=1`, `invocations=1`, `terminal=HOST_UNREADABLE` despite zero model calls, and the coordinator reports that actual process exit status is ignored. Host rejection before model launch must remain distinguishable from an actual model invocation and its cost; an unavailable/malformed host response is not evidence that a model ran.
+
+Original-scope disposition: reuse the existing host/role launcher with an explicit domain/raw-response mode and legacy claims anti-rollback; preserve complete raw reply bytes and report pre-model host errors honestly. Verification must exercise the real host/parser/result decoder using a fake launcher/canned stream, not only `options.call` or arbitrary bypass host stdout. Configured limit/role forwarding belongs to the same original glue; the coordinator observed the service creating the adapter without `run.synthesis.limits`/`options.spawn`, but that observation is not recorded as an independently reproduced failure here. No new global resource ceilings, roles, live-model evaluation, Q8/Q9 requirement or expanded scope is introduced.
+
+Only existing AC3 (actual task-only capability) and DoD2 (shipping prompts/codecs/synthesis) are unchecked, with their exact wording preserved. All other current checkbox states, repair evidence, historical refutations, Touches, dependencies, goal_ac and extra remain unchanged. This action edits metadata only: no source/model/build edits, new task, AC, requirement, lifecycle transition or goal mutation; no claim of fixed source or done.
