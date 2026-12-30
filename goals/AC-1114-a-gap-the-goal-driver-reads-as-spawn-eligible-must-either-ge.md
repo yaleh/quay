@@ -3,7 +3,7 @@ id: AC-1114
 title: A gap the goal driver reads as spawn-eligible must either get a carrier
   or be recorded as routed to an open adjudication — it must not persist unowned
   while the meta reading calls it 'absent'
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const
@@ -70,6 +70,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-30T17:26:40.200Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
