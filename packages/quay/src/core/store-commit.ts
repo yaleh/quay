@@ -227,6 +227,32 @@ export function commitKindFile(
 }
 
 /**
+ * The ONE "a store commit genuinely failed" stderr report (硬规则 3b). A store write whose file
+ * landed on disk but whose commit did NOT is the exact shape of "not-evaluated wearing the face of
+ * success": the write returned normally, the record exists, and nothing anywhere is on a branch's
+ * history. It must therefore be OBSERVABLE, and observable in ONE wording — the same line used to be
+ * copy-pasted at five call sites (adr / docs / meta / goal supersede ×2 + goal write), and the three
+ * write spines diverged on it: only the meta copy checked the outcome at all, so an adr or docs
+ * commit failure was indistinguishable from a clean write
+ * (routine finding `store-write-spine-triplicated`, semantic-dedup-scan).
+ *
+ * Only `failed` logs. `committed` is the happy path; `unchanged` (byte-identical content restored to
+ * HEAD — the commit-flood guard) and `not-in-git` (a repo-less root, e.g. a unit-test temp dir) are
+ * expected no-ops, and logging them as failures would be the mirror defect — a "checked and clean"
+ * that reads as a failure.
+ *
+ * ⛔ Never throws: the write DID succeed on disk; discarding it by throwing would be worse than an
+ * uncommitted-but-reported file.
+ * @param {CommitOutcome} outcome from `commitKindFile` / `commitStoreWrite`
+ * @param {string} storeLabel the store's own name, e.g. "meta-store" | "goal-store" | "adr-store"
+ * @param {string} id the record whose commit failed
+ */
+export function reportCommitFailure(outcome: CommitOutcome, storeLabel: string, id: string): void {
+  if (outcome !== "failed") return;
+  console.error(`${storeLabel}: commit of "${id}" failed — the file was written to disk but is not on any branch's history`);
+}
+
+/**
  * COMMIT-AFTER-BATCH (gap-store-commit-action-and-actor AC3): stage MANY written files and commit
  * them in ONE commit — the `--batch` primitive. One logical action that writes N records must not
  * produce N commits (the 16-commits-per-logical-action defect). `relPaths` are staged together

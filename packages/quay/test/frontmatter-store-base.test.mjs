@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import {
   parseFrontmatter,
   serializeFrontmatter,
@@ -17,7 +18,11 @@ import {
   makeAssertSafeId,
   walkCarrierStore,
   getCarrierById,
+  writeCarrier,
 } from "../src/core/frontmatter-store-base.ts";
+import { createAdrStore } from "../src/core/adr-store.ts";
+import { createDocumentStore } from "../src/core/document-store.ts";
+import { createMetaStore } from "../src/meta-store.ts";
 
 // Every tmp dir is removed once at the end of this file (the carrier-array + after() pattern) — a
 // mkdtemp fixture without cleanup leaks a /tmp dir per run.
@@ -323,4 +328,200 @@ test("getCarrierById keeps an unreadable FILE loud (only the optional mtime is b
   const dir = tmpDir();
   fs.mkdirSync(path.join(dir, "X-001-dir.md")); // readdirSync lists it; readFileSync throws EISDIR
   assert.throws(() => getCarrierById("X-001", getOptions(dir)), /EISDIR|EACCES/);
+});
+
+// ── writeCarrier — the ONE write spine (gap-routine-semantic-dedup-scan-store-write-spine-triplicated) ──
+//
+// The adr / document / meta stores each carried a ~45-line copy of
+//   gate id/status → lock → read → merge owned keys → order owned-first → write → action → commit →
+//   report → read back
+// differing only in their schema, the kind label and (for meta ONLY) a check of the commit outcome.
+// The spine now lives once in `writeCarrier`. These tests pin the mechanics all three depend on, and
+// the two properties the extraction had to hold:
+//   • the per-kind SCHEMA (owned keys, status default, commit kind) stays per-kind — exercised by the
+//     three stores' own test files;
+//   • a genuinely FAILED commit is reported for EVERY kind — the last test drives all three real
+//     stores through a real failing `git add`, so "only meta logs" cannot come back.
+
+/** A complete option set for the fixture kind `X-001`. Overrides replace whole option keys. */
+function writeOptions(dir, over = {}) {
+  return {
+    dir,
+    id: "X-001",
+    assertSafeId: makeAssertSafeId("X", /^X-\d{3,}$/, "X-NNN (>=3 digits)"),
+    assertSafeStatus: (status) => {
+      if (status !== undefined && !["draft", "active"].includes(status)) {
+        throw new Error(`invalid X status "${status}" — must be one of draft, active`);
+      }
+    },
+    ownedKeys: ["id", "title", "status"],
+    slugFallback: "x",
+    apply: (frontmatter) => {
+      if (over.title !== undefined) frontmatter.title = over.title;
+      frontmatter.status = over.status ?? frontmatter.status ?? "draft";
+    },
+    body: over.body,
+    commit: over.commit ?? (() => "not-in-git"),
+    storeLabel: "x-store",
+    readBack: () => getCarrierById("X-001", getOptions(dir)),
+    ...over,
+  };
+}
+
+/** Parse the single carrier file written for `id` out of `dir`. */
+function readCarrier(dir, id) {
+  const file = fileNameForId(dir, id);
+  assert.ok(file, `no carrier file for ${id} in ${dir}`);
+  return { file, ...parseFrontmatter(fs.readFileSync(path.join(dir, file), "utf8")) };
+}
+
+/** Run `fn` with console.error captured; returns every line it wrote (restores it afterwards). */
+function captureStderr(fn) {
+  const lines = [];
+  const original = console.error;
+  console.error = (...args) => lines.push(args.join(" "));
+  try {
+    fn();
+  } finally {
+    console.error = original;
+  }
+  return lines;
+}
+
+/** A REAL git repo whose `git add` genuinely fails: a pre-existing `.git/index.lock`. No injected
+ *  seam, no monkey-patched git — the same failure a concurrent git process produces. */
+function repoWithLockedIndex() {
+  const dir = fs.realpathSync(tmpDir());
+  execFileSync("git", ["init", "-q", dir], { stdio: "ignore" });
+  fs.writeFileSync(path.join(dir, ".git", "index.lock"), "");
+  return dir;
+}
+
+test("writeCarrier creates <id>-<slug>.md with the id set and the owned keys first, reserved keys after", () => {
+  const dir = tmpDir();
+  writeCarrier(writeOptions(dir, { title: "Hello World" }));
+  const { file, frontmatter } = readCarrier(dir, "X-001");
+  assert.equal(file, "X-001-hello-world.md", "create derives the slug filename");
+  assert.equal(frontmatter.id, "X-001", "the id is part of the spine, never a per-kind field");
+  assert.deepEqual(Object.keys(frontmatter), ["id", "title", "status"], "owned keys, in the declared order");
+});
+
+test("writeCarrier keeps a reserved (non-owned) frontmatter key verbatim, AFTER the owned ones", () => {
+  const dir = tmpDir();
+  fs.writeFileSync(
+    path.join(dir, "X-001-old.md"),
+    "---\nreserved: keep-me\nid: X-001\ntitle: old\nstatus: draft\n---\nbody\n",
+    "utf8",
+  );
+  writeCarrier(writeOptions(dir, { title: "new" }));
+  const { frontmatter } = readCarrier(dir, "X-001");
+  assert.deepEqual(Object.keys(frontmatter), ["id", "title", "status", "reserved"]);
+  assert.equal(frontmatter.reserved, "keep-me", "a key the kind does not own is preserved verbatim");
+});
+
+test("writeCarrier edits the EXISTING filename and keeps the body when none is passed", () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, "X-001-original-slug.md"), "---\nid: X-001\ntitle: original\nstatus: draft\n---\nKEEP ME\n", "utf8");
+  writeCarrier(writeOptions(dir, { title: "renamed" }));
+  const { file, frontmatter, body } = readCarrier(dir, "X-001");
+  assert.equal(file, "X-001-original-slug.md", "an edit never orphans the existing file under a new slug");
+  assert.equal(frontmatter.title, "renamed");
+  assert.equal(body, "KEEP ME\n", "omitting `body` keeps the body already on disk");
+});
+
+test("writeCarrier lets an explicit body replace the stored one", () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, "X-001-a.md"), "---\nid: X-001\nstatus: draft\n---\nOLD\n", "utf8");
+  writeCarrier(writeOptions(dir, { body: "NEW\n" }));
+  assert.equal(readCarrier(dir, "X-001").body, "NEW\n");
+});
+
+test("writeCarrier derives the commit ACTION: create / status flip / field update", () => {
+  const dir = tmpDir();
+  const actions = [];
+  const commit = (_file, action) => {
+    actions.push(action);
+    return "not-in-git";
+  };
+  writeCarrier(writeOptions(dir, { title: "t", status: "draft", commit }));
+  writeCarrier(writeOptions(dir, { status: "active", commit }));
+  writeCarrier(writeOptions(dir, { title: "t2", commit }));
+  // The status flip is `draft→active`; the third write changes no status ⇒ plain "update".
+  assert.deepEqual(actions, ["create", "status draft→active", "update"]);
+});
+
+test("writeCarrier gates the id and the status BEFORE the lock/disk are touched", () => {
+  const missing = path.join(os.tmpdir(), `frontmatter-store-base-missing-${process.pid}-${Date.now()}`);
+  assert.throws(() => writeCarrier(writeOptions(missing, { id: "nope" })), /invalid X id "nope"/);
+  assert.throws(() => writeCarrier(writeOptions(missing, { status: "bogus" })), /invalid X status "bogus"/);
+});
+
+test("writeCarrier reports a FAILED commit on stderr, naming the store and the record", () => {
+  const dir = tmpDir();
+  const lines = captureStderr(() => writeCarrier(writeOptions(dir, { commit: () => "failed" })));
+  assert.deepEqual(lines, [
+    'x-store: commit of "X-001" failed — the file was written to disk but is not on any branch\'s history',
+  ]);
+  assert.ok(fs.existsSync(path.join(dir, "X-001.md")) || fileNameForId(dir, "X-001"), "the disk write is never discarded");
+});
+
+test("writeCarrier stays silent for the three non-failure outcomes (only a genuine failure logs)", () => {
+  for (const outcome of ["committed", "unchanged", "not-in-git"]) {
+    const dir = tmpDir();
+    const lines = captureStderr(() => writeCarrier(writeOptions(dir, { commit: () => outcome })));
+    assert.deepEqual(lines, [], `${outcome} is an expected outcome, not a failure`);
+  }
+});
+
+test("writeCarrier keeps a malformed EXISTING carrier loud — and each kind keeps its own error wording", () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, "X-001-bad.md"), "no frontmatter here\n", "utf8");
+  assert.throws(() => writeCarrier(writeOptions(dir)), /malformed file: missing YAML frontmatter block/);
+  const kindParse = (raw) => {
+    try {
+      return parseFrontmatter(raw);
+    } catch {
+      throw new Error("malformed X file: missing YAML frontmatter block");
+    }
+  };
+  assert.throws(() => writeCarrier(writeOptions(dir, { parse: kindParse })), /malformed X file/);
+  assert.equal(fs.readFileSync(path.join(dir, "X-001-bad.md"), "utf8"), "no frontmatter here\n", "an unparseable carrier is NOT overwritten");
+});
+
+test("a successful write through the shared spine lands ONE commit with the kind's subject (adr)", () => {
+  const dir = fs.realpathSync(tmpDir());
+  const run = (...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  run("init", "-q");
+  run("config", "user.email", "t@t");
+  run("config", "user.name", "t");
+  const lines = captureStderr(() => createAdrStore(path.join(dir, "adr")).write("ADR-001", { title: "one" }));
+  assert.deepEqual(lines, [], "a clean commit must not log");
+  assert.equal(run("log", "-1", "--format=%s").trim(), `adr: ADR-001 create by cli:${process.pid}`);
+  assert.match(run("log", "-1", "--format=%s"), /^adr: ADR-001 create by /, "the kind's own label reaches the subject");
+});
+
+test("EVERY sibling kind reports a failed commit — adr / document / meta (the finding's asymmetry)", () => {
+  // The finding's second half: "only the meta copy adds a commit-outcome stderr check". Measured on
+  // the REAL stores through a REAL failing `git add` (a locked index), so the three kinds are judged
+  // by the same predicate — an adr/docs failure can no longer be indistinguishable from a clean write.
+  const cases = [
+    ["adr-store", "ADR-001", (storeDir) => createAdrStore(storeDir).write("ADR-001", { title: "one" })],
+    ["document-store", "DOC-001", (storeDir) => createDocumentStore(storeDir).write("DOC-001", { title: "one" })],
+    ["meta-store", "META-001", (storeDir) => createMetaStore(storeDir).write("META-001", { title: "one" })],
+  ];
+  const reported = [];
+  for (const [label, id, write] of cases) {
+    const root = repoWithLockedIndex();
+    const storeDir = path.join(root, label);
+    const lines = captureStderr(() => write(storeDir));
+    assert.equal(lines.length, 1, `${label} must report its failed commit exactly once (got: ${JSON.stringify(lines)})`);
+    assert.equal(
+      lines[0],
+      `${label}: commit of "${id}" failed — the file was written to disk but is not on any branch's history`,
+    );
+    // The write itself still succeeded on disk — reporting must never turn into discarding (硬规则 3b).
+    assert.ok(fileNameForId(storeDir, id), `${label} kept the written record on disk`);
+    reported.push(label);
+  }
+  assert.deepEqual(reported, ["adr-store", "document-store", "meta-store"]);
 });
