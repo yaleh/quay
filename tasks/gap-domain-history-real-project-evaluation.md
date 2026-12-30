@@ -2,7 +2,7 @@
 id: gap-domain-history-real-project-evaluation
 title: Real-project domain-history model evaluation through standalone public
   Quay commands
-status: needs-human
+status: todo
 labels:
   - gap
   - domain-history
@@ -17,6 +17,8 @@ extra:
 depends_on:
   - gap-domain-history-public-query-evidence
   - gap-domain-history-q8-offline-readiness
+  - gap-domain-history-compact-answer-contract
+  - gap-domain-history-compact-answer-pilot
 goal_ac: AC-1108
 ---
 ## Proposal
@@ -39,6 +41,11 @@ Execute the separately user-approved real-model evaluation stage for GOAL-932 / 
 9. Declare the next evaluation's existing workspace-owned role/model/configuration, per-shard input/output/context estimates, retries/wall/concurrency limits and expected call/token scope BEFORE invocation. Preserve configured protection; do not change live profiles/providers/models, silently raise the accepted budget, retry until lucky, or launch the full Quay store. The previous 500k-context/32k-output decision is historical evidence, not an automatic waiver for a different expanded corpus. Reuse only shards whose source/producer/prompt/codec/request cache identities genuinely match. Changed implementation/producer needs a fresh explicit binding and disclosed cost reading. Any budget/configuration uncertainty leaves paid launch refused and records the exact missing decision; never turn unavailable access/resources into done.
 10. After offline readiness and the accepted preflight hold, execute a new bounded real evaluation through the ONE public report runtime in the authorized project runtime directories. A small diagnostic is not a substitute for the principal requested corpus or the required real-small-project evaluation. Preserve every returned raw answer (accepted AND refused), failed attempts/usage and prior claims/domain latest semantics. Stop and diagnose named failures under the existing declared retry policy instead of blindly restarting the same model call. Existing bad label/section claims must still be rejected; no post-hoc repair of the model's claims into facts.
 11. Replay recorded replies and inspect actual public plan/run/status/show/query/evidence/validate output; public domain validation must genuinely evaluate the domain artifact, not count a claims-absent exit as a pass. At least the suitable Quay representative sample must exercise the available Goal/AC/Commit/lifecycle/gate/attempt/opaque-session facts through the same accepted snapshot; genuine missing/unsupported sources remain explicit, not fabricated. Keep the supported/adverse/unresolved semantic sample review INDEPENDENT of the generating worker, with frozen citations and named limitations. The generating worker cannot self-sign that independent review. Only genuine published reports plus the original required correctness/replay/public-command/independent-review evidence can satisfy the existing AC/DoD.
+
+12. Human-approved compact-answer route (2026-12-31): keep the completed four-leg offline-readiness repair and its original acceptance intact. Full Q8 now follows TWO further concrete same-store prerequisites: a simplified answer-contract implementation/offline regression, and a separately accepted bounded real-model pilot. These are not a reason to tick this task's existing five unmet AC/DoD entries; only the original full real-project/public-command/replay/independent-semantic-review evidence can do that.
+13. Before full Q8 launches again, verify the new contract implementation actually landed, original strict false-reference/JSON/authority/cross-unit controls still hold, and the small pilot genuinely produced correct published/validated reports under its declared current model/configuration and frozen scope with independent review. Merely running the pilot checker, exercising an offline fake caller, or retaining another named refusal is not successful pilot evidence. If either prerequisite is unfinished, failed, stale against the implementation to be used or missing required evidence, stop without further model calls or acceptance claims.
+14. Reconcile the retained Q8 worktree/evidence with the authoritative compact protocol and pilot without losing any historical paid failures or substituting new hashes into old receipts. Generate a new zero-model full-corpus preflight: exact current requested task IDs/exclusions and fact coverage, new prompt/codec/catalog/plan/producer identities, call/input/output estimates and configured retry/wall/concurrency protection. The pilot's small scope and six-logical-call experiment do NOT become full Q8 scope or proof. No model/profile change or unconfirmed budget increase, no deletion of caches/history and no unbounded whole-store run. Replay/recheck existing evidence on a continuation rather than automatically launching another campaign after failure.
+15. Execute the full already-authorized Q8 scopes only after those checks, through the one public runtime, preserving all accepted/rejected raw attempts and separate cache-hit versus actual invocation/usage readings. Stop on a genuine required failure under the accepted bounded policy and keep this task unfinished. Obtain INDEPENDENT supported/adverse/unresolved sample review over actual published reports, not the generating worker's self-signature. Retain the original principal-corpus, real-small-project and larger-Quay evaluation/plan requirements, full frozen facts/public validation, other-kind latest and source-store protections. Q9 remains blocked until these original acceptance obligations genuinely pass.
 
 ## Acceptance Criteria
 
@@ -205,3 +212,11 @@ The offline repair is carried by a concrete same-store dependency. Returning thi
 - AC/DoD 处置（逐条）：AC1 / AC2 / AC3 — **未满足**，不得勾（它们各自要求 `--check` 退出 0，而它诚实退出 1；具名拒绝不是已发布评估）。AC4 — **已勾且本轮重跑为绿**。DoD1 / DoD2 — **未满足**（无已发布报告 ⇒ 无样本可独立复核；required arms 不通过）。DoD3 — **已勾**。
 - 本轮**没有**发起任何模型调用（既有的第二次尝试已证明同一 shard 的第二次回复与第一次逐字节相同，重试不可能改变结果），因此没有新增花费。
 - 保留（⛔ 不删）：分支 `task/gap-domain-history-real-project-evaluation`、worktree、三个语料的冻结快照、每次拒绝的 raw bytes 与 attribution、以及 `docs/evidence/domain-history-real-evaluation.md` §10（本轮书面记录）。
+
+## Human-authorized compact-answer route — 2026-12-31
+
+The human directly requested: “按推荐路线走：先立答案契约简化任务，再离线回归、小型实测、完整 Q8、最后 Q9。” This is NEEDS-REAUTHOR for conditional full re-evaluation after new product and pilot evidence, not a finding that the current failed evaluations passed and not permission to pick a model after observing success. Preserve the unchanged original AC/DoD wording and checkbox state (AC4 and DoD3 only checked), all original Plan/history/Blocker/Needs-Human/refusal attribution and paid raw evidence, metadata, goal binding, and previous dependencies.
+
+<!-- dedup-ref --> The concrete sequence is gap-domain-history-compact-answer-contract (implementation + zero-model offline regression), then gap-domain-history-compact-answer-pilot (bounded actual model compliance), then THIS full gap-domain-history-real-project-evaluation, then the unchanged gap-domain-history-release-standalone-verification. The first two are hard top-level dependencies of this task alongside its prior prerequisites; no prerequisite points backwards to this task and no cross-repository ID is introduced. Returning this task to todo arms only the ordinary post-prerequisite promotion path, never a direct ready/done transition or immediate paid invocation. No recovery or driver action is performed by this text alone; fresh ABI CAS and state/readback record the actual administrative action.
+
+2026-12-31 clarification: the sixth-round statement that answer-shape option (2) has no owner is HISTORICAL and is now superseded by the registered owners gap-domain-history-compact-answer-contract and gap-domain-history-compact-answer-pilot. Their acceptance is distinct from full Q8 and does not activate or achieve AC-1108.
