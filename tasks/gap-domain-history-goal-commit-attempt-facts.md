@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-goal-commit-attempt-facts
 title: Domain-history goal, commit, lifecycle, gate and worker-attempt facts
-status: ready
+status: done
 labels:
   - gap
   - domain-history
