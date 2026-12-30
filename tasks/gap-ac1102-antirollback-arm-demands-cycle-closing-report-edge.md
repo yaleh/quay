@@ -4,7 +4,7 @@ title: AC-1102 判据今日红（7 pass · 1 fail）：ANTIROLLBACK 臂仍要求
   report/report-snapshot.ts 的 report 边，而 AC-1103 已为破 {report,
   semantic/domain-history} 目录环把 carrier SHAPES 移进 semantic/carrier-types.ts ⇒ 同一
   GOAL 的两条 AC 判据互斥；且该判据不在 test.sh 里、无人复跑，故 2 个提交后静默变红
-status: ready
+status: done
 labels:
   - gap
   - defect
