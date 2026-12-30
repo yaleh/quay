@@ -2,7 +2,7 @@
 id: gap-domain-history-capabilities-example-generated
 title: GOAL-932 AC-1101 又红了：doc 的 capabilities 示例是发货文档的手工副本 ⇒ 改为由 stamp 生成器派生 +
   套件级新鲜度测试（而不是再手补一次副本）
-status: ready
+status: done
 labels:
   - gap
   - defect
