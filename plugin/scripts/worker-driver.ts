@@ -2281,6 +2281,33 @@ export function greenRoundWithoutDevelopObservation(
   return { task, ...(evaluatedAt === undefined ? {} : { evaluatedAt }), develop };
 }
 
+/** 本轮 fan-in 的基线树**是不是 develop** —— 决定这一轮能不能改写 `.quay/develop-red-set.json`。
+ *
+ *  病（`gap-develop-baseline-fix-20261229t2303z` 的生产实测）：`--mechanical-fan-in` 的基线树是
+ *  `git worktree add --detach <dir> <mergeTarget>`，而 goal 任务的 `mergeTarget` 是 `goal/<GOAL-ID>`
+ *  （`resolveTaskMergeTarget`）。旧写侧**无条件**把那一轮的 `HEAD` / `rev-parse mergeTarget` 记成
+ *  「develop」⇒ `.quay/develop-red-set.json` 出现 `develop: aff833b…`（= `goal/GOAL-927` 的 tip，
+ *  goal 分支上 `goal-store-types.ts` 454 行 ⇒ RATCHET 2 红）。两个后果：
+ *   ① 一条**goal 分支**的红被记成 develop 红；
+ *   ② 那个 SHA 不是 develop 的祖先 ⇒ 移除判据 `developAdvanced` 永远为假 ⇒ 这条红**不可删除**，
+ *      年龄无限增长 ⇒ 60 分钟阈值越线 ⇒ 立出一条没有红可修的任务（本任务的来源）。
+ *
+ *  ⇒ 基线树不是 develop 时，这一轮对 develop 红集而言是**不适用**（⛔ 不是「测过且干净」，也 ⛔ 不是
+ *  「测过且红」）——整轮不写，并留下一个具名 `reason`（⛔ 静默跳过）。
+ *  `mergeTarget` 缺省与 `runMechanicalFanIn` 同一条缺省（`opts.mergeTarget ?? "develop"`）：
+ *  ⛔ 两处各写一份默认值 ⇒ 本函数是那一条默认值的单一消费者。 */
+export function developRedCarrierApplicability(
+  mergeTarget: string | null | undefined,
+): { applicable: boolean; ref: string; reason: string | null } {
+  const ref = typeof mergeTarget === "string" && mergeTarget.trim() !== "" ? mergeTarget.trim() : "develop";
+  if (ref === "develop") return { applicable: true, ref, reason: null };
+  return {
+    applicable: false,
+    ref,
+    reason: `baseline tree is ${ref}, not develop — this round observed a different tree, so it says nothing about the develop red set`,
+  };
+}
+
 /** 阈值动作（AC2）的启用/注入面。
  *  ⛔ **缺省不启用**：`applyDevelopRedObservation` 的生产动作只由 driver 的 `--mechanical-fan-in`
  *  入口打开（`priority.enabled`）—— 于是纯维护调用（含既有测试）保持逐字行为，而「动作来自读数」
@@ -2378,10 +2405,19 @@ export function applyDevelopRedObservation(opts: {
       // exit 1 = 明确「不是祖先」；其它（对象不存在 / 非 git 仓库）⇒ 读不懂（⛔ 不折成 false 以外的判断）。
       return r.status === 1 ? false : null;
     });
-    // develop 是否前进（Plan 第 3 条的移除前提③）。⛔ 读不懂祖先关系（null）⇒ **不删**任何 key——
+    // 基线是否可比较（Plan 第 3 条的移除前提③）。⛔ 读不懂祖先关系（null）⇒ **不删**任何 key——
     // 那时「这一轮通过」说明不了「在这个 develop 上消失了」。
     const advanced = prevSet !== null ? isAncestor(prevSet.develop, obs.develop) === true : true;
-    next = maintainDevelopRedSet(prevSet, obs, { developAdvanced: advanced });
+    // ── 外线快照（`gap-develop-baseline-fix-20261229t2303z`）────────────────────────────────────
+    // 病：一条红只在「观测它的树是 develop 的后代」时才可移除。若那条红是在**另一条线**上观测到的
+    // （goal 任务的 mergeTarget = `goal/<id>`，存活历史见 `DevelopRedObservation.baseRef`），
+    // `advanced` **结构上永远为假** ⇒ 那条红不可删除 ⇒ 年龄无限增长 ⇒ 越线立出没有红可修的任务。
+    // 判据只看**快照自己声明的出处**：出处不是 "develop"（含旧载体「没有出处」）且本轮不是后代关系
+    // ⇒ 这条红从来不是 develop 红；重跑证据（`evaluatedFiles` + 本轮没观测到它）已经说明它在**这一版**
+    // develop 上不红 ⇒ 可以删。
+    // ⛔ 出处是 "develop" 却不前进（回卷 / 基线陈旧）⇒ **不删**（那时「在旧树上通过」说明不了什么）。
+    const foreignBase = !advanced && prevSet !== null && prevSet.baseRef !== "develop";
+    next = maintainDevelopRedSet(prevSet, obs, { developAdvanced: advanced, foreignBase });
   }
 
   // ── 阈值动作（AC2）──────────────────────────────────────────────────────────────────────────────
@@ -8798,26 +8834,38 @@ export async function main(argv: string[]): Promise<number> {
     // 当前 develop 红签名集的**唯一写侧**（AC4）：fan-in 只观测（`developRedObservation` 随结果回传），
     // 落盘在这里。⛔ 不阻塞落地、⛔ 不改 exit code（观测写失败 ⇒ stderr 一行，结果判定逐字不变）；
     // stderr 不污染 stdout 的单行 JSON 契约（spawn 方取 stdout 最后一条非空行）。
-    const redSet = applyDevelopRedObservation({
-      root: rootDir,
-      worktree: mechWorktree,
-      observation: result.baselineEquivalence?.developRedObservation ?? null,
-      // 绿轮**没有观测源**（suite 绿 ⇒ 从不进 baseline-red A/B）：旧实现整轮不写 ⇒ 载体停在上一个红轮，
-      // 而「没测量」与「测了还是那批红」在载体上同形（`gap-develop-red-set-carrier-stale-on-green-round`
-      // 的实测：连续 3 个成功轮后 carrier 仍是 15:32 的红态）。⇒ 有观测走观测；没观测但**这一轮确实是
-      // 绿轮** ⇒ 显式的 `not-evaluated` 第三态（⛔ 不伪造 clean，⛔ 不清空 reds）。
-      greenRound: greenRoundWithoutDevelopObservation(result, task),
-      // AC2：阈值动作的**生产启用点** —— 只有 driver 的机械 fan-in 入口打开它。越过声明阈值时
-      // 经 Provider ABI 立一条 `priority:p1` 基线修复任务；同一连续段只立一次（载体去重）。
-      // AC4（本任务）：kernelPluginRoot 由**本 kernel 自己的安装位置**解析（第三方宿主没有 `packages/`
-      // ⇒ 出厂布局的 vendored bundle 才是可解析的那一支）。⛔ 调用方不手工传 CLI 路径。
-      priority: { enabled: true, kernelPluginRoot: resolveKernelPluginRoot() },
-    });
-    if (!redSet.written && redSet.reason !== "no-observation") {
+    //
+    // ⛔ **只在基线树是 develop 时写**（`gap-develop-baseline-fix-20261229t2303z`）：goal 任务的
+    // `mergeTarget` 是 `goal/<id>`，那一轮跑的是 goal 分支的树 —— 它既不观测 develop，也不该把
+    // goal 分支的 SHA 写成「develop」（那会让载体里每条红**不可移除**，年龄无限增长直到立出假任务）。
+    // 这一轮对 develop 红集而言**不适用**（≠「测过且干净」≠「测过且红」）⇒ 整轮不写。
+    const carrierApplicability = developRedCarrierApplicability(mechMergeTarget);
+    const redSet = carrierApplicability.applicable
+      ? applyDevelopRedObservation({
+        root: rootDir,
+        worktree: mechWorktree,
+        observation: result.baselineEquivalence?.developRedObservation ?? null,
+        // 绿轮**没有观测源**（suite 绿 ⇒ 从不进 baseline-red A/B）：旧实现整轮不写 ⇒ 载体停在上一个红轮，
+        // 而「没测量」与「测了还是那批红」在载体上同形（`gap-develop-red-set-carrier-stale-on-green-round`
+        // 的实测：连续 3 个成功轮后 carrier 仍是 15:32 的红态）。⇒ 有观测走观测；没观测但**这一轮确实是
+        // 绿轮** ⇒ 显式的 `not-evaluated` 第三态（⛔ 不伪造 clean，⛔ 不清空 reds）。
+        greenRound: greenRoundWithoutDevelopObservation(result, task),
+        // AC2：阈值动作的**生产启用点** —— 只有 driver 的机械 fan-in 入口打开它。越过声明阈值时
+        // 经 Provider ABI 立一条 `priority:p1` 基线修复任务；同一连续段只立一次（载体去重）。
+        // AC4（本任务）：kernelPluginRoot 由**本 kernel 自己的安装位置**解析（第三方宿主没有 `packages/`
+        // ⇒ 出厂布局的 vendored bundle 才是可解析的那一支）。⛔ 调用方不手工传 CLI 路径。
+        priority: { enabled: true, kernelPluginRoot: resolveKernelPluginRoot() },
+      })
+      : null;
+    if (redSet !== null && !redSet.written && redSet.reason !== "no-observation") {
       process.stderr.write(`worker-driver: develop-red-set not written: ${redSet.reason}\n`);
     }
+    if (!carrierApplicability.applicable) {
+      // 具名事件：这一轮**为什么**没写载体（⛔ 静默跳过 —— 与「写了、但载体说没观测」不同形）。
+      process.stderr.write(`worker-driver: develop-red-set skipped: ${carrierApplicability.reason}\n`);
+    }
     // 具名事件（AC2/AC3）：动作发生/跳过都打一行到 stderr（stdout 的单行 JSON 契约不动）。
-    if (redSet.prioritySignal !== null && redSet.prioritySignal.crossed) {
+    if (redSet !== null && redSet.prioritySignal !== null && redSet.prioritySignal.crossed) {
       const sig = redSet.prioritySignal;
       const r = redSet.reading;
       process.stderr.write(

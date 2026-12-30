@@ -2175,6 +2175,16 @@ export type DevelopRedReasonKind =
 export interface DevelopRedSet {
   /** 这份快照描述的 develop SHA（基线重跑实际跑的那棵树）。 */
   develop: string;
+  /** 基线树起自哪个 ref（`develop` / `goal/<id>` / …）。
+   *
+   *  ⛔ `develop` 是一个 SHA，**说不出它是不是 develop 这条线**；本字段补的就是这一维。缺字段（旧载体）
+   *  = 出处未知，⛔ 不得读成 "develop"（硬规则 6：缺值 = 未查）。
+   *  WHY 需要它：一条红只在「观测它的树是 develop 的后代」时才可被移除（`developAdvanced`）。若观测
+   *  发生在**另一条线**（goal 分支）上，那个 SHA 永远不是 develop 的祖先 ⇒ 那条红**结构上不可删除**
+   *  ⇒ 年龄无限增长 ⇒ 立出没有红可修的任务。本字段让 driver 能把「回卷（仍是 develop 这条线，
+   *  ⛔ 不删）」与「外线（从来不是 develop，可以按重跑证据删除）」分开
+   *  （见 `maintainDevelopRedSet` 的 `foreignBase`）。 */
+  baseRef: string | null;
   /** 观测时刻（ISO）。 */
   evaluatedAt: string;
   /** 基线评估态（见 `DevelopRedState`）。⛔ 缺这个字段的旧载体**不得**被读成 `clean`。 */
@@ -2294,6 +2304,16 @@ export interface DevelopRedObservation {
   state: "evaluated";
   /** 基线重跑所在的 develop SHA（⛔ 空串/缺字段 = 这一轮没有可用观测）。 */
   develop: string;
+  /** 基线树是从**哪个 ref** 起出来的（= 本轮的 `mergeTarget`）。
+   *
+   *  病（`gap-develop-baseline-fix-20261229t2303z` 的实测）：A/B 的基线树 `git worktree add --detach
+   *  <dir> mergeTarget`，而 goal 任务的 `mergeTarget` 是 `goal/<GOAL-ID>`（`resolveTaskMergeTarget`）。
+   *  旧写法把那次 `HEAD` 无条件当成「develop」写进本载体 ⇒ 2026-12-29T22:54Z/23:43Z 两轮
+   *  `gap-ac1064-…` 的 goal-分支观测（`aff833b…`，goal 分支上 `goal-store-types.ts` = 454 行）被记成
+   *  develop 红，而 `aff833b…` 根本不在 develop 的祖先链上 ⇒ 移除判据 `developAdvanced` **永远**为假
+   *  ⇒ 那条红不可删除、年龄无限增长 ⇒ 阈值 60 分钟越线，立出一条没有红可修的任务。
+   *  ⛔ 缺字段（旧数据）= 出处未知，不得读成 "develop"。 */
+  baseRef?: string | null;
   evaluatedAt: string;
   /** 做这次观测的 fan-in 任务（进 `blockedTasks`）。 */
   task: string;
@@ -2391,6 +2411,14 @@ export function readDevelopRedSet(root: string): DevelopRedSetRead {
   if (typeof obj.develop !== "string" || obj.develop.trim() === "") return { evaluated: false, reason: "missing-develop" };
   if (typeof obj.evaluatedAt !== "string" || obj.evaluatedAt.trim() === "") return { evaluated: false, reason: "missing-evaluatedAt" };
   if (!Array.isArray(obj.reds)) return { evaluated: false, reason: "missing-reds" };
+  // ── 基线树的出处（`baseRef`）——**可选**字段：旧载体没有它 ⇒ `null`（= 出处未知，⛔ 不猜成 develop）──
+  let baseRef: string | null = null;
+  if (obj.baseRef !== undefined && obj.baseRef !== null) {
+    if (typeof obj.baseRef !== "string" || obj.baseRef.trim() === "") {
+      return { evaluated: false, reason: "bad-baseRef" };
+    }
+    baseRef = obj.baseRef;
+  }
   // ── 评估态（本任务新增）──────────────────────────────────────────────────────────────────────
   // ⛔ 缺 `state` 的旧载体**不得**默认成 `clean`（那正是本任务要消灭的折叠）；它落进 `not-evaluated`，
   //    成因 token 自成一类 `legacy-carrier-no-state`，与三类主因互不相等。
@@ -2536,7 +2564,7 @@ export function readDevelopRedSet(root: string): DevelopRedSetRead {
   }
   return {
     evaluated: true,
-    set: { develop: obj.develop, evaluatedAt: obj.evaluatedAt, state, reasonKind, reason, reds, reading, prioritySignal },
+    set: { develop: obj.develop, baseRef, evaluatedAt: obj.evaluatedAt, state, reasonKind, reason, reds, reading, prioritySignal },
   };
 }
 
@@ -2970,16 +2998,24 @@ export function developRedReadingReport(read: DevelopRedSetRead, now: Date): Dev
  *  · **upsert**（Plan 第 3 条前半）：本轮观测到的每个 key ⇒ 更新 `lastSeenAt` / `blockedTasks` /
  *    `lastSignature`；`firstSeenAt` 只有**首次**出现时才设（⛔ 每轮重置会让「这红存在了多久」不可读）。
  *  · **移除**（Plan 第 3 条后半，= 「红消失」的机械信号）：一个旧 key 被移除，必须**同时**满足
- *    ① 它的**每个**文件本轮都在 develop 基线树上真的跑过（`evaluatedFiles`）——没跑过 ⇒ 未评估 ⇒ 保留；
+ *    ① 它的**每个**文件本轮都在基线树上真的跑过（`evaluatedFiles`）——没跑过 ⇒ 未评估 ⇒ 保留；
  *    ② 本轮没有观测到它（即它在那次重跑里通过了）；
- *    ③ `developAdvanced`——当前 develop 是旧快照记录的 develop 的后代（`develop ≥ 该 key 记录的 develop`）。
- *       不满足（develop 被回卷 / 换了基线）⇒ ⛔ 不删：那时「通过」说明不了「在这个 develop 上消失了」。
+ *    ③ **基线可比较**（两条**互斥**来路，见 `opts`）：
+ *       · `developAdvanced` —— 当前 develop 是旧快照记录的 develop 的后代 ⇒ 正常比较；
+ *       · `foreignBase` —— 旧快照的基线**不是 develop 这条线**（`baseRef` 不是 "develop"，含「旧载体没有
+ *         出处」）。此时 `developAdvanced` **结构上永远为假**（那条 SHA 不是 develop 的祖先），旧实现于是
+ *         让那条红**不可删除**：`gap-develop-baseline-fix-20261229t2303z` 的实测就是 goal 分支
+ *         （`aff833b…`）上的一轮 A/B 被记成 develop 红，此后每一轮都无法移除它，年龄跨过 60 分钟后立了
+ *         一条没有红可修的任务。外线快照里的红从来就不是「develop 红」，重跑证据（①②）已经说明它
+ *         在这一版 develop 上不红 ⇒ 删。
+ *       ⛔ 两条都不满足（回卷 / 基线换了但仍是 develop 这条线）⇒ 保留：那时「在旧树上通过」说明不了
+ *       「在较新的 develop 上消失了」。
  *  · **身份稳定**（AC5）：同一 `key` 的 `lastSignature` 文本变化（ratchet 数字变）只更新参考字段，
  *    ⛔ 不产生新 key、⛔ 不改 `firstSeenAt`。 */
 export function maintainDevelopRedSet(
   prev: DevelopRedSet | null,
   obs: DevelopRedObservation,
-  opts: { developAdvanced: boolean },
+  opts: { developAdvanced: boolean; foreignBase?: boolean },
 ): DevelopRedSet {
   const byKey = new Map<string, DevelopRedEntry>();
   for (const e of prev?.reds ?? []) {
@@ -3006,10 +3042,11 @@ export function maintainDevelopRedSet(
     });
   }
   const evaluated = new Set(obs.evaluatedFiles);
+  const comparable = opts.developAdvanced || opts.foreignBase === true;
   for (const [key, entry] of [...byKey]) {
     if (observed.has(key)) continue;
     const ranThisRound = entry.files.length > 0 && entry.files.every((f) => evaluated.has(f));
-    if (ranThisRound && opts.developAdvanced) byKey.delete(key);
+    if (ranThisRound && comparable) byKey.delete(key);
   }
   const nextReds = [...byKey.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const nextState: DevelopRedState = nextReds.length === 0 ? "clean" : "reds";
@@ -3017,6 +3054,8 @@ export function maintainDevelopRedSet(
   const derivedReading = advanceDevelopRedReading(prev?.reading ?? null, obs.evaluatedAt, nextState);
   return {
     develop: obs.develop,
+    // 出处随快照一起落盘：下一轮据此判断「这条红是不是 develop 这条线上的」（见 `foreignBase`）。
+    baseRef: obs.baseRef ?? null,
     evaluatedAt: obs.evaluatedAt,
     // 一次**完整**的评估 ⇒ 评估态由红集本身决定，⛔ 不再借用 `reds: []` 表达两件事。
     state: nextState,
@@ -3059,6 +3098,8 @@ export function markDevelopRedNotEvaluated(
   return {
     // ⛔ 不伪造 SHA：本轮确实知道基线树在哪 ⇒ 用它；否则沿用上一份（没有上一份 ⇒ 空串由调用方拒绝写）。
     develop: reading.develop ?? prev?.develop ?? "",
+    // 出处同理：这一轮没有产出新的出处（没评估成），沿用上一份，⛔ 不伪造 "develop"。
+    baseRef: prev?.baseRef ?? null,
     evaluatedAt: reading.evaluatedAt,
     state: "not-evaluated",
     reasonKind: reading.reasonKind,
@@ -3124,6 +3165,8 @@ export function markDevelopRedGreenRoundNoObservation(
   return {
     // ⛔ 不伪造 SHA：本轮确实知道基线在哪个 SHA 上 ⇒ 用它；否则沿用上一份（没有上一份 ⇒ 空串由调用方拒绝写）。
     develop: input.develop ?? prev?.develop ?? "",
+    // 出处同理：绿轮没有观测源 ⇒ 这一轮没有新的出处，沿用上一份，⛔ 不伪造 "develop"。
+    baseRef: prev?.baseRef ?? null,
     evaluatedAt: input.evaluatedAt,
     state: "not-evaluated",
     reasonKind: "no-observation-on-green-round",
@@ -4913,6 +4956,10 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
       const developRedObservation: DevelopRedObservation = {
         state: "evaluated",
         develop: baseHeadSha,
+        // 出处 = 基线树**实际起自的那个 ref**（`git worktree add --detach <dir> mergeTarget`）。
+        // ⛔ 不写成字面 "develop"：goal 任务的 mergeTarget 是 `goal/<id>`，那次观测与 develop 无关，
+        // 把它的 SHA 当 develop 记下来会让这条红**不可移除**（见 `DevelopRedSet.baseRef`）。
+        baseRef: mergeTarget,
         evaluatedAt: new Date().toISOString(),
         task,
         points: developRedPoints(baseParse.signatures),
@@ -4925,6 +4972,7 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
       traceSuiteEvent("develop-red-set", {
         exit: 0, wall_ms: 0, ok: true,
         develop: developRedObservation.develop.slice(0, 12),
+        baseRef: mergeTarget,
         reds: developRedObservation.points.length,
         evaluatedFiles: developRedObservation.evaluatedFiles.length,
       });

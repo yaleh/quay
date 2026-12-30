@@ -36,13 +36,13 @@ Implement Quay-owned task/theme synthesis on the shared report runtime for GOAL-
 
 - [x] `bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs` exits 0 with nonzero node:test cases; replay exercises the actual analyzer through the shared runtime and preserves taskSemantics, 16-theme multilabel memberships, cross-unit/global relations, developments/openItems, mechanical comparison and multiple source refs without claim-string encoding.
 - [x] `bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs` exits 0; expected semantics and frozen citations are checked, and misleading/missing/wrong-scope refs, omitted relations, malformed/truncated raw replies and fabricated zero coverage each produce the named adverse result. Full raw-reply replay makes zero live model calls.
-- [ ] `bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs` exits 0; output/capabilities label task-only interim coverage, unsupported other families cannot be counted as evaluated-zero/full-goal evidence, and legacy claims schema/default/latest/transport anti-rollback cases pass.
+- [x] `bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs` exits 0; output/capabilities label task-only interim coverage, unsupported other families cannot be counted as evaluated-zero/full-goal evidence, and legacy claims schema/default/latest/transport anti-rollback cases pass.
 - [x] `node scripts/analysis/domain-history-task-analysis.mjs --check` exits 0 only on actual shipping replay results and a complete source/license/provenance mapping; semantic-field removal or citation/provenance tampering produces named nonpass. No runtime import or configuration dependency reaches into Cloudpit.
 
 ## Definition of Done
 
 - [x] Evidence includes source revisions/license determination, destination mapping, representative replay input/raw replies, expected versus actual semantic readings, citation checks and exact command exits. Incompatible/unavailable licensing is reported unfinished, not guessed from shared repository ownership.
-- [ ] Shipping prompts/codecs and global synthesis are exercised through the existing runtime; malformed replies cannot publish or advance latest. Tests use scripts/test.sh only, isolated configured workspaces, declared test groups and no builds/live models.
+- [x] Shipping prompts/codecs and global synthesis are exercised through the existing runtime; malformed replies cannot publish or advance latest. Tests use scripts/test.sh only, isolated configured workspaces, declared test groups and no builds/live models.
 - [x] Final checker validates real implementation behavior and task-only coverage honestly; no old task/goal records, external source files or consumer UI are changed. Record independent Quay profiles and dependency-direction checks; do not claim model quality, release or full goal completion from this implementation task.
 
 ## ADR-007 dark-axis record
@@ -91,6 +91,28 @@ The landed Q4 revision `1ef7e935e` was retreated because G and S1–S6 were true
 - `npx tsc --noEmit -p packages/quay` ⇒ 0 errors.
 - ⛔ Not claimed: model quality, release readiness, or full GOAL-932 completion (Q5–Q9 remain); no Cloudpit source/UI/config was touched and no live model call was made.
 
+## Host-boundary repair (Q4 G, second refutation — the production host is now REACHED, 2026-12-30)
+
+The shipped caller sent the host `--kind analyzer-shard` while `report-model-host.ts` accepts only `map|reduce` (exit 2 BEFORE any profile/model), and the host applied the claims codec to domain JSON (`SCHEMA_INVALID: the payload has no claims array`). Pre-model failures were counted as invocations and the process exit status was ignored, and the run's role/limits/`spawn` never reached the analyzer shards. Repaired AT THE SAME BOUNDARY — no second launcher, role system or transport:
+
+- `plugin/scripts/report-model-host.ts` gains an explicit ANSWER MODE `--answer-mode <claims|raw>`, default `claims` (the original path, byte-for-byte unchanged). `raw` returns the model's OWN text in `rawAnswer`, UNTRIMMED, after the host has still proven the four call facts (a `result` event, no `is_error`, no turn/token cut, some answer text) and names each failure by its own terminal (new `NO_ANSWER_TEXT`); the SHAPE judgment stays with the caller's codec, the only layer that knows the domain schema. An unknown mode is a usage error (exit 2), ⛔ never a silent fallback in either direction. The claims answer shape was NOT loosened and domain JSON is NOT hidden in `claims[].text`.
+- `createAnalyzerModelCall` now sends `--kind <the shard's map|reduce> --answer-mode raw --role <run role> --max-turns/--timeout-ms <run limits>`; `AnalyzerShardRequest` carries `shardKind`/`shardLevel` from the accepted plan, so the analyzer's own `"analyzer-shard"` token is never handed to the host and is not re-derived at the boundary.
+- Honest accounting: `HOST_REJECTED` (exit 2 with no document ⇒ nothing was launched, `invocations:0`), `HOST_UNREADABLE` (no document, another exit ⇒ an invocation cannot be READ from it, `invocations:0`), `LAUNCHER_UNAVAILABLE`/`SPAWN_ERROR` (`invocations:0`), `EXIT_NONZERO` (a document saying ok from a non-zero process), `HOST_UNAVAILABLE` (`attempts:0`). A claims-mode document handed to a domain shard is `SCHEMA_INVALID` — claim text is never joined into `text`. `HOST_UNAVAILABLE`/`HOST_REJECTED`/`LAUNCHER_UNAVAILABLE` are non-retryable (identical argv ⇒ identical refusal). The caller's `reason` now reaches the attempt record.
+- The run's configuration reaches the shards: `run.synthesis.role ?? report-synthesizer`, `run.synthesis.limits` and `ExecuteRunOptions.spawn` are threaded into the analyzer caller — ⛔ no analyzer-private ceiling or silently swapped default.
+
+Readings (commands, not claims):
+
+- `bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs` ⇒ exit 0, **19 node:test cases** (was 15), including the four new arms 13a/13b/14a/14b.
+- 13a (real host process, generated fake launcher, canned `stream-json`): BOTH a unit shard (`--kind map`) and the global synthesis (`--kind reduce`) are answered; `rawAnswer` is byte-identical to the recorded reply, `servedModel=fixture-model-1` is read OFF THE STREAM, `usage.actualTokens=33`, `invocations=1`.
+- 13a controls: the SAME canned domain answer through the DEFAULT claims mode ⇒ `terminal=SCHEMA_INVALID`, reason 「the payload has no claims array」, `rawAnswer=null`; a claims answer through claims mode ⇒ `terminal=ok`, `claims=[{text:"ledger text",unitId:"u1"}]` (anti-rollback: the legacy path is unchanged).
+- 13b: the pre-fix argv (`--kind analyzer-shard`) ⇒ the REAL host exits 2 「--call-id and --kind <map|reduce> are required」; through the caller a usage rejection is `HOST_REJECTED` with `invocations=0`; an `ok` document from a process that exited 1 ⇒ `EXIT_NONZERO` and NO text; a launcher path that cannot start ⇒ the host's `SPAWN_ERROR` with `invocations=0`; `hostArgv:null` ⇒ `HOST_UNAVAILABLE`, `attempts=0`; and the caller's argv names `--answer-mode raw`, the shard's map|reduce kind, the role and the run's `--max-turns 3` / `--timeout-ms 12345` with the prompt on stdin.
+- 14a (the shipping runtime, no recorded replies, NO `call`, NO `spawn` — only the host script path pinned to this checkout): `prepareReportRun` from the approved Q2 handoff → `executeReportRun` ⇒ phase `succeeded`, `progress.modelCalls=3`, `shards.invocations=3`, `transport.mode=model`, every attempt record `status=ok` with `servedModel=fixture-model-1`, artifact `ok` with 16 themes / 5 relations / task `evaluated-nonzero` / goal `unimported`, and all three shard records keep `rawText` byte-identical to the canned replies.
+- 14b: the run's `synthesis.role`/`synthesis.limits` and `ExecuteRunOptions.spawn` reach every shard's argv (`--role report-synthesizer`, `--max-turns 3`, `--timeout-ms 60000`) — the seam does not bypass the host.
+- `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs plugin/test/domain-history-runtime.test.mjs plugin/test/domain-history-snapshot.test.mjs plugin/test/quay-report-map-reduce-replay.test.mjs` ⇒ exit 0 (76 cases, incl. the claims replay arm F 「the report layer cannot spawn a model」).
+- `node scripts/analysis/domain-history-task-analysis.mjs --check` ⇒ exit 0, 17 passed / 0 failed / 0 not-evaluated. `npx tsc --noEmit -p packages/quay` ⇒ 0 errors.
+- Zero live model calls in every reading above: each launcher is a generated script answering from the recorded fixture; the prebuilt `dist` was provisioned as a separate real build step (outside the suite), and the suite itself ran no build.
+- ⛔ Not claimed: model quality, release readiness, full GOAL-932 completion, or any capability widening beyond `run-task-only: implemented`. Q8 (real-model evaluation) and Q9 (publication scope) remain open.
+
 ## Touches
 
 - packages/quay/src/semantic/domain-history/task-analyzer.ts (new)
@@ -107,6 +129,7 @@ The landed Q4 revision `1ef7e935e` was retreated because G and S1–S6 were true
 - packages/quay/src/semantic/domain-history/registry.ts (task-only generator advertised as its OWN operation)
 - packages/quay/src/report/report-service.ts (bind the generator per run; answers context; raw reply persisted)
 - packages/quay/src/report/report-model-call.ts (raw-text analyzer caller over the SAME host/role transport)
+- plugin/scripts/report-model-host.ts (explicit domain/raw answer mode: --answer-mode claims|raw, default claims unchanged)
 - packages/quay/src/report/run-store/model-shards.ts (the shard record keeps the complete raw reply)
 - packages/quay/src/cli/report.ts (--domain-handoff: the approved artifact a domain run is bound to)
 - docs/references/domain-history-contract.md (capability example re-derived from the shipping document)
@@ -153,3 +176,11 @@ Error accounting is also contradicted at that same boundary: the pre-model parse
 Original-scope disposition: reuse the existing host/role launcher with an explicit domain/raw-response mode and legacy claims anti-rollback; preserve complete raw reply bytes and report pre-model host errors honestly. Verification must exercise the real host/parser/result decoder using a fake launcher/canned stream, not only `options.call` or arbitrary bypass host stdout. Configured limit/role forwarding belongs to the same original glue; the coordinator observed the service creating the adapter without `run.synthesis.limits`/`options.spawn`, but that observation is not recorded as an independently reproduced failure here. No new global resource ceilings, roles, live-model evaluation, Q8/Q9 requirement or expanded scope is introduced.
 
 Only existing AC3 (actual task-only capability) and DoD2 (shipping prompts/codecs/synthesis) are unchecked, with their exact wording preserved. All other current checkbox states, repair evidence, historical refutations, Touches, dependencies, goal_ac and extra remain unchanged. This action edits metadata only: no source/model/build edits, new task, AC, requirement, lifecycle transition or goal mutation; no claim of fixed source or done.
+
+## Blocker
+
+**2026-12-30T01:20:13.612Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=ac-precheck: AC 未全勾（5/7）——suite 前 fail-fast 拒翻
+- run_id：wk-prod-anchor
+- session_id：317fa044-f6aa-4fe0-8a14-8fef0fd37719
