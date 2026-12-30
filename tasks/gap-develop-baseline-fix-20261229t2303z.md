@@ -72,6 +72,22 @@ develop 基线已经连续 **2** 次求值非 clean（起点 `2026-12-29T23:03:4
 ### 6. ADR-007 暗轴记录
 该轴仍暗,理由:改动只落在既有 worker-driver→worker-fan-in 单向边上（数据形状 + 一处写入门），未新增或删除任何跨包依赖边，本次未跑 archguard，故不给 L_D/L_G 数字。
 
+### 7. 上一轮 suite 红的真实成因（⛔ 不是本任务的代码；本轮重跑前已逐条核过）
+
+- 正本读数：`.quay/fan-in-gap-develop-baseline-fix-20261229t2303z-wk-prod-anchor.log` 的 `step-end suite-end` 是
+  `exit:null / ok:false / reason:"silence watchdog killed the suite (no output ≥ silence timeout)" / wall_ms=1377371`
+  （≈23 min）。⇒ 驱动回报的 `✖ DoD … (312ms)` 只是日志里**最后一条 ✖ 行**，不是红因（⛔ 别把它当根因去改那个测试）。
+- 缺口形状（可数，不是推断）：计划 `files=818`（`suite-planned-manifest-…json`），实际 `__PERFILE__` 只有 **811** 条。
+  缺的 7 个 = `driver-anchor-stop.test.mjs`（body 面）+ 6 个 heavy 尾段文件；日志自报
+  `scheduler: heavy=6≤1 (declared bucket; runs in the tail, alone)`，而 heavy 尾段的启动闸是「body 全部 drain」
+  ⇒ **一个 body 文件不退出，那 6 个 heavy 文件就一个也不会启动** ⇒ 这正是 15 分钟静默的形状。
+- 那条 ✖ 本机不可复现（8 次绿）：`node --test plugin/test/driver-anchor-stop.test.mjs` 单跑 13/13 绿；6 路并发 6×13/13 绿；
+  与另外 6 个文件同波次 311/311 绿。**注入同位置失败**复现出同形短失败（316ms，对齐现场的 312ms）且文件
+  **正常退出**（exit 1，24.8s）⇒「一个测试红」本身不产生静默（负控制成立）。
+- 机制缺口（**本任务 Touches 外，未改**，留给 manager 立案）：`plugin/scripts/suite-scheduler.ts` 的 `driveFile`
+  只等 `run()` 的 `end` 事件、**没有 per-file 超时**；而测试进程只要还持有一个未退出的子进程（`spawn(..., stdio:"pipe")`）
+  就不退出 ⇒ 整个 suite 只能等外层 silence watchdog 收尸。本轮 15 分钟静默 = 该缺口的一次现场。
+
 ## Blocker
 
 **2026-12-30T00:55:57.677Z — worker 未落地（exited-not-landed）**
