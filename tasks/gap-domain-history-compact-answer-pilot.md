@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-compact-answer-pilot
 title: Bounded real-model pilot for compact domain answers before full Q8
-status: todo
+status: ready
 labels:
   - gap
   - domain-history
