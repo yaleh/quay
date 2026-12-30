@@ -31,8 +31,13 @@ refuseTakeDevelop returns without writing any event when the same reason+offendi
 - 取假臂 A（恢复缺陷：消抖分支直接 `return`）⇒ `not ok 97`，`# pass 116 # fail 1`（判据确实对着实现取假，⛔ 不是恒真）。
 - 取假臂 B（把新终局事件名换成 `…-resolved`）⇒ `not ok 97`，`# pass 116 # fail 1`（消抖下一轮自毁、阻塞记录变 2 条 ⇒ 被检出）。
 - 双臂实跑后已还原，正控复跑仍绿。
+- scoped 门（merge develop 之后重跑）：`bash scripts/test.sh --for-task gap-meta-refusetakedevelop --allow-thin` ⇒ exit 0（117/117）。
 
 修法：被消抖的那一轮写独立命名的 `doc-develop-sync-semantic-take-develop-refused-debounced`（带 reason / offendingPaths / discardedCount / `debouncedAgainstTs` 指向它重复的那条阻塞记录），阻塞记录仍只有一条 ⇒ 洪水不回归、终局不缺席。⛔ 不复用 `…-resolved`：`isSyncClearedEvent` 认它为「阻塞已清除」，借用会让消抖自毁；⛔ 也不复用 `…-take-develop-refused`（那正是逐 tick 重发）。
+
+## Handoff — 与同窗口的姊妹任务 gap-meta-semantic-round-terminal-invariant（⛔ 不重叠，勿重复实现）
+- 本任务只修该任务的【成因一】（消抖吞掉本轮终局），成因二（`semanticSyncDocToDevelop` 靠「每条 return 前记得写一行」保证终局、throw 路径会留裸 begin）与「判据级配对谓词 + 反臂」仍归姊妹任务。
+- ⚠️ 姊妹任务所承载的 goal 判据 `goals/AC-1115-…md` 的 `criterion` 里，终局集合 `T` 硬编码了**五个**事件名；本次新增的第六个终局名 `doc-develop-sync-semantic-take-develop-refused-debounced` **必须加进那个 T**，否则该判据会把被消抖的轮次读成「没有终局」（begin +1、terminal +0 ⇒ UNMET）。该文件的 Touches 两边都没列 ⇒ 落地姊妹任务时必须一并处理，⛔ 不是本任务可以顺手改的（会与姊妹任务写同一行）。
 
 ## Dark axis（ADR-007）
 - 该轴仍暗,理由:本次改动是 driver-filters.ts 内一个事件落痕分支（+36/−4 行，零新增 import、零模块依赖变动），不产生可归因的 L_D/L_G 增量；读数在改动前后同形，故按 ADR-007 记为仍暗而非伪造一个读数。

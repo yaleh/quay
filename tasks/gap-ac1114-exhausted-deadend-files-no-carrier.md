@@ -265,3 +265,11 @@ merge develop 的冲突（`packages/quay/src/core/goal-store.ts`）：两侧各�
 - L_D module-edges: changed-plugin-files=2 new-import-edges=0
 
 **该 diff 不进入 `L_D`/`L_G` 边集。** 两个改动都在 `plugin/scripts/` 内；`goal-driver.ts:66` 那条 `import { … } from "./meta-driver.ts"` 的模块边**立案前就已存在**（本次只是把 `createTask` / `HUMAN_CALL_LABEL` 加进同一条 import 声明），`meta-driver.ts` 侧未新增任何 import，测试文件不在模块图上 ⇒ 图上的边集与节点集逐条不变，`archguard` 的 cycles / god-package 读数不可能因本 diff 改变。⛔ 不写成 `L_D=0` / `L_G=0`（那不是读数，是断言）。
+
+## Blocker
+
+**2026-12-30T16:26:21.996Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 阶段 'deadEndCarriers' 必须登记在 GOAL_PHASE_NAMES 里 [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-927 baseline red set: added=plugin/test/goal-driver-s20.test.mjs,plugin/test/goal-driver-s20.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：945469e6-cf4e-4ec4-8f8e-c4325b0c7015
