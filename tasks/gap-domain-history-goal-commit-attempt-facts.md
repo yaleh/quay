@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-goal-commit-attempt-facts
 title: Domain-history goal, commit, lifecycle, gate and worker-attempt facts
-status: ready
+status: needs-human
 labels:
   - gap
   - domain-history
@@ -66,14 +66,6 @@ Initially todo, parent null, strict same-store dependency only. Drivers control 
 ## Premature-completion correction
 
 2026-12-30 — Corrected the existing approved Q4→Q5 execution order through the lifecycle ABI: Q5 ready→todo because its original dependency `gap-domain-history-task-theme-synthesis` is not accepted/done. The coordinator's pre-landing independent generation/semantic counterexamples persist unchanged in the Q4 landed source; original Q4 acceptance remains absent. Q4 integration is not acceptance. Keep the unchanged dependency and await normal promotion only after it is satisfied; this is not a new requirement, task or scope expansion. The ready→todo retreat inserted no banner in this body; none was removed. Preserve the unchecked state established by retreat and all original wording/history/Touches/extra/goal_ac. No implementation rollback, process/config action, worker termination, goal edit or acceptance-pass claim is part of this correction.
-
-## Blocker
-
-**2026-12-30T01:57:56.252Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 0/8，剩余未勾 8）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-- session_id：d68f143d-4492-40b2-9631-f28f952b5bdd
 
 ## ADR-007 dark-axis record
 
@@ -156,3 +148,22 @@ Every reading below is a command's output, not a claim. Worktree
   0 (98 cases; the scoped selection includes all five domain-history test files).
 - ⛔ Not claimed: model quality, release readiness, full GOAL-932 completion (Q8/Q9 remain); no live
   model call was made; no external repository, task, goal or consumer UI was mutated.
+
+## Blocker
+
+**2026-12-30T03:35:31.391Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: __PERFILE__ duration_ms=13129 packages/quay/test/cli.test.mjs passed=false end_ms=1798601382849 cpu_ms=27677.846 mem_peak_kb=170732 [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/cli.test.mjs,packages/quay/test/cli.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：37dc7ea1-cbc9-4a4f-baef-b68b84b6b875
+
+## Needs-Human
+
+**执行 2026-12-30T03:35:31.978Z — 停派终止（失败无法归因，⛔ 不再重派）**
+
+- 阻碍原因：exited-not-landed：suite 红已归因到 1 个失败文件（packages/quay/test/cli.test.mjs）——这些红点没能被判为既存红（基线比较 / 落地未通过）⇒ 停止重派，⛔ 不再拿新会话撞同一堵墙：suite red was attributed to 1 failing file(s) (packages/quay/test/cli.test.mjs) but could not be cleared as pre-existing red in 2 consecutive rounds (bounded to at most one retry) — baseline comparison HARD RED (task-introduced-red): this round's red set is not a subset of the baseline's — stopping instead of spending another worker session
+- 失败步/判词：step=suite: __PERFILE__ duration_ms=13129 packages/quay/test/cli.test.mjs passed=false end_ms=1798601382849 cpu_ms=27677.846 mem_peak_kb=170732 [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/cli.test.mjs,packages/quay/test/cli.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：37dc7ea1-cbc9-4a4f-baef-b68b84b6b875
+- suite 日志：/data/home/yale/work/quay/.quay/fan-in-suite-gap-domain-history-goal-commit-attempt-facts~wk-prod-anchor~1798600254907-617d8b.log
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-domain-history-goal-commit-attempt-facts-wk-prod-anchor.log
