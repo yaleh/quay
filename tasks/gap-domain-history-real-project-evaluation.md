@@ -2,7 +2,7 @@
 id: gap-domain-history-real-project-evaluation
 title: Real-project domain-history model evaluation through standalone public
   Quay commands
-status: ready
+status: needs-human
 labels:
   - gap
   - domain-history
@@ -122,8 +122,17 @@ Initially todo, parent null, strict same-store dependency. Filing does not execu
 
 ## Blocker
 
-**2026-12-30T12:04:55.865Z — worker 未落地（exited-not-landed）**
+**2026-12-30T12:35:37.573Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：AC 未全勾（checked 1/7，剩余未勾 6）——续做只需验证并勾选 AC
+- 未落地原因：AC 未全勾（checked 2/7，剩余未勾 5）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
-- session_id：91bb88a5-e87a-49a7-8691-b0de6e2e4416
+- session_id：9d78160d-4653-4423-8cc1-0c927cde8ea3
+
+## Needs-Human
+
+**执行 2026-12-30T12:35:37.893Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：worker-driver 连续 3 次 exited-not-landed 未落地（重试上限）
+- 失败步/判词：AC 未全勾（checked 2/7，剩余未勾 5）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：9d78160d-4653-4423-8cc1-0c927cde8ea3
