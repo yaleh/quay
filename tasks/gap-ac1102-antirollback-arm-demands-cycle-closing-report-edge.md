@@ -54,14 +54,14 @@ FAIL  ANTIROLLBACK  LEGACY-OR-DIRECTION-BROKEN: snapshot.ts reaches the report l
 
 ## Acceptance Criteria
 
-- [ ] `node scripts/analysis/domain-history-snapshot.mjs --check` 在真树 exit 0，输出 `8 pass · 0 fail · 0 not-evaluated`；且 ANTIROLLBACK 的 detail 行按名写出**两个读数**——「指向 `packages/quay/src/report/` 的边 = 0 条」与「carrier SHAPE 来自语义叶子 `semantic/carrier-types.ts`」——不是只写一个 pass。
-- [ ] 负臂有牙齿：把旧 `../../report/report-snapshot.ts` 注入一份域模块副本后，`--check` 必须 exit 1 且理由**按名含该 specifier**；同轮未注入的真树仍 pass；撤回注入后整条 `--check` 回到 exit 0（两次读数都进 Evidence）。
-- [ ] 正臂有牙齿：删掉 `snapshot.ts` 对 `../carrier-types.ts` 的复用（或改成本地自造 carrier 形状）后，`--check` 必须 exit 1 且理由按名指向 carrier SHAPE 来源；撤回后 exit 0。
-- [ ] 谓词按路径不按字面：`snapshot.ts:98` 的 `from "../report-plan.ts"`（解析到 `packages/quay/src/semantic/report-plan.ts`）**不得**被判红，而 `../../report/report-snapshot.ts` **必须**被判红——两条读数同批贴进 Evidence；Evidence 里同时给出 `grep -rn 'from "\.\./\.\./report\|from "\.\./report\|/report/' packages/quay/src/semantic/domain-history/*.ts | grep -v '//'` 的今日结果（预期恰好 1 条，即 `../report-plan.ts`）。
-- [ ] 禁止边清单一项未减：`grep -n 'forbidden = \[' -A2 scripts/analysis/domain-history-snapshot.mjs` 仍含 report-service / report-model-call / model-host / plugin / experiments 五类；Evidence 贴新谓词与 `scripts/analysis/domain-history-runtime.mjs:595` 谓词的原文对照。
-- [ ] `node scripts/analysis/domain-history-runtime.mjs --check` exit 0，且 `bash scripts/test.sh packages/quay/test/directory-cycle.test.mjs` exit 0；Evidence 记 `{report, semantic/domain-history}` 不构成环的读数（守卫 SCC 读数 / `KNOWN_DIRECTORY_SCCS`）。
-- [ ] 逃逸通道关闭且被证明：`grep -c 'domain-history-snapshot.mjs --check' plugin/test/domain-history-snapshot.test.mjs` ≥ 1，`bash scripts/test.sh plugin/test/domain-history-snapshot.test.mjs` exit 0；并有一次注入实验把**该测试文件**拽成非零、撤回后回绿——两次读数进 Evidence。
-- [ ] 硬规则 5b 扫描：`grep -rn 'report/report-snapshot' scripts/analysis/ packages/quay/test/ plugin/test/` 之后，凡仍然「要求该边存在」的命中数为 **0**（注释/历史说明不算）；须逐条看前 3 条命中原文并贴进 Evidence。
+- [x] `node scripts/analysis/domain-history-snapshot.mjs --check` 在真树 exit 0，输出 `8 pass · 0 fail · 0 not-evaluated`；且 ANTIROLLBACK 的 detail 行按名写出**两个读数**——「指向 `packages/quay/src/report/` 的边 = 0 条」与「carrier SHAPE 来自语义叶子 `semantic/carrier-types.ts`」——不是只写一个 pass。
+- [x] 负臂有牙齿：把旧 `../../report/report-snapshot.ts` 注入一份域模块副本后，`--check` 必须 exit 1 且理由**按名含该 specifier**；同轮未注入的真树仍 pass；撤回注入后整条 `--check` 回到 exit 0（两次读数都进 Evidence）。
+- [x] 正臂有牙齿：删掉 `snapshot.ts` 对 `../carrier-types.ts` 的复用（或改成本地自造 carrier 形状）后，`--check` 必须 exit 1 且理由按名指向 carrier SHAPE 来源；撤回后 exit 0。
+- [x] 谓词按路径不按字面：`snapshot.ts:98` 的 `from "../report-plan.ts"`（解析到 `packages/quay/src/semantic/report-plan.ts`）**不得**被判红，而 `../../report/report-snapshot.ts` **必须**被判红——两条读数同批贴进 Evidence；Evidence 里同时给出 `grep -rn 'from "\.\./\.\./report\|from "\.\./report\|/report/' packages/quay/src/semantic/domain-history/*.ts | grep -v '//'` 的今日结果（预期恰好 1 条，即 `../report-plan.ts`）。
+- [x] 禁止边清单一项未减：`grep -n 'forbidden = \[' -A2 scripts/analysis/domain-history-snapshot.mjs` 仍含 report-service / report-model-call / model-host / plugin / experiments 五类；Evidence 贴新谓词与 `scripts/analysis/domain-history-runtime.mjs:595` 谓词的原文对照。
+- [x] `node scripts/analysis/domain-history-runtime.mjs --check` exit 0，且 `bash scripts/test.sh packages/quay/test/directory-cycle.test.mjs` exit 0；Evidence 记 `{report, semantic/domain-history}` 不构成环的读数（守卫 SCC 读数 / `KNOWN_DIRECTORY_SCCS`）。
+- [x] 逃逸通道关闭且被证明：`grep -c 'domain-history-snapshot.mjs --check' plugin/test/domain-history-snapshot.test.mjs` ≥ 1，`bash scripts/test.sh plugin/test/domain-history-snapshot.test.mjs` exit 0；并有一次注入实验把**该测试文件**拽成非零、撤回后回绿——两次读数进 Evidence。
+- [x] 硬规则 5b 扫描：`grep -rn 'report/report-snapshot' scripts/analysis/ packages/quay/test/ plugin/test/` 之后，凡仍然「要求该边存在」的命中数为 **0**（注释/历史说明不算）；须逐条看前 3 条命中原文并贴进 Evidence。
 
 ## Definition of Done
 
@@ -84,3 +84,43 @@ FAIL  ANTIROLLBACK  LEGACY-OR-DIRECTION-BROKEN: snapshot.ts reaches the report l
 - `grep -n 'from "' packages/quay/src/semantic/domain-history/snapshot.ts` → 唯一的 report-ish specifier 是 `:98 from "../report-plan.ts"`；无任何 `../../report/` 边。
 - `git log --oneline -S'report/report-snapshot' -- packages/quay/src/semantic/domain-history/snapshot.ts` → `c0fe97f42`（删除该边，AC-1103）、`b87754141`（引入该边，AC-1102）。
 - `grep -rln 'domain-history-snapshot.mjs' --include=*.mjs --include=*.ts --include=*.sh --include=*.yml .` → 只命中脚本自身（无测试/CI 复跑点）。
+
+### 执行实测（2026-12-30，worktree `/home/yale/work/quay-worktrees/gap-ac1102-antirollback-arm-demands-cycle-closing-report-edge`，分支 `task/gap-ac1102-...`，已 merge develop）
+
+- L_D directory-cycle: sccs=0 edges=621 known_directory_sccs=[]
+- 实现：`scripts/analysis/domain-history-snapshot.mjs` 的 ANTIROLLBACK 臂改为「specifier 解析成真实路径 → 判是否落在 `packages/quay/src/report/` 目录内」（`resolveSpecifier` + `inReportLayer`，`path.relative` 判归属，非 `/report/` 文本），report 层边要求 **0**；新增正臂 `carrierShapeProblem()`（`snapshot.ts` 必须从 `semantic/carrier-types.ts` 取 `AuthorityCarrier`）；臂内自带三个注入控制；`forbidden = [...]` 五项原样保留。`plugin/test/domain-history-snapshot.test.mjs` 新增 F2 臂，真正 spawn 判据。
+
+**[AC1]** `node scripts/analysis/domain-history-snapshot.mjs --check` → `8 pass · 0 fail · 0 not-evaluated (exit 0)`。ANTIROLLBACK detail 原文：
+`legacy claims default/schema/snapshot/latest unchanged (snapshot snap:6e986f1… replays); 8 domain module(s), 37 import edge(s) read positionally; reading ① edges into packages/quay/src/report/ = 0 (resolved by path, not by "/report/" text: ../report-plan.ts → packages/quay/src/semantic/report-plan.ts is NOT a report-layer edge); reading ② carrier SHAPE source = packages/quay/src/semantic/carrier-types.ts (snapshot.ts takes "{ AuthorityCarrier, CarrierTaskFields }"); injected controls named: ../../report/report-snapshot.ts → report edge, ../carrier-typos.ts → unreadable, local carrier shape → red`
+
+**[AC2]** 注入一份域模块副本 `packages/quay/src/semantic/domain-history/zz-probe-report-edge.ts`（`snapshot.ts` 副本 + 首行 `import { readAuthorityCarrier } from "../../report/report-snapshot.ts";`）：
+- 注入时 → `FAIL ANTIROLLBACK  LEGACY-OR-DIRECTION-BROKEN: the domain slice reaches packages/quay/src/report/ through ["zz-probe-report-edge.ts→../../report/report-snapshot.ts"] — 0 report-layer edge(s) is the invariant (report → semantic/domain-history is one-way)`；汇总 `7 pass · 1 fail · 0 not-evaluated (exit 1)`。
+- 同轮未注入的真树（撤回后）→ `8 pass · 0 fail · 0 not-evaluated (exit 0)`；`git status --short` 仅剩实现两文件，探针副本已删。
+
+**[AC3]** 把 `snapshot.ts:104` 的 `import type { AuthorityCarrier, CarrierTaskFields } from "../carrier-types.ts";` 替换为本地自造 `type AuthorityCarrier = Record<string, unknown>; type CarrierTaskFields = Record<string, unknown>;`：
+- → `FAIL ANTIROLLBACK  LEGACY-OR-DIRECTION-BROKEN: snapshot.ts does not source the carrier SHAPE from the semantic leaf packages/quay/src/semantic/carrier-types.ts (edges: []) — a locally fabricated carrier shape must not pass as reuse`；`7 pass · 1 fail (exit 1)`。
+- `git checkout -- …/snapshot.ts` 撤回 → `8 pass · 0 fail · 0 not-evaluated (exit 0)`。
+- 注：被替换行上方的注释仍写着 `semantic/carrier-types.ts` 字样，判据未把它读成边（位置判定）。
+
+**[AC4]** 路径 vs 字面，两条读数同一轮：
+- `../report-plan.ts` → `resolved=packages/quay/src/semantic/report-plan.ts`，`reportLayer=false`（判据 JSON 的 `pathNotSubstring` 字段即此读数）。
+- `../../report/report-snapshot.ts` → `reportLayer=true`（AC2 的 FAIL 行按名列出）。
+- AC 指定的 grep 原文与输出：`grep -rn 'from "\.\./\.\./report\|from "\.\./report\|/report/' packages/quay/src/semantic/domain-history/*.ts | grep -v '//'` → 恰好 1 条：`packages/quay/src/semantic/domain-history/snapshot.ts:98:} from "../report-plan.ts";`（count=1）。
+
+**[AC5]** `grep -n 'forbidden = \[' -A2 scripts/analysis/domain-history-snapshot.mjs` →
+`793:  const forbidden = [/^\.\.\/\.\.\/report\/report-service/, /^\.\.\/\.\.\/report\/report-model-call/, /report-model-host/, /^\.\.\/\.\.\/\.\.\/plugin\//, /^\.\.\/\.\.\/\.\.\/experiments\//];`
+五项（report-service / report-model-call / report-model-host / plugin / experiments）一项未减。谓词原文对照：
+- 新（`domain-history-snapshot.mjs:711,722-725`）：`const REPORT_LAYER_DIR = path.join(ROOT, "packages", "quay", "src", "report");` + `const inReportLayer = (resolved) => { const rel = path.relative(REPORT_LAYER_REAL, resolved); return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel); };`（先 `resolveSpecifier` 解析 specifier）。
+- 兄弟（`domain-history-runtime.mjs:595`）：`if (/\/report\/|\.\.\/report/.test(spec)) problems.push(...)`（文本判定；其 `seams` 不含 `snapshot.ts`，故本次回归不可见）。
+
+**[AC6]** `node scripts/analysis/domain-history-runtime.mjs --check` → `23 pass · 0 fail · 0 not-evaluated (exit 0)`。`bash scripts/test.sh packages/quay/test/directory-cycle.test.mjs` → `13 pass · 0 fail (exit 0)`。守卫实读（`analyzeDirectoryCycles(REPO_ROOT)`）：`{evaluated:true, instrumentFailure:false, edges:621, sccCount:0, sccs:[], KNOWN_DIRECTORY_SCCS:[], unknown:[], isReportDomainHistoryScc:false}` ⇒ `{report, semantic/domain-history}` **不构成环**。
+
+**[AC7]** `grep -c 'domain-history-snapshot.mjs --check' plugin/test/domain-history-snapshot.test.mjs` → `2`。`bash scripts/test.sh plugin/test/domain-history-snapshot.test.mjs` → `21 pass · 0 fail (exit 0)`（含新增 F2）。注入实验（同一 `zz-probe-report-edge.ts` 副本在场时）：`node --test plugin/test/domain-history-snapshot.test.mjs` → `TEST EXIT=1`，唯一红项为 `✖ F2 the AC-1102 criterion is re-run here: --check exits 0 with both dependency-direction readings`；删掉副本后 → `21 pass · 0 fail`，`TEST EXIT=0`。
+
+**[AC8]** `grep -rn 'report/report-snapshot' scripts/analysis/ packages/quay/test/ plugin/test/` → 24 条命中。前 3 条原文：
+1. `scripts/analysis/domain-history-runtime.mjs:1108:  const rs = await load("packages/quay/src/report/report-snapshot.ts");`
+2. `scripts/analysis/domain-history-snapshot.mjs:47://               restatement of the tree: the old \`../../report/report-snapshot.ts\` edge must be`
+3. `scripts/analysis/domain-history-snapshot.mjs:115:  carrierModule = await load("packages/quay/src/report/report-snapshot.ts");`
+逐条分类：其余命中全部是「测试/判据 import report 层的 carrier 模块本身」或注释；唯一涉及 domain 模块边的代码命中是 `domain-history-snapshot.mjs:825: const OLD_REPORT_EDGE = "../../report/report-snapshot.ts";`，它是**注入控制常量**，要求谓词在该边出现时**按名判红**——与「要求该边存在」相反。**「要求该边存在」的命中数 = 0**；旧文本（`the ONE permitted edge is the carrier reader`）已无残留（`grep -rn 'ONE permitted edge' scripts/analysis/ plugin/test/domain-history-snapshot.test.mjs` 零命中）。
+
+**收尾读数**：merge develop 后 `--verify-run`（scoped 门 `scripts/test.sh --for-task … --allow-thin`）→ `exitCode=0, classification:"green", mustFix:[], wallMs:55086`；`anti-drift-touches-check.ts` → `ANTI-DRIFT OK: 2 actual file(s), all within declared Touches (3 glob(s))`；`registry-bare-filename-scan.ts --check` → `PASS: … none in dead set (after=15)`（exit 0）。
