@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-task-theme-synthesis
 title: Quay-native task/theme domain synthesis adapted from pure THSR logic
-status: done
+status: ready
 labels:
   - gap
   - domain-history
@@ -17,6 +17,8 @@ depends_on:
   - gap-domain-history-shared-report-runtime
 goal_ac: AC-1104
 ---
+> **RETREATED / 搁置（Second premature-completion correction: original accepted execution controls C1 (explicit no-model synthesis), C2 (declared zero retries), and C3 (declared maxWallMs) remain false in unchanged landed source. Coordinator directly verified no relevant CLI/runtime/analyzer/host delta from dc45f1549 to mechanical landed 94cd34fb3c1a8c7c7623342657b8336cb388f422; counterexamples preceded landing. Original Q4 acceptance is absent; preserve verified generation/raw-host/S1-S6 repairs and all code/history, with no new scope or requirements.）**
+
 ## Proposal
 
 Implement Quay-owned task/theme synthesis on the shared report runtime for GOAL-932 / AC-1104 by migrating/adapting existing THSR PURE domain logic, not rebuilding a competing authoritative generator. Preserve taskSemantics, multilabel themes/members, original relations, developments, openItems, mechanical comparison and multi-evidence citations as typed domain fields, never strings hidden in claims. This task-only domain report is explicitly INTERIM: goals/commits/events/attempts not yet collected must be unsupported/unimported, and task-only success cannot establish full GOAL-932 completion.
@@ -34,10 +36,10 @@ Implement Quay-owned task/theme synthesis on the shared report runtime for GOAL-
 
 ## Acceptance Criteria
 
-- [x] `bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs` exits 0 with nonzero node:test cases; replay exercises the actual analyzer through the shared runtime and preserves taskSemantics, 16-theme multilabel memberships, cross-unit/global relations, developments/openItems, mechanical comparison and multiple source refs without claim-string encoding.
-- [x] `bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs` exits 0; expected semantics and frozen citations are checked, and misleading/missing/wrong-scope refs, omitted relations, malformed/truncated raw replies and fabricated zero coverage each produce the named adverse result. Full raw-reply replay makes zero live model calls.
+- [ ] `bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs` exits 0 with nonzero node:test cases; replay exercises the actual analyzer through the shared runtime and preserves taskSemantics, 16-theme multilabel memberships, cross-unit/global relations, developments/openItems, mechanical comparison and multiple source refs without claim-string encoding.
+- [ ] `bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs` exits 0; expected semantics and frozen citations are checked, and misleading/missing/wrong-scope refs, omitted relations, malformed/truncated raw replies and fabricated zero coverage each produce the named adverse result. Full raw-reply replay makes zero live model calls.
 - [ ] `bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs` exits 0; output/capabilities label task-only interim coverage, unsupported other families cannot be counted as evaluated-zero/full-goal evidence, and legacy claims schema/default/latest/transport anti-rollback cases pass.
-- [x] `node scripts/analysis/domain-history-task-analysis.mjs --check` exits 0 only on actual shipping replay results and a complete source/license/provenance mapping; semantic-field removal or citation/provenance tampering produces named nonpass. No runtime import or configuration dependency reaches into Cloudpit.
+- [ ] `node scripts/analysis/domain-history-task-analysis.mjs --check` exits 0 only on actual shipping replay results and a complete source/license/provenance mapping; semantic-field removal or citation/provenance tampering produces named nonpass. No runtime import or configuration dependency reaches into Cloudpit.
 
 ## Definition of Done
 
