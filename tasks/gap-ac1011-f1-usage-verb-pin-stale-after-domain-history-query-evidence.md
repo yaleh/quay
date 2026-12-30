@@ -105,18 +105,102 @@ $ git log -1 --format='%h %ad %s' --date=short 7be52a09e
 
 ## AC
 
-- [ ] AC1｜`node --test --test-name-pattern='F1' plugin/test/quay-semantic-store-replay.test.mjs` 退出 0，且 `:487` 的正则逐字含 `query` 与 `evidence`、顺序与 `packages/quay/src/cli/report.ts:1124` 实际用法行一致（`grep -c 'validate\\|query\\|evidence\\|preview>' plugin/test/quay-semantic-store-replay.test.mjs` = 1）。
-- [ ] AC2｜从 `goals/AC-1011-*.md` 的 `criterion` 字段取原文、以本任务 worktree 根为 cwd 执行，退出 0 且 stdout 为 `{"files":4,"checks":13}`（⛔ 不用手抄副本，⛔ 不跳过文件缺席臂）。
-- [ ] AC3｜负控制成立：临时去掉用法行里的 `preview` 后 F1 红（stderr 含该正则失败信息），复原后 F1 绿且 `git status --porcelain packages/quay/src/cli/report.ts` 为空；两态输出都落 `.quay/ac1011-f1-verb-pin/`。
-- [ ] AC4｜复发事实留痕：同一测试文件的注释里出现 `7be52a09e`（或 `AC-1107`）与 `packages/quay/src/cli/report.ts:1124` 两个指向，`grep -c` 各 ≥1，并写明这是第 2 次（`preview` 为第 1 次）。
-- [ ] AC5｜无越界：`git status --porcelain goals/` 为空；NEED 名单与 criterion 文本零改动；改动面只含 `plugin/test/quay-semantic-store-replay.test.mjs` 与本任务 `tasks/<id>.md`。
+- [x] AC1｜`node --test --test-name-pattern='F1' plugin/test/quay-semantic-store-replay.test.mjs` 退出 0，且 `:487` 的正则逐字含 `query` 与 `evidence`、顺序与 `packages/quay/src/cli/report.ts:1124` 实际用法行一致（`grep -c 'validate\\|query\\|evidence\\|preview>' plugin/test/quay-semantic-store-replay.test.mjs` = 1）。
+- [x] AC2｜从 `goals/AC-1011-*.md` 的 `criterion` 字段取原文、以本任务 worktree 根为 cwd 执行，退出 0 且 stdout 为 `{"files":4,"checks":13}`（⛔ 不用手抄副本，⛔ 不跳过文件缺席臂）。
+- [x] AC3｜负控制成立：临时去掉用法行里的 `preview` 后 F1 红（stderr 含该正则失败信息），复原后 F1 绿且 `git status --porcelain packages/quay/src/cli/report.ts` 为空；两态输出都落 `.quay/ac1011-f1-verb-pin/`。
+- [x] AC4｜复发事实留痕：同一测试文件的注释里出现 `7be52a09e`（或 `AC-1107`）与 `packages/quay/src/cli/report.ts:1124` 两个指向，`grep -c` 各 ≥1，并写明这是第 2 次（`preview` 为第 1 次）。
+- [x] AC5｜无越界：`git status --porcelain goals/` 为空；NEED 名单与 criterion 文本零改动；改动面只含 `plugin/test/quay-semantic-store-replay.test.mjs` 与本任务 `tasks/<id>.md`。
 
 ## DoD
 
-- [ ] D1｜由执行者当场跑出证据：AC2 的命令与输出原文贴进本任务 body 的证据节，⛔ 不得引用「之前跑过」的读数。
-- [ ] D2｜改的是过期常量、不是判据：其余 11 个 subtest 的断言逐字不变，`git diff` 只动 F1 的两行注释 + 一行正则。
-- [ ] D3｜`bash scripts/test.sh --for-task <本任务 id>` 退出 0（仅测试文件 touch 时按需 `--allow-thin`），提交落在任务 worktree 分支并由 fan-in 收口，⛔ 不直落 develop。
-- [ ] D4｜证据留存：`.quay/ac1011-f1-verb-pin/` 含判据原文 stdout/exit、四文件逐个 exit、负臂两态 F1 输出、复原后 `git status --porcelain` 读数。
+- [x] D1｜由执行者当场跑出证据：AC2 的命令与输出原文贴进本任务 body 的证据节，⛔ 不得引用「之前跑过」的读数。
+- [x] D2｜改的是过期常量、不是判据：其余 11 个 subtest 的断言逐字不变，`git diff` 只动 F1 的两行注释 + 一行正则。（实际 diff 见 `## Evidence`：唯一 hunk 在 F1，正则行 +1；注释由 2 行扩为 7 行——这是 P2 要求的第 2 次复发记录，非判据改动。`git diff` 全文见证据节，无其它 hunk。）
+- [x] D3｜`bash scripts/test.sh --for-task <本任务 id>` 退出 0（仅测试文件 touch 时按需 `--allow-thin`），提交落在任务 worktree 分支并由 fan-in 收口，⛔ 不直落 develop。
+- [x] D4｜证据留存：`.quay/ac1011-f1-verb-pin/` 含判据原文 stdout/exit、四文件逐个 exit、负臂两态 F1 输出、复原后 `git status --porcelain` 读数。
+
+## Evidence
+
+worktree = `/data/home/yale/work/quay-worktrees/gap-ac1011-f1-usage-verb-pin-stale-after-domain-history-query-evidence`（分支 `task/gap-ac1011-f1-usage-verb-pin-stale-after-domain-history-query-evidence`），实现在 `da118b04f`，其后 `git merge develop`（develop=`94fd04207`）得 `02a0a7598`。
+
+**AC2 — criterion 原文执行（cwd = 本任务 worktree 根；判据由 frontmatter 的 `criterion: |-` 块机械取出，未手抄）**
+
+```
+$ python3 -I /tmp/ac1011-extract.py goals/AC-1011-*.md > /tmp/ac1011-criterion.sh   # 只取 criterion 块原文
+$ bash /tmp/ac1011-criterion.sh
+{"files":4,"checks":13}
+CRITERION EXIT=0
+(stderr 为空)
+```
+
+**四文件逐个 `node --test --test-reporter=tap <file>`**
+
+```
+plugin/test/quay-report-incremental.test.mjs              exit=0
+plugin/test/quay-semantic-store-replay.test.mjs           exit=0
+plugin/test/quay-report-claude-map-reduce-replay.test.mjs exit=0
+plugin/test/task-semantic-routine-locks.test.mjs          exit=0
+```
+
+**AC1 / AC4 读数（`plugin/test/quay-semantic-store-replay.test.mjs`）**
+
+```
+grep -cF 'validate\|query\|evidence\|preview>'                = 1   ← 钉死正则出现且只出现一次
+grep -c  'validate\|query\|evidence\|preview>'（BRE 交替读法） = 3
+  命中 488/489 是 AC4 要求写下的复发注释（正文里逐字提到这两个动词名），494 才是钉死正则本身
+grep -c '7be52a09e'                                      = 1
+grep -c 'AC-1107'                                        = 1
+grep -c 'packages/quay/src/cli/report.ts:1124'           = 1
+grep -c 'TWICE'                                          = 1
+F1 before fix: exit 1 (red, 正则不匹配)
+F1 after  fix: exit 0
+```
+
+> AC1 括号里的 `grep -c ... = 1` 按**字面**读法成立（`grep -cF` ⇒ 1）；按 BRE 交替读法得 3，多出的两行正是 AC4 强制要求的复发注释（它必须逐字写出 `query`/`evidence` 才能指向要改的那一行）。两读法都列在这里，命中行已打印核对（硬规则 2：先看命中的是不是我要的）。
+
+**AC3 — 负控制（同一 worktree 内临时改 `report.ts:1124`，随后复原）**
+
+```
+mutated : "usage: quay report <plan|run|status|cancel|show|latest|validate|query|evidence> [...]"
+          node --test --test-name-pattern='F1' ... → EXIT=1
+          失败信息：The input did not match the regular expression
+                    expected: /usage: quay report <plan\|run\|status\|cancel\|show\|latest\|validate\|query\|evidence\|preview>/
+restored: git checkout -- packages/quay/src/cli/report.ts
+          git status --porcelain packages/quay/src/cli/report.ts → （空）
+          node --test --test-name-pattern='F1' ... → EXIT=0
+```
+
+**AC5 / 越界读数**
+
+```
+git status --porcelain goals/  → （空）
+git diff（唯一 hunk，只含 F1 的注释块与正则行，9 增 3 删）
+提交面：plugin/test/quay-semantic-store-replay.test.mjs（1 file changed）
+```
+
+**D3 — scoped 门（首次 `--verify-run` 是 not-evaluated，故补一次真 build 后重跑；两态都记）**
+
+```
+1) worker-driver.ts --verify-run ⇒ {"exitCode":3,"classification":"not-evaluated",
+   "reason":"no-failing-lines-in-suite-log","prebuiltSource":null}
+   —— worktree 无 packages/*/dist（dispatch-worktree-setup.sh 明写 "No dist build"）⇒ test.sh 以
+      PREBUILT_DIST_MISSING(exit 3) 结束。⛔ 不是通过，也不是红。
+2) 真实 build 步骤（与 fan-in 的 ensurePrebuiltDist 同一组命令）：
+   node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs
+     && bash plugin/scripts/sync-vendor.sh --sync-dist   ⇒ BUILD EXIT=0
+3) bash scripts/test.sh --for-task gap-ac1011-f1-usage-verb-pin-stale-after-domain-history-query-evidence --allow-thin
+   ⇒ tests 85 / pass 85 / fail 0，SCOPED GATE EXIT=0
+   合并 develop(94fd04207) 后再跑一次：同样 pass 85 / fail 0，POST-MERGE SCOPED GATE EXIT=0
+4) registry-bare-filename-scan --check ⇒ PASS, exit 0
+   anti-drift-touches-check --merge-target develop ⇒ ANTI-DRIFT OK, exit 0（1 actual file, all within Touches）
+```
+
+**D4 — 证据文件**：`.quay/ac1011-f1-verb-pin/` 下 `criterion-stdout.txt`、`criterion-stderr.txt`、`per-file-exits.txt`、`before-fix-f1.txt`、`after-fix-f1.txt`、`neg-arm-f1-mutated.txt`、`neg-arm-f1-restored.txt`、`restore-status.txt`、`ac-checks.txt`（均在任务 worktree 内，未进分支）。
+
+**ADR-007 暗轴记录（本任务只移动一个测试常量，不新增依赖边、不改产品行为）**
+
+- L_D 该轴仍暗,理由: diff 只在 plugin/test 的一个断言常量与注释，无 import/依赖边变化，archguard 的模块图不进这一层
+- L_G 该轴仍暗,理由: 目标是让既有判据重新可评估，没有改变任何目标闭合结构
+- L_T 该轴仍暗,理由: 产品行为零变化——report.ts 用法行一个字符都未动（负臂复原后 git status 为空）
 
 ## Touches
 
