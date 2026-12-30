@@ -2,7 +2,7 @@
 id: gap-meta-take-develop-refused-debounced-event
 title: Make AC-1115's criterion read the writer's full terminal set, including
   the debounced per-round refusal
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
