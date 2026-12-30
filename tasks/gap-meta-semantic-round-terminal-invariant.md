@@ -52,16 +52,16 @@ throw 路径 + 反臂 + 生产滚动读数）；若它先落地，本任务只�
 
 ## AC
 
-- [ ] AC1 判据级测试三条序列全绿：`node --test --test-reporter=tap plugin/test/driver-filters.test.mjs > /tmp/df-round-invariant.tap 2>&1; s=$?; test $s -eq 0 && test "$(grep -cE '^ok [0-9]+ - every semantic begin records exactly one terminal' /tmp/df-round-invariant.tap)" -eq 3` ⇒ exit 0，且 TAP 里恰好 3 条以 `every semantic begin records exactly one terminal` 开头的 `ok`（对应 debounced refusal / merge conflict take-develop / throw between begin and terminal）。
-- [ ] AC2 反臂（判据能取假）：`node --test --test-name-pattern="unpaired begin is reported as unterminated" plugin/test/driver-filters.test.mjs` exit 0，该用例断言同一条计数谓词对含未配对 begin 的窗口报 `begins !== terminals`——正臂单独通过不算测量。
-- [ ] AC3 生产载体读数已落痕：`node -e '<judge verbatim>' > .quay/ac1115-reading.txt 2>&1; grep -qE 'UNMET|"begins"|deficit=' .quay/ac1115-reading.txt`（judge 逐字取 `goal_get AC-1115` 的 `criterion` 字段，⛔ 不在此处复制），且文件里记下 `wc -l .quay/doc-develop-sync.jsonl` 与「本窗口 deficit ≤ 15」的独立核算。
-- [ ] AC4 载体未被截断/轮转：`test "$(wc -l < .quay/doc-develop-sync.jsonl)" -ge 22764`（22764 = 2026-12-30T16:24:48Z 立案时的行数，只许增不许减）。
+- [x] AC1 判据级测试三条序列全绿：`node --test --test-reporter=tap plugin/test/driver-filters.test.mjs > /tmp/df-round-invariant.tap 2>&1; s=$?; test $s -eq 0 && test "$(grep -cE '^ok [0-9]+ - every semantic begin records exactly one terminal' /tmp/df-round-invariant.tap)" -eq 3` ⇒ exit 0，且 TAP 里恰好 3 条以 `every semantic begin records exactly one terminal` 开头的 `ok`（对应 debounced refusal / merge conflict take-develop / throw between begin and terminal）。
+- [x] AC2 反臂（判据能取假）：`node --test --test-name-pattern="unpaired begin is reported as unterminated" plugin/test/driver-filters.test.mjs` exit 0，该用例断言同一条计数谓词对含未配对 begin 的窗口报 `begins !== terminals`——正臂单独通过不算测量。
+- [x] AC3 生产载体读数已落痕：`node -e '<judge verbatim>' > .quay/ac1115-reading.txt 2>&1; grep -qE 'UNMET|"begins"|deficit=' .quay/ac1115-reading.txt`（judge 逐字取 `goal_get AC-1115` 的 `criterion` 字段，⛔ 不在此处复制），且文件里记下 `wc -l .quay/doc-develop-sync.jsonl` 与「本窗口 deficit ≤ 15」的独立核算。
+- [x] AC4 载体未被截断/轮转：`test "$(wc -l < .quay/doc-develop-sync.jsonl)" -ge 22764`（22764 = 2026-12-30T16:24:48Z 立案时的行数，只许增不许减）。
 
 ## DoD
 
-- [ ] 上述 AC 实跑通过；且 AC1 的三个用例在把修复改坏时会红（负控制：去掉结构化的终局落痕后重跑 AC1 命令，`ok` 数 < 3，读数贴进提交说明）——只跑绿不证明能红。
-- [ ] 真实落地：`semanticSyncDocToDevelop` 的 begin↔终局配对由代码结构保证，同时消抖仍生效（同因重复拒绝不会逐 tick 重发同一条记录）；二者同时成立才算落地，只满足一半不算。
-- [ ] 载体完整性：`.quay/doc-develop-sync.jsonl` 未被截断/轮转/改写，前后 `wc -l` 读数（基线 22764）写进提交说明。
+- [x] 上述 AC 实跑通过；且 AC1 的三个用例在把修复改坏时会红（负控制：去掉结构化的终局落痕后重跑 AC1 命令，`ok` 数 < 3，读数贴进提交说明）——只跑绿不证明能红。
+- [x] 真实落地：`semanticSyncDocToDevelop` 的 begin↔终局配对由代码结构保证，同时消抖仍生效（同因重复拒绝不会逐 tick 重发同一条记录）；二者同时成立才算落地，只满足一半不算。
+- [x] 载体完整性：`.quay/doc-develop-sync.jsonl` 未被截断/轮转/改写，前后 `wc -l` 读数（基线 22764）写进提交说明。
 - [ ] 修复在任务分支上有提交并由 fan-in 推进（该条以 fan-in 的外部事件为准，本任务定义接受它保持未勾）（待外部）。
 - [ ] 判据 `goal_gate AC-1115` 在载体窗口滚过 166 条新记录后自行 exit 0；本条由 AC-1115 自己的门判定、不并入本任务的完成条件，滚过之后若仍红 ⇒ 修复不足，重开本任务并贴当时判据输出（待外部）。
 
@@ -69,4 +69,21 @@ throw 路径 + 反臂 + 生产滚动读数）；若它先落地，本任务只�
 
 - `plugin/scripts/driver-filters.ts`
 - `plugin/test/driver-filters.test.mjs`
+- `plugin/scripts/meta-mechanism-eco-readings.ts`
+- `.quay/ac1115-reading.txt`
+- `.quay/ac1115-evidence/run-judge.ts`
 - `tasks/gap-meta-semantic-round-terminal-invariant.md`
+
+## Landing Notes
+
+- 结构保证：五终局闭集 `SEMANTIC_TERMINAL_EVENTS` + 唯一写入口 `endSemanticRound`（闭集校验 + 每轮恰好一条），
+  `semanticSyncDocToDevelop` 的 try/finally 兜底覆盖 throw 路径并按【抛在哪一步】选终局名。
+- 消抖保留、结局不吞：首条完整拒绝记录，其后每轮写一条紧凑 `debounced:true` 终局（保留 reason + offendingPaths，
+  下一轮消抖判据仍命中）。
+- 与 develop 侧先落地的 `gap-meta-refusetakedevelop` 合并：它的第六个事件名 `…-take-develop-refused-debounced`
+  对 AC-1115 不可见，已并入闭集里的 `…-take-develop-refused`（`debounced: true` 区分形态）。
+- 生产读数（`.quay/ac1115-reading.txt`）：judge_exit=1、window=200、begins=21、terminals=6、deficit=15；
+  载体 22770 行（基线 22764，只增不减）。
+- 负控制：把消抖路径改成「什么都不写」并关掉 finally 兜底后重跑 AC1，`ok` 数 = 1（< 3）。
+
+该轴仍暗,理由:本次改动是 driver-filters.ts 内部终局闭合（无新增模块边界/包依赖），worktree 无 archguard 索引，读不出 L_D/L_G 数值。
