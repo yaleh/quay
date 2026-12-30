@@ -258,6 +258,13 @@ export interface AnalyzerStampedIdentity {
 // production launcher are the same seam — not a second one invented for analyzers.
 export interface AnalyzerShardRequest {
   readonly kind: "analyzer-shard";
+  /** WHICH OF THE HOST'S TWO SCHEMAS this shard is: a unit pass (`map`) or the global synthesis
+   *  (`reduce`). The analyzer's own `kind` says 「an analyzer shard」; the launcher host selects its
+   *  prompt/citation schema with map|reduce, so both facts travel — ⛔ neither is re-derived from
+   *  the other at the boundary (that derivation is what sent the wrong token to the host). */
+  readonly shardKind: "map" | "reduce";
+  /** The shard's level in the plan (0 for every unit pass of this analyzer, 1 for the synthesis). */
+  readonly shardLevel: number;
   /** The recording/cache identity of THIS shard under THIS frozen input (`<inputHash>:<shardId>`). */
   readonly id: string;
   readonly shardId: string;
@@ -282,6 +289,10 @@ export interface AnalyzerShardAnswer {
   /** A NAMED terminal. Absent/`"ok"` ⇔ the caller produced an answer; anything else is a failure
    *  the runtime may retry (bounded) or report. */
   readonly terminal?: string | null;
+  /** WHY that terminal was reported — the caller's own reading (a host's exit status and stderr
+   *  tail, a spawn error). The runtime carries it into the attempt record, so 「failed」 is never
+   *  the whole story (⛔ never fabricated when the caller had none). */
+  readonly reason?: string | null;
 }
 
 export type AnalyzerCall = (request: AnalyzerShardRequest) => Promise<AnalyzerShardAnswer>;
@@ -789,6 +800,8 @@ export function createDomainReplayAnalyzer(options: DomainReplayOptions): Analyz
     promptFor: (shard, input) => domainShardPrompt(shard, input),
     requestFor: (shard, input) => ({
       kind: "analyzer-shard",
+      shardKind: shard.kind,
+      shardLevel: shard.level,
       id: domainReplayKey(input.inputHash, shard.shardId),
       shardId: shard.shardId,
       inputHash: input.inputHash,

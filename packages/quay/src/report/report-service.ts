@@ -1450,6 +1450,10 @@ interface AnalyzerShardOutcome {
  */
 const MAX_ANALYZER_SHARD_ATTEMPTS = 2;
 const RETRYABLE_ANALYZER_TERMINALS = new Set(["THREW", "SCHEMA_INVALID", "PAYLOAD_NOT_JSON", "PAYLOAD_UNPARSEABLE", "SPAWN_ERROR", "TIMEOUT"]);
+/** Terminals a second attempt cannot change: the host was never found, it refused the ARGV it was
+ *  given, or the role/profile could not be resolved. Re-sending the identical argv would reproduce
+ *  the identical rejection while adding a 「failed attempt」 that never cost a model call. */
+const NON_RETRYABLE_ANALYZER_TERMINALS = new Set(["HOST_UNAVAILABLE", "HOST_REJECTED", "LAUNCHER_UNAVAILABLE"]);
 
 async function answerAnalyzerShard(args: {
   adapter: AnalyzerAdapter;
@@ -1521,7 +1525,7 @@ async function answerAnalyzerShard(args: {
       failureCode = threw !== null ? "THREW" : terminal;
       failure = threw !== null
         ? `model-call-failed: shard ${JSON.stringify(args.shard.shardId)}: the caller threw: ${threw}`
-        : `model-call-terminal: shard ${JSON.stringify(args.shard.shardId)}: the caller reported terminal ${JSON.stringify(terminal)}`;
+        : `model-call-terminal: shard ${JSON.stringify(args.shard.shardId)}: the caller reported terminal ${JSON.stringify(terminal)}${typeof answer.reason === "string" && answer.reason.trim() !== "" ? ` — ${answer.reason}` : ""}`;
     } else {
       decoded = args.adapter.decode(args.shard as unknown as AnalyzerShard, args.input, answer.text ?? null, { answers: args.answers });
       if (isAnalyzerRefusal(decoded)) {
@@ -1574,7 +1578,7 @@ async function answerAnalyzerShard(args: {
     // A transport terminal is retryable when it names a transport-class failure; a malformed answer
     // is retryable only on a model transport (a replay's recorded bytes would decode identically).
     const retryable = failureCode === "THREW" || RETRYABLE_ANALYZER_TERMINALS.has(failureCode ?? "");
-    const decodeRetryable = failureCode !== null && !retryable && args.adapter.transport.mode === "model";
+    const decodeRetryable = failureCode !== null && !retryable && !NON_RETRYABLE_ANALYZER_TERMINALS.has(failureCode) && args.adapter.transport.mode === "model";
     if (attempt < MAX_ANALYZER_SHARD_ATTEMPTS && (retryable || decodeRetryable)) continue;
     throw new Error(lastError ?? "answer-absent: the shard was never answered");
   }
@@ -1661,7 +1665,23 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
     checkCancel();
     if (port === null && adapter.transport.mode === "model") {
       const host = probeHost();
-      port = createAnalyzerModelCall({ root, hostArgv: host.argv, hostUnavailableReason: host.reason, cancelCheck: () => { checkCancel(); return false; }, now });
+      // ── THE RUN'S OWN CONFIGURATION REACHES THE SHARDS, ⛔ NEVER A PRIVATE CEILING ─────────────
+      // `role` and `limits` are the SAME two values the claims path hands its adapter
+      // (`synthesisPlan.role` with the job's own role as the declared fallback, and the plan's
+      // limits) — so an analyzer shard and a claims shard of one workspace are launched through the
+      // same profile with the same turn/timeout bounds. `options.spawn` is threaded through too, so
+      // a caller that injects the transport seam injects it for BOTH families.
+      const plan: SynthesisPlan = run.synthesis ?? DETERMINISTIC_SYNTHESIS;
+      port = createAnalyzerModelCall({
+        root,
+        hostArgv: host.argv,
+        hostUnavailableReason: host.reason,
+        role: plan.role ?? REPORT_SYNTHESIZER_ROLE,
+        ...(plan.limits ? { limits: plan.limits } : {}),
+        ...(options.spawn !== undefined ? { spawn: options.spawn } : {}),
+        cancelCheck: () => { checkCancel(); return false; },
+        now,
+      });
     }
     if (port === null) throw new Error("caller-absent: this adapter carries no async caller and the execution supplied none — a shard is never answered out of the adapter's own state");
     const freezeAttempt = begin("freeze");

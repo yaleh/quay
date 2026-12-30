@@ -372,6 +372,10 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
     promptFor: (shard: AnalyzerShard, input: AnalyzerFrozenInput, context?: AnalyzerShardContext) => promptForShard(shard.shardId, input.inputHash, context),
     requestFor: (shard: AnalyzerShard, input: AnalyzerFrozenInput, context?: AnalyzerShardContext): AnalyzerShardRequest => ({
       kind: "analyzer-shard",
+      // The HOST's own kind vocabulary (map ⇔ a unit pass, reduce ⇔ the global synthesis) — see
+      // `AnalyzerShardRequest.shardKind`: the analyzer's kind token is not the host's.
+      shardKind: shard.kind,
+      shardLevel: shard.level,
       id: taskDomainReplayKey(input.inputHash, shard.shardId),
       shardId: shard.shardId,
       inputHash: input.inputHash,
