@@ -334,8 +334,8 @@ export function decideRefreshDefer(input: {
   // （`value.stop.by=anchor-kind-stop:self-refresh`，`drivers.meta.consecutiveFailedRounds=4`）。
   //
   // 新形状：**一条在飞项的上界是它自己声明的截止**（例程 = `watchdogDeadlineMs`，派发 = `timeoutDeadlineMs`），
-  // 只有**没声明**的项才回落到 cap。总体 = 各在飞项上界的最小值 ⇒ 「等到最不会先结束的那一项，但不多等
-  // 一秒」。⛔ 这不是抬高字面量：cap 仍是「没声明界的项」的界（硬规则 4 推论二——一个只为今天这一例
+  // 只有**没声明**的项才回落到 cap。总体 = 各在飞项上界的最小值 ⇒ 「等到最晚结束的那一项，但一秒也不多等」。
+  // ⛔ 这不是抬高字面量：cap 仍是「没声明界的项」的界（硬规则 4 推论二——一个只为今天这一例
   // 调大的数会在下一次换 kind 时又变成闸）。
   //
   // ⚠️ 派发轴保留它**既有的** `min(cap, 记录截止)`：那条 cap 行为是 drivers.yml 里写明的策略
@@ -355,7 +355,7 @@ export function decideRefreshDefer(input: {
     // 派发轴既有口径：窗口剩余与记录截止取更小者（记录无截止 ⇒ cap）。窗口已到期 ⇒ capRemaining ≤ 0。
     bounds.push(Math.min(capRemaining, dispatchRemaining));
   }
-  if (routineInFlight && routineOk) {
+  if (routine && routineOk) {
     for (const e of routine.entries) {
       // residue 不推迟（承载进程已不在）；它与 live 的区别在读数里单列，⛔ 不在这里合并。
       if (e.state !== "live") continue;
