@@ -300,9 +300,11 @@ $ node …/anti-drift-touches-check.ts --task … --merge-target goal/GOAL-927
 
 ## Blocker
 
-**2026-12-30T21:03:00.203Z — worker 未落地（exited-not-landed）**
+**2026-12-30T22:18:13.927Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：AC 未全勾（任务体读不懂：tasks/gap-ac1116-bound-kill-arm-unparsable-and-cause-inverted.md 缺失或不可读）——续做需补齐并勾选 AC
+- 未落地原因：step=merge-develop: Auto-merging plugin/scripts/driver-filters.ts
+CONFLICT (content): Merge conflict in plugin/scripts/driver-filters.ts
+Auto-merging plugin/scripts/meta-mechanism-eco-readings.ts
+Automatic merge failed; fix conflicts and then commit the result.
 - run_id：wk-prod-anchor
-
-**2026-12-30T21:40Z — 该原因已被证伪并处理**：任务体在整个过程中可读（`task_get` 每次成功）。真实的未落地成因是**分支落后**——沿用下来的 worktree 分支 `task/gap-ac1116-…` 当时与 `goal/GOAL-927` 同 sha（352 commits vs develop），`tasks/gap-ac1116-…md` 与 `goals/AC-1116-…md` 都还不在这条分支上 ⇒ 在 worktree 里看「任务体缺失」。本轮先 `git merge develop`（两处冲突：`plugin/scripts/driver-filters.ts` 取分支侧 `endSemanticRound` 闭集写法、`plugin/scripts/meta-mechanism-eco-readings.ts` 取 develop 侧 2026-12-31 的注释），文件随后可读，实现与取证全部落在本 worktree。
+- session_id：8c23bd79-5ae9-4e39-a3ca-947d68ec1518
