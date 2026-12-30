@@ -307,9 +307,12 @@ test("1a real carriers are collected per family with exact counts, states and au
 
   const event = familyOf(bundle, "event");
   assert.equal(event.state, "evaluated-nonzero");
-  assert.equal(event.recordCount, 3, "three events for the SELECTED tasks; the unselected one is not collected");
-  assert.equal(event.items.every((item) => ws.tasks.some((task) => task.id === item.taskId)), true);
-  assert.deepEqual(event.items.filter((item) => item.verdict === "fail").map((item) => item.taskId), ["gap-facts-a"]);
+  assert.equal(event.recordCount, 3, "three gate events for the SELECTED tasks; the unselected one is not collected");
+  assert.equal(event.items.every((item) => item.carrier === "gate-events"), true);
+  assert.equal(event.items.every((item) => item.association.taskIds.every((taskId) => ws.tasks.some((task) => task.id === taskId))), true);
+  assert.deepEqual(event.items.filter((item) => item.verdict === "fail").map((item) => item.association.targetId), ["gap-facts-a"]);
+  // the family names BOTH carriers it reads, each with its own state (the fixture writes no lifecycle)
+  assert.deepEqual(event.carriers.map((carrier) => [carrier.carrier, carrier.state]), [["gate-events", "ok"], ["task-status-events", "absent"]]);
 
   const attempt = familyOf(bundle, "attempt");
   assert.equal(attempt.state, "evaluated-nonzero");
@@ -488,12 +491,19 @@ test("5a read-failure, rotation, unsupported and unimported are each NAMED and n
   assert.equal(goal.items.length, 0);
   assert.ok(goal.diagnostics.some((line) => line.includes("permission denied")));
 
+  // A carrier that moved under the read keeps what it read and DISCLOSES the rotation — it does not
+  // become an empty `rotation` state (that would delete the very records that prove the read ran).
   const rotated = collect(ws, {
     readers: {
-      scanGateEvents: () => ({ status: "ok", events: [], lines: 4, malformedLines: 0, bytes: 100, reason: null, rotated: true }),
+      scanGateEvents: () => ({ status: "ok", events: [{ id: "9", itemId: "gap-facts-a", gate: "acceptance", actor: "t", verdict: "fail", timestamp: "2026-12-30T09:00:00.000Z", reason: "moved" }], lines: 4, malformedLines: 0, bytes: 100, reason: null, rotation: "vanished" }),
     },
   });
-  assert.equal(familyOf(rotated, "event").state, "rotation", "a carrier that moved under the read is `rotation`");
+  const rotatedEvent = familyOf(rotated, "event");
+  assert.equal(rotatedEvent.state, "evaluated-nonzero", "the records read ARE retained");
+  assert.equal(rotatedEvent.window.rotation, "vanished", "and the rotation is its OWN reading");
+  assert.equal(rotatedEvent.window.complete, false, "a rotated carrier is ⛔ never a complete window");
+  assert.equal(rotatedEvent.diagnostics.some((line) => line.startsWith("rotation:")), true, "the rotation is named, not implied");
+  assert.equal(F.verifyDomainFacts(rotated).state, "ok", "the bundle still re-derives");
 
   const unreadableAttempts = collect(ws, { readers: { readAttempts: () => ({ status: "carrier-unreadable", reason: "EACCES", carrier: ".quay/worker-outcome.jsonl", totalLines: 0, malformedLines: 0, attempts: [], window: { fromByte: 0, toByte: 0, since: null, truncated: false, bytesRead: 0 } }) } });
   assert.equal(familyOf(unreadableAttempts, "attempt").state, "read-failed");
@@ -967,6 +977,301 @@ test("9c the claims capabilities are untouched by the facts cohort", async () =>
   assert.equal(claims.isDefault, true);
 });
 
+// ══ 11. ORIGINAL-SCOPE REPAIR WITNESSES (Q5-I1..I5 + the legacy projection) ════════════════
+//
+// Each witness below reproduces ONE counterexample the independent review recorded against the
+// first Q5 implementation. They drive the SHIPPING readers and the PRODUCTION path (a real
+// appendTaskStatusEvent write, a real gate-event carrier, a real fs.renameSync under a real read,
+// a real torn JSONL line, the real driver-log projection) — ⛔ no source-token assertion and ⛔ no
+// injected verdict.
+
+const GATE_CARRIER = (root) => path.join(root, ".quay", "gate-events.jsonl");
+const ATTEMPT_CARRIER = (root) => path.join(root, ".quay", "worker-outcome.jsonl");
+
+test("11a (Q5-I1) a selected task's REAL todo→ready transition enters the frozen facts", async () => {
+  const ws = makeWorkspace("repair-lifecycle");
+  fs.rmSync(GATE_CARRIER(ws.root), { force: true }); // the ONLY event source is the lifecycle carrier
+  const TSE = await import(mod("packages/quay/src/domain/task-status-events.ts"));
+  const appended = TSE.appendTaskStatusEvent(ws.root, {
+    taskId: "gap-facts-a",
+    from: "todo",
+    to: "ready",
+    kind: "promote",
+    actor: { kind: "probe", id: "witness" },
+    at: "2026-12-30T09:00:00.000Z",
+    recordedAt: "2026-12-30T09:00:00.000Z",
+  });
+  assert.equal(appended.ok, true, JSON.stringify(appended));
+  // the SHIPPING reader is the source of truth for this carrier (⛔ the collector agrees with it, it
+  // does not re-parse the file):
+  assert.deepEqual(
+    TSE.readTaskStatusTransitions(ws.root).transitions.map((t) => [t.taskId, t.from, t.to, t.source, t.inferred]),
+    [["gap-facts-a", "todo", "ready", "task-status-events", false]],
+  );
+  TSE.appendTaskStatusEvent(ws.root, { taskId: "gap-not-selected", from: "todo", to: "ready", kind: "promote", actor: "witness", at: "2026-12-30T09:05:00.000Z" });
+
+  const bundle = collect(ws);
+  const event = familyOf(bundle, "event");
+  assert.equal(event.state, "evaluated-nonzero");
+  const lifecycle = event.items.filter((item) => item.carrier === "task-status-events");
+  assert.equal(lifecycle.length, 1, "the transition of a SELECTED task is frozen; the unselected one is not");
+  const fact = lifecycle[0];
+  assert.equal(fact.itemId, "gap-facts-a");
+  assert.deepEqual([fact.from, fact.to, fact.kind], ["todo", "ready", "promote"]);
+  assert.equal(fact.at, "2026-12-30T09:00:00.000Z");
+  assert.deepEqual(fact.association, { basis: "direct-task", targetId: "gap-facts-a", taskIds: ["gap-facts-a"], chain: ["gap-facts-a"] });
+  assert.deepEqual([fact.recordSource, fact.inferred], ["task-status-events", false]);
+  // The GATE carrier is absent and the LIFECYCLE carrier was read — two readings, one family:
+  assert.deepEqual(event.carriers.map((carrier) => [carrier.carrier, carrier.state]), [["gate-events", "absent"], ["task-status-events", "ok"]]);
+  assert.equal(crypto.createHash("sha256").update(fact.raw, "utf8").digest("hex"), fact.rawHash, "the lifecycle fact's bytes re-derive");
+  assert.equal(F.verifyDomainFacts(bundle).state, "ok", JSON.stringify(F.verifyDomainFacts(bundle).issues?.slice(0, 3)));
+  // ⛔ a recorded transition is not an acceptance and does not become a task status:
+  assert.equal(JSON.stringify(fact).includes('"done"'), false);
+});
+
+test("11b (Q5-I2) a multibyte character straddling the 1 MiB read boundary is preserved", async () => {
+  const GES = await import(mod("packages/quay/src/core/gate-event-store.ts"));
+  const CHUNK = 1 << 20;
+  /** A carrier whose selected event's reason is `验证失败` with `验` starting at exactly
+   *  `CHUNK - 1 + extraPadBytes` (extra=0 ⇒ the character STRADDLES the 1 MiB boundary). */
+  const buildCarrier = (extraPadBytes) => {
+    const target = {
+      id: "8b8b8b8b-8b8b-4b8b-8b8b-8b8b8b8b8b8b", item_id: "gap-facts-a", pipeline_id: "gap-facts-a",
+      gate: "acceptance", actor: "witness", verdict: "fail", timestamp: "2026-12-30T08:30:00.000Z",
+      payload: { reason: "验证失败" },
+    };
+    const serialized = JSON.stringify(target);
+    const withinLine = Buffer.byteLength(serialized.slice(0, serialized.indexOf("验证失败")), "utf8");
+    const prefixTarget = CHUNK - 1 + extraPadBytes - withinLine;
+    const row = (i) => JSON.stringify({
+      id: `p-${String(i).padStart(5, "0")}`, item_id: "gap-not-selected", pipeline_id: "gap-not-selected",
+      gate: "acceptance", actor: "witness", verdict: "pass", timestamp: "2026-12-30T08:00:00.000Z", payload: {},
+    });
+    const rowBytes = Buffer.byteLength(row(0), "utf8") + 1;
+    let full = Math.floor(prefixTarget / rowBytes);
+    let remainder = prefixTarget - full * rowBytes;
+    if (remainder !== 0 && remainder < 12) {
+      full -= 1;
+      remainder += rowBytes;
+    }
+    const lines = [];
+    for (let i = 0; i < full; i++) lines.push(row(i));
+    if (remainder > 0) lines.push(`{"pad":"${"x".repeat(remainder - 11)}"}`);
+    const prefix = lines.length === 0 ? "" : `${lines.join("\n")}\n`;
+    assert.equal(Buffer.byteLength(prefix, "utf8"), prefixTarget, "the prefix is byte-exact");
+    const text = `${prefix}${serialized}\n`;
+    const charOffset = Buffer.byteLength(prefix, "utf8") + withinLine;
+    assert.equal(charOffset, CHUNK - 1 + extraPadBytes, "the multibyte character starts at the intended byte");
+    return { text, charOffset };
+  };
+
+  for (const extra of [0, 1]) {
+    const ws = makeWorkspace(`repair-utf8-${extra}`);
+    const carrier = GATE_CARRIER(ws.root);
+    const built = buildCarrier(extra);
+    fs.writeFileSync(carrier, built.text, "utf8");
+    // The SHIPPING public reader has always decoded this correctly — the collector must AGREE with it.
+    const publicEvent = GES.queryGateEvents(carrier).find((event) => event.item_id === "gap-facts-a");
+    assert.equal(publicEvent.payload.reason, "验证失败", `extra=${extra}: the public reader lost the character`);
+
+    const bundle = collect(ws);
+    const fact = familyOf(bundle, "event").items.find((item) => item.itemId === "gap-facts-a");
+    assert.ok(fact, `extra=${extra}: the selected event was not collected`);
+    assert.equal(fact.reason, "验证失败", `extra=${extra}: the collector read ${JSON.stringify(fact.reason)} (char at byte ${built.charOffset})`);
+    assert.equal(fact.reason.includes("\uFFFD"), false, `extra=${extra}: U+FFFD replacement means a chunk boundary corrupted the bytes`);
+    assert.equal(fact.raw.includes("验证失败"), true, "the frozen bytes carry the carrier's own text");
+    assert.equal(crypto.createHash("sha256").update(fact.raw, "utf8").digest("hex"), fact.rawHash, "the citation span re-derives");
+    assert.equal(F.verifyDomainFacts(bundle).state, "ok");
+  }
+});
+
+test("11c (Q5-I3) an incomplete upstream attempt set cannot produce a complete session-reference set", () => {
+  const ws = makeWorkspace("repair-derived");
+  const attempt = (sessionId) => JSON.stringify({
+    ts: "2026-12-30T08:10:00.000Z", task: "gap-facts-a", selector_reason: "only", exit_code: 0, signal: null,
+    wall_clock_ms: 1000, final_state: "completed", failure_reason: null, started_at: "2026-12-30T08:09:00.000Z",
+    ended_at: "2026-12-30T08:10:00.000Z", worker_pid: 1, run_id: "wk-prod-anchor", in_flight_count: 1, timed_out: false,
+    session_id: sessionId, mechanical_fan_in: { outcome: "landed", step: null, reason: null, landedSha: null },
+  });
+  // ONE valid attempt + ONE torn line.
+  fs.writeFileSync(ATTEMPT_CARRIER(ws.root), `${attempt("aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa")}\n{"task":"gap-facts-a","ts":\n`, "utf8");
+
+  const torn = collect(ws);
+  const attempts = familyOf(torn, "attempt");
+  assert.equal(attempts.state, "truncated");
+  assert.equal(attempts.recordCount, 1);
+  const sessionRef = familyOf(torn, "session-ref");
+  assert.equal(sessionRef.recordCount, 1, "the parsed VALID evidence is preserved");
+  assert.equal(sessionRef.state, "truncated", "a derived family cannot be more complete than its source");
+  assert.equal(sessionRef.window.complete, false, "`complete: true` here is exactly the false claim the review found");
+  assert.equal(sessionRef.omitted, 1, "the unreadable upstream ROW is counted (⛔ not a count of distinct sessions)");
+  assert.equal(sessionRef.diagnostics.some((line) => line.startsWith("derived-incomplete:")), true, "and it is named");
+  assert.equal(F.verifyDomainFacts(torn).state, "ok", "a truncated derived reading is a valid bundle");
+
+  // The forgery the review found: claim a COMPLETE window over the incomplete source.
+  const forged = JSON.parse(JSON.stringify(torn));
+  const forgedRef = forged.families.find((family) => family.source === "session-ref");
+  forgedRef.state = "evaluated-nonzero";
+  forgedRef.omitted = null;
+  forgedRef.window = { ...forgedRef.window, complete: true, incompleteReason: null };
+  forged.factsHash = F.computeFactsHash(forged);
+  const verdict = F.verifyDomainFacts(forged);
+  assert.equal(verdict.state, "invalid");
+  assert.equal(verdict.issues.some((issue) => issue.code === "facts-derived-coverage-complete"), true, JSON.stringify(verdict.issues));
+
+  // Repairing the torn row with an attempt carrying a DIFFERENT session exposes the extra reference.
+  fs.writeFileSync(ATTEMPT_CARRIER(ws.root), `${attempt("aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa")}\n${attempt("bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb")}\n`, "utf8");
+  const repaired = collect(ws);
+  assert.equal(familyOf(repaired, "attempt").state, "evaluated-nonzero");
+  assert.equal(familyOf(repaired, "session-ref").recordCount, 2, "the second session reference is now exposed");
+  assert.equal(familyOf(repaired, "session-ref").window.complete, true);
+});
+
+test("11d (Q5-I4) a real rename UNDER a real read is rotation — and the records read are kept", () => {
+  const ws = makeWorkspace("repair-rotation");
+  const carrier = GATE_CARRIER(ws.root);
+
+  // ── unchanged-carrier POSITIVE: the same read, nothing moves under it ──────────────────────
+  const clean = collect(ws);
+  const cleanEvent = familyOf(clean, "event");
+  assert.equal(cleanEvent.window.rotation, null);
+  assert.equal(cleanEvent.window.complete, true, "an unchanged carrier is a complete window");
+
+  // ── the REAL rename, from inside the PRODUCTION scan, under a REAL read ───────────────────
+  const moved = { done: false, at: null };
+  let rotatedBundle;
+  try {
+    rotatedBundle = collect(ws, {
+      readers: {
+        scanGateEvents: (root) => F.scanGateEventsFile(root, {
+          afterChunk: (bytesRead) => {
+            if (moved.done) return;
+            moved.done = true;
+            moved.at = bytesRead;
+            fs.renameSync(carrier, `${carrier}.rotated`); // a REAL filesystem move, under the open fd
+          },
+        }),
+      },
+    });
+  } finally {
+    if (fs.existsSync(`${carrier}.rotated`)) fs.renameSync(`${carrier}.rotated`, carrier);
+  }
+  assert.equal(moved.done, true, "the rename really ran inside the read");
+  assert.equal(fs.existsSync(`${carrier}.rotated`), false, "and the carrier was restored in finally");
+  const rotated = familyOf(rotatedBundle, "event");
+  assert.equal(rotated.window.rotation, "vanished", "the final stat of the real path failed ⇒ rotation, ⛔ not a clean read");
+  assert.equal(rotated.window.complete, false);
+  assert.ok(rotated.items.length > 0, "the records that WERE read are preserved");
+  assert.equal(rotated.state, "evaluated-nonzero");
+  assert.equal(rotated.diagnostics.some((line) => line.startsWith("rotation:")), true, "and the rotation is named");
+  assert.equal(F.verifyDomainFacts(rotatedBundle).state, "ok", "a rotated reading is still a valid frozen bundle");
+
+  // A rotation is DISCLOSED, never blessed as complete, and never erased silently.
+  const completeForgery = JSON.parse(JSON.stringify(rotatedBundle));
+  const forgedWindow = completeForgery.families.find((family) => family.source === "event").window;
+  forgedWindow.complete = true;
+  forgedWindow.incompleteReason = null;
+  completeForgery.factsHash = F.computeFactsHash(completeForgery);
+  assert.equal(F.verifyDomainFacts(completeForgery).issues.some((issue) => issue.code === "facts-rotation-complete"), true);
+  const silentForgery = JSON.parse(JSON.stringify(rotatedBundle));
+  const silentFamily = silentForgery.families.find((family) => family.source === "event");
+  silentFamily.diagnostics = silentFamily.diagnostics.filter((line) => !line.startsWith("rotation:"));
+  silentForgery.factsHash = F.computeFactsHash(silentForgery);
+  assert.equal(F.verifyDomainFacts(silentForgery).issues.some((issue) => issue.code === "facts-rotation-unnamed"), true);
+
+  // ── absence BEFORE reading is `absent`, ⛔ not rotation ────────────────────────────────────
+  // A carrier that is renamed away before the read never existed for this read: it reports
+  // `absent` per carrier and the family reads `absent` (nothing was read at all) — the SAME
+  // filesystem event (a rename) therefore has two distinguishable readings, which is the point.
+  const away = makeWorkspace("repair-rotation-absent");
+  const awayCarrier = GATE_CARRIER(away.root);
+  fs.renameSync(awayCarrier, `${awayCarrier}.gone`);
+  const absentEvent = familyOf(collect(away), "event");
+  assert.equal(absentEvent.window.rotation, null, "a carrier that was never there did not rotate");
+  assert.equal(absentEvent.carriers.find((entry) => entry.carrier === "gate-events").state, "absent");
+  assert.equal(absentEvent.state, "absent", "nothing was read (no lifecycle carrier in this fixture either) ⇒ absent, ⛔ not evaluated-zero");
+  assert.equal(absentEvent.recordCount, null);
+  assert.equal(absentEvent.diagnostics.some((line) => line.startsWith("gate-events:") && line.includes("never wrote")), true);
+});
+
+test("11e (Q5-I5) a gate event on the selected task's LINKED criterion is collected with its association", () => {
+  const ws = makeWorkspace("repair-criterion");
+  const append = (event) => fs.appendFileSync(GATE_CARRIER(ws.root), `${JSON.stringify({
+    pipeline_id: event.item_id, gate: "goal", actor: "criterion", payload: { reason: "criterion failed" }, ...event,
+  })}\n`, "utf8");
+  // The criterion writer's OWN shape: item_id/pipeline_id = the AC id, gate = `goal`.
+  append({ id: "66666666-6666-4666-8666-666666666666", item_id: "AC-9001", verdict: "fail", timestamp: "2026-12-30T10:00:00.000Z" });
+  // …plus a criterion nobody in the selection links, and an unselected task:
+  append({ id: "77777777-7777-4777-8777-777777777777", item_id: "AC-9999", verdict: "fail", timestamp: "2026-12-30T10:05:00.000Z" });
+  append({ id: "88888888-8888-4888-8888-888888888888", item_id: "unselected-task", verdict: "fail", timestamp: "2026-12-30T10:10:00.000Z" });
+
+  const bundle = collect(ws);
+  const event = familyOf(bundle, "event");
+  const criterionEvent = event.items.find((item) => item.itemId === "AC-9001");
+  assert.ok(criterionEvent, "the failing gate on the LINKED criterion is collected");
+  assert.equal(criterionEvent.carrier, "gate-events");
+  assert.equal(criterionEvent.gate, "goal");
+  assert.equal(criterionEvent.verdict, "fail");
+  // AC-9001 is linked by gap-facts-a AND gap-facts-b through their frozen `goal_ac` rows:
+  assert.equal(criterionEvent.association.basis, "linked-criterion");
+  assert.deepEqual(criterionEvent.association.taskIds, ["gap-facts-a", "gap-facts-b"]);
+  assert.deepEqual(criterionEvent.association.chain, ["AC-9001", "GOAL-900"], "the chain that produced the association is auditable");
+  // The direct-task gates are still collected, under their own basis:
+  assert.equal(event.items.some((item) => item.association.basis === "direct-task" && item.itemId === "gap-facts-a"), true);
+  // …and nothing outside the selection leaked in:
+  assert.equal(event.items.some((item) => item.itemId === "AC-9999" || item.itemId === "unselected-task"), false);
+  assert.equal(F.verifyDomainFacts(bundle).state, "ok");
+  // ⛔ a failing gate event never turns into a task status or a goal achieved:
+  const goal = familyOf(bundle, "goal");
+  assert.equal(goal.items.find((item) => item.factId === "AC-9002").status, "active");
+  assert.equal(goal.items.find((item) => item.factId === "AC-9001").status, "achieved", "the GOAL STORE's own status, ⛔ not the gate verdict");
+});
+
+test("11f the legacy driver-log projection is unchanged, and the domain collector still sees the clocks", () => {
+  const ws = makeWorkspace("repair-legacy");
+  const legacy = {
+    ts: "2026-09-01T00:00:00.000Z", task: "gap-facts-a", selector_reason: "old", exit_code: 0, signal: null,
+    wall_clock_ms: 1000, final_state: "completed", failure_reason: null,
+    started_at: "2026-08-31T23:59:00.000Z", ended_at: "2026-09-01T00:00:00.000Z", worker_pid: 7,
+    run_id: "wk-prod-anchor", in_flight_count: 1, timed_out: false, session_id: null,
+    mechanical_fan_in: { outcome: "landed", step: null, reason: null, landedSha: null },
+  };
+  const modern = {
+    ...legacy, ts: "2026-12-30T08:10:00.000Z",
+    started_at: "2026-12-30T08:00:00.000Z", ended_at: "2026-12-30T08:10:00.000Z",
+    dispatched_at: "2026-12-30T08:00:00.000Z", worker_exited_at: "2026-12-30T08:10:00.000Z",
+    fanin_ended_at: "2026-12-30T08:12:00.000Z", lock_acquired_at: "2026-12-30T08:11:00.000Z",
+    suite_started_at: "2026-12-30T08:10:30.000Z", suite_ended_at: "2026-12-30T08:11:30.000Z",
+  };
+  fs.writeFileSync(ATTEMPT_CARRIER(ws.root), `${JSON.stringify(legacy)}\n${JSON.stringify(modern)}\n`, "utf8");
+
+  // The PUBLIC projection is pinned — for the legacy row AND for the row that carries the clocks:
+  const publicRead = OBS.readFanInAttempts(ws.root, {});
+  assert.equal(publicRead.attempts.length, 2);
+  for (const attempt of publicRead.attempts) {
+    assert.deepEqual(Object.keys(attempt), [...OBS.ATTEMPT_PROJECTION_KEYS], "the public attempt key sequence is unchanged");
+  }
+  for (const key of OBS.ATTEMPT_CLOCK_KEYS) assert.equal(key in publicRead.attempts[1], false, `the public projection must not publish ${key}`);
+  // …while a caller that ASKS for the clocks gets the ones the row states (and only those):
+  const clocked = OBS.readFanInAttempts(ws.root, { attemptClocks: true });
+  assert.equal(clocked.attempts[1].dispatched_at, "2026-12-30T08:00:00.000Z");
+  assert.equal(clocked.attempts[1].worker_exited_at, "2026-12-30T08:10:00.000Z");
+  assert.equal(clocked.attempts[1].fanin_ended_at, "2026-12-30T08:12:00.000Z");
+  assert.equal("dispatched_at" in clocked.attempts[0], false, "the LEGACY row states no dispatch instant — the key stays absent, ⛔ never `null`");
+
+  // The DOMAIN facts read the same rows through the same reader and keep the clocks they state:
+  const attemptFamily = familyOf(collect(ws), "attempt");
+  assert.equal(attemptFamily.recordCount, 2);
+  const modernFact = attemptFamily.items.find((item) => item.times.dispatchedAt === "2026-12-30T08:00:00.000Z");
+  assert.ok(modernFact, "the domain collector sees the attempt's own clocks");
+  assert.equal(modernFact.times.processExitedAt, "2026-12-30T08:10:00.000Z");
+  assert.equal(modernFact.times.suiteStartedAt, "2026-12-30T08:10:30.000Z");
+  assert.equal(modernFact.endedAtBasis, "process-exit");
+  const legacyFact = attemptFamily.items.find((item) => item.carrierPosition === 0);
+  assert.equal(legacyFact.times.dispatchedAt, null, "a legacy row carries no clock — 缺值 reads null, ⛔ never fabricated");
+  assert.equal(legacyFact.endedAtBasis, "observation-write", "its only end is the write instant, and the fact says so");
+});
+
 // ══ 10. THE CRITERION ══════════════════════════════════════════════════════════════════════
 
 test("10a scripts/analysis/domain-history-facts.mjs --check exits 0, and an injected control turns it red", () => {
@@ -979,18 +1284,33 @@ test("10a scripts/analysis/domain-history-facts.mjs --check exits 0, and an inje
   const green = run();
   assert.equal(green.status, 0, `the criterion did not pass:\n${green.stdout}\n${green.stderr}`);
   assert.match(green.stdout, /0 failed, 0 not-evaluated/, "every arm must be pass — not-evaluated is not a pass");
-  for (const arm of ["COLLECT-REAL", "PAGES", "TIMES", "IDENTITY", "STATES", "FROZEN", "MODEL-INPUT", "EVIDENCE", "CONTROL-FAMILY-DROPPED", "CONTROL-INVENTED-END"]) {
+  // ── every arm this criterion owns, INCLUDING the six original-scope repairs ────────────────
+  // (an arm that is renamed or silently dropped fails this list rather than shrinking the check)
+  const ARMS = [
+    "IMPORT", "COLLECT-REAL", "COLLECT-LIVE", "PAGES", "TIMES", "IDENTITY", "STATES", "FROZEN",
+    "MODEL-INPUT", "EVIDENCE", "CONTROL-FAMILY-DROPPED", "CONTROL-INVENTED-END", "CONTROL-SPAN-HASH",
+    "CONTROL-UNMATCHED-LINK",
+    "REPAIR-LIFECYCLE", "REPAIR-UTF8", "REPAIR-DERIVED", "REPAIR-ROTATION", "REPAIR-CRITERION-GATE",
+    "REPAIR-LEGACY-PROJECTION",
+  ];
+  for (const arm of ARMS) {
     assert.equal(new RegExp(`\\[pass\\] ${arm}\\b`).test(green.stdout), true, `${arm} is not a passing arm:\n${green.stdout}`);
   }
+  assert.equal(green.stdout.includes("20 passed, 0 failed"), true, `the criterion reported a different arm count:\n${green.stdout.split("\n").slice(-3).join("\n")}`);
   assert.equal(/\[FAIL\]/.test(green.stdout), false, green.stdout);
 
-  // The criterion must be able to FAIL: with one forgery disabled, exactly its own arm turns red.
-  for (const control of ["family-dropped", "span-hash"]) {
+  // The criterion must be able to FAIL: with one probe disabled, exactly its own arm turns red.
+  const CONTROLS = [
+    "family-dropped", "invented-end", "duplicate-identity", "span-hash", "unmatched-link",
+    "lifecycle-blind", "utf8-boundary", "derived-complete", "rotation-hidden", "criterion-gate-blind",
+    "legacy-projection",
+  ];
+  for (const control of CONTROLS) {
     const red = run("--inject-control-failure", control);
     assert.equal(red.status, 1, `--inject-control-failure ${control} did not turn the criterion red:\n${red.stdout}`);
     const failed = red.stdout.split("\n").filter((line) => line.startsWith("[FAIL]"));
-    assert.equal(failed.length, 1, `exactly one arm must be red, saw ${JSON.stringify(failed)}`);
-    assert.match(failed[0], /injected ON PURPOSE/, "the red arm must say the forgery was deliberately disabled");
+    assert.equal(failed.length, 1, `exactly one arm must be red for ${control}, saw ${JSON.stringify(failed)}`);
+    assert.match(failed[0], /injected ON PURPOSE/, `the red arm for ${control} must say the probe was deliberately disabled`);
     assert.equal(red.stdout.includes("passed, 0 failed"), false, "a red criterion must not report zero failures");
   }
 });

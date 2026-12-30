@@ -10,7 +10,12 @@
 // ⛔ IT DOES NOT REIMPLEMENT STORAGE. The families are read through the readers this checkout
 // ALREADY ships:
 //   · goals        — `core/goal-store-reads.ts#createGoalReads` (frontmatter + `statusLog`);
-//   · events       — `.quay/gate-events.jsonl`, the carrier `core/gate-event-store.ts` writes;
+//   · events       — TWO carriers, each named on its own fact: `.quay/gate-events.jsonl` (the
+//                    carrier `core/gate-event-store.ts` writes) AND `.quay/task-status-events.jsonl`
+//                    through `domain/task-status-events.ts#readTaskStatusTransitions` — the same
+//                    reader `quay task log`/`quay task trace` publish, ⛔ not a second parser. A gate
+//                    event may name a TASK or a CRITERION: a criterion event is bound to the frozen
+//                    tasks whose `goal_ac` links it, and the chain that bound it is recorded;
 //   · attempts     — `observation/records.ts#readFanInAttempts` (the ONE reader web/CLI/MCP share);
 //   · commits      — `git log` over the selected workspace's own repository (object SHAs, parents,
 //                    author/committer clocks — read, ⛔ never synthesized);
@@ -47,6 +52,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { spawnSync } from "node:child_process";
 
 import {
@@ -72,6 +78,7 @@ import { sha256Hex } from "../../kernel/sha256.ts";
 import { isPlainRecord } from "../../kernel/plain-record.ts";
 import { readFanInAttempts, type FanInAttempt, type FanInAttemptsResult } from "../../observation/records.ts";
 import { createGoalReads } from "../../core/goal-store-reads.ts";
+import { readTaskStatusTransitions } from "../../domain/task-transition.ts";
 
 // ── identity of the artifact ────────────────────────────────────────────────────────────────
 
@@ -163,17 +170,45 @@ export interface CommitFact extends FactItemBase {
   unmatchedTargets: string[];
 }
 
+/** An event fact. The family has TWO carrier owners, and each fact names which one it came from: a
+ *  gate event (a gate's verdict on a task OR on a criterion) and a task-lifecycle transition (a
+ *  status write recorded by `appendTaskStatusEvent`). ⛔ They are one family because they are read,
+ *  paged, frozen and cited the same way — but a reader can always tell them apart, so 「没有 gate
+ *  事件」 and 「没有生命周期事件」 can never be the same reading. */
 export interface EventFact extends FactItemBase {
   source: "event";
+  carrier: "gate-events" | "task-status-events";
   eventId: string;
-  taskId: string;
-  gate: string;
-  actor: string | null;
-  /** The gate's own verdict word (`pass` / `fail` / …), verbatim. */
+  /** The CARRIER RECORD's own item id: a gate event's `item_id` (a task id OR a criterion id), or a
+   *  transition's task id. ⛔ This is what the carrier names — not necessarily a selected task. */
+  itemId: string;
+  /** Gate events only; null on a lifecycle transition. */
+  gate: string | null;
+  /** The gate's own verdict word (`pass` / `fail` / …), verbatim; null on a lifecycle transition. */
   verdict: string | null;
+  /** Lifecycle only: the transition's own words (`from` → `to`, `kind`), verbatim. */
+  from: string | null;
+  to: string | null;
+  kind: string | null;
+  actor: string | null;
   at: string | null;
   /** The event payload's own `reason`, verbatim, when it carries one. */
   reason: string | null;
+  /** Whether the carrier itself says this record was DERIVED (`git` reconcile) rather than written by
+   *  a live writer. ⛔ An inferred transition is never promoted to a recorded one. */
+  recordSource: "task-status-events" | "git";
+  inferred: boolean;
+  /** HOW this event was bound to the frozen selection — AUDITABLE, and ⛔ never decided by a verdict.
+   *  `direct-task` ⇔ the carrier's own item id IS a selected task; `linked-criterion` ⇔ it names an
+   *  AC that a frozen task row's `goal_ac` links (`chain` names the AC and its goal); `linked-goal` ⇔
+   *  it names the goal those tasks sit under. An event that matches none of these is NOT collected
+   *  (the selection is a selection). */
+  association: {
+    basis: "direct-task" | "linked-criterion" | "linked-goal";
+    targetId: string;
+    taskIds: string[];
+    chain: string[];
+  };
 }
 
 export interface AttemptFact extends FactItemBase {
@@ -265,7 +300,21 @@ export interface FactWindow {
   bytes: number | null;
   /** true ⇔ this read covered the WHOLE carrier (so `recordCount` is the corpus size, not a page's). */
   complete: boolean;
+  /** WHY this window is NOT a complete, stable read — NAMED (null ⇔ `complete`). ⛔ A bare
+   *  `complete: false` would make 「读不全」 indistinguishable from 「读全了」 without saying why
+   *  (硬规则 3b), so every incomplete window carries its own sentence here. */
+  incompleteReason: string | null;
+  /** ROTATION, as its own reading (Q5-I4): the carrier's identity moved under the read —
+   *  `vanished` (the path no longer names a file: renamed/removed), `replaced` (a different
+   *  inode/mtime now lives at the path) or `modified` (same object, size/mtime moved). ⛔ Reported
+   *  INDEPENDENTLY of the family's state: the records that WERE read stay frozen and readable, and
+   *  the uncertainty is this field rather than a rewritten corpus. */
+  rotation: CarrierRotation | null;
 }
+
+/** The named ways a carrier can move under a read. ⛔ Enumerated, never a boolean `rotated`. */
+export const CARRIER_ROTATIONS = ["vanished", "replaced", "modified"] as const;
+export type CarrierRotation = (typeof CARRIER_ROTATIONS)[number];
 
 export interface FactFamilyReading<T extends FactItemBase = DomainFact> {
   source: FactFamily;
@@ -280,6 +329,10 @@ export interface FactFamilyReading<T extends FactItemBase = DomainFact> {
   items: T[];
   /** Where in the carrier the read happened — so 「page」 can never be read as 「corpus」. */
   window: FactWindow;
+  /** The PER-CARRIER readings of a family with more than one owner (the event family reads the gate
+   *  carrier AND the task-lifecycle carrier). Empty for single-carrier families. ⛔ Each entry names
+   *  its own state, because one family-level state cannot say which carrier was absent. */
+  carriers?: FactCarrierReading[];
   observedThrough: string | null;
   generatedAt: string;
   clocks: { event: TemporalReading | null; observed: TemporalReading };
@@ -287,6 +340,23 @@ export interface FactFamilyReading<T extends FactItemBase = DomainFact> {
   registrationId: string;
   /** sha256 over the ordered `[factId, rawHash]` pairs — the family's own content address. */
   familyDigest: string;
+}
+
+/** ONE carrier's own reading inside a multi-carrier family. */
+export interface FactCarrierReading {
+  /** The carrier's SAFE name (`gate-events` / `task-status-events` — ⛔ never a filesystem path). */
+  carrier: string;
+  state: "ok" | "absent" | "read-failed";
+  /** Records this carrier contributed to the family (before any selection filter? NO — after it: the
+   *  number the family actually carries from this carrier). */
+  recordCount: number;
+  /** Lines the carrier held, when the reader states it. */
+  lines: number | null;
+  /** Lines that carried data but could not be read (⇔ `truncated` at family level). */
+  malformedLines: number | null;
+  rotation: CarrierRotation | null;
+  /** Why this carrier could not be read (null ⇔ it was read). */
+  reason: string | null;
 }
 
 export interface DomainFactsBundle {
@@ -318,11 +388,32 @@ export interface FactReaders {
   /** Every goal/criterion record under the workspace's goal store. */
   listGoals: (root: string, goalDir: string | null) => { status: "ok" | "absent" | "read-failed"; items: RawGoalRecord[]; malformed: Array<{ file: string; error: string }>; reason: string | null };
   /** The gate-event carrier, scanned in full (bounded memory, exact counts). */
-  scanGateEvents: (root: string) => { status: "ok" | "absent" | "read-failed"; events: RawGateEvent[]; lines: number; malformedLines: number; bytes: number | null; reason: string | null; rotated: boolean };
-  /** The worker-attempt carrier, through the ONE reader (`readFanInAttempts`). */
+  scanGateEvents: (root: string) => { status: "ok" | "absent" | "read-failed"; events: RawGateEvent[]; lines: number; malformedLines: number; bytes: number | null; reason: string | null; rotation: CarrierRotation | null };
+  /** The TASK-LIFECYCLE carrier (`.quay/task-status-events.jsonl`) through the shipping reader
+   *  (`domain/task-status-events.ts#readTaskStatusTransitions`, the same one `quay task log`/
+   *  `quay task trace` publish). ⛔ No second carrier format and no second parser: the promise here
+   *  is a PROJECTION of that reader's view, nothing more. */
+  readLifecycle: (root: string) => { status: "ok" | "absent" | "read-failed"; transitions: RawLifecycleTransition[]; lines: number | null; corrupt: number; reason: string | null };
+  /** The worker-attempt carrier, through the ONE reader (`readFanInAttempts`), asked for the attempt
+   *  clocks the public projection does not publish. */
   readAttempts: (root: string) => FanInAttemptsResult;
   /** The repository's commit objects. */
   gitLog: (root: string, limit: number | null) => { status: "ok" | "absent" | "read-failed"; commits: RawCommit[]; reason: string | null; bounded: boolean };
+}
+
+/** ONE lifecycle transition, as the shipping reader states it. */
+export interface RawLifecycleTransition {
+  eventId: string | null;
+  order: number;
+  taskId: string;
+  from: string | null;
+  to: string | null;
+  kind: string | null;
+  at: string | null;
+  actor: string | null;
+  reason: string | null;
+  recordSource: "task-status-events" | "git";
+  inferred: boolean;
 }
 
 export interface RawGateEvent {
@@ -411,27 +502,48 @@ export const WORKER_OUTCOME_REL = path.join(".quay", "worker-outcome.jsonl");
  *  when the carrier's size/mtime moved between the open and the close of the read: the window the
  *  caller is told about then never existed as one file, and the reading says so instead of
  *  pretending it read a stable corpus. */
-function scanJsonlLines<T>(file: string, parse: (line: string) => T | null): {
+export interface JsonlScanOptions {
+  /** WITNESS OBSERVATION POINT (Q5-I4). Called after each successful chunk read with the byte count
+   *  consumed so far, so a witness can move the REAL carrier path under a REAL read (a real
+   *  `fs.renameSync`) and then observe the PRODUCTION rotation detection — the final stat — instead
+   *  of injecting a synthetic stat result. ⛔ It observes only: it cannot change what was parsed, and
+   *  the production readers never pass it. */
+  afterChunk?: (bytesRead: number) => void;
+}
+
+/** The collector's JSONL scanner: bounded chunks, one parse per complete line, an explicit rotation
+ *  verdict. Exported because the Q5-I4 witness must drive THIS read (not a re-implementation) while
+ *  a real rename happens under it. */
+export function scanJsonlCarrier<T>(file: string, parse: (line: string) => T | null, options: JsonlScanOptions = {}): {
   status: "ok" | "absent" | "read-failed";
   records: T[];
   lines: number;
   malformedLines: number;
   bytes: number | null;
   reason: string | null;
-  rotated: boolean;
+  rotation: CarrierRotation | null;
 } {
   let fd: number;
   try {
     fd = fs.openSync(file, "r");
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
-    if (code === "ENOENT") return { status: "absent", records: [], lines: 0, malformedLines: 0, bytes: null, reason: null, rotated: false };
-    return { status: "read-failed", records: [], lines: 0, malformedLines: 0, bytes: null, reason: (err as Error)?.message ?? String(err), rotated: false };
+    // ⛔ ABSENCE BEFORE READING is `absent`; a carrier that disappears WHILE reading is `rotation`
+    // (below). Folding the two together would make 「这里从来没有这个承载」 and 「我读的时候它被换掉了」
+    // the same reading — exactly the merge Q5-I4 names.
+    if (code === "ENOENT") return { status: "absent", records: [], lines: 0, malformedLines: 0, bytes: null, reason: null, rotation: null };
+    return { status: "read-failed", records: [], lines: 0, malformedLines: 0, bytes: null, reason: (err as Error)?.message ?? String(err), rotation: null };
   }
   const before = fs.fstatSync(fd);
   const chunk = 1 << 20;
   const buffer = Buffer.allocUnsafe(chunk);
   const records: T[] = [];
+  // ⛔ `StringDecoder`, NOT `buffer.toString("utf8", 0, read)` per chunk: the latter decodes each
+  // 1 MiB slice independently, so a multibyte character straddling the boundary was replaced with
+  // U+FFFD and the event silently read `\uFFFD证失败` where the carrier said `验证失败` (Q5-I2).
+  // The decoder carries the incomplete tail sequence into the NEXT chunk; memory stays bounded
+  // (⛔ this is not a whole-carrier buffer, and ⛔ nothing is replaced or truncated by hand).
+  const decoder = new StringDecoder("utf8");
   let partial = "";
   let lines = 0;
   let malformedLines = 0;
@@ -441,7 +553,8 @@ function scanJsonlLines<T>(file: string, parse: (line: string) => T | null): {
       const read = fs.readSync(fd, buffer, 0, chunk, bytes);
       if (read <= 0) break;
       bytes += read;
-      const text = partial + buffer.toString("utf8", 0, read);
+      options.afterChunk?.(bytes);
+      const text = partial + decoder.write(buffer.subarray(0, read));
       const parts = text.split("\n");
       partial = parts.pop() ?? "";
       for (const line of parts) {
@@ -452,14 +565,15 @@ function scanJsonlLines<T>(file: string, parse: (line: string) => T | null): {
         else records.push(parsed);
       }
     }
-    if (partial.trim() !== "") {
+    const tail = partial + decoder.end();
+    if (tail.trim() !== "") {
       lines += 1;
-      const parsed = parse(partial);
+      const parsed = parse(tail);
       if (parsed === null) malformedLines += 1;
       else records.push(parsed);
     }
   } catch (err) {
-    return { status: "read-failed", records, lines, malformedLines, bytes, reason: (err as Error)?.message ?? String(err), rotated: false };
+    return { status: "read-failed", records, lines, malformedLines, bytes, reason: (err as Error)?.message ?? String(err), rotation: null };
   } finally {
     try {
       fs.closeSync(fd);
@@ -467,17 +581,25 @@ function scanJsonlLines<T>(file: string, parse: (line: string) => T | null): {
       /* the read is what matters; a close failure cannot change what was read */
     }
   }
+  // ── ROTATION, witnessed on the real filesystem path (Q5-I4) ─────────────────────────────────
+  // The scan opened ONE object; this re-stat answers whether that object is still what the path
+  // names. ⛔ A FAILED final stat is not "no rotation" — it is the strongest rotation there is
+  // (the path stopped naming a file: a rename or a removal during the read), which is the case the
+  // old `after !== null && …` expression silently reported as a clean read.
   let after: fs.Stats | null = null;
   try {
     after = fs.statSync(file);
   } catch {
     after = null;
   }
-  const rotated = after !== null && (after.size !== before.size || after.mtimeMs !== before.mtimeMs);
-  return { status: "ok", records, lines, malformedLines, bytes: before.size, reason: null, rotated };
+  let rotation: CarrierRotation | null = null;
+  if (after === null) rotation = "vanished";
+  else if (after.dev !== before.dev || after.ino !== before.ino) rotation = "replaced";
+  else if (after.size !== before.size || after.mtimeMs !== before.mtimeMs) rotation = "modified";
+  return { status: "ok", records, lines, malformedLines, bytes: before.size, reason: null, rotation };
 }
 
-function rawGateEventOf(line: string): RawGateEvent | null {
+export function parseGateEventLine(line: string): RawGateEvent | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);
@@ -497,9 +619,48 @@ function rawGateEventOf(line: string): RawGateEvent | null {
   };
 }
 
+/** The gate-event carrier read: ONE implementation, optionally observed (see `JsonlScanOptions`). */
+export function scanGateEventsFile(root: string, options: JsonlScanOptions = {}): ReturnType<FactReaders["scanGateEvents"]> {
+  const scanned = scanJsonlCarrier(path.join(root, GATE_EVENTS_REL), parseGateEventLine, options);
+  return { status: scanned.status, events: scanned.records, lines: scanned.lines, malformedLines: scanned.malformedLines, bytes: scanned.bytes, reason: scanned.reason, rotation: scanned.rotation };
+}
+
 function defaultScanGateEvents(root: string): ReturnType<FactReaders["scanGateEvents"]> {
-  const scanned = scanJsonlLines(path.join(root, GATE_EVENTS_REL), rawGateEventOf);
-  return { status: scanned.status, events: scanned.records, lines: scanned.lines, malformedLines: scanned.malformedLines, bytes: scanned.bytes, reason: scanned.reason, rotated: scanned.rotated };
+  return scanGateEventsFile(root);
+}
+
+/** The task-lifecycle carrier, PROJECTED from the shipping reader. ⛔ The reader's own three-state
+ *  answer is kept: `exists:false` (the reader's honest 「not there」/「could not be opened」) is
+ *  `absent`, and a corrupt-line count is `corrupt` on `ok` — never folded into one another. */
+function defaultReadLifecycle(root: string): ReturnType<FactReaders["readLifecycle"]> {
+  let read: ReturnType<typeof readTaskStatusTransitions>;
+  try {
+    read = readTaskStatusTransitions(root);
+  } catch (err) {
+    return { status: "read-failed", transitions: [], lines: null, corrupt: 0, reason: `the task-status-events reader refused: ${(err as Error)?.message ?? String(err)}` };
+  }
+  if (!read.carrier.exists) return { status: "absent", transitions: [], lines: 0, corrupt: 0, reason: null };
+  return {
+    status: "ok",
+    lines: read.carrier.lines.length,
+    corrupt: read.corrupt,
+    reason: null,
+    transitions: read.transitions.map((transition) => ({
+      eventId: transition.eventId,
+      order: transition.order,
+      taskId: transition.taskId,
+      from: transition.from,
+      to: transition.to,
+      kind: transition.kind,
+      at: isoOrNull(transition.at),
+      actor: typeof transition.actor === "object" && transition.actor !== null
+        ? (typeof (transition.actor as { id?: unknown }).id === "string" ? String((transition.actor as { id?: unknown }).id) : null)
+        : null,
+      reason: typeof transition.reason === "string" ? transition.reason : null,
+      recordSource: transition.source,
+      inferred: transition.inferred === true,
+    })),
+  };
 }
 
 /** `git log` over the workspace's OWN repository. The format is one record per commit with a field
@@ -547,7 +708,10 @@ function defaultGitLog(root: string, limit: number | null): ReturnType<FactReade
 export const DEFAULT_FACT_READERS: FactReaders = {
   listGoals: defaultListGoals,
   scanGateEvents: defaultScanGateEvents,
-  readAttempts: (root: string) => readFanInAttempts(root, {}),
+  readLifecycle: defaultReadLifecycle,
+  // ⛔ `attemptClocks: true` — the domain facts are the ONE caller that needs the attempt's own
+  // dispatch/exit/fan-in instants, and the public projection deliberately does not carry them.
+  readAttempts: (root: string) => readFanInAttempts(root, { attemptClocks: true }),
   gitLog: defaultGitLog,
 };
 
@@ -586,6 +750,7 @@ function readersOf(ctx: DomainFactContext): FactReaders {
   return {
     listGoals: injected.listGoals ?? DEFAULT_FACT_READERS.listGoals,
     scanGateEvents: injected.scanGateEvents ?? DEFAULT_FACT_READERS.scanGateEvents,
+    readLifecycle: injected.readLifecycle ?? DEFAULT_FACT_READERS.readLifecycle,
     readAttempts: injected.readAttempts ?? DEFAULT_FACT_READERS.readAttempts,
     gitLog: injected.gitLog ?? DEFAULT_FACT_READERS.gitLog,
   };
@@ -615,6 +780,26 @@ function paginate<T>(items: readonly T[], pageSize: number, idOf: (item: T) => s
   return pages;
 }
 
+/** Build a carrier window. ⛔ `complete: false` ALWAYS carries a named reason — an incomplete window
+ *  that does not say why is the 硬规则 3b shape (「读不全」 rendering as a bare false). */
+function windowOf(input: {
+  fromByte?: number;
+  toByte?: number;
+  bytes?: number | null;
+  complete: boolean;
+  incompleteReason?: string;
+  rotation?: CarrierRotation | null;
+}): FactWindow {
+  return {
+    fromByte: input.fromByte ?? 0,
+    toByte: input.toByte ?? 0,
+    bytes: input.bytes ?? null,
+    complete: input.complete,
+    incompleteReason: input.complete ? null : (input.incompleteReason ?? "the read did not cover the whole carrier"),
+    rotation: input.rotation ?? null,
+  };
+}
+
 function familyDigestOf(items: ReadonlyArray<FactItemBase>): string {
   return sha256Hex(canonicalJson(items.map((item) => [item.factId, item.rawHash])));
 }
@@ -633,6 +818,7 @@ function familyReading<T extends FactItemBase>(options: {
   pageSize: number;
   idOf: (item: T) => string;
   window: FactWindow;
+  carriers?: FactCarrierReading[];
   observedThrough: string | null;
   generatedAt: string;
   diagnostics: string[];
@@ -653,6 +839,7 @@ function familyReading<T extends FactItemBase>(options: {
     hasMore: options.recordCount !== null && options.window.complete === false,
     items: options.items,
     window: options.window,
+    ...(options.carriers === undefined ? {} : { carriers: options.carriers }),
     observedThrough: options.observedThrough,
     generatedAt: options.generatedAt,
     clocks: { event: null, observed: observedAt(options.observedThrough ?? null) },
@@ -678,7 +865,7 @@ export function collectGoalFacts(ctx: DomainFactContext): FactFamilyReading<Goal
       items: [],
       pageSize,
       idOf: (item) => item.factId,
-      window: { fromByte: 0, toByte: 0, bytes: null, complete: false },
+      window: windowOf({ complete: false, incompleteReason: "the goal store was not read (see the diagnostic)" }),
       observedThrough: ctx.observedThrough ?? null,
       generatedAt,
       diagnostics: [
@@ -738,7 +925,10 @@ export function collectGoalFacts(ctx: DomainFactContext): FactFamilyReading<Goal
     items,
     pageSize,
     idOf: (item) => item.factId,
-    window: { fromByte: 0, toByte: 0, bytes: null, complete: !truncated },
+    window: windowOf({
+      complete: !truncated,
+      incompleteReason: truncated ? `${read.malformed.length} goal record(s) could not be parsed and are NOT in this reading` : undefined,
+    }),
     observedThrough: ctx.observedThrough ?? null,
     generatedAt,
     diagnostics: truncated && diagnostics.length === 0 ? ["read-partial"] : diagnostics,
@@ -813,7 +1003,7 @@ export function collectCommitFacts(ctx: DomainFactContext): FactFamilyReading<Co
       items: [],
       pageSize,
       idOf: (item) => item.factId,
-      window: { fromByte: 0, toByte: 0, bytes: null, complete: false },
+      window: windowOf({ complete: false, incompleteReason: "the repository history was not read (see the diagnostic)" }),
       observedThrough: ctx.observedThrough ?? null,
       generatedAt,
       diagnostics: [
@@ -867,84 +1057,253 @@ export function collectCommitFacts(ctx: DomainFactContext): FactFamilyReading<Co
     items,
     pageSize,
     idOf: (item) => item.factId,
-    window: { fromByte: 0, toByte: 0, bytes: null, complete: !bounded },
+    window: windowOf({
+      complete: !bounded,
+      incompleteReason: bounded ? `commitLimit=${String(limit)} stopped the walk: older commit objects were NOT read` : undefined,
+    }),
     observedThrough: ctx.observedThrough ?? null,
     generatedAt,
     diagnostics: bounded && diagnostics.length === 0 ? ["read-bounded"] : diagnostics,
   });
 }
 
-// ── event facts (the gate-event carrier) ──────────────────────────────────────────────────
+// ── event facts (the gate carrier AND the task-lifecycle carrier) ─────────────────────────
+
+/** The per-task lengths of the two association maps the selection builds:
+ *    `byAc[<AC id>]`   ⇐ every frozen task row whose `goal_ac` names that criterion;
+ *    `byGoal[<goal id>]` ⇐ the same tasks, attributed to the goal that criterion sits under.
+ *  ⛔ Nothing is inferred from an event's verdict: the association is the FROZEN SELECTION's own
+ *  link, and an event that matches neither map is simply not in this corpus. */
+interface EventAssociationMaps {
+  selected: Set<string>;
+  byAc: Map<string, string[]>;
+  byGoal: Map<string, string[]>;
+  criterionGoal: Map<string, string>;
+}
+
+function eventAssociationMaps(ctx: DomainFactContext): EventAssociationMaps {
+  const selected = new Set(ctx.selectedTaskIds);
+  const byAc = new Map<string, string[]>();
+  const byGoal = new Map<string, string[]>();
+  const criterionGoal = new Map<string, string>();
+  const goals = readersOf(ctx).listGoals(ctx.root, ctx.goalDir ?? null);
+  if (goals.status === "ok") {
+    for (const record of goals.items) {
+      if (record.kind === "criterion" || record.id.startsWith("AC-")) {
+        if (record.parentGoal !== null) criterionGoal.set(record.id, record.parentGoal);
+      }
+    }
+  }
+  const push = (map: Map<string, string[]>, key: string, taskId: string) => {
+    const list = map.get(key) ?? [];
+    if (!list.includes(taskId)) list.push(taskId);
+    map.set(key, list);
+  };
+  for (const link of ctx.taskGoalLinks ?? []) {
+    if (!selected.has(link.taskId)) continue;
+    push(byAc, link.acId, link.taskId);
+    // A `goal_ac` that names a GOAL directly (not a criterion) is a goal link, not a criterion link.
+    if (link.acId.startsWith("GOAL-")) {
+      push(byGoal, link.acId, link.taskId);
+      continue;
+    }
+    const goal = criterionGoal.get(link.acId);
+    if (goal !== undefined) push(byGoal, goal, link.taskId);
+  }
+  for (const list of [...byAc.values(), ...byGoal.values()]) list.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return { selected, byAc, byGoal, criterionGoal };
+}
+
+/** Bind one carrier item id to the frozen selection, or null when it names nothing selected. */
+function associationFor(maps: EventAssociationMaps, itemId: string): EventFact["association"] | null {
+  if (maps.selected.has(itemId)) return { basis: "direct-task", targetId: itemId, taskIds: [itemId], chain: [itemId] };
+  const acTasks = maps.byAc.get(itemId);
+  if (acTasks !== undefined && acTasks.length > 0) {
+    const goal = maps.criterionGoal.get(itemId);
+    return { basis: "linked-criterion", targetId: itemId, taskIds: [...acTasks], chain: goal === undefined ? [itemId] : [itemId, goal] };
+  }
+  const goalTasks = maps.byGoal.get(itemId);
+  if (goalTasks !== undefined && goalTasks.length > 0) {
+    return { basis: "linked-goal", targetId: itemId, taskIds: [...goalTasks], chain: [itemId] };
+  }
+  return null;
+}
 
 export function collectEventFacts(ctx: DomainFactContext): FactFamilyReading<EventFact> {
   const pageSize = pageSizeOf(ctx);
   const generatedAt = (ctx.now ?? (() => new Date()))().toISOString();
-  const read = readersOf(ctx).scanGateEvents(ctx.root);
-  if (read.status !== "ok") {
-    return familyReading<EventFact>({
-      source: "event",
-      state: read.status === "absent" ? "absent" : "read-failed",
-      recordCount: null,
-      omitted: null,
-      items: [],
-      pageSize,
-      idOf: (item) => item.factId,
-      window: { fromByte: 0, toByte: 0, bytes: read.bytes, complete: false },
-      observedThrough: ctx.observedThrough ?? null,
-      generatedAt,
-      diagnostics: [
-        read.status === "absent"
-          ? `event: this workspace never wrote ${GATE_EVENTS_REL} — \`absent\` (a real 「没有事件」), ⛔ not \`evaluated-zero\``
-          : `event: ${GATE_EVENTS_REL} could not be read: ${read.reason ?? "unknown error"}`,
-      ],
-    });
+  const readers = readersOf(ctx);
+  const maps = eventAssociationMaps(ctx);
+  const diagnostics: string[] = [];
+  const carriers: FactCarrierReading[] = [];
+  const items: EventFact[] = [];
+
+  // ── carrier 1: gate events (`.quay/gate-events.jsonl`) ────────────────────────────────────
+  const gate = readers.scanGateEvents(ctx.root);
+  const gateItems: EventFact[] = [];
+  if (gate.status === "ok") {
+    for (const event of gate.events) {
+      const association = associationFor(maps, event.itemId);
+      if (association === null) continue;
+      const factId = `gate-${event.id}`;
+      const frozen = rawOf({
+        factId,
+        carrier: "gate-events",
+        itemId: event.itemId,
+        gate: event.gate,
+        verdict: event.verdict,
+        at: event.timestamp,
+        reason: event.reason,
+        basis: association.basis,
+        taskIds: association.taskIds,
+        chain: association.chain,
+      });
+      gateItems.push({
+        factId,
+        source: "event",
+        raw: frozen.raw,
+        rawHash: frozen.rawHash,
+        observedAt: observedAt(ctx.observedThrough ?? null),
+        authority: "collector",
+        carrier: "gate-events",
+        eventId: event.id,
+        itemId: event.itemId,
+        gate: event.gate,
+        verdict: event.verdict,
+        from: null,
+        to: null,
+        kind: null,
+        actor: event.actor,
+        at: event.timestamp,
+        reason: event.reason,
+        recordSource: "task-status-events",
+        inferred: false,
+        association,
+      });
+    }
+    diagnostics.push(`scan: ${gate.lines} carrier line(s) read from ${GATE_EVENTS_REL}, ${gateItems.length} matched the frozen selection (${gate.events.length} parseable gate event(s)${gate.malformedLines > 0 ? `, ${gate.malformedLines} malformed line(s)` : ""}) — matching covers the selected tasks AND the AC/goal ids their frozen rows link (Q5-I5)`);
   }
-  const selected = new Set(ctx.selectedTaskIds);
-  const matched = read.events.filter((event) => selected.has(event.itemId));
-  const items: EventFact[] = matched.map((event) => {
-    const frozen = rawOf({
-      factId: event.id,
-      taskId: event.itemId,
-      gate: event.gate,
-      verdict: event.verdict,
-      at: event.timestamp,
-      reason: event.reason,
-    });
-    return {
-      factId: event.id,
-      source: "event",
-      raw: frozen.raw,
-      rawHash: frozen.rawHash,
-      observedAt: observedAt(ctx.observedThrough ?? null),
-      authority: "collector",
-      eventId: event.id,
-      taskId: event.itemId,
-      gate: event.gate,
-      actor: event.actor,
-      verdict: event.verdict,
-      at: event.timestamp,
-      reason: event.reason,
-    };
+  carriers.push({
+    carrier: "gate-events",
+    state: gate.status,
+    recordCount: gateItems.length,
+    lines: gate.status === "ok" ? gate.lines : null,
+    malformedLines: gate.status === "ok" ? gate.malformedLines : null,
+    rotation: gate.rotation,
+    reason: gate.status === "ok" ? null : gate.status === "absent" ? null : gate.reason,
   });
+  if (gate.status === "absent") {
+    diagnostics.push(`gate-events: this workspace never wrote ${GATE_EVENTS_REL} — that carrier is \`absent\` (「没有 gate 事件」), ⛔ not \`evaluated-zero\``);
+  } else if (gate.status === "read-failed") {
+    diagnostics.push(`gate-events: ${GATE_EVENTS_REL} could not be read: ${gate.reason ?? "unknown error"}`);
+  }
+  if (gate.status === "ok" && gate.rotation !== null) diagnostics.push(`rotation: ${GATE_EVENTS_REL} moved under the read (${gate.rotation}) — the records read are kept, and this window is NOT one stable file`);
+  if (gate.status === "ok" && gate.malformedLines > 0) diagnostics.push(`read-partial: ${gate.malformedLines} malformed line(s) in ${GATE_EVENTS_REL} are NOT in this reading`);
+
+  // ── carrier 2: task-lifecycle transitions (`.quay/task-status-events.jsonl`) ───────────────
+  // ⛔ THE SUPPORTED READER (`readTaskStatusTransitions`), not a private parse of the carrier: a
+  // selected task's REAL todo→ready transition, written by `appendTaskStatusEvent`, is the history
+  // this family was blind to (Q5-I1 — it read only the gate carrier and reported `absent`).
+  const lifecycle = readers.readLifecycle(ctx.root);
+  const lifecycleItems: EventFact[] = [];
+  if (lifecycle.status === "ok") {
+    for (const transition of lifecycle.transitions) {
+      if (!maps.selected.has(transition.taskId)) continue;
+      const factId = `lifecycle-${transition.eventId ?? `pos${transition.order}`}`;
+      const association: EventFact["association"] = { basis: "direct-task", targetId: transition.taskId, taskIds: [transition.taskId], chain: [transition.taskId] };
+      const frozen = rawOf({
+        factId,
+        carrier: "task-status-events",
+        itemId: transition.taskId,
+        from: transition.from,
+        to: transition.to,
+        kind: transition.kind,
+        at: transition.at,
+        reason: transition.reason,
+        recordSource: transition.recordSource,
+        inferred: transition.inferred,
+        basis: association.basis,
+        taskIds: association.taskIds,
+      });
+      lifecycleItems.push({
+        factId,
+        source: "event",
+        raw: frozen.raw,
+        rawHash: frozen.rawHash,
+        observedAt: observedAt(ctx.observedThrough ?? null),
+        authority: "collector",
+        carrier: "task-status-events",
+        eventId: transition.eventId ?? `pos${transition.order}`,
+        itemId: transition.taskId,
+        gate: null,
+        verdict: null,
+        from: transition.from,
+        to: transition.to,
+        kind: transition.kind,
+        actor: transition.actor,
+        at: transition.at,
+        reason: transition.reason,
+        recordSource: transition.recordSource,
+        inferred: transition.inferred,
+        association,
+      });
+    }
+    diagnostics.push(`lifecycle: ${lifecycle.lines ?? 0} carrier line(s) read from task-status-events, ${lifecycleItems.length} transition(s) of a selected task kept (${lifecycle.transitions.length} transition(s) in total${lifecycle.corrupt > 0 ? `, ${lifecycle.corrupt} corrupt line(s)` : ""}) via the shipping reader readTaskStatusTransitions`);
+  }
+  carriers.push({
+    carrier: "task-status-events",
+    state: lifecycle.status,
+    recordCount: lifecycleItems.length,
+    lines: lifecycle.lines,
+    malformedLines: lifecycle.status === "ok" ? lifecycle.corrupt : null,
+    rotation: null,
+    reason: lifecycle.status === "ok" ? null : lifecycle.status === "absent" ? null : lifecycle.reason,
+  });
+  if (lifecycle.status === "absent") {
+    diagnostics.push("task-status-events: this workspace never wrote the lifecycle carrier — that carrier is `absent` (「没有生命周期记录」), ⛔ not `evaluated-zero`");
+  } else if (lifecycle.status === "read-failed") {
+    diagnostics.push(`task-status-events: the lifecycle carrier could not be read: ${lifecycle.reason ?? "unknown error"}`);
+  }
+  if (lifecycle.status === "ok" && lifecycle.corrupt > 0) diagnostics.push(`read-partial: ${lifecycle.corrupt} corrupt line(s) in task-status-events are NOT in this reading`);
+
+  items.push(...gateItems, ...lifecycleItems);
   items.sort((a, b) => (a.factId < b.factId ? -1 : a.factId > b.factId ? 1 : 0));
-  const diagnostics: string[] = [
-    `scan: ${read.lines} carrier line(s) read from ${GATE_EVENTS_REL}, ${matched.length} matched the frozen selection (${read.events.length} parseable event(s) in total${read.malformedLines > 0 ? `, ${read.malformedLines} malformed line(s)` : ""})`,
-  ];
-  if (read.malformedLines > 0) diagnostics.push(`read-partial: ${read.malformedLines} malformed line(s) in ${GATE_EVENTS_REL} are NOT in this reading`);
-  if (read.rotated) diagnostics.push(`rotation: ${GATE_EVENTS_REL} changed size/mtime during the read — the scanned window is not one stable file`);
+
+  // ── the family's OWN state: 「did this reading produce records」 ────────────────────────────
+  // A carrier that could not be read does NOT erase the records another carrier yielded; it is
+  // named here (`carriers[]`) and in the diagnostics, and it keeps the window incomplete (⛔ a
+  // read-failed/torn sibling never becomes `complete: true`).
+  const failedCarriers = carriers.filter((carrier) => carrier.state === "read-failed");
+  const readableCarriers = carriers.filter((carrier) => carrier.state === "ok");
+  const malformedTotal = carriers.reduce((sum, carrier) => sum + (carrier.malformedLines ?? 0), 0);
+  const rotation = carriers.find((carrier) => carrier.rotation !== null)?.rotation ?? null;
   let state: SourceState;
-  if (read.rotated) state = "rotation";
-  else if (read.malformedLines > 0) state = "truncated";
+  if (readableCarriers.length === 0) state = failedCarriers.length > 0 ? "read-failed" : "absent";
+  else if (malformedTotal > 0) state = "truncated";
   else state = items.length === 0 ? "evaluated-zero" : "evaluated-nonzero";
+
+  const incompleteReasons: string[] = [];
+  if (failedCarriers.length > 0) incompleteReasons.push(`${failedCarriers.map((carrier) => carrier.carrier).join("+")} could not be read`);
+  if (malformedTotal > 0) incompleteReasons.push(`${malformedTotal} unreadable line(s) in the carriers`);
+  if (rotation !== null) incompleteReasons.push(`the gate carrier moved under the read (${rotation})`);
+  const bytes = gate.status === "ok" ? gate.bytes : null;
+
   return familyReading<EventFact>({
     source: "event",
     state,
-    recordCount: items.length,
-    omitted: state === "truncated" ? read.malformedLines : null,
-    items,
+    recordCount: state === "absent" || state === "read-failed" ? null : items.length,
+    omitted: state === "truncated" ? malformedTotal : null,
+    items: state === "absent" || state === "read-failed" ? [] : items,
     pageSize,
     idOf: (item) => item.factId,
-    window: { fromByte: 0, toByte: read.bytes ?? 0, bytes: read.bytes, complete: !read.rotated && read.malformedLines === 0 },
+    window: windowOf({
+      toByte: bytes ?? 0,
+      bytes,
+      complete: incompleteReasons.length === 0,
+      incompleteReason: incompleteReasons.join("; ") || undefined,
+      rotation,
+    }),
+    carriers,
     observedThrough: ctx.observedThrough ?? null,
     generatedAt,
     diagnostics,
@@ -998,7 +1357,7 @@ export function collectAttemptFacts(ctx: DomainFactContext): FactFamilyReading<A
       items: [],
       pageSize,
       idOf: (item) => item.factId,
-      window: { fromByte: 0, toByte: 0, bytes: null, complete: false },
+      window: windowOf({ complete: false, incompleteReason: "the attempt carrier was not read (see the diagnostic)" }),
       observedThrough: ctx.observedThrough ?? null,
       generatedAt,
       diagnostics: [
@@ -1105,10 +1464,16 @@ export function collectAttemptFacts(ctx: DomainFactContext): FactFamilyReading<A
   ];
   if (read.status === "malformed-lines") diagnostics.push(`read-partial: ${read.malformedLines} malformed line(s) in ${WORKER_OUTCOME_REL} are NOT in this reading`);
   if (duplicates > 0) diagnostics.push(`duplicate-identity: ${duplicates} attempt record(s) share an identity — the carrier is inconsistent and this reading names it rather than merging them`);
-  let state: SourceState;
-  if (duplicates > 0) state = "rotation";
-  else if (read.status === "malformed-lines") state = "truncated";
-  else state = items.length === 0 ? "evaluated-zero" : "evaluated-nonzero";
+  // ⛔ `duplicates` does NOT become the family's state: the records WERE read and are kept, so the
+  // state stays an evaluated one and the inconsistency is a NAMED incompleteness of the window
+  // (a `rotation` state would carry no items at all, and would hide the very records that prove it).
+  const malformed = read.status === "malformed-lines";
+  const boundedWindow = read.window?.truncated === true;
+  const incompleteReasons: string[] = [];
+  if (malformed) incompleteReasons.push(`${read.malformedLines} unreadable line(s) in ${WORKER_OUTCOME_REL}`);
+  if (boundedWindow) incompleteReasons.push(`the read covered bytes ${read.window.fromByte}..${read.window.toByte} only (a TAIL WINDOW, not the whole carrier)`);
+  if (duplicates > 0) incompleteReasons.push(`${duplicates} duplicate attempt identity(ies)`);
+  const state: SourceState = malformed ? "truncated" : items.length === 0 ? "evaluated-zero" : "evaluated-nonzero";
   return familyReading<AttemptFact>({
     source: "attempt",
     state,
@@ -1117,7 +1482,12 @@ export function collectAttemptFacts(ctx: DomainFactContext): FactFamilyReading<A
     items,
     pageSize,
     idOf: (item) => item.factId,
-    window: { fromByte: 0, toByte: read.window?.toByte ?? 0, bytes: read.window?.toByte ?? null, complete: read.window?.truncated !== true && read.status === "ok" },
+    window: windowOf({
+      toByte: read.window?.toByte ?? 0,
+      bytes: read.window?.toByte ?? null,
+      complete: incompleteReasons.length === 0,
+      incompleteReason: incompleteReasons.join("; ") || undefined,
+    }),
     observedThrough: ctx.observedThrough ?? null,
     generatedAt,
     diagnostics,
@@ -1164,26 +1534,44 @@ export function collectSessionRefFacts(ctx: DomainFactContext, attempts: FactFam
       items: [],
       pageSize,
       idOf: (item) => item.factId,
-      window: { fromByte: 0, toByte: 0, bytes: null, complete: false },
+      window: windowOf({ complete: false, incompleteReason: `the attempt family reads ${attempts.state}, so no session reference can be derived at all` }),
       observedThrough: ctx.observedThrough ?? null,
       generatedAt,
       diagnostics: [`session-ref: the attempt family reads ${attempts.state}, so no session reference can be derived from it`],
     });
   }
+  // ── UPSTREAM INCOMPLETENESS IS INHERITED (Q5-I3) ─────────────────────────────────────────────
+  // A derived family can never be MORE complete than the family it is derived from. The old reading
+  // said `complete: true` over a parsed attempt set whose carrier had torn lines, so a session
+  // reference that really exists could be hidden behind a claimed-complete coverage (one valid
+  // attempt + one torn row read as 「1 session, complete」).
+  // `omitted` counts the UPSTREAM ROWS that could not be read — ⛔ NOT a count of distinct sessions
+  // missed (a torn row may carry no session at all): the diagnostic says which quantity this is.
+  const upstreamOmitted = typeof attempts.omitted === "number" && attempts.omitted > 0 ? attempts.omitted : null;
+  const upstreamIncomplete = attempts.window?.complete === false || attempts.state === "truncated";
+  const upstreamTruncated = attempts.state === "truncated" && upstreamOmitted !== null;
+  const state: SourceState = upstreamTruncated ? "truncated" : items.length === 0 ? "evaluated-zero" : "evaluated-nonzero";
+  const diagnostics = [
+    `opaque: ${items.length} known scope-qualified session reference(s) derived as sha256(scope NUL id)[0..32); ⛔ no session content, message text or UI id is read or emitted`,
+  ];
+  if (upstreamIncomplete) {
+    diagnostics.push(`derived-incomplete: the attempt family reads ${attempts.state} with window.complete=${String(attempts.window?.complete)}${upstreamOmitted !== null ? ` and omitted=${upstreamOmitted} unreadable upstream row(s)` : ""} — this reading is a LOWER BOUND on the session references that exist${upstreamOmitted !== null ? `, and its omitted count names upstream ROWS, ⛔ not distinct sessions` : ", and no distinct-session omission count can be known"}`);
+  }
   return familyReading<SessionRefFact>({
     source: "session-ref",
-    state: items.length === 0 ? "evaluated-zero" : "evaluated-nonzero",
+    state,
     recordCount: items.length,
-    omitted: null,
+    omitted: upstreamTruncated ? upstreamOmitted : null,
     items,
     pageSize,
     idOf: (item) => item.factId,
-    window: { fromByte: 0, toByte: 0, bytes: null, complete: true },
+    window: windowOf({
+      complete: !upstreamIncomplete,
+      incompleteReason: upstreamIncomplete ? "the attempt set this family is derived from is itself incomplete" : undefined,
+    }),
     observedThrough: ctx.observedThrough ?? null,
     generatedAt,
-    diagnostics: [
-      `opaque: ${items.length} scope-qualified session reference(s) derived as sha256(scope NUL id)[0..32); ⛔ no session content, message text or UI id is read or emitted`,
-    ],
+    diagnostics,
   });
 }
 
@@ -1280,7 +1668,7 @@ export function collectDomainFacts(ctx: DomainFactContext): DomainFactsBundle {
         pages: [],
         hasMore: false,
         items: [],
-        window: { fromByte: 0, toByte: 0, bytes: null, complete: false },
+        window: windowOf({ complete: false, incompleteReason: "the collector produced no reading for this family" }),
         observedThrough: ctx.observedThrough ?? null,
         generatedAt: (ctx.now ?? (() => new Date()))().toISOString(),
         clocks: { event: null, observed: observedAt(ctx.observedThrough ?? null) },
@@ -1376,8 +1764,14 @@ export function verifyDomainFacts(input: unknown): FactVerification {
       if (pageTotal !== family.items.length) {
         issues.push({ code: "facts-page-mismatch", path: `${at}.pages`, message: `the pages total ${pageTotal} but ${family.items.length} item(s) are retained` });
       }
+      // An INCOMPLETE window must SAY WHY. `truncated` is one such reason (a counted stop); the other
+      // is a named `incompleteReason` — a rotated carrier, an unreadable sibling carrier, a duplicate
+      // identity. ⛔ A bare `complete: false` would render 「读不全」 exactly like a missing field.
       if (family.window && family.window.complete !== true && family.state !== "truncated") {
-        issues.push({ code: "facts-window-not-truncated", path: `${at}.window`, message: "a read that did not cover the whole carrier may not report an evaluated state — a bounded page is not a bounded corpus" });
+        const named = typeof family.window.incompleteReason === "string" && family.window.incompleteReason.trim() !== "";
+        if (!named) {
+          issues.push({ code: "facts-window-not-truncated", path: `${at}.window`, message: "a read that did not cover the whole carrier may not report an evaluated state WITHOUT naming why — a bounded page is not a bounded corpus" });
+        }
       }
     } else {
       if (family.recordCount !== null) issues.push({ code: "facts-unevaluated-with-count", path: `${at}.recordCount`, message: `state=${family.state} must carry recordCount=null` });
@@ -1386,6 +1780,30 @@ export function verifyDomainFacts(input: unknown): FactVerification {
     }
     if (truncated && !(typeof family.omitted === "number" && family.omitted > 0)) {
       issues.push({ code: "facts-truncated-without-omitted", path: `${at}.omitted`, message: "state=truncated requires omitted > 0 — what was not read must be counted" });
+    }
+    // ── ROTATION IS ITS OWN READING (Q5-I4) ───────────────────────────────────────────────────
+    // A carrier that moved under the read keeps its readable records, so the rotation cannot live in
+    // the family's state (an unevaluated state carries no items). It must instead be DISCLOSED: an
+    // incomplete window AND a diagnostic that names the rotation. A bundle that read a renamed
+    // carrier and reported a clean, complete success is refused by name.
+    const windowRotation = family.window?.rotation ?? null;
+    if (windowRotation !== null) {
+      if (!(CARRIER_ROTATIONS as readonly string[]).includes(windowRotation)) {
+        issues.push({ code: "facts-rotation-unknown", path: `${at}.window.rotation`, message: `${JSON.stringify(windowRotation)} is not one of ${JSON.stringify(CARRIER_ROTATIONS)}` });
+      }
+      if (family.window?.complete !== false) {
+        issues.push({ code: "facts-rotation-complete", path: `${at}.window.complete`, message: "a carrier that rotated under the read cannot be a COMPLETE window — the records are kept, the completeness is not claimed" });
+      }
+      if (!Array.isArray(family.diagnostics) || !family.diagnostics.some((line) => line.startsWith("rotation:"))) {
+        issues.push({ code: "facts-rotation-unnamed", path: `${at}.diagnostics`, message: "a rotated carrier must be named in a `rotation:` diagnostic — an undisclosed rotation reads exactly like a stable corpus" });
+      }
+    }
+    // ── A DERIVED FAMILY IS NEVER MORE COMPLETE THAN ITS SOURCE (Q5-I3) ───────────────────────
+    const attemptsFamily = Array.isArray(bundle.families) ? bundle.families.find((entry) => entry.source === "attempt") : undefined;
+    if (family.source === "session-ref" && family.recordCount !== null && attemptsFamily !== undefined) {
+      if (attemptsFamily.window?.complete !== true && family.window?.complete === true) {
+        issues.push({ code: "facts-derived-coverage-complete", path: `${at}.window.complete`, message: "the session-reference family claims a COMPLETE window while the attempt family it is derived from did not — a derived reading can only inherit LESS completeness, never manufacture it" });
+      }
     }
     // ── THE CLOCKS AND THE LINKS ARE RE-DERIVED, NOT TRUSTED ────────────────────────────────
     // An interval end that is not the instant the record states is an INVENTED end; an attempt that
@@ -1421,6 +1839,31 @@ export function verifyDomainFacts(input: unknown): FactVerification {
         for (const link of (item as GoalFact).taskLinks) {
           if (!selected.has(link.taskId)) {
             issues.push({ code: "facts-link-target-unmatched", path: `${itemAt}.taskLinks`, message: `the goal record links task ${JSON.stringify(link.taskId)}, which is NOT in the frozen selection` });
+          }
+        }
+      }
+      if (family.source === "event") {
+        // An event's ASSOCIATION is re-derived against the frozen selection: every task it claims
+        // must be a selected row, the direct-task basis must name that task itself, and a
+        // criterion/goal association must carry the chain that produced it. ⛔ A verdict plays no
+        // part in any of this — an association is the selection's link, never an inference.
+        const event = item as EventFact;
+        if (event.carrier !== "gate-events" && event.carrier !== "task-status-events") {
+          issues.push({ code: "facts-event-carrier-unknown", path: `${itemAt}.carrier`, message: `${JSON.stringify(event.carrier)} is neither a gate-event nor a lifecycle carrier` });
+        }
+        if (!Array.isArray(event.association?.taskIds) || event.association.taskIds.length === 0) {
+          issues.push({ code: "facts-event-unassociated", path: `${itemAt}.association`, message: "an event fact must name at least one selected task — an unbound event is not in this corpus" });
+        } else {
+          for (const taskId of event.association.taskIds) {
+            if (!selected.has(taskId)) {
+              issues.push({ code: "facts-link-target-unmatched", path: `${itemAt}.association.taskIds`, message: `the event is associated with task ${JSON.stringify(taskId)}, which is NOT in the frozen selection` });
+            }
+          }
+          if (event.association.basis === "direct-task" && !(event.association.taskIds.length === 1 && event.association.taskIds[0] === event.association.targetId)) {
+            issues.push({ code: "facts-event-association-inconsistent", path: `${itemAt}.association`, message: `a direct-task association must name the carrier's own item id ${JSON.stringify(event.association.targetId)} and nothing else` });
+          }
+          if ((event.association.basis === "linked-criterion" || event.association.basis === "linked-goal") && !(Array.isArray(event.association.chain) && event.association.chain.length > 0)) {
+            issues.push({ code: "facts-event-association-inconsistent", path: `${itemAt}.association.chain`, message: `a ${event.association.basis} association must carry the id chain that produced it (${JSON.stringify(event.association.chain)})` });
           }
         }
       }

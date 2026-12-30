@@ -754,12 +754,32 @@ function factMechanicalItems(facts: DomainFactsBundle | null, scope: string, obs
         }
       } else if (item.source === "event") {
         const event = item as EventFact;
+        if (event.carrier === "task-status-events") {
+          // A LIFECYCLE TRANSITION is a recorded fact about a status write — ⛔ not an open problem
+          // (a task that moved todo→ready is not 「something went wrong」) and ⛔ not an acceptance.
+          // It is reported as the relation it is: this event's own bytes are the evidence.
+          for (const taskId of event.association.taskIds) {
+            relationsAll.push({
+              relationId: `rel:fact:event:${event.eventId}:${taskId}`,
+              kind: "task-lifecycle-transition",
+              direction: "forward",
+              from: factSubject(event),
+              to: taskSubject(taskId),
+              labels: [],
+              note: `the lifecycle carrier records ${event.from ?? "unknown"}→${event.to ?? "unknown"} (kind ${event.kind ?? "unknown"}) at ${event.at ?? "an unstated instant"} source=${event.recordSource}${event.inferred ? " (INFERRED from the status line a commit carries)" : ""}; ⛔ a recorded transition is NOT an acceptance and does not make the task done`,
+              evidenceType: "mechanical",
+              provenance: mechanicalProvenance("event"),
+              evidence: [factEvidence(event, scope, observedAt)],
+            });
+          }
+          continue;
+        }
         if ((event.verdict ?? "").toLowerCase() !== "pass") {
           openAll.push({
             openItemId: `open:fact:event:${event.eventId}`,
             subject: factSubject(event),
             kind: "gate-event-not-pass",
-            question: `gate ${event.gate} on ${event.taskId} recorded verdict=${JSON.stringify(event.verdict)} at ${event.at ?? "an unstated instant"}.`,
+            question: `gate ${event.gate} on ${event.association.targetId} (association ${event.association.basis}) recorded verdict=${JSON.stringify(event.verdict)} at ${event.at ?? "an unstated instant"}.`,
             reason: event.reason,
             category: "mechanical",
             status: "open",

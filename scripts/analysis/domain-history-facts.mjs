@@ -40,6 +40,39 @@
 //                    `facts-duplicate-identity`; an edited raw span → `facts-raw-hash-mismatch`; a
 //                    commit link naming a task outside the selection → `facts-link-target-unmatched`).
 //
+// ── THE ORIGINAL-SCOPE REPAIR ARMS (the second Q5 pass) ────────────────────────────────────────
+// The first implementation passed every arm above and still had six concrete defects. These six arms
+// exercise the SHIPPING readers and the PRODUCTION path on REAL carriers, so each defect is a
+// behavioural red rather than a source token:
+//
+//   REPAIR-LIFECYCLE   a REAL `appendTaskStatusEvent` todo→ready write by a selected task enters the
+//                      frozen facts (from/to/kind/at + direct-task association), the unselected
+//                      task's transition stays out, and the absent gate carrier is named per carrier
+//                      (Q5-I1: the collector read only `.quay/gate-events.jsonl`);
+//   REPAIR-UTF8        a reason `验证失败` whose first multibyte character starts at byte 1048575
+//                      (straddling the 1 MiB read boundary) AND at 1048576 reads exactly as the
+//                      public reader does — no U+FFFD, hashes re-derive (Q5-I2: per-chunk
+//                      `toString("utf8")` replaced the half character);
+//   REPAIR-DERIVED     one valid attempt + one torn line ⇒ the derived session-reference family is
+//                      `truncated`, its window NOT complete, the unreadable upstream ROW counted and
+//                      named; claiming complete coverage is `facts-derived-coverage-complete`;
+//                      repairing the row exposes the second session reference (Q5-I3: `complete:true`
+//                      was reported over an incomplete source);
+//   REPAIR-ROTATION    an UNCHANGED carrier stays complete with `rotation: null`; a REAL
+//                      `fs.renameSync` under a REAL read is `vanished`, with the readable facts kept
+//                      and the rotation named; blessing it complete or erasing the diagnostic is
+//                      refused; a carrier renamed away BEFORE the read stays `absent` (Q5-I4: a
+//                      failed final stat read as a clean success);
+//   REPAIR-CRITERION-GATE  a criterion-writer gate event (`item_id`/`pipeline_id` = the AC id, gate
+//                      `goal`) is collected through the frozen task→AC link with an auditable chain,
+//                      direct-task gates survive, unlinked/outside events stay out, and ⛔ no task or
+//                      goal state is inferred from a verdict (Q5-I5: matching used task ids only);
+//   REPAIR-LEGACY-PROJECTION  the PUBLIC `driver log` attempt projection is exactly
+//                      21 keys for a legacy row AND for a row that carries the attempt clocks, while
+//                      the domain collector reads those clocks from the SAME rows — both arms of the
+//                      legacy-vs-needed clocks boundary, without loosening the CLI's exact-key
+//                      assertion.
+//
 // ── EXIT CODES ─────────────────────────────────────────────────────────────────────────────────
 //   0 = every arm PASSED.   1 = at least one arm FAILED.   2 = usage error.
 //   3 = NOT-EVALUATED — an input this criterion needs is absent (e.g. no writable temp root, or the
@@ -47,9 +80,11 @@
 //       aggregate to green (硬规则 3b).
 //
 // ── SELF-CHECK ─────────────────────────────────────────────────────────────────────────────────
-// `--inject-control-failure <control>` DISABLES one forgery (family-dropped | invented-end |
-// duplicate-identity | span-hash | unmatched-link). The criterion must then turn RED: a criterion that
-// cannot fail is not a measurement.
+// `--inject-control-failure <control>` DISABLES exactly one probe, and that probe's OWN arm turns RED
+// (never another arm, never all of them): a criterion that cannot fail is not a measurement.
+// Forgeries: family-dropped | invented-end | duplicate-identity | span-hash | unmatched-link.
+// Repairs:   lifecycle-blind | utf8-boundary | derived-complete | rotation-hidden |
+//            criterion-gate-blind | legacy-projection.
 //
 // ── WHAT IT REFUSES TO DO ──────────────────────────────────────────────────────────────────────
 //  · ⛔ It never makes a model call: the analyzer is driven through its REPLAY transport.
@@ -80,6 +115,9 @@ if (!CHECK) {
 }
 
 const F = await import(mod("packages/quay/src/semantic/domain-history/facts.ts"));
+const OBS = await import(mod("packages/quay/src/observation/records.ts"));
+const TSE = await import(mod("packages/quay/src/domain/task-status-events.ts"));
+const GES = await import(mod("packages/quay/src/core/gate-event-store.ts"));
 const SNAP = await import(mod("packages/quay/src/semantic/domain-history/snapshot.ts"));
 const TP = await import(mod("packages/quay/src/semantic/domain-history/task-prompts.ts"));
 const TA = await import(mod("packages/quay/src/semantic/domain-history/task-analyzer.ts"));
@@ -418,8 +456,13 @@ try {
   const readFailed = F.collectDomainFacts(ctxFor(ws, { readers: { listGoals: () => ({ status: "read-failed", items: [], malformed: [], reason: "permission denied" }) } }));
   if (familyOf(readFailed, "goal").state !== "read-failed") stateProblems.push(`a refused goal read is ${familyOf(readFailed, "goal").state}`);
   if (familyOf(readFailed, "goal").recordCount !== null) stateProblems.push("a refused read carries a count");
-  const rotated = F.collectDomainFacts(ctxFor(ws, { readers: { scanGateEvents: () => ({ status: "ok", events: [], lines: 3, malformedLines: 0, bytes: 80, reason: null, rotated: true }) } }));
-  if (familyOf(rotated, "event").state !== "rotation") stateProblems.push(`a moved carrier is ${familyOf(rotated, "event").state}`);
+  // A carrier that moved under the read KEEPS what it read and discloses the rotation on its window
+  // (⛔ it is not an empty `rotation` state — that would delete the records that prove the read ran).
+  const rotated = F.collectDomainFacts(ctxFor(ws, { readers: { scanGateEvents: () => ({ status: "ok", events: [{ id: "r-1", itemId: "gap-facts-a", gate: "acceptance", actor: "criterion", verdict: "fail", timestamp: "2026-12-30T09:00:00.000Z", reason: "moved" }], lines: 3, malformedLines: 0, bytes: 80, reason: null, rotation: "vanished" }) } }));
+  const rotatedFamily = familyOf(rotated, "event");
+  if (rotatedFamily.window.rotation !== "vanished") stateProblems.push(`a moved carrier's window reads rotation=${JSON.stringify(rotatedFamily.window.rotation)}`);
+  if (rotatedFamily.window.complete !== false) stateProblems.push("a moved carrier claims a complete window");
+  if (rotatedFamily.items.length !== 1 || rotatedFamily.state !== "evaluated-nonzero") stateProblems.push(`a moved carrier's readable records were dropped (state=${rotatedFamily.state}, items=${rotatedFamily.items.length})`);
   const truncated = F.collectDomainFacts(ctxFor(ws, { commitLimit: 1 }));
   const bounded = familyOf(truncated, "commit");
   if (bounded.state !== "truncated" || !(bounded.omitted > 0)) stateProblems.push(`a bounded read is ${bounded.state}/omitted=${bounded.omitted}`);
@@ -690,6 +733,261 @@ try {
       if (linkCaught) pass("CONTROL-UNMATCHED-LINK", "a commit link naming a task outside the frozen selection is `facts-link-target-unmatched`");
       else fail("CONTROL-UNMATCHED-LINK", "CONTROL-NOT-DETECTED", "a link to an unselected task was accepted");
     }
+  }
+
+  // ══ THE ORIGINAL-SCOPE REPAIR ARMS (Q5-I1..I5 + the legacy projection) ══════════════════════
+  // Each arm drives the SHIPPING reader and the PRODUCTION collection path on a REAL carrier: a real
+  // `appendTaskStatusEvent` write, a real 1 MiB read boundary, a real torn JSONL line, a real
+  // `fs.renameSync` under a real read, the real driver-log projection. ⛔ None of them is satisfied
+  // by a source token or by an injected verdict.
+
+  // ── REPAIR-LIFECYCLE (Q5-I1) ───────────────────────────────────────────────────────────────
+  if (injected("lifecycle-blind")) {
+    fail("REPAIR-LIFECYCLE", "CONTROL-INJECTED", "control `lifecycle-blind` was injected ON PURPOSE: the lifecycle probe was skipped, so this arm cannot pass");
+  } else {
+    const lifeWs = makeIsolated("repair-lifecycle");
+    fs.rmSync(path.join(lifeWs.root, ".quay", "gate-events.jsonl"), { force: true });
+    const appended = TSE.appendTaskStatusEvent(lifeWs.root, {
+      taskId: "gap-facts-a", from: "todo", to: "ready", kind: "promote",
+      actor: { kind: "criterion", id: "criterion" }, at: "2026-12-30T09:00:00.000Z", recordedAt: "2026-12-30T09:00:00.000Z",
+    });
+    TSE.appendTaskStatusEvent(lifeWs.root, { taskId: "gap-outside", from: "todo", to: "ready", kind: "promote", actor: "criterion", at: "2026-12-30T09:10:00.000Z" });
+    const lifeRead = TSE.readTaskStatusTransitions(lifeWs.root);
+    const lifeBundle = F.collectDomainFacts(ctxFor(lifeWs));
+    const lifeFamily = familyOf(lifeBundle, "event");
+    const lifeItems = lifeFamily.items.filter((item) => item.carrier === "task-status-events");
+    const lifeProblems = [];
+    if (appended.ok !== true) lifeProblems.push(`the lifecycle write was refused: ${JSON.stringify(appended)}`);
+    if (!lifeRead.transitions.some((t) => t.taskId === "gap-facts-a" && t.from === "todo" && t.to === "ready" && t.source === "task-status-events" && t.inferred === false)) {
+      lifeProblems.push("the SHIPPING reader does not return the transition this arm wrote");
+    }
+    if (lifeItems.length !== 1) lifeProblems.push(`${lifeItems.length} lifecycle fact(s) for the selected task (expected exactly 1; the unselected task's must be excluded)`);
+    else {
+      const item = lifeItems[0];
+      if (item.itemId !== "gap-facts-a" || item.from !== "todo" || item.to !== "ready" || item.kind !== "promote" || item.at !== "2026-12-30T09:00:00.000Z") {
+        lifeProblems.push(`the lifecycle fact reads ${JSON.stringify([item.itemId, item.from, item.to, item.kind, item.at])}`);
+      }
+      if (item.association?.basis !== "direct-task" || JSON.stringify(item.association?.taskIds) !== JSON.stringify(["gap-facts-a"])) lifeProblems.push(`the lifecycle association reads ${JSON.stringify(item.association)}`);
+      if (item.recordSource !== "task-status-events" || item.inferred !== false) lifeProblems.push("the lifecycle fact lost its record source / inferred flag");
+      if (!(item.raw.includes('"todo"') && item.raw.includes('"ready"'))) lifeProblems.push("the frozen bytes do not carry the transition");
+    }
+    const lifeCarriers = Object.fromEntries((lifeFamily.carriers ?? []).map((entry) => [entry.carrier, entry.state]));
+    if (lifeCarriers["task-status-events"] !== "ok" || lifeCarriers["gate-events"] !== "absent") lifeProblems.push(`the per-carrier states read ${JSON.stringify(lifeCarriers)}`);
+    if (F.verifyDomainFacts(lifeBundle).state !== "ok") lifeProblems.push(`the bundle does not re-derive: ${JSON.stringify(F.verifyDomainFacts(lifeBundle).issues.slice(0, 2))}`);
+    if (lifeProblems.length === 0) pass("REPAIR-LIFECYCLE", "a REAL appendTaskStatusEvent todo→ready write on a selected task enters the frozen facts (from/to/kind/at + direct-task association) while the unselected task's transition stays out and the absent gate carrier is named per carrier");
+    else fail("REPAIR-LIFECYCLE", "LIFECYCLE-MISSING", lifeProblems.join("; "), { problems: lifeProblems });
+  }
+
+  // ── REPAIR-UTF8 (Q5-I2) ────────────────────────────────────────────────────────────────────
+  if (injected("utf8-boundary")) {
+    fail("REPAIR-UTF8", "CONTROL-INJECTED", "control `utf8-boundary` was injected ON PURPOSE: the byte-boundary probe was skipped, so this arm cannot pass");
+  } else {
+    const CHUNK = 1 << 20;
+    const utf8Carrier = (extraPadBytes) => {
+      const target = {
+        id: "8b8b8b8b-8b8b-4b8b-8b8b-8b8b8b8b8b8b", item_id: "gap-facts-a", pipeline_id: "gap-facts-a",
+        gate: "acceptance", actor: "criterion", verdict: "fail", timestamp: "2026-12-30T08:30:00.000Z", payload: { reason: "验证失败" },
+      };
+      const serialized = JSON.stringify(target);
+      const withinLine = Buffer.byteLength(serialized.slice(0, serialized.indexOf("验证失败")), "utf8");
+      const prefixTarget = CHUNK - 1 + extraPadBytes - withinLine;
+      const row = (i) => JSON.stringify({
+        id: `p-${String(i).padStart(5, "0")}`, item_id: "outside-selection", pipeline_id: "outside-selection",
+        gate: "acceptance", actor: "criterion", verdict: "pass", timestamp: "2026-12-30T08:00:00.000Z", payload: {},
+      });
+      const rowBytes = Buffer.byteLength(row(0), "utf8") + 1;
+      let full = Math.floor(prefixTarget / rowBytes);
+      let remainder = prefixTarget - full * rowBytes;
+      if (remainder !== 0 && remainder < 12) { full -= 1; remainder += rowBytes; }
+      const lines = [];
+      for (let i = 0; i < full; i++) lines.push(row(i));
+      if (remainder > 0) lines.push(`{"pad":"${"x".repeat(remainder - 11)}"}`);
+      const prefix = lines.length === 0 ? "" : `${lines.join("\n")}\n`;
+      return { text: `${prefix}${serialized}\n`, charOffset: Buffer.byteLength(prefix, "utf8") + withinLine };
+    };
+    const utf8Problems = [];
+    for (const extra of [0, 1]) {
+      const ws8 = makeIsolated(`repair-utf8-${extra}`);
+      const carrier = path.join(ws8.root, ".quay", "gate-events.jsonl");
+      const built = utf8Carrier(extra);
+      fs.writeFileSync(carrier, built.text, "utf8");
+      if (built.charOffset !== CHUNK - 1 + extra) utf8Problems.push(`extra=${extra}: the fixture put the character at byte ${built.charOffset}`);
+      const publicEvent = GES.queryGateEvents(carrier).find((event) => event.item_id === "gap-facts-a");
+      if (publicEvent?.payload?.reason !== "验证失败") utf8Problems.push(`extra=${extra}: the SHIPPING public reader lost the character`);
+      const fact = (familyOf(F.collectDomainFacts(ctxFor(ws8)), "event").items ?? []).find((item) => item.itemId === "gap-facts-a");
+      if (!fact) utf8Problems.push(`extra=${extra}: the selected event was not collected`);
+      else {
+        if (fact.reason !== "验证失败") utf8Problems.push(`extra=${extra}: the collector read ${JSON.stringify(fact.reason)} (character at byte ${built.charOffset})`);
+        if (String(fact.reason).includes("\uFFFD")) utf8Problems.push(`extra=${extra}: U+FFFD — a chunk boundary corrupted the bytes`);
+        if (sha256(fact.raw) !== fact.rawHash) utf8Problems.push(`extra=${extra}: the citation span does not re-derive`);
+      }
+    }
+    if (utf8Problems.length === 0) pass("REPAIR-UTF8", "a reason `验证失败` whose 验 starts at byte 1048575 (straddling the 1 MiB read boundary) and at 1048576 reads EXACTLY as the public reader does — no U+FFFD, and the frozen bytes re-derive");
+    else fail("REPAIR-UTF8", "UTF8-CORRUPTED", utf8Problems.join("; "), { problems: utf8Problems });
+  }
+
+  // ── REPAIR-DERIVED (Q5-I3) ────────────────────────────────────────────────────────────────
+  if (injected("derived-complete")) {
+    fail("REPAIR-DERIVED", "CONTROL-INJECTED", "control `derived-complete` was injected ON PURPOSE: the derived-coverage probe was skipped, so this arm cannot pass");
+  } else {
+    const derivedWs = makeIsolated("repair-derived");
+    const attemptLine = (sessionId) => JSON.stringify({
+      ts: "2026-12-30T08:10:00.000Z", task: "gap-facts-a", selector_reason: "only", exit_code: 0, signal: null,
+      wall_clock_ms: 1000, final_state: "completed", failure_reason: null, started_at: "2026-12-30T08:09:00.000Z",
+      ended_at: "2026-12-30T08:10:00.000Z", worker_pid: 1, run_id: "wk-prod-anchor", in_flight_count: 1, timed_out: false,
+      session_id: sessionId, mechanical_fan_in: { outcome: "landed", step: null, reason: null, landedSha: null },
+    });
+    const outcome = path.join(derivedWs.root, ".quay", "worker-outcome.jsonl");
+    fs.writeFileSync(outcome, `${attemptLine("aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa")}\n{"task":"gap-facts-a","ts":\n`, "utf8");
+    const derivedProblems = [];
+    const torn = F.collectDomainFacts(ctxFor(derivedWs));
+    const tornAttempts = familyOf(torn, "attempt");
+    const tornRef = familyOf(torn, "session-ref");
+    if (tornAttempts.state !== "truncated") derivedProblems.push(`the torn carrier reads ${tornAttempts.state}`);
+    if (tornRef.recordCount !== 1) derivedProblems.push(`the parsed session reference was not preserved (count ${tornRef.recordCount})`);
+    if (tornRef.state !== "truncated") derivedProblems.push(`the DERIVED family reads ${tornRef.state} over an incomplete source`);
+    if (tornRef.window.complete !== false) derivedProblems.push("the derived family claims a COMPLETE window over an incomplete source");
+    if (!(typeof tornRef.omitted === "number" && tornRef.omitted > 0)) derivedProblems.push(`the unreadable upstream row is not counted (omitted=${JSON.stringify(tornRef.omitted)})`);
+    if (!tornRef.diagnostics.some((line) => line.startsWith("derived-incomplete:"))) derivedProblems.push("the derived incompleteness is not named");
+    const derivedForgery = JSON.parse(JSON.stringify(torn));
+    const forgedRef = derivedForgery.families.find((family) => family.source === "session-ref");
+    forgedRef.state = "evaluated-nonzero";
+    forgedRef.omitted = null;
+    forgedRef.window = { ...forgedRef.window, complete: true, incompleteReason: null };
+    derivedForgery.factsHash = F.computeFactsHash(derivedForgery);
+    const derivedVerdict = F.verifyDomainFacts(derivedForgery);
+    if (!(derivedVerdict.state === "invalid" && derivedVerdict.issues.some((issue) => issue.code === "facts-derived-coverage-complete"))) derivedProblems.push("claiming complete coverage over an incomplete source was ACCEPTED");
+    fs.writeFileSync(outcome, `${attemptLine("aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa")}\n${attemptLine("bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb")}\n`, "utf8");
+    const repaired = F.collectDomainFacts(ctxFor(derivedWs));
+    if (familyOf(repaired, "session-ref").recordCount !== 2) derivedProblems.push(`repairing the torn row did not expose the second session reference (count ${familyOf(repaired, "session-ref").recordCount})`);
+    if (familyOf(repaired, "session-ref").window.complete !== true) derivedProblems.push("the repaired reading is not complete");
+    if (derivedProblems.length === 0) pass("REPAIR-DERIVED", "one valid attempt + one torn line ⇒ session-ref `truncated`, window NOT complete, the unreadable upstream ROW counted and named; claiming complete coverage is `facts-derived-coverage-complete`; repairing the row exposes the second session reference");
+    else fail("REPAIR-DERIVED", "DERIVED-COMPLETE-OVER-INCOMPLETE", derivedProblems.join("; "), { problems: derivedProblems });
+  }
+
+  // ── REPAIR-ROTATION (Q5-I4) ───────────────────────────────────────────────────────────────
+  if (injected("rotation-hidden")) {
+    fail("REPAIR-ROTATION", "CONTROL-INJECTED", "control `rotation-hidden` was injected ON PURPOSE: the rotation probe was skipped, so this arm cannot pass");
+  } else {
+    const rotationWs = makeIsolated("repair-rotation");
+    const rotationCarrier = path.join(rotationWs.root, ".quay", "gate-events.jsonl");
+    const rotationProblems = [];
+    const cleanFamily = familyOf(F.collectDomainFacts(ctxFor(rotationWs)), "event");
+    if (cleanFamily.window.rotation !== null) rotationProblems.push("an UNCHANGED carrier reports a rotation");
+    if (cleanFamily.window.complete !== true) rotationProblems.push("an UNCHANGED carrier is not a complete window");
+    const moved = { done: false };
+    let rotatedBundle = null;
+    try {
+      rotatedBundle = F.collectDomainFacts(ctxFor(rotationWs, {
+        readers: {
+          scanGateEvents: (root) => F.scanGateEventsFile(root, {
+            afterChunk: () => {
+              if (moved.done) return;
+              moved.done = true;
+              fs.renameSync(rotationCarrier, `${rotationCarrier}.rotated`);
+            },
+          }),
+        },
+      }));
+    } finally {
+      if (fs.existsSync(`${rotationCarrier}.rotated`)) fs.renameSync(`${rotationCarrier}.rotated`, rotationCarrier);
+    }
+    if (!moved.done) rotationProblems.push("the real rename never ran inside the read");
+    const rotatedFamily = familyOf(rotatedBundle, "event");
+    if (rotatedFamily.window.rotation !== "vanished") rotationProblems.push(`a carrier renamed UNDER the read reads rotation=${JSON.stringify(rotatedFamily.window.rotation)}`);
+    if (rotatedFamily.window.complete !== false) rotationProblems.push("a rotated carrier claims a complete window");
+    if (!(rotatedFamily.items.length > 0)) rotationProblems.push("the records that WERE read were dropped");
+    if (!rotatedFamily.diagnostics.some((line) => line.startsWith("rotation:"))) rotationProblems.push("the rotation is not named");
+    if (F.verifyDomainFacts(rotatedBundle).state !== "ok") rotationProblems.push(`the rotated bundle does not re-derive: ${JSON.stringify(F.verifyDomainFacts(rotatedBundle).issues.slice(0, 2))}`);
+    const completeForgery = JSON.parse(JSON.stringify(rotatedBundle));
+    const forgedRotatedWindow = completeForgery.families.find((family) => family.source === "event").window;
+    forgedRotatedWindow.complete = true;
+    forgedRotatedWindow.incompleteReason = null;
+    completeForgery.factsHash = F.computeFactsHash(completeForgery);
+    if (!F.verifyDomainFacts(completeForgery).issues.some((issue) => issue.code === "facts-rotation-complete")) rotationProblems.push("a rotated carrier blessed as COMPLETE was accepted");
+    const silentForgery = JSON.parse(JSON.stringify(rotatedBundle));
+    const silentFamily = silentForgery.families.find((family) => family.source === "event");
+    silentFamily.diagnostics = silentFamily.diagnostics.filter((line) => !line.startsWith("rotation:"));
+    silentForgery.factsHash = F.computeFactsHash(silentForgery);
+    if (!F.verifyDomainFacts(silentForgery).issues.some((issue) => issue.code === "facts-rotation-unnamed")) rotationProblems.push("an UNDISCLOSED rotation was accepted");
+    // absence BEFORE the read is `absent`, ⛔ not rotation
+    const awayWs = makeIsolated("repair-rotation-absent");
+    const awayCarrier = path.join(awayWs.root, ".quay", "gate-events.jsonl");
+    fs.renameSync(awayCarrier, `${awayCarrier}.gone`);
+    const awayFamily = familyOf(F.collectDomainFacts(ctxFor(awayWs)), "event");
+    if (awayFamily.carriers.find((entry) => entry.carrier === "gate-events").state !== "absent") rotationProblems.push("a carrier renamed away BEFORE the read is not `absent`");
+    if (awayFamily.window.rotation !== null) rotationProblems.push("a carrier renamed away BEFORE the read reports a rotation");
+    if (rotationProblems.length === 0) pass("REPAIR-ROTATION", "an UNCHANGED carrier stays complete with rotation=null; a REAL fs.renameSync under a REAL read is `vanished` with the readable facts kept and the rotation named; blessing it complete or erasing the diagnostic is refused; absence before the read stays `absent`");
+    else fail("REPAIR-ROTATION", "ROTATION-MISSED", rotationProblems.join("; "), { problems: rotationProblems });
+  }
+
+  // ── REPAIR-CRITERION-GATE (Q5-I5) ─────────────────────────────────────────────────────────
+  if (injected("criterion-gate-blind")) {
+    fail("REPAIR-CRITERION-GATE", "CONTROL-INJECTED", "control `criterion-gate-blind` was injected ON PURPOSE: the criterion-gate probe was skipped, so this arm cannot pass");
+  } else {
+    const gateWs = makeIsolated("repair-criterion");
+    const gateCarrier = path.join(gateWs.root, ".quay", "gate-events.jsonl");
+    const appendEvent = (event) => fs.appendFileSync(gateCarrier, `${JSON.stringify({
+      pipeline_id: event.item_id, gate: "goal", actor: "criterion", payload: { reason: "criterion failed" }, ...event,
+    })}\n`, "utf8");
+    appendEvent({ id: "66666666-6666-4666-8666-666666666666", item_id: "AC-9101", verdict: "fail", timestamp: "2026-12-30T10:00:00.000Z" });
+    appendEvent({ id: "77777777-7777-4777-8777-777777777777", item_id: "AC-9999", verdict: "fail", timestamp: "2026-12-30T10:05:00.000Z" });
+    appendEvent({ id: "88888888-8888-4888-8888-888888888888", item_id: "outside-selection", verdict: "fail", timestamp: "2026-12-30T10:10:00.000Z" });
+    const gateBundle = F.collectDomainFacts(ctxFor(gateWs));
+    const gateFamily = familyOf(gateBundle, "event");
+    const gateProblems = [];
+    const criterion = (gateFamily.items ?? []).find((item) => item.itemId === "AC-9101");
+    if (!criterion) gateProblems.push("the failing gate on the LINKED criterion AC-9101 was NOT collected");
+    else {
+      if (criterion.carrier !== "gate-events" || criterion.gate !== "goal" || criterion.verdict !== "fail") gateProblems.push(`the criterion event reads ${JSON.stringify([criterion.carrier, criterion.gate, criterion.verdict])}`);
+      if (criterion.association?.basis !== "linked-criterion") gateProblems.push(`the association basis reads ${JSON.stringify(criterion.association?.basis)}`);
+      if (JSON.stringify(criterion.association?.taskIds) !== JSON.stringify(["gap-facts-a", "gap-facts-b"])) gateProblems.push(`the associated tasks read ${JSON.stringify(criterion.association?.taskIds)}`);
+      if (JSON.stringify(criterion.association?.chain) !== JSON.stringify(["AC-9101", "GOAL-910"])) gateProblems.push(`the association chain reads ${JSON.stringify(criterion.association?.chain)}`);
+    }
+    if (!(gateFamily.items ?? []).some((item) => item.association?.basis === "direct-task" && item.itemId === "gap-facts-a")) gateProblems.push("the DIRECT-task gate events were lost");
+    if ((gateFamily.items ?? []).some((item) => item.itemId === "AC-9999" || item.itemId === "outside-selection")) gateProblems.push("an event outside the frozen selection was collected");
+    const gateGoal = familyOf(gateBundle, "goal");
+    if (gateGoal.items.find((item) => item.factId === "AC-9102")?.status !== "active") gateProblems.push("a failing gate event changed a criterion's own stored status");
+    if (F.verifyDomainFacts(gateBundle).state !== "ok") gateProblems.push(`the bundle does not re-derive: ${JSON.stringify(F.verifyDomainFacts(gateBundle).issues.slice(0, 2))}`);
+    if (gateProblems.length === 0) pass("REPAIR-CRITERION-GATE", "a criterion-writer gate event (item_id/pipeline_id = AC-9101, gate goal) is collected through the frozen task→AC link with basis `linked-criterion`, tasks [gap-facts-a, gap-facts-b] and chain [AC-9101, GOAL-910]; direct-task gates survive, unlinked/outside events stay out, and no task/goal state is inferred from a verdict");
+    else fail("REPAIR-CRITERION-GATE", "CRITERION-GATE-MISSED", gateProblems.join("; "), { problems: gateProblems });
+  }
+
+  // ── REPAIR-LEGACY-PROJECTION (the public driver-log attempt shape) ─────────────────────────
+  if (injected("legacy-projection")) {
+    fail("REPAIR-LEGACY-PROJECTION", "CONTROL-INJECTED", "control `legacy-projection` was injected ON PURPOSE: the projection probe was skipped, so this arm cannot pass");
+  } else {
+    const legacyWs = makeIsolated("repair-legacy");
+    const legacyRow = {
+      ts: "2026-09-01T00:00:00.000Z", task: "gap-facts-a", selector_reason: "old", exit_code: 0, signal: null,
+      wall_clock_ms: 1000, final_state: "completed", failure_reason: null,
+      started_at: "2026-08-31T23:59:00.000Z", ended_at: "2026-09-01T00:00:00.000Z", worker_pid: 7,
+      run_id: "wk-prod-anchor", in_flight_count: 1, timed_out: false, session_id: null,
+      mechanical_fan_in: { outcome: "landed", step: null, reason: null, landedSha: null },
+    };
+    const modernRow = {
+      ...legacyRow, ts: "2026-12-30T08:10:00.000Z", started_at: "2026-12-30T08:00:00.000Z", ended_at: "2026-12-30T08:10:00.000Z",
+      dispatched_at: "2026-12-30T08:00:00.000Z", worker_exited_at: "2026-12-30T08:10:00.000Z",
+      fanin_ended_at: "2026-12-30T08:12:00.000Z", lock_acquired_at: "2026-12-30T08:11:00.000Z",
+      suite_started_at: "2026-12-30T08:10:30.000Z", suite_ended_at: "2026-12-30T08:11:30.000Z",
+    };
+    fs.writeFileSync(path.join(legacyWs.root, ".quay", "worker-outcome.jsonl"), `${JSON.stringify(legacyRow)}\n${JSON.stringify(modernRow)}\n`, "utf8");
+    const legacyProblems = [];
+    const publicRead = OBS.readFanInAttempts(legacyWs.root, {});
+    if (publicRead.attempts.length !== 2) legacyProblems.push(`the reader returned ${publicRead.attempts.length} attempt(s)`);
+    for (const [index, attempt] of publicRead.attempts.entries()) {
+      if (JSON.stringify(Object.keys(attempt)) !== JSON.stringify([...OBS.ATTEMPT_PROJECTION_KEYS])) legacyProblems.push(`attempt ${index}'s public key sequence is ${JSON.stringify(Object.keys(attempt))}`);
+    }
+    for (const key of OBS.ATTEMPT_CLOCK_KEYS) if (key in publicRead.attempts[1]) legacyProblems.push(`the public projection publishes ${key}`);
+    const clocked = OBS.readFanInAttempts(legacyWs.root, { attemptClocks: true });
+    if (clocked.attempts[1].dispatched_at !== "2026-12-30T08:00:00.000Z") legacyProblems.push("the opt-in reader does not expose the dispatch instant");
+    if ("dispatched_at" in clocked.attempts[0]) legacyProblems.push("a LEGACY row gained a clock key it never stated");
+    const legacyFamily = familyOf(F.collectDomainFacts(ctxFor(legacyWs)), "attempt");
+    const modernFact = (legacyFamily.items ?? []).find((item) => item.times?.dispatchedAt === "2026-12-30T08:00:00.000Z");
+    if (!modernFact) legacyProblems.push("the DOMAIN facts do not see the attempt's own clocks");
+    else if (modernFact.times.processExitedAt !== "2026-12-30T08:10:00.000Z" || modernFact.times.suiteStartedAt !== "2026-12-30T08:10:30.000Z") legacyProblems.push(`the domain fact's clocks read ${JSON.stringify(modernFact.times)}`);
+    if (legacyProblems.length === 0) pass("REPAIR-LEGACY-PROJECTION", `the PUBLIC attempt projection is exactly ${OBS.ATTEMPT_PROJECTION_KEYS.length} keys for a legacy row AND for a row carrying the clocks; the six clocks are released only to an \`attemptClocks: true\` caller, and the domain collector reads them from the same rows`);
+    else fail("REPAIR-LEGACY-PROJECTION", "PROJECTION-DRIFT", legacyProblems.join("; "), { problems: legacyProblems });
   }
 } catch (err) {
   fail("CRITERION", "CRITERION-THREW", `${(err && err.stack) || String(err)}`);

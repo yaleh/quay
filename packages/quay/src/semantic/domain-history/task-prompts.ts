@@ -183,7 +183,15 @@ export function factSummaryOf(fact: DomainFact): string {
     }
     case "event": {
       const event = fact as EventFact;
-      return `${event.gate}=${event.verdict ?? "unknown"} on ${event.taskId} at ${event.at ?? "unknown"}${event.reason ? ` reason=${event.reason.slice(0, 120)}` : ""}`;
+      // The two carriers are printed under their OWN names: a lifecycle transition is not a gate
+      // verdict, and collapsing them would let a status write read as an acceptance (or the reverse).
+      const bound = event.association.basis === "direct-task"
+        ? ""
+        : ` via ${event.association.basis} ${event.association.chain.join("→")} tasks=${event.association.taskIds.join(",")}`;
+      if (event.carrier === "task-status-events") {
+        return `lifecycle ${event.from ?? "unknown"}→${event.to ?? "unknown"} on ${event.association.targetId} kind=${event.kind ?? "unknown"} at ${event.at ?? "unknown"} source=${event.recordSource}${event.inferred ? "(inferred)" : ""}${bound}${event.reason ? ` reason=${event.reason.slice(0, 120)}` : ""}`;
+      }
+      return `gate ${event.gate ?? "unknown"}=${event.verdict ?? "unknown"} on ${event.association.targetId}${bound} at ${event.at ?? "unknown"}${event.reason ? ` reason=${event.reason.slice(0, 120)}` : ""}`;
     }
     case "attempt": {
       const attempt = fact as AttemptFact;
@@ -203,7 +211,9 @@ function factTaskIds(fact: DomainFact): string[] {
     case "commit":
       return (fact as CommitFact).links.filter((link) => link.targetKind === "task").map((link) => link.targetId);
     case "event":
-      return [ (fact as EventFact).taskId ];
+      // EVERY task the association names — a gate event on a linked CRITERION belongs to all the
+      // frozen tasks whose `goal_ac` names that criterion, not to one arbitrarily chosen one.
+      return [ ...(fact as EventFact).association.taskIds ];
     case "attempt": {
       const taskId = (fact as AttemptFact).taskId;
       return taskId === null ? [] : [taskId];

@@ -193,6 +193,8 @@ export function parseWorkerOutcomeRecordLine(line: string): WorkerOutcomeRecord 
     // ── the attempt's OWN clocks (AC2 of gap-domain-history-goal-commit-attempt-facts) ──────────
     // ADDED, never re-interpreted: every pre-existing key above keeps its exact meaning, so a
     // legacy row parses to the same values it always did and these six read `null` (缺值 = 未查).
+    // ⛔ THEY ARE PARSED, NOT PUBLISHED: `fanInAttemptFromRecord` keeps the public projection pinned
+    // to `ATTEMPT_PROJECTION_KEYS` and releases these only to an `attemptClocks: true` caller.
     dispatched_at: str(j.dispatched_at),
     worker_exited_at: str(j.worker_exited_at),
     fanin_ended_at: str(j.fanin_ended_at),
@@ -409,10 +411,38 @@ export interface FanInAttemptsResult {
   window: FanInAttemptsWindow;
 }
 
-/** Project a parsed outcome record onto the attempt view. Pure. */
-export function fanInAttemptFromRecord(r: WorkerOutcomeRecord): FanInAttempt {
+/** The attempt's PUBLIC JSON projection — the exact key sequence `quay driver log --json` has always
+ *  published for `attempts[]`, pinned by `packages/quay/test/cli.test.mjs` (the
+ *  `[driver-log-since] AC4 the attempt projection is unchanged` assertion).
+ *
+ *  ⛔ A NEW carrier field does NOT join this list by being parsed: it joins by a deliberate edit
+ *  HERE. The list is a contract, not a dump of whatever the parser happened to read — which is
+ *  exactly how the six attempt clocks below leaked into `driver log`'s attempt JSON and turned the
+ *  pinned legacy assertion red (gap-domain-history-goal-commit-attempt-facts, Q5 legacy repair). */
+export const ATTEMPT_PROJECTION_KEYS = [
+  "ts", "task", "selector_reason", "exit_code", "signal", "wall_clock_ms", "final_state", "failure_reason",
+  "started_at", "ended_at", "worker_pid", "run_id", "in_flight_count", "timed_out", "session_id",
+  "mechanical_fan_in",
+  // the LIFTED fan-in readings (derived from `mechanical_fan_in`, published flat)
+  "outcome", "step", "reason", "suiteLog", "fanInLog",
+] as const;
+
+/** The attempt's OWN clocks — ADDED by gap-domain-history-goal-commit-attempt-facts (AC2). ⛔ NOT part
+ *  of the public projection: a caller that wants them opts in (`readFanInAttempts(root, {
+ *  attemptClocks: true })` — the domain-fact collector), and even then only the clocks the ROW ITSELF
+ *  states are published. A legacy row therefore keeps the legacy attempt shape on every surface. */
+export const ATTEMPT_CLOCK_KEYS = [
+  "dispatched_at", "worker_exited_at", "fanin_ended_at", "lock_acquired_at", "suite_started_at", "suite_ended_at",
+] as const;
+
+/** Project a parsed outcome record onto the attempt view. Pure.
+ *
+ *  The projection is BOUNDED by `ATTEMPT_PROJECTION_KEYS`: a parser field outside that list is dropped
+ *  unless the caller opts into the attempt clocks, so a future carrier field cannot silently change a
+ *  public JSON shape. */
+export function fanInAttemptFromRecord(r: WorkerOutcomeRecord, options: { attemptClocks?: boolean } = {}): FanInAttempt {
   const mfi = r.mechanical_fan_in;
-  return {
+  const attempt: FanInAttempt = {
     ...r,
     outcome: mfi?.outcome ?? null,
     step: mfi?.step ?? null,
@@ -420,6 +450,20 @@ export function fanInAttemptFromRecord(r: WorkerOutcomeRecord): FanInAttempt {
     suiteLog: mfi?.suiteLog ?? null,
     fanInLog: mfi?.fanInLog ?? null,
   };
+  const projected = attempt as unknown as Record<string, unknown>;
+  if (options.attemptClocks === true) {
+    // The clocks ride along ONLY when the row states them: a clock the record does not carry stays
+    // ABSENT rather than `null` (缺值 = 未查 — an absent key says 「这一行没写」, a null would say the
+    // same thing in a shape that reads like a value).
+    for (const key of ATTEMPT_CLOCK_KEYS) {
+      if (r[key] == null) delete projected[key];
+    }
+    return attempt;
+  }
+  for (const key of Object.keys(projected)) {
+    if (!(ATTEMPT_PROJECTION_KEYS as readonly string[]).includes(key)) delete projected[key];
+  }
+  return attempt;
 }
 
 /** One record's `ts` as epoch ms, or null when it carries no parseable instant. Hard rule 6: a
@@ -465,7 +509,16 @@ function carrierSizeBytes(root: string, rel: string, text: string): number {
  */
 export function readFanInAttempts(
   root: string,
-  { taskId = null, limit = null, sinceMs = null }: { taskId?: string | null; limit?: number | null; sinceMs?: number | null } = {},
+  { taskId = null, limit = null, sinceMs = null, attemptClocks = false }: {
+    taskId?: string | null;
+    limit?: number | null;
+    sinceMs?: number | null;
+    /** Publish each attempt's OWN clocks (`dispatched_at` / `worker_exited_at` / `fanin_ended_at` /
+     *  `lock_acquired_at` / `suite_started_at` / `suite_ended_at`) when the row states them. Default
+     *  FALSE: the public projection's key sequence is a pinned contract (see
+     *  `ATTEMPT_PROJECTION_KEYS`), and the domain-fact collector is the one caller that needs them. */
+    attemptClocks?: boolean;
+  } = {},
 ): FanInAttemptsResult {
   const base = { carrier: WORKER_OUTCOME_REL, totalLines: 0, malformedLines: 0, attempts: [] as FanInAttempt[] };
   const bounded = limit != null || sinceMs != null;
@@ -553,7 +606,7 @@ export function readFanInAttempts(
   // flip back to the published oldest→newest order.
   let attempts = (limit != null && Number.isFinite(limit) && limit >= 0 && selected.length > limit
     ? selected.slice(0, limit)
-    : selected).map(fanInAttemptFromRecord);
+    : selected).map((record) => fanInAttemptFromRecord(record, { attemptClocks }));
   attempts = attempts.reverse();
 
   return {
