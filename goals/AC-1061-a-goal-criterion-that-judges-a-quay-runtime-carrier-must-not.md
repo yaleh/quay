@@ -3,7 +3,7 @@ id: AC-1061
 title: A goal criterion that judges a `.quay/` runtime carrier must not be green
   on a carrier produced for a different evaluation root (stale/foreign copy), or
   AC-1060-style guards fail silently
-status: draft
+status: active
 kind: criterion
 goal: GOAL-926
 criterion: node --test plugin/test/goal-criterion-runtime-carrier-root.test.mjs
@@ -22,4 +22,15 @@ origin: "This round: AC-1060 verdict `pass` while `parking.parked.entries[0]`
   criterion exiting 1 on the main checkout. Evaluation on the goal worktree is
   by design (AC-324); what is unowned is that gitignored `.quay/` carriers are
   neither refreshed there nor refused when stale."
+activatedAt: 2026-12-30T15:21:57.001Z
+statusLog:
+  - at: 2026-12-30T15:21:57.001Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-30T15:21:57.001Z
 ---
