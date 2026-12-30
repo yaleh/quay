@@ -929,6 +929,10 @@ test("14a the runtime's PRODUCTION launcher path generates the same artifact wit
     // per-run refusal (test 15a), because 「zero model calls」 and 「the body is the model's reading」
     // cannot both be true. `maxWallMs: 0` = unlimited, `retries: 0` = one attempt per shard.
     synthesis: { source: "model", role: "report-synthesizer", limits: { timeoutMs: 60_000, maxTurns: 3, concurrency: 1, retries: 0, maxWallMs: 0, retryBackoffMs: 0 } },
+    // The PRODUCER BINDING is resolved through the SAME host the calls use (the probe asks the host
+    // what the configured role resolves to; this checkout's host path is pinned for the reason in the
+    // section header above).
+    hostArgv: HOST_ARGV,
     domainHandoff: {
       snapshot,
       plan: plan.value,
@@ -970,6 +974,10 @@ test("14a the runtime's PRODUCTION launcher path generates the same artifact wit
 
 test("14b the RUN's declared role/limits and the caller's spawn reach the analyzer shards (no private ceiling)", async () => {
   const ws = makeWorkspace("production-seam");
+  // The workspace's OWN carrier declares the producer, so the run's accepted binding and the answer
+  // the injected spawn returns describe the SAME launcher/model (a fake that reported another
+  // producer would — correctly — be refused as `PRODUCER_DRIFT`).
+  const launcherPath = makeFakeLauncher(ws.root);
   const snapshot = freezeBoundQ2(ws);
   const source = S.domainSnapshotFrozenSource(snapshot);
   const generator = A.resolveAnalyzerAdapter(S.defaultAnalyzerAdapters(), DOMAIN_KIND, source);
@@ -986,6 +994,10 @@ test("14b the RUN's declared role/limits and the caller's spawn reach the analyz
     analyzerKind: DOMAIN_KIND,
     // THE RUN'S OWN CONFIGURATION — what the claims path's synthesis plan carries.
     synthesis: { source: "model", role: "report-synthesizer", limits: { timeoutMs: 60_000, maxTurns: 3, concurrency: 1, retries: 0, maxWallMs: 0, retryBackoffMs: 0 } },
+    // The PRODUCER BINDING is resolved through the SAME host the calls use (the probe asks the host
+    // what the configured role resolves to; this checkout's host path is pinned for the reason in the
+    // section header above).
+    hostArgv: HOST_ARGV,
     domainHandoff: {
       snapshot,
       plan: plan.value,
@@ -1014,13 +1026,13 @@ test("14b the RUN's declared role/limits and the caller's spawn reach the analyz
       claims: [],
       rawAnswer: text,
       servedModel: "fixture-model-1",
-      declaredModel: null,
+      declaredModel: "fixture-model-1",
       usage: { actualTokens: 33, inputTokens: 11, outputTokens: 22, cacheReadInputTokens: null, cacheCreationInputTokens: null, costUsd: null, source: "launcher" },
       turns: 1,
       stopReason: null,
       terminal: "ok",
       reason: null,
-      launcher: "fake",
+      launcher: launcherPath,
       argv,
       promptChars: String(opts.stdinData ?? "").length,
       promptViaStdin: true,
@@ -1030,7 +1042,7 @@ test("14b the RUN's declared role/limits and the caller's spawn reach the analyz
     };
     return { status: 0, stdout: JSON.stringify(doc) + "\n", stderr: "", error: null };
   };
-  const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, spawn });
+  const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, spawn, hostArgv: HOST_ARGV });
   assert.equal(result.run.phase, "succeeded", result.error);
   assert.equal(calls.length, 3, "every planned shard went through the host argv");
   for (const { argv } of calls) {

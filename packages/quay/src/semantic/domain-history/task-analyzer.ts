@@ -82,6 +82,7 @@ import {
   validatePlannerBudget,
   type AnalyzerAdapter,
   type AnalyzerCall,
+  type AnalyzerFactoryRunOptions,
   type AnalyzerFrozenInput,
   type AnalyzerFrozenSource,
   type AnalyzerOk,
@@ -237,6 +238,17 @@ export function taskDomainReplayKey(inputHash: string, shardId: string): string 
   return `${inputHash}:${shardId}`;
 }
 
+/**
+ * The identity a MODEL-transport adapter records when the runtime resolved NO producer binding.
+ *
+ * It is a NAMED non-reading, ⛔ never a shared `model:unstated`: the run is marked non-cacheable by
+ * the runtime (`AnalyzerRunState.cacheability`), so this string addresses 「nothing was resolved
+ * here」 rather than 「everyone's producer」. Its spelling is the binding module's own
+ * `analyzerModelIdentity(null)` — pinned by an equality assertion in
+ * `plugin/test/domain-history-execution-binding.test.mjs` so the two cannot drift.
+ */
+export const TASK_MODEL_IDENTITY_UNRESOLVED = "model:unresolved:binding-not-supplied";
+
 // ── the analyzer ─────────────────────────────────────────────────────────────────────────
 
 export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): AnalyzerOk<AnalyzerAdapter> | AnalyzerRefusal {
@@ -276,8 +288,18 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
   const transportMode: "replay" | "model" = options?.transport === "model" || options?.transport === "replay"
     ? options.transport
     : injectedCall !== null ? "model" : "replay";
+  // ── THE MODEL/CONFIGURATION AXIS IS RESOLVED BY THE RUNTIME, ⛔ NEVER DEFAULTED HERE ────────
+  // A factory-built generator carries no caller of its own, so the RUNTIME resolves the producer this
+  // run will really use (the configured role's launcher argv → a digest) and hands it down
+  // (`AnalyzerFactoryRunOptions.modelIdentity`, backed by `report/analyzer-execution-binding.ts`).
+  // ⛔ The old fallback here was the literal `model:unstated`, which made EVERY configured producer
+  // share one cache identity — a changed model/launcher then reused the previous producer's shards
+  // (independently reproduced: 3 reused under `model:unstated` after changing only the profile model).
+  // A model transport that reaches this constructor WITHOUT a resolved identity therefore says so by
+  // NAME, and the runtime marks such a run non-cacheable (it may not read another producer's shards
+  // and may not write into a slot every unresolved producer shares).
   const modelIdentity = transportMode === "model"
-    ? (typeof options?.modelIdentity === "string" && options.modelIdentity.trim() !== "" ? options.modelIdentity : "model:unstated")
+    ? (typeof options?.modelIdentity === "string" && options.modelIdentity.trim() !== "" ? options.modelIdentity : TASK_MODEL_IDENTITY_UNRESOLVED)
     : `replay:${TASK_DOMAIN_ANALYZER_REGISTRATION_ID}`;
 
   const unitOfShard = (shardId: string): TaskUnit | null => {
@@ -953,7 +975,7 @@ export const TASK_DOMAIN_ANALYZER = {
 export const TASK_DOMAIN_ANALYZER_FACTORY = {
   kind: TASK_DOMAIN_ANALYZER_KIND,
   registrationId: TASK_DOMAIN_ANALYZER_REGISTRATION_ID,
-  create(source: AnalyzerFrozenSource): AnalyzerOk<AnalyzerAdapter> | AnalyzerRefusal {
+  create(source: AnalyzerFrozenSource, options?: AnalyzerFactoryRunOptions): AnalyzerOk<AnalyzerAdapter> | AnalyzerRefusal {
     const artifact = source && typeof source === "object" ? source.domainSnapshot : null;
     if (artifact === null || artifact === undefined || typeof artifact !== "object") {
       return refuseAnalyzer(
@@ -962,7 +984,15 @@ export const TASK_DOMAIN_ANALYZER_FACTORY = {
         "the frozen source carries no approved authority-aware artifact — this generator binds its corpus to that artifact, ⛔ never to a re-read of the moving store",
       );
     }
-    const built = createTaskDomainAnalyzer({ snapshot: artifact as DomainHistorySnapshot, transport: "model" });
+    // The producer binding the RUNTIME resolved for this run travels into the adapter here, so the
+    // shard-cache model axis is the launcher/model this run will really use (⛔ never a shared
+    // `model:unstated`). An omitted value leaves the adapter's own NAMED unresolved identity.
+    const modelIdentity = typeof options?.modelIdentity === "string" && options.modelIdentity.trim() !== "" ? options.modelIdentity : null;
+    const built = createTaskDomainAnalyzer({
+      snapshot: artifact as DomainHistorySnapshot,
+      transport: "model",
+      ...(modelIdentity === null ? {} : { modelIdentity }),
+    });
     if (isAnalyzerRefusal(built)) return built;
     return built;
   },

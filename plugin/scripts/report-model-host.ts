@@ -643,6 +643,11 @@ Options:
   --max-turns <n>       Turn ceiling; a call that exceeds it is MAX_TURNS. Default ${REPORT_MODEL_MAX_TURNS}.
   --timeout-ms <n>      Per-call wall bound (SIGKILL). Default ${REPORT_MODEL_TIMEOUT_MS}.
   --role <kind>         Profile kind to launch through. Default ${REPORT_MODEL_ROLE}.
+  --binding-only        Resolve the ROLE's launcher argv and report it, ⛔ launching NO model.
+                        Used to bind a run's shard-cache identity to the producer it will really
+                        use (task gap-domain-history-production-execution-binding): the printed
+                        \`argv\` is what a real call would spawn, and \`declaredModel\` is its
+                        \`--model\` alias. No stdin is read, no process is started.
   --json                Accepted for symmetry (the answer is always JSON).
   --help | -h           Print this usage, exit 0.
 
@@ -657,6 +662,66 @@ async function main(): Promise<void> {
   const argv = process.argv;
   if (argv.includes("--help") || argv.includes("-h")) {
     process.stdout.write(USAGE + "\n");
+    return;
+  }
+  // ── THE BINDING PROBE (task gap-domain-history-production-execution-binding) ───────────────
+  // Resolve WHAT WOULD RUN and print it, without running it. This is the ONE place a run's producer
+  // identity can be read honestly: `launchArgv` is the single construction point for
+  // 「which launcher/model do we call」, so a second parser elsewhere would be a second resolution
+  // that could disagree with the process this host actually spawns. No stdin is read and no
+  // launcher process is started — a plan/acceptance probe must cost zero model calls.
+  if (argv.includes("--binding-only")) {
+    const probeRoot = path.resolve(flagValue(argv, "--root") ?? process.cwd());
+    const probeRole = flagValue(argv, "--role") ?? REPORT_MODEL_ROLE;
+    const launchRoot = flagValue(argv, "--launch-root") ?? resolveLaunchRoot(probeRoot);
+    const probeBase = {
+      schema: REPORT_MODEL_CALL_SCHEMA,
+      callId: "binding-only",
+      kind: "map",
+      answerMode: "binding",
+      level: 0,
+      role: probeRole,
+      claims: [] as ReportModelClaim[],
+      rawAnswer: null as string | null,
+      servedModel: null as string | null,
+      declaredModel: null as string | null,
+      usage: emptyUsage(),
+      turns: null as number | null,
+      stopReason: null as string | null,
+      launcher: null as string | null,
+      argv: [] as string[],
+      promptChars: 0,
+      promptViaStdin: true as const,
+      wallMs: 0,
+      stdoutBytes: 0,
+      stderrTail: null as string | null,
+    };
+    let probeArgv: string[];
+    try {
+      probeArgv = buildReportModelArgv(
+        launchArgv as unknown as ReportModelLaunch,
+        { prompt: "", maxTurns: 1, role: probeRole },
+        launchRoot,
+      ).argv;
+    } catch (e) {
+      // ⛔ A role the carrier does not declare is NAMED, and NO launcher was resolved: the caller
+      // reads `unresolved`, never 「an empty argv that happens to match everyone」.
+      process.stdout.write(JSON.stringify({
+        ...probeBase,
+        ok: false,
+        terminal: "LAUNCHER_UNAVAILABLE",
+        reason: launcherUnavailableReason(e, { role: probeRole }, launchRoot),
+      }) + "\n");
+      return;
+    }
+    process.stdout.write(JSON.stringify({
+      ...probeBase,
+      ok: true,
+      terminal: "ok",
+      argv: probeArgv,
+      launcher: probeArgv[0] ?? null,
+      declaredModel: requestedModelFromArgv(() => probeArgv, launchRoot, 1),
+    }) + "\n");
     return;
   }
   const root = flagValue(argv, "--root") ?? process.cwd();

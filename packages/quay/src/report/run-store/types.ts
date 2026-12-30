@@ -16,6 +16,7 @@
 //     `unavailable` (no actual reading). `unavailable:true` NEVER carries a fabricated 0.
 
 import type { ReportRunProvenance } from "../../core/profile-roles.ts";
+import type { PersistedModelBinding } from "../analyzer-execution-binding.ts";
 
 export const REPORT_RUN_SCHEMA = "quay-report-run/v1";
 
@@ -324,6 +325,17 @@ export interface AnalyzerRunState {
   frozenInput: AnalyzerFrozenInputState | null;
   plan: AnalyzerPlanState | null;
   cacheIdentity: AnalyzerCacheIdentityState | null;
+  /** WHICH PRODUCER the cache identity's model axis is bound to (task
+   *  gap-domain-history-production-execution-binding): the role, the resolved launcher, the
+   *  `--model` alias and the argv digest — ⛔ never a credential, and never the full argv.
+   *  ABSENT ⇔ a manifest written before this reading existed (硬规则 6: nothing back-fills it),
+   *  which is also why an old run's cache identity is never re-read as "verified". */
+  modelBinding?: PersistedModelBinding | null;
+  /** WHETHER this run may read OR write the analyzer shard cache. An UNRESOLVED producer binding
+   *  (no launcher/model could be resolved) makes a run non-cacheable: its identity would otherwise
+   *  be shared by every other unresolved producer, so a hit would be 「another producer's answer」
+   *  and a write would poison that shared slot. ABSENT ⇔ predates the reading (⛔ not `cacheable`). */
+  cacheability?: { cacheable: boolean; reason: string | null };
   shards: AnalyzerShardReading | null;
   /** The immutable artifact this run installed (kind-isolated; ⛔ never the legacy claims report). */
   publication: { file: string; reportId: string; reportHash: string } | null;
