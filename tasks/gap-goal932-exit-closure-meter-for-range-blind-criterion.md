@@ -94,9 +94,9 @@ domain-history contract: 7 pass · 1 fail · 0 not-evaluated (exit 1)
 - ⛔ **只准收紧，不准放宽**：替换后的 dark 集合必须是替换前的**超集**，在同一根上取两次读数证明。今天 前 = `{AC-1109}`（1 条），后 = `{AC-1106,AC-1107,AC-1108,AC-1109}`（4 条）。
 - 写入经 goal store（`goal_write` / `quay goal`），⛔ 不手改 `goals/*.md`；写完用 `goal show AC-1113 --json` 读回。
 
-<!-- dedup-ref -->
 ### 四、与既有任务的分工（按机制，不按症状）
 
+<!-- dedup-ref -->
 - `gap-goal932-empty-in-scope-set-makes-insufficient-mechanical`（`needs-human`，`**type:** proposal`）要改的是 **GOAL-932 正文的 `## 退出条件` 文字**（给①补「必须进入在域集合」+ 追加「可判定性前置」段），产品是**待人的裁定 + 一段正文**。本任务 ⛔ 不改 GOAL-932 一行正文、⛔ 不改任何 AC 的 expect/status，产品是**只读 meter + AC-1113 自己那一条 `criterion:`**。Touches 不相交 ⇒ **separate**。附带读数：该任务 §三.1 写的「九条载体今日树中全不解析、在域 AC 0 条」今天已过期（5/9 解析、5 条 achieved）；这不构成它被本任务取代的理由——它要的是正文义务，本任务要的是判据形状。
 - 四条 Q6..Q9 任务（`gap-domain-history-{identity-legacy-report-compat,public-query-evidence,real-project-evaluation,release-standalone-verification}`）**拥有**那四个载体（各自 `extra.acceptance` 已点名同名脚本）⇒ 本任务 ⛔ 不实现、⛔ 不造桩；它们已写入本任务的 `depends_on`，是本任务取实测读数的时点。
 - `scripts/analysis/goal927-exit-closure.mjs` 是同类仪器的**前一个实例**（只存在于 `goal/GOAL-927`，author/develop/master 均无；716 行）：其谓词是 AC-1069 的四条（在域 / achieved / activatedAt / goal-gate pass 事件），与本任务的谓词（非 draft + 载体可解析 + 区间展开）**不同**；其诞生提交 `5f68b91a4 AC-1069 criterion: runnable read-only meter instead of a bare-JS shell body` 是「用仓内 meter 替换 AC 内联判据」这一**写入手法**的先例。⇒ 复用其数据根派生与三态脚手架，⛔ 不造第三份变体；两文件互不 import。
