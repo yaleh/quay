@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-provider-client-get-write-wrappers
 title: "semantic-dedup-scan: eight get/write wrappers are mechanical
   callTool/isError/null-or-throw copies differing only in tool name and payload
   key, while the list verbs already share u"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
