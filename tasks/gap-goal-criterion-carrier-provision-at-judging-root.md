@@ -3,7 +3,7 @@ id: gap-goal-criterion-carrier-provision-at-judging-root
 title: Provision gitignored `.quay/` runtime carriers into goal-criterion
   worktrees so AC-1110's criterion (unmodified) is decidable at the root the
   gate judges it in
-status: todo
+status: ready
 labels:
   - gap
   - defect
