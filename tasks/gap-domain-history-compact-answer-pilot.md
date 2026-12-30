@@ -1,0 +1,58 @@
+---
+id: gap-domain-history-compact-answer-pilot
+title: Bounded real-model pilot for compact domain answers before full Q8
+status: todo
+labels:
+  - gap
+  - domain-history
+  - evaluation
+parent: null
+children: []
+extra:
+  schema: execution
+  acceptance: bash scripts/test.sh
+    plugin/test/domain-history-compact-pilot-checker.test.mjs && node
+    scripts/analysis/domain-history-compact-pilot.mjs --check
+depends_on:
+  - gap-domain-history-compact-answer-contract
+goal_ac: AC-1108
+---
+## Proposal
+
+After the simplified answer contract has actually landed with offline regression, conduct ONE bounded small real-model pilot for GOAL-932 before another full Q8 evaluation. This is separately accepted execution evidence, not implementation and not the full requested corpus. Use the CURRENT configured workspace-owned model/role through the existing public Quay runtime; no provider/profile/model change, no synthetic response counted as a real call, and no unbounded retries until success. Measure whether the new contract handles the observed Chinese heading/reference, evidence-placement and JSON-structure cases while preserving semantics and frozen provenance.
+
+<!-- dedup-ref --> Granularity decision: separate from gap-domain-history-compact-answer-contract because its real-run evidence must postdate the offline implementation, and separate from gap-domain-history-real-project-evaluation because this is only a small diagnostic admission test rather than the principal/full-corpus acceptance. No duplicate prompt/codec implementation belongs here. This pilot carries existing goal_ac AC-1108 but cannot discharge the full Q8 task or relax its AC/DoD. Keep old failures and the completed four-leg offline repair intact; Q9 still requires complete Q8.
+
+## Plan
+
+1. Read the actually landed compact-answer contract and its offline evidence first, using authoritative source/version and original negative controls. Reuse the existing zero-model collection/planning service and workspace roles. Define a small failure-bearing slice in EACH authorized workspace (wesep-js, plantuml-js, quay), based on the retained rejected unit task IDs/source shapes rather than a cherry-picked easy example. Include Chinese/near-match section headings, development-to-evidence binding and a complex task from the malformed-JSON case. Record exact current IDs, exclusions, bodies/facts/hash and how they differ from the historical failed snapshots; genuinely missing originals require an explicit diagnosis, not silent substitution.
+2. Preflight with ZERO model calls. Declare all three pilot scopes and the exact derived unit+global shard plans, resolved declared model/config identity, input/output/context/overhead estimates and existing wall/concurrency protection before ANY launch. Design each slice to fit one small unit plus its synthesis; if the shipping planner derives more calls, reduce only the explicit diagnostic slice and record that change BEFORE acceptance, never truncate a source covertly. One unit and one synthesis for each of three workspaces is a six-logical-call experiment, not a global system cap or a quality threshold. Keep retries=0 for this diagnostic to avoid repeating identical failed replies; cached responses are reported as cache hits and do not prove a new producer ran. Do not silently increase context/output budgets or switch models; preflight uncertainty or refusal stops execution and names the missing decision.
+3. Use public Quay plan/run/status/show/query/evidence/validate, retaining every accepted AND rejected attempt raw byte/hash, producer/request identity, actual or unavailable usage, tokens/calls and source-store before/after readings in the authorized workspace runtimes. Stop the campaign on a required failure instead of blindly consuming the remaining pilot calls or re-running the entire corpus. An unexpected launcher/cache/call shape is an observed problem, not permission to bypass configured protections. Keep previous other-kind latest unchanged; do not clear shared caches or paid evidence to manufacture a fresh reading.
+4. Replay all recorded answers offline under their declared contract. Compare final report items/citations against the frozen input and have an INDEPENDENT reviewer (not the generating worker) record supported/adverse/unresolved sample decisions. Check source-label versus generated-theme separation, exact cited statements, dependency truth/direction and the compact ID-to-span mapping. A valid JSON or hash-only report does not establish semantic support. If a reference is unsupported, malformed or misbound, keep the pilot failed/unfinished with raw evidence; no post-hoc correction of model claims and no refusal-as-success terminal.
+5. Own scripts/analysis/domain-history-compact-pilot.mjs --check, a read-only authentic-evidence checker. The producer is a separate default-no-launch script and tests never invoke a real model. The checker requires postimplementation real public runs for the declared small slices, correct model/plan/cost provenance, genuine published/validated artifacts, complete raw replay and independent review. Preserve campaign state so a worker retry can recheck/replay existing evidence without starting new paid calls; a failed paid campaign is NOT automatically relaunched by a fresh worker. Named synthetic/checker controls must not themselves satisfy real-run acceptance.
+6. Record a reproducible bounded pilot result and its exact limitations. Passing this pilot admits the separately queued FULL Q8 stage, not full corpus quality or release readiness. If it fails, leave unfinished/needs-human with the specific reply/transport/contract issue, retain raw records, and propose the next experiment rather than swapping model or rewriting acceptance. No task or goal store in the three source projects is changed.
+
+## Acceptance Criteria
+
+- [ ] `node scripts/analysis/domain-history-compact-pilot.mjs --check` exits 0 on three authentic postimplementation small-slice real-model runs, one per declared workspace, with exact frozen IDs/hash/fact coverage, model/config/request identity and accepted zero-model scope/call/token/protection preflight. The executed logical shards match the declared one-unit-plus-synthesis design per workspace and retries=0; an expanded/unknown paid scope is refused, not silently launched.
+- [ ] `node scripts/analysis/domain-history-compact-pilot.mjs --check` exits 0 only on successfully published artifacts whose public status/show/query/evidence/validate outputs, accepted+rejected raw reply replay and independent semantic review re-derive. The three observed failure shapes are represented by the input, not removed through easy-sample selection. Required malformed/unsupported/model-error outcomes keep acceptance unfinished; other-kind latest and source task/goal content/status remain unchanged.
+- [ ] `bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs` exits 0 with nonzero cases. Private well-formed evidence passes while replay-only/preimplementation/wrong-producer/swapped-IDs/missing-raw/forged-review/budget-drift and hidden-retry cases fail or return named not-evaluated. Tests/checker never call models/build/publish; repeated checking of an existing paid campaign causes zero new invocation.
+
+## Definition of Done
+
+- [ ] Authentic runtime artifacts, preflight/accepted plan, raw requests/replies, real call/usage readings, independent semantic review and public-command results are durably bound to the compact implementation and source corpus. All required small diagnostic runs genuinely pass; missing resources/access or semantic failures remain unfinished, not pass-external/done.
+- [ ] Evidence/control tests are committed and operated through the existing driver. No new model infrastructure or profile/config changes, source-store mutation, cache destruction, historical evidence rewrite or live service restart. No tests/checkers contain model or build steps, and no automated worker retry spends again after a failed campaign.
+- [ ] The pilot result explicitly says small diagnostic, not full Q8 and not Q9. A successful pilot leaves full principal-corpus/real-small-project/larger-Quay and independent Q8 acceptance unchanged; a failed pilot prevents that subsequent paid stage through the declared dependency.
+
+## Touches
+
+- scripts/analysis/domain-history-compact-pilot.mjs (new)
+- scripts/analysis/domain-history-compact-pilot-produce.mjs (new)
+- plugin/test/domain-history-compact-pilot-checker.test.mjs (new)
+- docs/evidence/domain-history-compact-pilot.json (new)
+- docs/evidence/domain-history-compact-pilot.md (new)
+- tasks/gap-domain-history-compact-answer-pilot.md
+
+## Filing boundary
+
+Create todo, parent null, goal_ac AC-1108 (GOAL-932), depends_on only gap-domain-history-compact-answer-contract. All AC/DoD unchecked. Human authorized this SMALL real pilot after the preceding offline repair, not models during implementation or an unlimited/full evaluation here. Respect current role/provider choices and preflight protection. Only existing permitted project runtime locations receive model artifacts. Do not mutate Q8 or Q9 status/criteria in this task.
