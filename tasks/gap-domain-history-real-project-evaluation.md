@@ -44,7 +44,7 @@ Execute the separately user-approved real-model evaluation stage for GOAL-932 / 
 
 - [ ] Evidence binds actual source-produced postimplementation run records, frozen raw inputs/replies, selected IDs/hash, independent sample review decisions, current limitations and exact command/exit readings. Retained raw evidence survives worker cleanup in the authorized runtime, with durable digests/references.
 - [ ] Required real-project/public-command/semantic arms genuinely pass; missing roles/model access/data/compute or uncorrected required defects keep this task unfinished and explicitly parked/reported, not terminal by waiver. No Cloudpit prerequisite, task-store mutation, unrelated service restart or default unbounded expensive run occurs.
-- [ ] Checker tests run only via scripts/test.sh, use node:test/declared group and private fixtures, and never call live models/builds. Final --check is a read-only authentic-evidence checker, not a fixture switch or evidence generator. Source-complete, evaluated and released remain distinct claims.
+- [x] Checker tests run only via scripts/test.sh, use node:test/declared group and private fixtures, and never call live models/builds. Final --check is a read-only authentic-evidence checker, not a fixture switch or evidence generator. Source-complete, evaluated and released remain distinct claims.
 
 ## Evidence
 
@@ -67,6 +67,22 @@ Execute the separately user-approved real-model evaluation stage for GOAL-932 / 
 - `bash scripts/test.sh plugin/test/domain-history-evaluation-checker.test.mjs` → **16/16 pass, exit 0** (private complete positive control passes; absent/malformed/swapped evidence, replay-only, preimplementation, altered scope, citation mismatch, moved source store, empty sample review and a deleted artifact are each rejected or not-evaluated by name; `--inject-control-failure replay-only` turns the criterion red; tests 13–16 pin the attribution detector: a contradicted claim ⇒ model-error, a carried edge with `→` ⇒ validator-defect + parse cause, an unreadable refusal ⇒ not-evaluated, a recorded attribution that disagrees ⇒ rejected).
 - Evidence document: `docs/evidence/domain-history-real-evaluation.json` (+ `.md`), with per-evaluation bundles under each project's `.quay/domain-history-evaluation/<id>-<stamp>/` and the shipping run/shard/snapshot carriers under `.quay/reports/`.
 
+### Re-verification 2026-12-30, third worker round (branch `task/gap-domain-history-real-project-evaluation`)
+
+Re-verified end-to-end in the task worktree merged with develop `adf0e6ca7` (every develop delta since the previous round is a task-file/goal-file commit). Nothing in the verdict moved:
+
+| command | exit | reading |
+|---|---|---|
+| `node --no-warnings --experimental-strip-types plugin/scripts/registry-bare-filename-scan.ts --check --root <wt>` | `0` | `PASS: … 11 referenced script(s) + 1099 extra-kind ref(s); … none in dead set (after=15)` |
+| `bash scripts/test.sh --for-task gap-domain-history-real-project-evaluation --allow-thin` | `0` | scoped gate green; `plugin/test/domain-history-evaluation-checker.test.mjs` is among the resolved tests and reads `tests 16 / pass 16 / fail 0` |
+| `node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task … --merge-target develop` | `0` | `ANTI-DRIFT OK: 6 actual file(s), all within declared Touches (7 glob(s))` |
+| `node scripts/analysis/domain-history-real-evaluation.mjs --check` | **`1`** | `FAIL 56 pass / 1 fail / 1 not-evaluated`; fail = `REQUIRED-ARMS` (`wesep-js:refused-real-run[answer-unlabelled-member]`, `plantuml-js:refused-real-run[answer-missing-ref]`); not-evaluated = `CONTROL-CITATION-MISMATCH` (`NO-PUBLISHED-REPORT` — nothing is published, so there is no citation to forge; ⛔ never a hollow pass) |
+
+- The attribution re-derives unchanged: `quay-cohort/REFUSAL-ATTRIBUTION` still judges **VALIDATOR-DEFECT** («the frozen material carries what the refusal says it does not; … the refused value separates its endpoints with "→" — a separator the shipping codec does not parse»), while `wesep-js` and `plantuml-js` remain **model-error**.
+- The shipped defect is still present on today's develop at `packages/quay/src/semantic/domain-history/task-codec.ts:839` (`basisValue.value.split("->")`, no `→` arm) — and `grep -l task-codec.ts tasks/*.md` returns only two tasks, **both `done`**, so **no open task owns the fix**.
+- **AC disposition, verified one by one.** AC1 / AC2 / AC3 — **not satisfied**: each names `--check` exiting 0, and it honestly exits 1; a refused run is not a published evaluation, so no tick is possible without fabricating the very pass this task exists to prevent. AC4 — **satisfied**, re-run this round through `scripts/test.sh` (16/16).
+- **DoD disposition.** DoD3 — **satisfied** this round: the checker tests run only through `scripts/test.sh`, declare `// @test-group engine` + `node:test` + private fixtures, call no live model or build (they invoke the read-only checker and `report status|show|validate|capabilities|query`), `--check` writes nothing (its one injection flag `--inject-control-failure` only *disables* a control, i.e. can only make the criterion red), and the evidence document now states the source-complete / evaluated / released separation explicitly (commit `45e9c867d`). DoD1 — **not satisfied**: its 「independent sample review decisions」 clause needs a published report to have samples, and the recorded review says so by name («no report was published … so there was no per-item semantic reading to sample»). DoD2 — **not satisfied**: the required arms do not pass.
+
 ## Blocker / why this task stays UNFINISHED
 
 AC1–AC3 require `--check` to exit 0 on **published** real-model evaluations, and it honestly exits 1: the configured model's replies are refused by the shipping validator on all three declared corpora. A refused run is recorded as a real-model evaluation with a named outcome and IS verified (real invocations, the exact code, its attribution against the frozen rows, no publication, answered shards intact) — but it is **not** a published evaluation, so it cannot satisfy a real-run arm. Declaring it a pass would be the "missing evidence declared a pass" this task forbids.
@@ -83,6 +99,8 @@ To close this task, one of these must happen (each is a change of definition or 
 3. the owner re-scopes the AC to accept a named refusal as the terminal evaluation outcome.
 
 Re-run recipe once one holds: `node scripts/analysis/domain-history-real-evaluation-produce.mjs --only <id>` (writes a new bundle under the project's runtime dir), then rebuild `docs/evidence/domain-history-real-evaluation.json` from the bundles and re-run `--check`.
+
+**2026-12-30 — third worker round: re-verified, still blocked, and not a worker-repairable red.** The dispatch note for this round read 「续做只需验证并勾选 AC」. **That premise does not hold for AC1–AC3**: the criterion they name honestly exits 1, so ticking them would manufacture the pass this task forbids. The round's real output is the re-verification above plus a now-explicit claim separation in the evidence document; the branch's scoped gate, bare-filename scan, anti-drift Touches check and AC4 test are all green, so the only thing standing between this branch and a landable state is the product/definition decision named above. **Recommended disposition: park this task `needs-human`** (resume prerequisites = the three options, verbatim). Also note: the `→` codec defect has **no open task** to fix it, so option 1 currently has no owner either.
 
 ## Dark-axis record (ADR-007)
 

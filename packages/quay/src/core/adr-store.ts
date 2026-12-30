@@ -11,10 +11,13 @@
 // dependency on a Provider's internals, so it lives in Core (`quay`), not a
 // Provider package — a Provider that wants it (e.g. quay-native's own CLI/MCP
 // verbs) imports it back as a declared dependency, never the reverse. The
-// generic frontmatter/lock/filename plumbing IS shared, via
-// frontmatter-store-base.js, with the sibling document-store.js — only the
-// SCHEMA (valid statuses, owned frontmatter keys, view-model shape) stays
-// independent per kind; see that module's header comment for why.
+// generic frontmatter/lock/filename plumbing — AND the whole write spine
+// (gate → lock → read → merge owned keys → order → write → commit action →
+// report a failed commit → read back) — IS shared, via
+// frontmatter-store-base.js, with the sibling document-store.js and the meta
+// store (routine finding `store-write-spine-triplicated`); only the SCHEMA
+// (valid statuses, owned frontmatter keys, view-model shape, commit kind)
+// stays independent per kind; see that module's header comment for why.
 //
 // ADR view-model: { id, title, status, date, supersedes, supersededBy, tags, body, updatedAt }
 // Reserved (round-tripped verbatim, not yet consumed — next-pass enforcement):
@@ -24,14 +27,11 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   parseFrontmatter,
-  serializeFrontmatter,
-  fileNameForId as sharedFileNameForId,
-  withFileLock,
-  slugify,
   makeAssertSafeStatus,
   makeAssertSafeId,
   walkCarrierStore,
   getCarrierById,
+  writeCarrier,
 } from "./frontmatter-store-base.ts";
 import { commitKindFile } from "./store-commit.ts";
 
@@ -39,9 +39,10 @@ export const VALID_ADR_STATUSES = ["proposed", "accepted", "superseded", "deprec
 
 const ADR_ID_RE = /^ADR-\d{3,}$/;
 
-// Frontmatter keys the view-model owns explicitly; everything else in the
-// frontmatter (applies-to, enforcement, any future field) is preserved verbatim.
-const OWNED_KEYS = new Set(["id", "title", "status", "date", "supersedes", "superseded-by", "tags"]);
+// Frontmatter keys the view-model owns explicitly, IN SERIALIZATION ORDER (the write spine emits
+// them first); everything else in the frontmatter (applies-to, enforcement, any future field) is
+// preserved verbatim, after them.
+const OWNED_KEYS = ["id", "title", "status", "date", "supersedes", "superseded-by", "tags"];
 
 interface AdrFrontmatter {
   [key: string]: unknown;
@@ -86,27 +87,14 @@ export function createAdrStore(adrDir: string) {
 
   const assertSafeStatus = makeAssertSafeStatus("ADR", VALID_ADR_STATUSES);
 
-  // Files are `ADR-NNN-<slug>.md` but the logical id is `ADR-NNN`. Resolve the
-  // on-disk filename for an id by exact or `<id>-` prefix match (the dash
-  // delimiter prevents ADR-001 from matching ADR-0011) — shared helper.
-  function fileNameForId(id: string) {
-    return sharedFileNameForId(adrDir, id);
-  }
-
-  function withLock(id: string, fn: () => unknown) {
-    return withFileLock(adrDir, id, fn);
-  }
-
+  // The kind's own parser: the SAME wording its read path emits, handed to the shared write spine
+  // so a malformed EXISTING carrier is not silently overwritten either.
   function parse(raw: string) {
     try {
       return parseFrontmatter(raw);
     } catch {
       throw new Error("malformed ADR file: missing YAML frontmatter block");
     }
-  }
-
-  function serialize(frontmatter: AdrFrontmatter, body: string) {
-    return serializeFrontmatter(frontmatter, body);
   }
 
   function toViewModel(frontmatter: AdrFrontmatter, body: string, updatedAt?: number): AdrViewModel {
@@ -199,49 +187,36 @@ export function createAdrStore(adrDir: string) {
     tags?: string[];
     body?: string;
   }) {
-    assertSafeId(id);
-    assertSafeStatus(status);
-    return withLock(id, () => {
-      const existingFile = fileNameForId(id);
-      let frontmatter: AdrFrontmatter = {};
-      let existingBody = "";
-      if (existingFile) {
-        const parsed = parse(fs.readFileSync(path.join(adrDir, existingFile), "utf8"));
-        frontmatter = { ...parsed.frontmatter } as AdrFrontmatter;
-        existingBody = parsed.body;
-      }
+    // The WRITE SPINE (gate → lock → read → merge owned keys → order → write → action → commit →
+    // report → read back) lives ONCE in frontmatter-store-base.writeCarrier, shared with the
+    // document / meta siblings (routine finding store-write-spine-triplicated, semantic-dedup-scan).
+    // What stays HERE is the ADR schema: its owned keys, its status default, its kind's commit
+    // declaration. ⛔ Do not re-inline the spine in this file.
+    return writeCarrier<AdrViewModel>({
+      dir: adrDir,
+      id,
+      assertSafeId,
+      assertSafeStatus,
+      status,
+      ownedKeys: OWNED_KEYS,
+      slugFallback: "adr",
+      parse,
+      body,
       // Apply owned fields (preserving any reserved/unknown frontmatter keys).
-      frontmatter.id = id;
-      if (title !== undefined) frontmatter.title = title;
-      const prevStatus = typeof frontmatter.status === "string" ? frontmatter.status : undefined;
-      frontmatter.status = status ?? frontmatter.status ?? "proposed";
-      if (date !== undefined) frontmatter.date = date;
-      if (supersedes !== undefined) frontmatter.supersedes = supersedes;
-      if (supersededBy !== undefined) frontmatter["superseded-by"] = supersededBy;
-      if (tags !== undefined) frontmatter.tags = tags;
-      // Order owned keys first for readable files; keep reserved keys after.
-      const ordered: AdrFrontmatter = {};
-      for (const k of ["id", "title", "status", "date", "supersedes", "superseded-by", "tags"]) {
-        if (frontmatter[k] !== undefined) ordered[k] = frontmatter[k];
-      }
-      for (const k of Object.keys(frontmatter)) {
-        if (!OWNED_KEYS.has(k)) ordered[k] = frontmatter[k];
-      }
-      const finalBody = body !== undefined ? body : existingBody;
-      // Keep the existing filename on edit (no orphan); derive a slug on create.
-      const fileName = existingFile ?? `${id}-${slugify(title)}.md`;
-      fs.writeFileSync(path.join(adrDir, fileName), serialize(ordered, finalBody), "utf8");
-      // Action semantics (gap-store-commit-action-and-actor AC1): create / status flip / field
-      // update are distinguishable in the commit subject — never fixed prose.
-      const action = !existingFile
-        ? "create"
-        : (prevStatus !== undefined && prevStatus !== frontmatter.status ? `status ${prevStatus}→${frontmatter.status}` : "update");
-      // COMMIT-AFTER-WRITE (SPEC-store-commit-unification §4, 人 2026-09-08 裁定 2): ADRs previously
-      // had NO commit path (writes were invisible to git until a session-end sweep). The shared
+      apply: (frontmatter) => {
+        if (title !== undefined) frontmatter.title = title;
+        frontmatter.status = status ?? frontmatter.status ?? "proposed";
+        if (date !== undefined) frontmatter.date = date;
+        if (supersedes !== undefined) frontmatter.supersedes = supersedes;
+        if (supersededBy !== undefined) frontmatter["superseded-by"] = supersededBy;
+        if (tags !== undefined) frontmatter.tags = tags;
+      },
+      // COMMIT-AFTER-WRITE (SPEC-store-commit-unification §4, 人 2026-09-08 裁定 2): the shared
       // wrapper `commitKindFile` (store-commit.ts) does the git work — ⛔ no git plumbing here.
       // `propagate` defaults "none": an ADR write rides the branch it lands on.
-      commitKindFile(adrDir, fileName, id, action, "adr");
-      return get(id);
+      commit: (fileName, action) => commitKindFile(adrDir, fileName, id, action, "adr"),
+      storeLabel: "adr-store",
+      readBack: () => get(id),
     });
   }
 

@@ -29,14 +29,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   parseFrontmatter,
-  serializeFrontmatter,
-  fileNameForId as sharedFileNameForId,
-  withFileLock,
-  slugify,
   makeAssertSafeStatus,
   makeAssertSafeId,
   walkCarrierStore,
   getCarrierById,
+  writeCarrier,
 } from "./core/frontmatter-store-base.ts";
 import { commitKindFile } from "./core/store-commit.ts";
 
@@ -44,8 +41,9 @@ export const VALID_META_STATUSES = ["proposed", "answered"];
 
 const META_ID_RE = /^META-\d{3,}$/;
 
-// Frontmatter keys the view-model owns explicitly; everything else is preserved verbatim.
-const OWNED_KEYS = new Set(["id", "title", "status", "handler", "reply"]);
+// Frontmatter keys the view-model owns explicitly, IN SERIALIZATION ORDER (the write spine emits
+// them first); everything else is preserved verbatim, after them.
+const OWNED_KEYS = ["id", "title", "status", "handler", "reply"];
 
 interface MetaFrontmatter {
   [key: string]: unknown;
@@ -79,10 +77,6 @@ export function createMetaStore(metaDir: string) {
   const assertSafeId = makeAssertSafeId("meta", META_ID_RE, "META-NNN (>=3 digits)");
 
   const assertSafeStatus = makeAssertSafeStatus("meta", VALID_META_STATUSES);
-
-  function fileNameForId(id: string) {
-    return sharedFileNameForId(metaDir, id);
-  }
 
   function toViewModel(frontmatter: MetaFrontmatter, body: string, updatedAt?: number): MetaViewModel {
     const vm: MetaViewModel = {
@@ -143,52 +137,38 @@ export function createMetaStore(metaDir: string) {
     reply?: string;
     body?: string;
   }) {
-    assertSafeId(id);
-    assertSafeStatus(status);
-    return withFileLock(metaDir, id, () => {
-      const existingFile = fileNameForId(id);
-      let frontmatter: MetaFrontmatter = {};
-      let existingBody = "";
-      if (existingFile) {
-        const parsed = parseFrontmatter(fs.readFileSync(path.join(metaDir, existingFile), "utf8"));
-        frontmatter = { ...parsed.frontmatter } as MetaFrontmatter;
-        existingBody = parsed.body;
-      }
-      frontmatter.id = id;
-      if (title !== undefined) frontmatter.title = title;
-      const prevStatus = typeof frontmatter.status === "string" ? frontmatter.status : undefined;
-      frontmatter.status = status ?? frontmatter.status ?? "proposed";
-      frontmatter.handler = handler ?? frontmatter.handler ?? "meta-driver";
-      if (reply !== undefined) frontmatter.reply = reply;
-      const ordered: MetaFrontmatter = {};
-      for (const k of ["id", "title", "status", "handler", "reply"]) {
-        if (frontmatter[k] !== undefined) ordered[k] = frontmatter[k];
-      }
-      for (const k of Object.keys(frontmatter)) {
-        if (!OWNED_KEYS.has(k)) ordered[k] = frontmatter[k];
-      }
-      const finalBody = body !== undefined ? body : existingBody;
-      const fileName = existingFile ?? `${id}-${slugify(title, "meta")}.md`;
-      fs.writeFileSync(path.join(metaDir, fileName), serializeFrontmatter(ordered, finalBody), "utf8");
-      // Action semantics (gap-store-commit-action-and-actor AC1): create / status flip / field
-      // update are distinguishable in the commit subject — never fixed prose.
-      const action = !existingFile
-        ? "create"
-        : (prevStatus !== undefined && prevStatus !== frontmatter.status ? `status ${prevStatus}→${frontmatter.status}` : "update");
+    // The WRITE SPINE (gate → lock → read → merge owned keys → order → write → action → commit →
+    // report → read back) lives ONCE in frontmatter-store-base.writeCarrier, shared with the ADR /
+    // document siblings (routine finding store-write-spine-triplicated, semantic-dedup-scan). What
+    // stays HERE is the meta schema: its owned keys, its status/handler defaults, its kind's commit
+    // declaration. ⛔ Do not re-inline the spine in this file.
+    //
+    // The commit-flood guard (AC6) is part of that shared spine: a write whose content is
+    // BYTE-IDENTICAL to HEAD (the meta-driver re-answering a record with the same reply) is restored
+    // to HEAD and reports "unchanged" WITHOUT committing — N unchanged rounds produce ZERO commits,
+    // a real content change produces exactly one. Repo-less roots (unit-test temp dirs) are
+    // "not-in-git", not a throw. Neither is an error, so neither is logged; only "failed" is.
+    return writeCarrier<MetaViewModel>({
+      dir: metaDir,
+      id,
+      assertSafeId,
+      assertSafeStatus,
+      status,
+      ownedKeys: OWNED_KEYS,
+      slugFallback: "meta",
+      body,
+      apply: (frontmatter) => {
+        if (title !== undefined) frontmatter.title = title;
+        frontmatter.status = status ?? frontmatter.status ?? "proposed";
+        frontmatter.handler = handler ?? frontmatter.handler ?? "meta-driver";
+        if (reply !== undefined) frontmatter.reply = reply;
+      },
       // COMMIT-AFTER-WRITE via the shared wrapper `commitKindFile` (store-commit.ts) — ⛔ no git
-      // plumbing here. A write whose content is BYTE-IDENTICAL to HEAD (the meta-driver re-answering
-      // a record with the same reply) is restored to HEAD and returns "unchanged" WITHOUT committing
-      // — the commit-flood guard (AC6): unchanged content across N rounds produces ZERO commits, and
-      // a real content change produces exactly one. Repo-less roots (unit-test temp dirs) are a no-op
-      // ("not-in-git", not a throw). `propagate` defaults "none" — a meta write rides the branch it
-      // lands on (SPEC §4 declaration table).
-      const outcome = commitKindFile(metaDir, fileName, id, action, "meta");
-      if (outcome === "failed") {
-        // The disk write succeeded but the git commit genuinely FAILED — surface on stderr so the
-        // failure is observable, not silent (硬规则 3b). "unchanged"/"not-in-git" are expected no-ops.
-        console.error(`meta-store: commit of "${id}" failed — the file was written to disk but is not on any branch's history`);
-      }
-      return get(id);
+      // plumbing here. `propagate` defaults "none" — a meta write rides the branch it lands on
+      // (SPEC §4 declaration table).
+      commit: (fileName, action) => commitKindFile(metaDir, fileName, id, action, "meta"),
+      storeLabel: "meta-store",
+      readBack: () => get(id),
     });
   }
 

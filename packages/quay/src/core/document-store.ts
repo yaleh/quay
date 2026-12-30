@@ -18,17 +18,13 @@
 // Document view-model: { id, title, status, kind, contracts, body, updatedAt }
 
 import fs from "node:fs";
-import path from "node:path";
 import {
   parseFrontmatter,
-  serializeFrontmatter,
-  fileNameForId,
-  withFileLock,
-  slugify,
   makeAssertSafeStatus,
   makeAssertSafeId,
   walkCarrierStore,
   getCarrierById,
+  writeCarrier,
 } from "./frontmatter-store-base.ts";
 import { commitKindFile } from "./store-commit.ts";
 
@@ -36,9 +32,10 @@ export const VALID_DOCUMENT_STATUSES = ["draft", "active", "retired"];
 
 const DOCUMENT_ID_RE = /^DOC-\d{3,}$/;
 
-// Frontmatter keys the view-model owns explicitly; everything else is
-// preserved verbatim (forward-compat, same discipline as adr-store.js).
-const OWNED_KEYS = new Set(["id", "title", "status", "kind", "contracts"]);
+// Frontmatter keys the view-model owns explicitly, IN SERIALIZATION ORDER (the write spine emits
+// them first); everything else is preserved verbatim, after them (forward-compat, same discipline
+// as adr-store.ts).
+const OWNED_KEYS = ["id", "title", "status", "kind", "contracts"];
 
 interface DocFrontmatter {
   [key: string]: unknown;
@@ -136,44 +133,32 @@ export function createDocumentStore(docDir: string) {
     contracts?: unknown[];
     body?: string;
   }) {
-    assertSafeId(id);
-    assertSafeStatus(status);
-    return withFileLock(docDir, id, () => {
-      const existingFile = fileNameForId(docDir, id);
-      let frontmatter: DocFrontmatter = {};
-      let existingBody = "";
-      if (existingFile) {
-        const parsed = parseFrontmatter(fs.readFileSync(path.join(docDir, existingFile), "utf8"));
-        frontmatter = { ...parsed.frontmatter } as DocFrontmatter;
-        existingBody = parsed.body;
-      }
-      frontmatter.id = id;
-      if (title !== undefined) frontmatter.title = title;
-      const prevStatus = typeof frontmatter.status === "string" ? frontmatter.status : undefined;
-      frontmatter.status = status ?? frontmatter.status ?? "draft";
-      if (kind !== undefined) frontmatter.kind = kind;
-      if (contracts !== undefined) frontmatter.contracts = contracts;
-      const ordered: DocFrontmatter = {};
-      for (const k of ["id", "title", "status", "kind", "contracts"]) {
-        if (frontmatter[k] !== undefined) ordered[k] = frontmatter[k];
-      }
-      for (const k of Object.keys(frontmatter)) {
-        if (!OWNED_KEYS.has(k)) ordered[k] = frontmatter[k];
-      }
-      const finalBody = body !== undefined ? body : existingBody;
-      const fileName = existingFile ?? `${id}-${slugify(title, "doc")}.md`;
-      fs.writeFileSync(path.join(docDir, fileName), serializeFrontmatter(ordered, finalBody), "utf8");
-      // Action semantics (gap-store-commit-action-and-actor AC1): create / status flip / field
-      // update are distinguishable in the commit subject — never fixed prose.
-      const action = !existingFile
-        ? "create"
-        : (prevStatus !== undefined && prevStatus !== frontmatter.status ? `status ${prevStatus}→${frontmatter.status}` : "update");
-      // COMMIT-AFTER-WRITE (SPEC-store-commit-unification §4, 人 2026-09-08 裁定 2): docs-managed
-      // previously had NO commit path (writes were invisible to git until a session-end sweep). The
-      // shared wrapper `commitKindFile` (store-commit.ts) does the git work — ⛔ no git plumbing
-      // here. `propagate` defaults "none": a docs-managed write rides the branch it lands on.
-      commitKindFile(docDir, fileName, id, action, "docs-managed");
-      return get(id);
+    // The WRITE SPINE (gate → lock → read → merge owned keys → order → write → action → commit →
+    // report → read back) lives ONCE in frontmatter-store-base.writeCarrier, shared with the ADR /
+    // meta siblings (routine finding store-write-spine-triplicated, semantic-dedup-scan). What stays
+    // HERE is the document schema: its owned keys, its status default, its kind's commit declaration.
+    // ⛔ Do not re-inline the spine in this file.
+    return writeCarrier<DocViewModel>({
+      dir: docDir,
+      id,
+      assertSafeId,
+      assertSafeStatus,
+      status,
+      ownedKeys: OWNED_KEYS,
+      slugFallback: "doc",
+      body,
+      apply: (frontmatter) => {
+        if (title !== undefined) frontmatter.title = title;
+        frontmatter.status = status ?? frontmatter.status ?? "draft";
+        if (kind !== undefined) frontmatter.kind = kind;
+        if (contracts !== undefined) frontmatter.contracts = contracts;
+      },
+      // COMMIT-AFTER-WRITE (SPEC-store-commit-unification §4, 人 2026-09-08 裁定 2): the shared
+      // wrapper `commitKindFile` (store-commit.ts) does the git work — ⛔ no git plumbing here.
+      // `propagate` defaults "none": a docs-managed write rides the branch it lands on.
+      commit: (fileName, action) => commitKindFile(docDir, fileName, id, action, "docs-managed"),
+      storeLabel: "document-store",
+      readBack: () => get(id),
     });
   }
 
