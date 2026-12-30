@@ -2231,6 +2231,81 @@ test("消抖 — 阻塞被成功同步清除后再阻塞（同因）⇒ 落新�
 
 
 // ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-meta-refusetakedevelop — **每一轮**语义兜底都必须留下【自己的】终局：消抖只压「重复的阻塞记录」，
+// ⛔ 不压这一轮的结局。
+//
+// 生产实测（2026-12-30T15:59:53Z，`syncHealth.semanticConflict=17`）：17 轮冲突里只有 4 次 resolved、
+// 2 条拒绝事件 —— 其余每一轮都有 `doc-develop-sync-semantic`（phase=begin）而没有 terminal，于是
+// 「刚被拒绝、已结束的一轮」与「还在飞的一轮」在载体上同形（硬规则 3b：两种处境无法区分）。
+// 成因不是消抖本身错了（它是 gap-cross-project-dogfood-quay-self-usage-c2-rk5czv 的正确修复），
+// 而是它把【阻塞记录】与【本轮终局】一起吞了 —— 这两件事必须分开。
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** 语义兜底的【终局】事件名（枚举，不布尔：⛔ `…-conflict` / `…-status-tie` / `…-status-not-evaluated`
+ *  是轮内相位痕迹，轮子还在往下走 —— 把它们算成终局会让「有终局」这一判据恒真、什么也验不到）。 */
+const SEMANTIC_ROUND_TERMINALS = new Set([
+  "doc-develop-sync-semantic-resolved",
+  "doc-develop-sync-semantic-take-develop-refused",
+  "doc-develop-sync-semantic-take-develop-refused-debounced",
+  "doc-develop-sync-semantic-take-develop-failed",
+  "doc-develop-sync-semantic-align-failed",
+  "doc-develop-sync-semantic-ff-failed",
+]);
+
+/** 按**载体顺序**把每条 begin 与它之后的第一个终局配对（⛔ 不按键名归类、⛔ 不看计数 ——
+ *  「begin 与 terminal 在流里相邻、且下一条 begin 之前就结束」正是本判据本身）。 */
+function pairSemanticRounds(root) {
+  const rounds = [];
+  let cur = null;
+  for (const e of syncEvents(root)) {
+    if (e.event === "doc-develop-sync-semantic") {
+      cur = { begin: e, terminal: null };
+      rounds.push(cur);
+      continue;
+    }
+    if (cur !== null && cur.terminal === null && SEMANTIC_ROUND_TERMINALS.has(e.event)) cur.terminal = e;
+  }
+  return rounds;
+}
+
+test("every semantic round records a terminal even when the refusal is debounced", (t) => {
+  const root = makeBehindFixture("semantic-round-terminal", {
+    developSets: { ".quay/config.yml": CONFIG_DEVELOP },
+    dirtyFiles: { ".quay/config.yml": DIRTY_CONFIG },
+  });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  // 两轮**同一成因**的 take-develop 拒绝（merge 被脏工作树挡住 ⇒ 终局解守卫拒绝）。
+  assert.equal(semanticSyncDocToDevelop(root, DOC_BRANCH), false, "轮 1：工作树守卫拒绝（前置，⛔ 未拒绝 ⇒ 本判据空转）");
+  assert.equal(semanticSyncDocToDevelop(root, DOC_BRANCH), false, "轮 2：同因仍被拒绝");
+
+  const rounds = pairSemanticRounds(root);
+  assert.equal(rounds.length, 2, "两轮 ⇒ 两条 begin（前置：消抖不得连 begin 一起压）");
+  // AC 的核心：每一轮都在【下一条 begin 之前】拥有终局。这条断言若红，说明又回到「刚从的轮与在飞的轮同形」。
+  for (const [i, r] of rounds.entries()) {
+    assert.ok(r.terminal, `轮 ${i + 1} 的 begin 之后必须有终局（⛔ 「还在飞」与「刚被拒」不得同形）`);
+  }
+  assert.equal(rounds[0].terminal.event, "doc-develop-sync-semantic-take-develop-refused",
+    "轮 1 = 阻塞记录本身（新阻塞，⛔ 不是被消抖的重复）");
+  assert.equal(rounds[1].terminal.event, "doc-develop-sync-semantic-take-develop-refused-debounced",
+    "轮 2 = 被消抖的那一轮仍落**自己的**终局");
+
+  // 消抖本身必须仍然生效：修法不得退化成「每轮重发阻塞记录」（那正是消抖要消除的洪水）。
+  const blockers = syncEvents(root).filter((e) => e.event === "doc-develop-sync-semantic-take-develop-refused");
+  assert.equal(blockers.length, 1, "消抖仍生效：一条阻塞 = 一条阻塞记录（⛔ 每轮重发 ⇒ 洪水回归）");
+
+  // 被消抖的终局必须逐轮自带成因，并能指认它重复的是哪一条阻塞记录（否则读者还得回扫载体去猜）。
+  const debounced = rounds[1].terminal;
+  assert.equal(typeof blockers[0].ts, "string", "前置：阻塞记录确实带 ts（否则下一行的比对恒真、什么也没验）");
+  assert.equal(debounced.reason, blockers[0].reason, "被消抖的终局逐轮带成因");
+  assert.deepEqual(debounced.offendingPaths, blockers[0].offendingPaths, "…且与被消抖的阻塞记录一致");
+  assert.equal(debounced.debouncedAgainstTs, blockers[0].ts, "…并能指认它重复的是哪一条阻塞记录");
+  assert.notEqual(debounced.event, "doc-develop-sync-semantic-resolved",
+    "⛔ 不得用 resolved 当终局：`isSyncClearedEvent` 认它为「阻塞已清除」⇒ 消抖下一轮自毁（阻塞每 tick 重落）");
+});
+
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
 // gap-park-reason-mislabels-ac-precheck-as-suite-red 点 3 — markNeedsHuman 的小标题与提交消息必须由
 // 【停派种类】决定，⛔ 不再恒写「重试上限」。
 //
