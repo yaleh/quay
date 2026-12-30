@@ -191,19 +191,24 @@ function shardFiles(ws) {
 }
 
 function runCli(ws, handoff) {
+  // ⛔ WHICH run this call produced — by DIRECTORY DELTA, not by name order (two runs inside one
+  // second sort arbitrarily, and reading the 「last」 one then reads the PREVIOUS run's manifest).
+  const before = new Set(fs.existsSync(path.join(ws.root, ".quay", "reports", "runs")) ? fs.readdirSync(path.join(ws.root, ".quay", "reports", "runs")) : []);
   const r = spawnSync(
     process.execPath,
     ["--no-warnings", "--experimental-strip-types", BIN, "report", "run", "--kind", DOMAIN_KIND, "--domain-handoff", handoff, "--model", ws.model, "--root", ws.root, "--json"],
     { cwd: ws.root, encoding: "utf8", timeout: 180_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, QUAY_PLUGIN_ROOT: PLUGIN_ROOT, QUAY_REPORT_ANALYZER_REPLAY: "", QUAY_NATIVE_TASKS_DIR: path.join(ws.root, "tasks") } },
   );
   const runsDir = path.join(ws.root, ".quay", "reports", "runs");
-  const dirs = fs.existsSync(runsDir) ? fs.readdirSync(runsDir).sort() : [];
-  const runId = dirs[dirs.length - 1] ?? null;
+  const dirs = fs.existsSync(runsDir) ? fs.readdirSync(runsDir) : [];
+  const created = dirs.filter((name) => !before.has(name));
+  const runId = created.length === 1 ? created[0] : null;
   const manifest = runId ? JSON.parse(fs.readFileSync(path.join(runsDir, runId, "run.json"), "utf8")) : null;
   const pointerFile = path.join(ws.root, ".quay", "reports", "analyzers", DOMAIN_KIND, "latest.json");
   return {
     exit: r.status,
     stderr: String(r.stderr ?? ""),
+    runReadError: created.length === 1 ? null : `expected exactly one new run directory, found ${created.length}`,
     runId,
     manifest,
     artifactOnDisk: runId !== null && fs.existsSync(path.join(runsDir, runId, "analyzer-report.json")),
@@ -285,6 +290,7 @@ test("1b the production CLI reuses an unchanged producer's shards and spends new
   const handoff = writeHandoff(ws, snapshot, plan);
 
   const first = runCli(ws, handoff);
+  assert.equal(first.runReadError, null, String(first.runReadError));
   assert.equal(first.exit, 0, `the first production run failed: ${first.manifest?.error ?? first.stderr.slice(-400)}`);
   assert.equal(first.manifest.phase, "succeeded");
   assert.equal(launcherCalls(ws).length, 3, "three shards went through the offline launcher");

@@ -283,6 +283,12 @@ function launcherCalls(workspace) {
 
 /** `report run --kind domain-history --domain-handoff …` — the REAL CLI, no module shortcut. */
 function runCli(workspace, handoff, extraArgs = []) {
+  // ⛔ WHICH run this call produced — by DIRECTORY DELTA, not by name order. Run ids carry a
+  // seconds-resolution stamp plus a random suffix, so two runs inside one second sort arbitrarily:
+  // reading the lexicographic 「last」 then reads the WRONG run's manifest (measured: a changed-model
+  // run was reported with the previous run's reused=3).
+  const runsDirBefore = path.join(workspace.root, ".quay", "reports", "runs");
+  const before = new Set(fs.existsSync(runsDirBefore) ? fs.readdirSync(runsDirBefore) : []);
   const r = spawnSync(
     process.execPath,
     [
@@ -311,14 +317,17 @@ function runCli(workspace, handoff, extraArgs = []) {
     },
   );
   const runsDir = path.join(workspace.root, ".quay", "reports", "runs");
-  const dirs = fs.existsSync(runsDir) ? fs.readdirSync(runsDir).sort() : [];
-  const latestRunId = dirs[dirs.length - 1] ?? null;
+  const dirs = fs.existsSync(runsDir) ? fs.readdirSync(runsDir) : [];
+  const created = dirs.filter((name) => !before.has(name));
+  const latestRunId = created.length === 1 ? created[0] : null;
   const manifest = latestRunId ? JSON.parse(fs.readFileSync(path.join(runsDir, latestRunId, "run.json"), "utf8")) : null;
   const artifactsDir = path.join(runsDir, latestRunId ?? "", "analyzer-report.json");
   const pointer = path.join(workspace.root, ".quay", "reports", "analyzers", "domain-history", "latest.json");
   return {
     exit: r.status,
     stderr: String(r.stderr ?? ""),
+    // ⛔ An unreadable/missing run is its OWN reading, never 「the run was fine」.
+    runReadError: created.length === 1 ? null : `expected exactly one new run directory under ${runsDir}, found ${created.length}`,
     runId: latestRunId,
     manifest,
     artifactOnDisk: latestRunId !== null && fs.existsSync(artifactsDir),
@@ -420,6 +429,7 @@ const productionRunsArm = () => {
   const handoff = writeHandoff(ws, snapshot, planned.value);
 
   const first = runCli(ws, handoff);
+  if (first.runReadError !== null) return fail("PRODUCTION-RUNS", "RUN-READ", first.runReadError);
   if (first.exit !== 0 || first.manifest?.phase !== "succeeded") return fail("PRODUCTION-RUNS", "FIRST-RUN", `the first production run did not succeed (exit ${String(first.exit)}): ${first.manifest?.error ?? first.stderr.slice(-400)}`);
   const afterFirst = launcherCalls(ws);
   if (afterFirst.length !== 3) return fail("PRODUCTION-RUNS", "FIRST-INVOCATIONS", `the first run launched ${afterFirst.length} shard(s), not 3`);
