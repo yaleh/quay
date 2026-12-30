@@ -81,6 +81,11 @@ EXIT=0
 `GOAL-009-AC-203 = {d:0, margin:200, evidence_ts:2026-12-30T02:57:18Z, evidence_age_hours:0.51}`。
 ⚠️ AC-238/239 不是本条 producer 的 subject（属 upgrade-face），其 65/200 不是本轮的产物，也没被本轮刷新。
 
+⚠️ **快照会随后自然前进（⛔ 不是「又变红了」，也 ⛔ 不是又跑了一次产出者）**：本轮收尾时 goal 层在
+`2026-12-30T04:03:57Z` 又执行了一次判据 ⇒ `GOAL-009-AC-203 = {d:3, margin:197, evidence_age_hours:1.11, evidence_ts:2026-12-30T02:57:18Z}`。
+`d` 的 0→3 是 `02:57:18Z` 之后 develop 上新增的**交付面内容提交**；`producer_latest_ts` 仍是 `2026-12-30T02:57:18Z`，
+`evidence_ts` 未变 —— 同一个产出者运行，没有第二次运行。上表 `d=0 / margin=200` 是 `03:28:03Z` 那次判据的读数。
+
 ### ② 实际执行的命令（逐字）与两条腿的真实结果
 
 ```
@@ -108,7 +113,7 @@ bash plugin/scripts/develop-deliver-tgz.sh --verify-coldstart --ac207-e2e \
   随后生产者在 `2026-12-30T03:52:56Z` 到达本次 worker 会话的 60 分钟后台预算上限被停止
   ⇒ **C 侧证据未 transport 回本地、生产者退出码非 0**。
   ⛔ 因此本条**不**主张「`--hosts "B C"` 整轮成功」；主张的是 **AC-203 这个 subject 已被刷新**，且 C 腿停在哪一步有逐字读数。
-  C 侧孤儿 verify 进程受其自身 poll 窗口约束，会自行结束。
+  C 侧孤儿 verify 进程受其自身 poll 窗口约束，会自行结束；本地遗留的 `deliver-worktree-51708276039d` 与 `deliver-build-51708276039d` 已清掉。
   （该资源闸在现有证据里只出现 **1** 次；同一条 producer 的 2026-12-14 C 腿 `VERIFY-RC 1` 并非资源闸（`resource-gate` 命中 0）。
   ⇒ 本轮**不改** `plugin/freshness-producers.json` 的 `preconditions`：单样本不足以把一条瞬时负载现象升成前置（硬规则 12）。）
 
@@ -130,6 +135,18 @@ bash plugin/scripts/develop-deliver-tgz.sh --verify-coldstart --ac207-e2e \
 即「例程立案 → 派发链重跑产出者」这条链每次都成立，但两次重跑之间没有任何东西在阈值前主动跑产出者，
 所以本 subject 约每 3–7 天转一次红。⛔ 本条不作为本任务的修复对象（阈值前自动触发属于另一条机制），
 只把复发间隔作为可核事实记在此处。
+
+### ⑥ 收尾 gate 的读数（本 worktree，逐字）
+
+- `bash scripts/test.sh --for-task <id> --allow-thin` ⇒ **exit 0**（日志 `/tmp/scoped-gate-ac203-r2.log`）：
+  选择器选中 **0** 个测试文件（`--allow-thin` 允许；本任务无代码改动），静态检查全 PASS ——
+  `import-graph` `valueSccs=0 typeSccs=0 reverseEdges=0`、`sh-census` `duplicateCopies=0 symlinkedCopies=61`、
+  `tmp-root-telemetry leaked=0`。
+- `registry-bare-filename-scan.ts --check --root <worktree>` ⇒ **exit 0**：`PASS … none in dead set (after=15)`。
+- `anti-drift-touches-check.ts --task <id> --worktree <worktree> --merge-target develop` ⇒ **exit 0**：
+  `0 actual file(s), all within declared Touches`（本任务没有代码改动；`plugin/freshness-producers.json` 保持原样）。
+- `worker-driver.ts --write-scoped-gate-cache` 写的是**实际被门测过的那棵树** `dddc49d2d3ac…`（不是写缓存那一刻的 develop）。
+  develop 在本轮收尾时已前移 ⇒ fan-in 拿到的缓存键不命中，会**照跑自己的 scoped 门**（fail-closed，⛔ 不拿未测的树冒充已测）。
 
 ### ADR-007（暗轴）
 
