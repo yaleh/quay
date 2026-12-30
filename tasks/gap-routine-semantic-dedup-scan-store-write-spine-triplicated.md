@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-store-write-spine-triplicated
 title: "semantic-dedup-scan: three ~45-line store writers repeat
   lock/read/merge-ownedKeys/order/commit/get; only the meta copy adds a
   commit-outcome stderr check, and the spine is not a s"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
