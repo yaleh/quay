@@ -34,41 +34,24 @@ import { spawnSync } from "node:child_process";
 import { sha256Hex } from "../kernel/sha256.ts";
 import { stableStringify } from "../semantic/semantic-fingerprint.ts";
 
-export const ANALYZER_MODEL_BINDING_SCHEMA = "quay-analyzer-model-binding/v1";
+// ── THE VOCABULARY IS DEFINED IN `run-store/types.ts` AND RE-EXPORTED HERE ─────────────────────
+//
+// `PersistedModelBinding` is a carrier type, and this module imports `./run-store/*`. Keeping the
+// interface here made `run-store/types.ts` import back up into `report/`, closing a
+// `report` ⇄ `report/run-store` directory cycle (AC-916's standing guard,
+// `packages/quay/test/directory-cycle.test.mjs`). The TYPES therefore live down in the leaf
+// vocabulary file; the BEHAVIOUR (probe, identity, drift, cacheability) stays here. These exports
+// are unchanged for every existing importer.
+import {
+  ANALYZER_MODEL_BINDING_SCHEMA,
+  type AnalyzerModelBinding,
+  type AnalyzerModelBindingCode,
+  type AnalyzerModelBindingState,
+  type PersistedModelBinding,
+} from "./run-store/types.ts";
 
-/** The closed set of readings. `bound` ⇔ a launcher + its argv were RESOLVED; anything else is a
- *  named non-reading, never an empty identity (硬规则 3b). */
-export type AnalyzerModelBindingState = "bound" | "unresolved";
-
-/** WHY a binding could not be evaluated. A closed vocabulary so a reader can tell 「the host is not
- *  installed」 from 「the carrier does not declare this role」 without parsing prose. */
-export type AnalyzerModelBindingCode =
-  | "binding-not-supplied"
-  | "host-unavailable"
-  | "host-unreadable"
-  | "launcher-unavailable"
-  | "argv-unusable"
-  | "binding-invalid";
-
-export interface AnalyzerModelBinding {
-  schema: typeof ANALYZER_MODEL_BINDING_SCHEMA;
-  state: AnalyzerModelBindingState;
-  /** The profile ROLE the launcher was resolved through (`report-synthesizer` in production). */
-  role: string;
-  /** The resolved launcher executable = the argv's own `argv[0]`. `null` ⇔ nothing was resolved. */
-  launcher: string | null;
-  /** The `--model` ALIAS the resolved argv declares. `null` ⇔ the argv declares none — ⛔ not
-   *  「an unknown model」, and never a substituted value. */
-  model: string | null;
-  /** sha256 over `{schema, role, argv}` — the reproducible address of the WHOLE resolved argv.
-   *  `null` ⇔ no argv was resolved. */
-  digest: string | null;
-  /** The machine reading of a non-`bound` state (`null` ⇔ bound). */
-  code: AnalyzerModelBindingCode | null;
-  /** Why it is not bound — the host's own words when it had any (a role the carrier does not
-   *  declare, a launcher shape with no `-p`, a host that printed nothing). */
-  reason: string | null;
-}
+export { ANALYZER_MODEL_BINDING_SCHEMA };
+export type { AnalyzerModelBinding, AnalyzerModelBindingCode, AnalyzerModelBindingState, PersistedModelBinding };
 
 /** The prefix EVERY unresolved identity carries. The runtime reads it to decide cacheability, so a
  *  producer that could not be resolved can never be mistaken for a resolved one (硬规则 3b). */
@@ -386,16 +369,8 @@ export function probeModelBinding(options: ProbeModelBindingOptions): AnalyzerMo
   return binding;
 }
 
-/** The summary a run persists (⛔ the full argv never enters a carrier: the digest addresses it, so
- *  only the three non-secret fields are written). It IS an `AnalyzerModelBinding` plus the readings
- *  a later execution needs to re-check it. */
-export interface PersistedModelBinding extends AnalyzerModelBinding {
-  /** `analyzerModelIdentity(binding)` — the string the shard cache's model axis carries. */
-  identity: string;
-  /** `bindingIsCacheable(binding)`: may this run read/write the analyzer shard cache? */
-  cacheable: boolean;
-}
-
+/** `PersistedModelBinding` (defined + documented in `run-store/types.ts`, re-exported above) is the
+ *  summary a run persists. This builds it from one resolved binding. */
 export function persistedModelBinding(binding: AnalyzerModelBinding | null | undefined): PersistedModelBinding | null {
   if (!binding) return null;
   return {
