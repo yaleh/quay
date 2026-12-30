@@ -71,3 +71,11 @@ develop 基线已经连续 **2** 次求值非 clean（起点 `2026-12-29T23:03:4
 
 ### 6. ADR-007 暗轴记录
 该轴仍暗,理由:改动只落在既有 worker-driver→worker-fan-in 单向边上（数据形状 + 一处写入门），未新增或删除任何跨包依赖边，本次未跑 archguard，故不给 L_D/L_G 数字。
+
+## Blocker
+
+**2026-12-30T00:55:57.677Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: ✖ DoD — 下一个 anchor 启动时把上一个 anchor 的 unrecorded-exit 报出来（⛔ 不是只给夹具看） (312.831086ms)
+- run_id：wk-prod-anchor
+- session_id：952d9772-ab40-4967-86b3-628f724dea4e
