@@ -38,7 +38,7 @@ UNMET: 31 semantic doc->develop round(s) began with no recorded terminal in the 
        (1 terminal event(s) among resolved/take-develop-refused/take-develop-failed/align-failed/ff-failed)
 ```
 
-活载体 tail-200 的机械分解（同一口径复算）：`doc-develop-sync-semantic`（begin）=31、`…-take-develop-refused-debounced`=31、`…-semantic-resolved`=1、`…-semantic-conflict`=30 ⇒ **每一轮都落了终局**；红的成因是终局集只认 5 个名字（写侧 `writeDebouncedRefusalRoundTerminal` 落的那条不在其中）。
+活载体 tail-200 的机械分解（同一口径复算）：`doc-develop-sync-semantic`（begin）=31、`…-take-develop-refused-debounced`=31、`…-semantic-resolved`=1、`…-semantic-conflict`=30 ⇒ **每一轮都落了终局**；红的成因是终局集只认 5 个名字。
 
 **E2 · 修后的绿（AC 那条命令原样，在任务 worktree 里跑）**
 
@@ -64,7 +64,7 @@ refused-terminal 一条 debounced 换回 canonical refused ⇒ {"begins":31,"ope
 no-semantic      去掉全部 semantic 事件                ⇒ NOT-EVALUATED         EXIT=3
 ```
 
-`refused-terminal` 臂是「原有 5 个名字仍被计」的负控制（证明修改不是把旧名字换掉，而是**扩充**）。
+`refused-terminal` 臂是「原有 5 个名字仍被计」的负控制（证明修改是**扩充**，不是替换）。
 
 **E4 · 写面强制的一处附带声明（如实记，不是自选动作）**
 
@@ -72,22 +72,40 @@ goal store 的写面 gate 拒绝「criterion 拉子进程却没有 record 自声
 
 **E5 · 没有新建并行机制（DoD2）**
 
-改动只落在 AC-1115 记录自身的 `criterion` / `expect` / `timeoutMs`：未新增脚本、未新增检查器、未改 `driver-filters.ts`（写侧的终局名仍是唯一正本，判据只消费它）。判据对**未分类的** semantic 事件名返回 exit 3 而不是把它算进任一边 ⇒ 下次写侧再加终局名时，这条 AC 报「词表过期（NOT-EVALUATED）」，而不会静默伪绿或伪红（硬规则 3b）。
+判据仍是唯一的执行机制，改的就是它：未新增脚本、未新增检查器。词表纪律被显式写成**两种口径**（`driver-filters.ts` 的 `SEMANTIC-TERMINAL-PIN` 注释）：判据 `T` = 写侧闭集 **∪ 退役名**（它读历史），写侧闭集与 `classifySemanticRounds` = 闭集**不含**退役名（它们判写侧刚产出的轮次，认退役名会让「写侧又用回那个名字」的回归静默通过）。判据对**未分类**的 semantic 事件名返回 exit 3，下次写侧再加名字时报「词表过期」而不是静默伪绿/伪红（硬规则 3b）。
 
-**E6 · 代码面零改动**
+**E6 · 判据是唯一的行为改动面**
 
+判据记录本身改 3 个字段（`criterion` / `expect` / `timeoutMs`）。产品代码的改动**不是**这个缺陷的修法，而是 **merge develop 时解冲突**所必需的（E7）。
+
+**E7 · merge develop：与已落地的并行修法对齐（硬规则 5b，如实记）**
+
+`git merge develop` 在两个文件上冲突，冲突两侧是**同一缺陷的两种已落地修法**：
+
+- `goal/GOAL-927` 侧（本分支，`gap-meta-semantic-round-terminal-invariant`，done）：写侧**闭集 + 唯一写入口** `endSemanticRound`，消抖轮改落 canonical 名 + `debounced:true`，因此**不再产出**第六个名字；
+- `develop` 侧（`gap-meta-writedebouncedrefusalroundterminal`，done）：写侧仍产出第六个名字，读侧（`collectSyncHealth`）两个名字都数，并加子计数 `semanticTakeDevelopRefusedDebounced`。
+
+解法（两侧意图都保留，且不产生第二套词表）：
+
+- `driver-filters.ts`：写侧取 GOAL 侧的**结构**修法（闭集 5 个 + `endSemanticRound`）；把两个事件名收敛成**一处定义**（canonical 常量进闭集数组；退役名单独常量 + 「读历史才认」的长注释），并把 `SEMANTIC-TERMINAL-PIN` 注释改写成「判据 T = 闭集 ∪ 退役名 / 闭集与 `classifySemanticRounds` 不含退役名」——这才让「判据认 6 个名字」不再是漂移。
+- `meta-mechanism-eco-readings.ts`：保留 develop 侧的**行为**（两个名字都进 `semanticTakeDevelopRefused`、保留子计数），并补一条：canonical 名 + `debounced:true` 也进子计数。否则子计数在 invariant 之后**结构性恒为 0**（写侧再也不会落退役名），而它的注释却宣称自己区分「新阻塞 / 重复轮」——那是硬规则 3b 的形态。
+
+读数（两侧既有测试都跑）：
 ```
-$ git show --stat 867818ee3   ⇒ goals/AC-1115-every-semantic-doc-develop-round-in-the-carrier-must-record.md | 39 ++++++++++++++++-------
+$ node --test plugin/test/doc-develop-sync-refusal-counting.test.mjs      ⇒ 6/6 pass（develop 侧读侧判据）
+$ node --test plugin/test/driver-filters.test.mjs                          ⇒ 121/121 pass（含 GOAL 侧结构不变式的 3 条正臂 + 反臂 + 五名字 pin）
 ```
 
-判据是唯一的执行机制，本轮改的就是它；没有任何产品代码、脚本或测试文件被改动。
+`SEMANTIC_TERMINAL_EVENTS` 仍是 5 个（pin 测试未改），退役名**没有**被加回写侧闭集。
 
 ## ADR-007 暗轴记录
 
 - L_D import-graph-check: files=876 edges=2910 valueEdges=2648 typeEdges=262 valueSccs=0 typeSccs=0 reverseEdges=0
-- 该轴仍暗,理由: L_G 需要 archguard 的包/模块边界分析；本轮只改一条 goal 判据文本及其 expect/deadline，未动任何代码或包边界，故未取该轴读数。
+- 该轴仍暗,理由: L_G 需要 archguard 的包/模块边界分析；本轮的代码改动只是 merge develop 时的冲突消解（同文件内的名字收敛与读侧子计数），未新增或移动包/模块边界，故未取该轴读数。
 
 ## Touches
 
 - `goals/AC-1115-every-semantic-doc-develop-round-in-the-carrier-must-record.md`
 - `tasks/gap-meta-take-develop-refused-debounced-event.md`
+- `plugin/scripts/driver-filters.ts`
+- `plugin/scripts/meta-mechanism-eco-readings.ts`
