@@ -2,10 +2,11 @@
 id: gap-goal931-exit-conditions-in-domain-ac-precondition
 title: GOAL-931 充分性 insufficient（在域 AC 0 条）跨 judge+look 周期未变：八条 AC 全 draft 且 8/8
   判据载体在主干树中不解析 ⇒ 提 option (b) 改退出条件两处（可判定性前置 + PEC-013 验收执行面），⛔ 不新增 AC、⛔ 不降证据门槛
-status: needs-human
+status: superseded
 labels:
   - gap
   - goal-sufficiency
+  - superseded-by-fact
 parent: null
 children: []
 extra:
@@ -122,3 +123,11 @@ option (a)（新增一条 AC）在此**机械上无效**：新 AC 同样以 draf
 阻碍原因：GOAL-931 充分性 insufficient：在域 AC 集合为空
 
 需要人裁定的两件事：① HUNK 1 采不采纳（这是读法澄清，不改证据门槛）；② HUNK 2 采不采纳（它把 ClaudeCodeUI 维度从隐含的退出要求改为显式 not-evaluated 外部，**是**证据口径变更，只有人能定）。
+
+## Resolution — 2026-12-30 superseded by fact（已由事件越过；不是被驳回）
+
+- `goals/GOAL-931-interactive-project-evolution-cockpit-foundation-track-quay.md` 的 `status` = **achieved**（`statusLog` 记 `2026-12-28T19:00:44.544Z`，`from: active`）。
+- GOAL-931 的 AC 记录 **9 条全部 `achieved`**（AC-1088..AC-1096），按 `inScopeAcsOf` 口径在域 9 条 ⇒ 本任务 HUNK 1 自述的「在域 AC 0 条」窗口，已按它自己的措辞结束（「该窗口由『任一判据载体落地 ⇒ 分诊判 activate ⇒ 写入 active』结束」），此后不存在「尚不可判定」的读法需求。
+- AC-1095（PEC-013 多项目浏览器验收）已 `achieved`；其判据 2026-12-30 复跑 `summary: arms=10 pass=10 fail=0`、`verdict: pass (exit 0)`，含 12 张非空白截图与 plantuml-js / ClaudeCodeUI / Quay 三项目真实数据、`liveHashMatch=true` ⇒ 本任务 HUNK 2 要钉的「验收执行面」已由 AC-1095 的 `expect` 逐字钉住（Quay 侧执行、真实项目数据、截图与交互轨迹保留），无需改 GOAL 正文。
+- 人 2026-12-30 裁定：**GOAL-931 正文一行都不改**（目标已 achieved，没有循环在消费这段文本）。
+⇒ 本任务无残余裁定需求；置 `superseded`，标签加 `superseded-by-fact`。同轮 `gap-goal931-pec013-exit-clause-in-scope-carrier` 一并 superseded。

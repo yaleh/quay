@@ -14,6 +14,7 @@ extra:
 depends_on:
   - gap-domain-history-task-theme-synthesis
   - gap-domain-history-goal-commit-attempt-facts
+  - gap-domain-history-production-execution-binding
 goal_ac: AC-1106
 ---
 ## Proposal

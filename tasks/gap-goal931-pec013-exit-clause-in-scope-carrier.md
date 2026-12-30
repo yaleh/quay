@@ -3,10 +3,11 @@ id: gap-goal931-pec013-exit-clause-in-scope-carrier
 title: GOAL-931 充分性 insufficient 在「在域 AC 8 条」下复读：退出条件第二分句「PEC-013
   的多项目浏览器验收完成」的唯一载体 AC-1095 是 draft（判据能力 uncertifiable-executed-artifact）⇒ 提
   option (a) 新增 ONE 条在域可承载的 AC，⛔ 不改退出条件、⛔ 不降证据门槛
-status: needs-human
+status: superseded
 labels:
   - gap
   - goal-sufficiency
+  - superseded-by-fact
 parent: null
 children: []
 extra:
@@ -192,3 +193,16 @@ AC-1096 现状（相邻不变式）：
 $ sh <AC-1096.criterion>
 {"judged":7,"notEvaluated":0}   EXIT=0
 ```
+
+## Resolution — 2026-12-30 superseded by fact（已由事件越过；不是被驳回）
+
+- `goals/GOAL-931-…md` `status` = **achieved**（`2026-12-28T19:00:44.544Z`）；GOAL-931 的 AC 记录 **9 条全部 achieved**（AC-1088..AC-1096）。
+- 本任务的方案是「新增一条**在域** AC 来承载退出条件第二分句」；该分句的唯一载体 **AC-1095 已经自己 `achieved` 且在域**，其判据 2026-12-30 复跑 `arms=10 pass=10 fail=0`、exit 0 ⇒ 提案对象已消失，再新增一条只会是重复载体（且违反「同一机制不并立」）。
+- 本任务 AC1 要求「当前 store 上 RED exit 1、stderr 点名 `AC-1095=draft`」。2026-12-30 复跑同一 criterion 逐字为：
+```
+{"exitConditionACs":8,"records":9,"inScope":9,"ac1095Status":"achieved","missing":[],"notAchieved":[]}
+OK: every exit-condition-named AC is achieved, including AC-1095 (PEC-013 multi-project browser acceptance)
+EXIT=0
+```
+⇒ 立案读数**不可重现**，本任务既不能按原 AC 完成，也不该继续挂 `needs-human`。
+- 人 2026-12-30 裁定：不新增 AC、不改 GOAL-931 正文；置 `superseded`，标签加 `superseded-by-fact`。

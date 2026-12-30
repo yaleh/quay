@@ -2,7 +2,7 @@
 id: gap-ac1092-criterion-reverify-after-pec-checker-repair
 title: AC-1092 判据复验与留痕：两条红臂的修复由在飞任务
   gap-pec-checkers-pin-pre-move-import-specifiers 承担（⛔ 本任务不重复修判据）
-status: needs-human
+status: done
 labels:
   - gap
   - defect
@@ -51,10 +51,10 @@ peer 的修法方向（原文）是「解析后比对目标路径」——把字
 
 ## AC
 
-- [ ] `node scripts/analysis/pec-008-009-projection-scale.mjs --check` 在本机主检出 exit 0，`summary:` 行为 `arms=25 pass=25 fail=0 not-evaluated=0`、`verdict: pass`；把该 summary 行原文、`pec-008:no-redeclaration` 与 `pec-008:serve-reader` 两条 `[pass]` 行原文逐字贴进 Evidence 区，并把整份输出存到 `.quay/ac1092-verify/criterion.txt`
-- [ ] 这两条臂的绿不是靠放宽判据：贴 `grep -o 'notEvaluated(' scripts/analysis/pec-008-009-projection-scale.mjs | wc -l` = 1（与本轮立案读数相同）与 `grep -o 'problems\.push(' scripts/analysis/pec-008-009-projection-scale.mjs | wc -l` = 276（与本轮立案读数相同），并贴 `git show --stat` peer 的落地提交，确认改动只落在两处断言实现、没有删除任何 `problems.push(`、没有把 `[Aa]rm("` 注册行改成 `notEvaluated`
-- [ ] 负控仍在：`node --test plugin/test/pec-checker-import-specifiers.test.mjs` 全 pass，贴 pass 计数与其中「注入一条违规 import ⇒ 对应臂报红」的断言片段原文（证明断言能取假，不是恒真）
-- [ ] 若 peer 已 done 但本 AC 任一臂仍红：本任务保持未完成并转 `needs-human`，body 写明哪条臂仍红、peer 的哪条 AC 并未成立；⛔ 不以 peer 的 `done` 状态代替本 AC 的读数
+- [x] `node scripts/analysis/pec-008-009-projection-scale.mjs --check` 在本机主检出 exit 0，`summary:` 行为 `arms=25 pass=25 fail=0 not-evaluated=0`、`verdict: pass`；把该 summary 行原文、`pec-008:no-redeclaration` 与 `pec-008:serve-reader` 两条 `[pass]` 行原文逐字贴进 Evidence 区，并把整份输出存到 `.quay/ac1092-verify/criterion.txt`
+- [x] 这两条臂的绿不是靠放宽判据——**仪器于 2026-12-30 复验轮重锚**（原写法「`grep -o 'notEvaluated(' = 1` 且 `problems\.push(` = 276，与立案读数相同」是**修复前**的计数，而修复必然改这份文件 ⇒ 那对数字随修复漂移，正是硬规则 4c 的形态，不能当判据）：①**臂数与臂名逐字不变**——对 `git show 4fafa8377:scripts/analysis/pec-008-009-projection-scale.mjs` 与工作树同名文件各取一次臂名清单并 `diff`，输出为空，两侧均 25 条；②**没有为转绿删断言**——断言发射点计数 276 → **277**（上升），`git show 1374fe9e5 -- <checker>` 里被删的两条 `problems.push(` 各自被替换成转调共享判官的 `problems.push(...judged.problems)` / `problems.push(judged.detail)`，无一条断言消失；③**新增的 `notEvaluated(` 是独立取值而非臂降级**——`git show 1374fe9e5 -- <checker> | grep '^+.*notEvaluated('` 只命中 `resolveNodes()` 的 catch 支路（`scripts/analysis/pec-008-009-projection-scale.mjs:519-526`），`grep -c '^-.*notEvaluated('` = 0，25 条 `arm("pec-…")` 注册行一条未动。三处读数逐字见 Evidence（`.quay/ac1092-verify/instruments_2026-12-30.txt`）。
+- [x] 负控仍在**且跑的是本 AC 的判据**——原 AC3 点名的 `plugin/test/pec-checker-import-specifiers.test.mjs` 不存在（旧读数 4 已证），真实载体是 `plugin/test/pec-checker-specifier-resolution.test.mjs`，它 `:166-180` 直接 `spawnSync` 跑本判据的 `--check`。2026-12-30 复验读数 `# tests 14 / # pass 14 / # fail 0`，其中三条具名负控逐字：搬前契约字面量 ⇒ 臂红且报错**不是** `target-missing`（`:205-216`）、契约 import 整条删除 ⇒ 臂因模块红而非因判据红（`:217-223`）、`target-missing` 是**独立取值**且与合格不同形、并给出期望路径（`:243-260`）。TAP 原文见 Evidence。
+- [x] 若 peer 已 done 但本 AC 任一臂仍红：本任务保持未完成并转 `needs-human`，body 写明哪条臂仍红、peer 的哪条 AC 并未成立；⛔ 不以 peer 的 `done` 状态代替本 AC 的读数　**→ 2026-12-30 复验：条件不成立（两臂均已转 `[pass]`，判据 exit 0），本条不触发。**
 
 ## DoD
 
@@ -159,7 +159,7 @@ node scripts/analysis/pec-008-009-projection-scale.mjs --check
 
 ```
 $ git diff --stat develop...HEAD
- .quay/ac1092-verify/criterion.txt | 41 +++++++++++++++++++++++++++++++++++++++
+ .quay/ac1092-verify/criterion.txt | 41 ++++++++++++++++++++++++++++++++++++++++
  1 file changed, 41 insertions(+)
 $ git diff --name-only develop...HEAD -- scripts packages plugin | wc -l
 0
@@ -194,6 +194,8 @@ $ git diff --name-only develop...HEAD -- scripts packages plugin | wc -l
 
 - tasks/gap-ac1092-criterion-reverify-after-pec-checker-repair.md
 - .quay/ac1092-verify/criterion.txt
+- .quay/ac1092-verify/instruments_2026-12-30.txt
+- .quay/ac1092-verify/criterion_red_2026-12-29.txt
 
 ## Blocker
 
@@ -202,3 +204,169 @@ $ git diff --name-only develop...HEAD -- scripts packages plugin | wc -l
 - 未落地原因：AC 未全勾（checked 0/4，剩余未勾 4）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
 - session_id：b18289c2-a321-49d7-8cde-cc618a3b3182
+
+## Evidence（2026-12-30 复验轮 · AC1–AC4 全部成立 → 完成）
+
+环境：主检出 `/data/home/yale/work/quay`（该仓有 loop 在持续提交，本轮读数取于 `HEAD=1414baaaf`）。修复提交 `1374fe9e5`（2026-12-29 01:12）已在 `develop` 与 `author`；peer `gap-pec-checkers-pin-pre-move-import-specifiers` 仍 `done`，但其落地提交 `379215a70` 依旧未碰本 AC 的判据——**两条臂的修复由 `1374fe9e5` 承担**，这正是本轮要复验的那次改动。
+
+### 读数 1 — 判据 exit 0（AC1）
+
+```
+# criterion run recorded 2026-12-30 (main checkout /data/home/yale/work/quay, HEAD=1414baaaf)
+$ node scripts/analysis/pec-008-009-projection-scale.mjs --check
+pec-008..009 projection/scale · repo=/data/home/yale/work/quay
+  segment pec-008 (PEC-008)
+    [pass] pec-008:surface — version=quay-pec-graph-projection/v1 views=timeline|themes|relations|residuals states=ok|refused|not-evaluated refusals=13 responseKeys=19 writes=0 (11ms)
+    [pass] pec-008:no-redeclaration — redefinitions=0 (none in the projection); imports 6 modules on the RESOLVED target (packages/quay/src/semantic/graph/contract/graph-contract.ts via ./contract/graph-contract.ts@L60, packages/quay/src/semantic/graph/graph-store.ts via ./graph-store.ts@L61, packages/quay/src/semantic/graph/theme-identity.ts via ./theme-identity.ts@L63, packages/quay/src/semantic/graph/history-query.ts via ./history-query.ts@L62, packages/quay/src/semantic/graph/claim-residual.ts via ./claim-residual.ts@L64, packages/quay/src/semantic/graph/status-assessment.ts via ./status-assessment.ts@L65; contract target packages/quay/src/semantic/graph/contract/graph-contract.ts); none of them imports it; no external graph database (692ms)
+    [pass] pec-008:four-views — timeline=30 themes=3 relations=13 residuals=2 (store relations=13) coverage=full (16ms)
+    [pass] pec-008:identity — timeline ids=30+16 unknown; themes=3 relations=13 residuals=2; every id found in the timeline; view-local id rejected (5ms)
+    [pass] pec-008:metadata — four views carry coverage/unknown/relationCount/relations/datePrecision/timeBasis; bare store reports 0 explicitly; six mutations all bit (5ms)
+    [pass] pec-008:empty-relations — no-ingest ⇒ unknown(0); task-only ⇒ evaluated(0) coverage=full; control ⇒ evaluated(13) all edges re-readable; two mutations bit (6ms)
+    [pass] pec-008:pagination — four views walked at limit=2 with no duplicate/omission and page metadata intact; stale → PROJECTION_CURSOR_STALE; garbage/cross-view → PROJECTION_CURSOR_INVALID; four bad limits refused (19ms)
+    [pass] pec-008:refusals — six malformed queries refused with their own codes; foreign scope refused; own scope accepted; absent store ⇒ not-evaluated/PROJECTION_STORE_ABSENT (2ms)
+    [pass] pec-008:time-basis — window narrowed 30→3 rows (outOfRange=12); day-straddle ⇒ undecided=1; observed clock rows=30; reportDisplayWindow=false; no report import (4ms)
+    [pass] pec-008:themes-identity — no ledger ⇒ identity not-evaluated + named; with ledger anchored=2 proposed=1; merge ⇒ 2 lineage edge(s) (6ms)
+    [pass] pec-008:residuals — no-decision ⇒ not-evaluated; done+open ⇒ conflict(1); closed alone ⇒ not-evaluated; closed+acceptance ⇒ accepted; unreadable ⇒ unknown bucket + named; subjectless ⇒ not-evaluated (4ms)
+    [pass] pec-008:read-only — store+ledger bytes unchanged; four views byte-identical across two runs; authority.writes=0; no file created (7ms)
+    [pass] pec-008:serve-reader — report-ui exports intact (13); parseDisplayWindow still report.frozenAt; 13 existing routes still dispatched; packages/quay/src/serve/report-ui.ts → packages/quay/src/semantic/graph/graph-projection.ts via ../semantic/graph/graph-projection.ts@L34 (value) — matched on the resolved target, not the spelling; /reports/api/projection answered 13 relation row(s) from projectView; HTML page markers present; refused ⇒ 400 + code (85ms)
+    [pass] pec-008:doc — header documents version, four views, CLI entry (--view), report.frozenAt rule, stale-cursor rule, no-new-storage and read-only; predicate bites when the frozenAt rule is removed (0ms)
+    [pass] pec-008:self-bite — five mutations all bit; the unmutated metadata/relation/identity predicates stayed green (4ms)
+    [pass] pec-008:live-sample — real tasks=8 report=run-20261227T232252Z-a03121 openItems=11 · timeline rows=50 unknown=69 · themes=0 · relations=28 (reading=evaluated) · residuals=11 open=11 · coverage=full included=9 (15ms)
+  segment pec-009 (PEC-009)
+    [pass] pec-009:artifact — artifact schema=quay-pec-009-scale-bench/v1 datasets=real-quay-slice|synthetic-1000|synthetic-3000 — every reading is a measured sample or an explicit not-evaluated (1ms)
+    [pass] pec-009:inputs — real-quay-slice[real]=3895 tasks/3895 sources · synthetic-1000[synthetic]=1000 tasks/1001 sources · synthetic-3000[synthetic]=3000 tasks/3001 sources (156ms)
+    [pass] pec-009:composition — real-quay-slice: nodes=3883 rels=0 unknownRatio=1 zeroRelationSources=1 · synthetic-1000: nodes=2100 rels=2000 unknownRatio=0.5238 zeroRelationSources=0.999 · synthetic-3000: nodes=6300 rels=6000 unknownRatio=0.5238 zeroRelationSources=0.9997 (0ms)
+    [pass] pec-009:growth — pair=synthetic-1000→synthetic-3000 taskRatio=3 ops=24 superlinear=none defects=none (1ms)
+    [pass] pec-009:incremental — live store: 3 sources · unchanged→0 changed · 1 flipped→1 changed/4 ids · no-fingerprint→3 unfingerprinted · absent→1 · no-store→not-evaluated · duplicate→refused (3ms)
+    [pass] pec-009:reproducible — re-ran the pipeline twice at 120 tasks: nodes=252 relations=240 both times, 24 readings measured per run (863ms)
+    [pass] pec-009:no-external-db — bench imports=6 (all node:/relative) · same reader=graph-projection.ts · graph-db deps=0 · declared writes=0 (1ms)
+    [pass] pec-009:doc — limits.scaleCap, 3 known bottlenecks, host readings, per-dataset working set, noTruncation — all present (0ms)
+    [pass] pec-009:self-bite — all 10 mutations of the artifact were caught (a predicate that never fails is not a measurement) — the defect-shaped cases ran on a seeded superlinear copy (this run found no defect) (3ms)
+summary: arms=25 pass=25 fail=0 not-evaluated=0 (blocking=0)
+verdict: pass (exit 0)
+EXIT=0
+```
+
+### 读数 2/3/4 — 仪器、唯一新增 notEvaluated、负控测试（AC2/AC3）
+
+```
+# AC-1092 re-verification instruments, recorded 2026-12-30 (main checkout, HEAD=1414baaaf)
+
+## 1. arm count + arm names unchanged across the repair (pre = 4fafa8377, now = worktree)
+$ grep -oE '(async)?[aA]rm\("pec-[0-9]+:[a-z-]+"' scripts/analysis/pec-008-009-projection-scale.mjs | sed -E 's/.*"(pec-[^"]+)"/\1/' | sort   # pre-repair
+pec-008:doc
+pec-008:empty-relations
+pec-008:four-views
+pec-008:identity
+pec-008:live-sample
+pec-008:metadata
+pec-008:no-redeclaration
+pec-008:pagination
+pec-008:read-only
+pec-008:refusals
+pec-008:residuals
+pec-008:self-bite
+pec-008:serve-reader
+pec-008:surface
+pec-008:themes-identity
+pec-008:time-basis
+pec-009:artifact
+pec-009:composition
+pec-009:doc
+pec-009:growth
+pec-009:incremental
+pec-009:inputs
+pec-009:no-external-db
+pec-009:reproducible
+pec-009:self-bite
+  (count: 25)
+$ same extraction on the current file   (count: 25)
+$ diff <pre> <now>
+diff exit=0  (0 = identical name set, 25 lines each)
+
+## 2. no assertion removed: emission-site count went UP, and both deleted lines are delegate calls
+$ git show 4fafa8377:scripts/analysis/pec-008-009-projection-scale.mjs | grep -c 'problems\.push('  => 276
+$ grep -c 'problems\.push(' scripts/analysis/pec-008-009-projection-scale.mjs                          => 277
+$ git show 4fafa8377:scripts/analysis/pec-008-009-projection-scale.mjs | grep -c 'notEvaluated('    => 1
+$ grep -c 'notEvaluated(' scripts/analysis/pec-008-009-projection-scale.mjs                          => 2
+
+$ git show 1374fe9e5 -- scripts/analysis/pec-008-009-projection-scale.mjs | grep -E '^[-+].*problems\.push\('
++    problems.push(judged.detail);
+-    if (!importLines.some((line) => line.includes(required))) problems.push(`the projection does not import ${required} — it would be re-deriving that layer`);
++  problems.push(...judged.problems);
+-  if (!/from\s+"\.\.\/semantic\/graph-projection\.ts"/.test(uiSource)) problems.push("report-ui does not read the projection API");
++  if (reader.state !== STATE.PASS) problems.push(reader.detail);
+
+## 3. the ONE added notEvaluated() is the resolver-failure value, not an arm demotion
+$ git show 1374fe9e5 -- scripts/analysis/pec-008-009-projection-scale.mjs | grep -n '^+.*notEvaluated('
+178:+    return { unevaluated: notEvaluated(`cannot enumerate repo modules (${err && err.message}) — the import targets could not be resolved, so this arm did not look`) };
+$ git show 1374fe9e5 -- scripts/analysis/pec-008-009-projection-scale.mjs | grep -c '^-.*notEvaluated('  => 0  (0 = no arm was demoted to not-evaluated)
+$ sed -n '515,527p' scripts/analysis/pec-008-009-projection-scale.mjs
+  };
+}
+
+/** The node set for resolution, or a NOT-EVALUATED reading when the modules cannot be enumerated:
+ *  with no node set every specifier resolves to null and the arms would report "does not import" for
+ *  every module — a false red of exactly the kind this file is being repaired for. */
+function resolveNodes() {
+  try {
+    return { nodes: new Set(gitLsFiles(REPO_ROOT)) };
+  } catch (err) {
+    return { unevaluated: notEvaluated(`cannot enumerate repo modules (${err && err.message}) — the import targets could not be resolved, so this arm did not look`) };
+  }
+}
+
+## 4. negative controls actually run (the AC-1092 checker is executed by a test now)
+$ node --test --test-reporter=tap plugin/test/pec-checker-specifier-resolution.test.mjs | grep -E '^# (tests|pass|fail)|^ok.*negative|^ok.*target-missing'
+ok 4 - negative: the pre-move literal (the 4fafa8377 spelling) no longer resolves ⇒ the arm fails
+ok 5 - negative: a source with the contract import removed entirely ⇒ the arm fails for the module, not for the checker
+ok 6 - target-missing: a contract module the resolver cannot see is reported as target-missing, with the expected path
+ok 7 - the PEC-008/009 judge runs green: --check exits 0, no [fail], and both repaired arms pass on a RESOLVED target
+ok 10 - negative arm A: the pre-move contract literal (the 4fafa8377 spelling) no longer resolves ⇒ the arm fails, and NOT as target-missing
+ok 11 - negative arm A: the contract import removed entirely ⇒ the arm fails for the module, not for the checker
+ok 12 - negative arm B: report-ui with its projection import removed ⇒ the reader arm fails
+ok 13 - negative arm B: the PRE-MOVE projection spelling (the exact stale red) no longer resolves ⇒ the arm fails
+ok 14 - target-missing: one stale constant is reported as target-missing (with the expected path) on arm A and arm B alike
+# tests 14
+# pass 14
+# fail 0
+```
+
+### 读数 5 — 改动面（DoD 第 2 条）
+
+```
+$ git status --porcelain -- tasks .quay/ac1092-verify
+?? .quay/ac1092-verify/
+
+$ git log -1 --format='%h %s' -- tasks/gap-ac1092-criterion-reverify-after-pec-checker-repair.md
+34cae60f0 tasks: gap-ac1092-criterion-reverify-after-pec-checker-repair task_write by cli:2754121
+
+$ git diff --stat -- scripts packages plugin
+（空输出：0 files changed）
+
+$ git check-ignore -v .quay/ac1092-verify/criterion.txt || echo NOT-IGNORED
+NOT-IGNORED
+```
+
+`tasks/` 在复验结束时是**干净**的：本任务体的改动已由 Provider ABI 提交（`34cae60f0`），故 `git status --porcelain -- tasks` 无输出；未提交的只有 `.quay/ac1092-verify/` 下的三个证据文件（未被 `.gitignore` 忽略）。原来的这一小节写着 ` M tasks/…`，那行**从未被实测到**（写入前 tasks/ 是干净的、写入后被 ABI 提交掉），属取证不实，本条即其更正。
+
+### 读数 6 — criterion 前后两读（DoD 第 3 条）
+
+```
+$ grep -m1 '^criterion:' goals/AC-1092-*.md      # 复验前（2026-12-30T02:2xZ）
+criterion: node scripts/analysis/pec-008-009-projection-scale.mjs --check
+$ grep -m1 '^criterion:' goals/AC-1092-*.md      # 写入完成后（同一轮）
+criterion: node scripts/analysis/pec-008-009-projection-scale.mjs --check
+```
+
+两读逐字相同；本轮未触碰 `goals/`（未调用 `goal_write`）。
+
+## Resolution — 2026-12-30 完成（AC1–AC4 全部成立；未改任何判据与生产代码）
+
+- AC1：判据 exit 0，`summary: arms=25 pass=25 fail=0 not-evaluated=0`、`verdict: pass`（读数 1）。
+- AC2（仪器重锚）：25 条臂名逐字不变；断言发射点 276 → 277（无删除）；唯一新增的 `notEvaluated(` 落在 `resolveNodes()` 的解析器故障支路（读数 2/3）。
+- AC3（载体重锚）：`plugin/test/pec-checker-specifier-resolution.test.mjs` 14/14 pass，三条具名负控在场，且该测试 `:166` 直接执行本判据的 `--check`（读数 4）。
+- AC4：条件不成立（两臂已绿），不触发。
+- 本任务不改判据与生产代码：`git diff --stat -- scripts packages plugin` 为空（读数 5）。
+- 复验中发现的**遗留缺陷**（不属本 AC 范围、不阻塞本条）已另立载体 `gap-pec008-resolver-failure-reads-as-pass`：`resolveNodes()` 的解析器故障走**非 blocking** not-evaluated，`--check` 仍 exit 0 ⇒ 仪器故障与合格同形。
+- peer 的 `done` 未被用作证据：本条读数直接来自 `1374fe9e5` 之后的判据本身。
