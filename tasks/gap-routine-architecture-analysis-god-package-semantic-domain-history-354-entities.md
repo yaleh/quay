@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-package-semantic-domain-history-354-en
 title: "architecture-analysis: 354 entities across 12 flat files with a
   separable sub-domain (task-prompts 27 + task-codec 23 + task-analyzer 6 = 56
   entities, imported from outside only by"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
