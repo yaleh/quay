@@ -2,7 +2,7 @@
 id: gap-meta-frontmatter-ref-extraction
 title: Scope AC-1110's runtime-carrier ref extraction to the criterion field so
   provenance prose cannot refute an achieved AC
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
