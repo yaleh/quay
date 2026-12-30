@@ -3,7 +3,7 @@ id: gap-ac1011-f1-usage-verb-pin-stale-after-domain-history-query-evidence
 title: AC-1011 的 replay 判据红了：`quay report` 用法行随 AC-1107 新增 `query|evidence`
   后，`quay-semantic-store-replay` 的 F1 仍钉旧动词清单 ⇒ 四文件整体退出 1（13 个具名 subtest 全在，12 绿
   1 红）
-status: todo
+status: ready
 labels:
   - gap
   - defect
