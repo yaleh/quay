@@ -3,7 +3,7 @@ id: AC-1115
 title: Every semantic doc→develop round in the carrier must record one terminal
   outcome, so a fallback round that ends silently cannot read as a round still
   in flight
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const
@@ -54,4 +54,15 @@ origin: "syncHealth this round: semanticBegin=21 against terminals
   carrier at the workspace root via git --git-common-dir rather than
   process.cwd(), so it is decidable from any worktree and does not become the
   gitignored-.quay-carrier trap of AC-1110."
+activatedAt: 2026-12-30T15:52:34.638Z
+statusLog:
+  - at: 2026-12-30T15:52:34.638Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-30T15:52:34.637Z
 ---
