@@ -41,17 +41,17 @@ Extend the task-only interim analyzer with actual Quay goal/AC/task links, git c
 
 ## Acceptance Criteria
 
-- [ ] `bash scripts/test.sh plugin/test/domain-history-facts.test.mjs` exits 0; production collectors enumerate goal/AC/task links, actual git objects, task/goal/gate events and worker attempts across pages with exact selected counts, source authority and evidence. Captured analyzer requests contain each enabled fact family and replay output cites those facts.
+- [x] `bash scripts/test.sh plugin/test/domain-history-facts.test.mjs` exits 0; production collectors enumerate goal/AC/task links, actual git objects, task/goal/gate events and worker attempts across pages with exact selected counts, source authority and evidence. Captured analyzer requests contain each enabled fact family and replay output cites those facts.
 - [x] `bash scripts/test.sh plugin/test/domain-history-facts.test.mjs` exits 0; parser cases preserve available dispatch/process-exit/fan-in times, distinguish observed ended_at and open observedThrough intervals, and keep process final_state, fan-in outcome, task done and goal achieved independent under adversarial combinations.
-- [ ] `bash scripts/test.sh plugin/test/domain-history-facts.test.mjs` exits 0; repeated wk-prod-anchor run IDs remain distinct attempts, stable source identity survives supported rereads, rotation/truncation/failure/unsupported provider are explicit, opaque session refs carry scope without session content, and live-asOf changes cannot mutate frozen facts.
-- [ ] `bash scripts/test.sh plugin/test/domain-history-facts.test.mjs` exits 0; anti-rollback cases preserve legacy observation parser fields, claims schema/default/latest behavior and task-only historical artifacts. Removing a fact family from the model-input path or inventing an end time makes the corresponding negative control fail.
-- [ ] `node scripts/analysis/domain-history-facts.mjs --check` exits 0 only on actually collected and consumed facts with auditable matching/evidence; malformed/missing required source, duplicate attempt identity and changed source span/hash each yield named fail/not-evaluated nonzero.
+- [x] `bash scripts/test.sh plugin/test/domain-history-facts.test.mjs` exits 0; repeated wk-prod-anchor run IDs remain distinct attempts, stable source identity survives supported rereads, rotation/truncation/failure/unsupported provider are explicit, opaque session refs carry scope without session content, and live-asOf changes cannot mutate frozen facts.
+- [x] `bash scripts/test.sh plugin/test/domain-history-facts.test.mjs` exits 0; anti-rollback cases preserve legacy observation parser fields, claims schema/default/latest behavior and task-only historical artifacts. Removing a fact family from the model-input path or inventing an end time makes the corresponding negative control fail.
+- [x] `node scripts/analysis/domain-history-facts.mjs --check` exits 0 only on actually collected and consumed facts with auditable matching/evidence; malformed/missing required source, duplicate attempt identity and changed source span/hash each yield named fail/not-evaluated nonzero.
 
 ## Definition of Done
 
-- [ ] Evidence records concrete collector/reader call sites, exact frozen scope/counts/pages/coverage, source-to-request-to-citation examples, clock/attempt identity readings and all command exits. Do not claim a model examined data that was only attached to a manifest.
-- [ ] Tests use node:test with declared group and scripts/test.sh only, isolated configured stores/git/JSONL carriers, deterministic replay and no live models/builds. Parser extensions preserve existing consumer behavior and are tested against old/new rows.
-- [ ] Final criterion and semantic negative controls pass on implementation; all required families are genuinely consumed or remain honestly incomplete. No external repository/task/goal status mutation, consumer dependency or global provider policy change. Record relevant architecture direction checks or unmeasured axes.
+- [x] Evidence records concrete collector/reader call sites, exact frozen scope/counts/pages/coverage, source-to-request-to-citation examples, clock/attempt identity readings and all command exits. Do not claim a model examined data that was only attached to a manifest.
+- [x] Tests use node:test with declared group and scripts/test.sh only, isolated configured stores/git/JSONL carriers, deterministic replay and no live models/builds. Parser extensions preserve existing consumer behavior and are tested against old/new rows.
+- [x] Final criterion and semantic negative controls pass on implementation; all required families are genuinely consumed or remain honestly incomplete. No external repository/task/goal status mutation, consumer dependency or global provider policy change. Record relevant architecture direction checks or unmeasured axes.
 
 ## Touches
 
@@ -80,8 +80,8 @@ Initially todo, parent null, strict same-store dependency only. Drivers control 
 
 ## ADR-007 dark-axis record
 
-- L_D import-graph-check (`node --experimental-strip-types plugin/scripts/import-graph-check.ts` in this worktree): files=847, edges=2822 (value 2572 / type 250), valueSccs=0, typeSccs=0, reverseEdges=0, kernelViolations=0, gateLayerViolations=0, retiredShimHits=0 ⇒ PASS. The new `facts.ts` adds no value/type cycle and no gate-layer edge.
-- L_G archguard: godPackages=1 — `(root)` of `packages/quay/src/semantic/domain-history`: fanOut=94, entityCount=250, fileCount=9, reasons=`highFanOut`+`tooManyEntities`. This is the MODULE DIRECTORY counted as one package (a pre-existing 8-file concentration plus the one leaf file this task added), ⛔ not a new package and ⛔ not a cycle (`valueSccs=0`). Recorded as an open structural reading, not discharged.
+- L_D import-graph-check (`node --experimental-strip-types plugin/scripts/import-graph-check.ts` in this worktree, AFTER the 2026-12-30 repair: `facts.ts` now also imports `domain/task-transition.ts`): files=849, edges=2832 (value 2580 / type 252), valueSccs=0, typeSccs=0, reverseEdges=0, kernelViolations=0, gateLayerViolations=0, retiredShimHits=0 ⇒ PASS. The new domain→semantic edge adds no value/type cycle and no gate-layer edge.
+- L_G archguard: godPackages=1 — `(root)` of `packages/quay/src/semantic/domain-history`: fanOut=94, entityCount=250, fileCount=9, reasons=`highFanOut`+`tooManyEntities` (re-measured 2026-12-30T03:06:43Z on this worktree: the SAME reading the pre-repair pass recorded, ⛔ unchanged by the repair). This is the MODULE DIRECTORY counted as one package (a pre-existing 8-file concentration plus the one leaf file this task added), ⛔ not a new package and ⛔ not a cycle (`valueSccs=0`). Recorded as an open structural reading, not discharged.
 
 ## Evidence (AC-1105 run, 2026-12-30)
 
@@ -216,3 +216,110 @@ The human directly requested in this conversation: “将 Q5 退回 todo，按�
 At preflight the worker and promotion drivers were both alive and control.halted=false (anchor pid 2703235); their reported progress times were 2026-12-30T04:07:24.045Z and 2026-12-30T04:10:54.662Z respectively. No active Q5 dispatch was present. These are time-bound readings, not a permanent liveness claim. This operation does not start/restart a driver, launch a worker, clear old runtime evidence, remove a worktree or reset implementation commits. Keep the candidate implementation/history available for the assigned worker to reconcile through its normal task worktree. Drivers own later promotion, dispatch, verification and fan-in; transition to todo is not evidence that any repair has run.
 
 The new Plan entries explain how to satisfy the existing requirements and close the recorded six failures; they do not add Q8 model-quality or Q9 release obligations. Model/config shard-cache binding and actual late-bound synthesis context enforcement remain owned by the separately queued production-execution-binding task, after Q5. Existing downstream dependencies remain unchanged.
+
+## Evidence — original-scope repair pass (Q5-I1..I5 + the legacy projection), 2026-12-30
+
+Repair commit `cbcf81f14` on `task/gap-domain-history-goal-commit-attempt-facts`, followed by a
+clean `git merge --no-edit develop` (develop `ace16943a667d26a051531e0113c1bb08eb4fc33`). Every
+reading below is a command's output, not a claim.
+
+### The six repairs, with the call site that now decides the reading
+
+- **Q5-I1 — the lifecycle source is read.** `collectEventFacts` reads TWO carriers and names each on
+  its own fact AND on `Reading.carriers[]`: `.quay/gate-events.jsonl`, and
+  `.quay/task-status-events.jsonl` through the SHIPPING reader
+  `domain/task-status-events.ts#readTaskStatusTransitions` (the same view `quay task log` /
+  `quay task trace` publish — ⛔ no second parser, no second carrier format). A selected task's real
+  `appendTaskStatusEvent` todo→ready transition is collected with `carrier:"task-status-events"`,
+  `from/to/kind/at`, `recordSource`, `inferred` and a `direct-task` association. An absent gate
+  carrier inside a non-empty family is NAMED per carrier instead of collapsing the family to
+  `absent`.
+- **Q5-I5 — the selected task's linked criterion is collected.** The association is resolved against
+  the FROZEN SELECTION: `item_id` = a selected task ⇒ `direct-task`; `item_id` = an AC linked by a
+  frozen task row's `goal_ac` ⇒ `linked-criterion` (`taskIds` = every frozen task linking it,
+  `chain` = [AC, its parent goal read from the goal store]); `item_id` = that goal ⇒
+  `linked-goal`; anything else is NOT collected. ⛔ A verdict never decides an association and never
+  infers a task status or a goal state: the analyzer projects a lifecycle event as a
+  `task-lifecycle-transition` RELATION and a failing gate event as an open item, both citing the
+  fact's own bytes.
+- **Q5-I2 — UTF-8 across the read boundary.** `scanJsonlCarrier` decodes through
+  `node:string_decoder` (`StringDecoder`), so a multibyte character straddling a 1 MiB chunk
+  boundary is carried into the next chunk instead of becoming U+FFFD. Memory stays bounded (⛔ not a
+  whole-carrier allocation) and nothing is silently replaced or truncated.
+- **Q5-I3 — derived completeness is inherited.** `collectSessionRefFacts` can no longer be more
+  complete than the attempt set it is derived from: an incomplete source ⇒ `state:"truncated"` when
+  a count is knowable (with `omitted` naming the unreadable upstream ROWS — ⛔ explicitly NOT a
+  distinct-session count) or an evaluated state with `window.complete:false` +
+  `incompleteReason`, plus a `derived-incomplete:` diagnostic. `verifyDomainFacts` refuses a
+  derived family whose window is complete over an incomplete source
+  (`facts-derived-coverage-complete`).
+- **Q5-I4 — rotation is its own reading.** `scanJsonlCarrier` compares the post-read `statSync` of
+  the path with the `fstatSync` of the OPENED fd: a FAILED final stat ⇒ `vanished`, a different
+  dev/ino ⇒ `replaced`, a moved size/mtime ⇒ `modified`. The family KEEPS the records it read; the
+  rotation lives on `window.rotation` with `window.complete:false`, `incompleteReason` and a
+  `rotation:` diagnostic. Absence BEFORE the read remains `absent`. `verifyDomainFacts` refuses
+  `facts-rotation-complete` (a rotated carrier blessed as complete) and `facts-rotation-unnamed`
+  (rotation without its diagnostic). A `JsonlScanOptions.afterChunk` observation point lets the
+  witness move the REAL path under a REAL read (a real `fs.renameSync`); it cannot alter what was
+  parsed, and production never passes it.
+- **Legacy attempt-projection compatibility.** `fanInAttemptFromRecord` is bounded by
+  `ATTEMPT_PROJECTION_KEYS` (the 21-key public sequence) and the six attempt clocks are released only
+  to an `attemptClocks:true` caller — `DEFAULT_FACT_READERS.readAttempts` is that caller. A row that
+  states no clock keeps the key ABSENT (⛔ never `null`). `packages/quay/test/cli.test.mjs` was NOT
+  edited: its exact-key assertion still pins the public projection.
+
+### Command exits (all in this worktree, after the develop merge)
+
+- `npx tsc --noEmit -p packages/quay` ⇒ 0 errors.
+- `bash scripts/test.sh plugin/test/domain-history-facts.test.mjs` ⇒ exit 0, **26 node:test cases**
+  (the original 20 + repair witnesses 11a–11f).
+- `node scripts/analysis/domain-history-facts.mjs --check` ⇒ exit 0, **20 passed / 0 failed /
+  0 not-evaluated**; the six new arms are `REPAIR-LIFECYCLE`, `REPAIR-UTF8`, `REPAIR-DERIVED`,
+  `REPAIR-ROTATION`, `REPAIR-CRITERION-GATE`, `REPAIR-LEGACY-PROJECTION`.
+- `--inject-control-failure <c>` for ALL ELEVEN controls (`family-dropped`, `invented-end`,
+  `duplicate-identity`, `span-hash`, `unmatched-link`, `lifecycle-blind`, `utf8-boundary`,
+  `derived-complete`, `rotation-hidden`, `criterion-gate-blind`, `legacy-projection`) ⇒ exit 1
+  each, with EXACTLY ONE arm red — the injected one.
+- `bash scripts/test.sh packages/quay/test/cli.test.mjs packages/quay/test/observation.test.mjs` ⇒
+  exit 0 (**68 cases**). The legacy `[driver-log-since] AC4 the attempt projection is unchanged`
+  regression is GREEN with its assertion unmodified — the failure the previous round died on.
+- `bash scripts/test.sh plugin/test/domain-history-contract.test.mjs plugin/test/domain-history-snapshot.test.mjs plugin/test/domain-history-runtime.test.mjs plugin/test/domain-history-task-analysis.test.mjs`
+  ⇒ exit 0 (**90 cases**; the anti-rollback set is unchanged).
+- `bash scripts/test.sh --for-task gap-domain-history-goal-commit-attempt-facts --allow-thin` ⇒ exit
+  0 (**105 cases**), and it includes `packages/quay/test/cli.test.mjs` (`✔ … 13109ms`).
+- `node --experimental-strip-types plugin/scripts/import-graph-check.ts` ⇒ PASS
+  (`valueSccs=0`, `typeSccs=0`, `reverseEdges=0`; the refreshed L_D reading is in the ADR-007 block).
+- `node …/registry-bare-filename-scan.ts --check --root <worktree>` ⇒ exit 0 (PASS).
+- `node …/anti-drift-touches-check.ts --task gap-domain-history-goal-commit-attempt-facts --worktree <wt> --merge-target develop`
+  ⇒ exit 0 (10 actual file(s), all within the declared Touches).
+- `worker-driver.ts --write-scoped-gate-cache` ⇒ `{"event":"scoped-gate-cache-written", …
+  "developSha":"ace16943a667d26a051531e0113c1bb08eb4fc33"}`.
+
+### What each witness establishes — and what it does NOT
+
+- **I1**: the REAL transition (written by `appendTaskStatusEvent`, returned by
+  `readTaskStatusTransitions`) is in the frozen facts with `from/to/kind/at`; an unselected task's
+  transition stays out; the absent gate carrier is named per carrier; the fact's bytes re-derive.
+- **I2**: `验证失败` with `验` starting at zero-based byte **1048575** (straddling the boundary) and
+  at **1048576** reads EXACTLY as `core/gate-event-store.ts#queryGateEvents` does — no U+FFFD — and
+  `sha256(raw) === rawHash`.
+- **I3**: one valid attempt + one torn line ⇒ session-ref `truncated`, `window.complete:false`,
+  `omitted:1` (an upstream ROW, ⛔ not a distinct session), a `derived-incomplete:` diagnostic;
+  claiming complete over that source is `facts-derived-coverage-complete`; repairing the torn row
+  with a DIFFERENT session id exposes the second reference (count 2, window complete).
+- **I4**: an UNCHANGED carrier ⇒ `rotation:null` + complete; a REAL `fs.renameSync` under a REAL
+  read ⇒ `rotation:"vanished"`, the records read preserved, `complete:false`, the rotation named;
+  blessing it complete ⇒ `facts-rotation-complete`; erasing the diagnostic ⇒
+  `facts-rotation-unnamed`; a rename BEFORE the read ⇒ `absent` (never `rotation`).
+- **I5**: the criterion-writer event (`item_id`/`pipeline_id` = the AC id, gate `goal`) is
+  collected with `basis:"linked-criterion"`, `taskIds` = every frozen task whose `goal_ac` links
+  it, and `chain` = [AC id, its goal]; direct-task gate events survive; an unlinked criterion and an
+  unselected task stay out; the goal store's own statuses are untouched (`AC-9002/AC-9102` stays
+  `active`, the achieved criterion is not turned open).
+- **Legacy**: the PUBLIC projection is exactly `ATTEMPT_PROJECTION_KEYS` for a legacy row AND for a
+  row carrying the clocks; `attemptClocks:true` exposes only the clocks a row states; the legacy row
+  keeps the clock keys ABSENT; the DOMAIN facts read those same clocks from the same reader and keep
+  `endedAtBasis` separation.
+- ⛔ NOT claimed: model quality, release readiness, full GOAL-932 completion (Q8/Q9 remain); no live
+  model call was made; no external repository, task, goal or consumer surface was mutated. The `(root)`
+  god-package reading of the domain-history directory stays OPEN (see the ADR-007 block above).
