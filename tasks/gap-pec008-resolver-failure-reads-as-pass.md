@@ -2,7 +2,7 @@
 id: gap-pec008-resolver-failure-reads-as-pass
 title: AC-1092 判据在解析器故障时仍报 pass：resolveNodes() 的 not-evaluated 是非 blocking ⇒ git
   ls-files 失败时 25 条臂「没看」而 verdict=pass（硬规则 3b）
-status: todo
+status: ready
 labels:
   - gap
   - defect
