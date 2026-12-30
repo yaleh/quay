@@ -1,7 +1,7 @@
 ---
 id: AC-1105
 title: Q5：Goal/AC、Commit、生命周期、验收和worker事实进入领域分析并保持独立状态轴
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-932
 criterion: node scripts/analysis/domain-history-facts.mjs --check
@@ -16,6 +16,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-30T05:56:17.868Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
