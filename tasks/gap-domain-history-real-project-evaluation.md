@@ -38,7 +38,7 @@ Execute the separately user-approved real-model evaluation stage for GOAL-932 / 
 - [ ] `node scripts/analysis/domain-history-real-evaluation.mjs --check` exits 0 on source-produced postimplementation real-model runs, with a real small project, principal wesep requested-corpus proof and larger Quay representative evaluation/plan. Evidence declares exact current selected roots/IDs/hash/exclusions, scope changes from the original 32-task request, display-only windows, preflight estimate/configured protection and genuine model invocation provenance.
 - [ ] `node scripts/analysis/domain-history-real-evaluation.mjs --check` exits 0 after checking public plan/run/status/show/query/evidence/validate outputs, complete raw reply replay, preserved other-kind latest and unchanged source task/goal stores. A replay-only or preimplementation receipt cannot satisfy the real-run arm.
 - [ ] `node scripts/analysis/domain-history-real-evaluation.mjs --check` exits 0 only with independently reviewed supported/adverse/unresolved semantic samples and frozen evidence links, not hashes alone. Missing/misleading references are rejected by shipping validation, model judgments remain distinct from mechanical facts, all required fact families have honest coverage and required correctness defects remain nonpass.
-- [ ] `bash scripts/test.sh plugin/test/domain-history-evaluation-checker.test.mjs` exits 0 with nonzero tests; checker rejects absent/malformed/swapped evidence, fake model-origin/preimplementation/replay-only runs, altered scope and semantic/citation mismatches, while a complete well-formed private positive control passes. This test result alone is not live evaluation evidence.
+- [x] `bash scripts/test.sh plugin/test/domain-history-evaluation-checker.test.mjs` exits 0 with nonzero tests; checker rejects absent/malformed/swapped evidence, fake model-origin/preimplementation/replay-only runs, altered scope and semantic/citation mismatches, while a complete well-formed private positive control passes. This test result alone is not live evaluation evidence.
 
 ## Definition of Done
 
@@ -46,9 +46,46 @@ Execute the separately user-approved real-model evaluation stage for GOAL-932 / 
 - [ ] Required real-project/public-command/semantic arms genuinely pass; missing roles/model access/data/compute or uncorrected required defects keep this task unfinished and explicitly parked/reported, not terminal by waiver. No Cloudpit prerequisite, task-store mutation, unrelated service restart or default unbounded expensive run occurs.
 - [ ] Checker tests run only via scripts/test.sh, use node:test/declared group and private fixtures, and never call live models/builds. Final --check is a read-only authentic-evidence checker, not a fixture switch or evidence generator. Source-complete, evaluated and released remain distinct claims.
 
+## Evidence
+
+**The evaluation ran for real and its required arms did NOT pass.** Three real corpora were evaluated with the real configured model through the PUBLIC CLI; in all three the shipping codec refused the model's reply **by name**, so no domain-history report was published.
+
+| evaluation | corpus | outcome | named refusal |
+|---|---|---|---|
+| `wesep-js` (principal) | wesep-js, all 32 tasks | refused | `answer-unlabelled-member` — the reduce assigned label `gap:goal-ac-evidence-carrier` to a task whose frozen row carries `["gap"]` |
+| `plantuml-js` (real small project) | plantuml-js, all 72 tasks | refused | `answer-missing-ref` — a unit cited a `Proposal` section that `gap-harness-render-via-public-pipeline` does not have |
+| `quay-cohort` | quay, the 10 declared GOAL-932 roots | refused | `answer-theme-basis-mismatch` — the reduce asserted a dependency edge the frozen corpus does not carry |
+| `quay-larger-plan` | quay, the 104-task GOAL-9xx cohort | plan only (0 model calls) | — (27 shards, 244,520 estimated tokens) |
+
+- Each refusal was **reproduced** on a second run with the already-answered shards reused (wesep 8 reused/2 attempts, plantuml 2 reused/2 attempts): deterministic, not a flake.
+- The model really was invoked: `transport=model`, `modelBinding.state=bound` (`model:report-synthesizer:<argv digest>`), per-call `servedModel=v4.1flash`, real usage (wesep first run `actual=175,865` tokens), each workspace's OWN `report-synthesizer` role (no peer profile was modified).
+- Each refusal is **correct**: the frozen rows were opened directly and carry no such label / section / edge. The validator refusing an assigned label is the product behaving properly (硬规则 3b); it also means the feature cannot yet publish a real report with this model on these corpora.
+- Nothing was published and nothing moved: no analyzer artifact on a refused run, no kind pointer moved, all three claims `latest.json` byte-identical before/after, the selected task/goal files unchanged.
+- Scope/protection: the whole 3,959-task Quay store was **not** launched — its plan is refused by name (`plan-unbuildable: the shard needs 2,105,373 token(s) but the budget allows 60,000`). The shipping DEFAULT budget also binds on wesep: the late-bound reduce needs 147,658 tokens and is refused (`request-envelope-exceeded`), so the three evaluations declare ONE accepted budget (500k/32k, inside the role's 917k window) with a per-evaluation `budgetDecision`.
+- `node scripts/analysis/domain-history-real-evaluation.mjs --check` → **exit 1**, `52 pass / 1 fail / 1 not-evaluated`, the one fail being `REQUIRED-ARMS` ("the principal-requested-corpus arm is not PUBLISHED … the real-small-project arm is not PUBLISHED"), the not-evaluated being `CONTROL-CITATION-MISMATCH` (nothing published ⇒ no citation to forge ⇒ reported as not-evaluated, never a hollow pass).
+- `bash scripts/test.sh plugin/test/domain-history-evaluation-checker.test.mjs` → **12/12 pass, exit 0** (private complete positive control passes; absent/malformed/swapped evidence, replay-only, preimplementation, altered scope, citation mismatch, moved source store, empty sample review and a deleted artifact are each rejected or not-evaluated by name; `--inject-control-failure replay-only` turns the criterion red).
+- Evidence document: `docs/evidence/domain-history-real-evaluation.json` (+ `.md`), with per-evaluation bundles under each project's `.quay/domain-history-evaluation/<id>-<stamp>/` (handoff, snapshot, plan, verbatim public-command transcripts, `producer.json`) and the shipping run/shard/snapshot carriers under `.quay/reports/`.
+
+## Blocker / why this task stays UNFINISHED
+
+AC1–AC3 require `--check` to exit 0 on **published** real-model evaluations, and it honestly exits 1: the configured model's replies are refused by the shipping validator on all three declared corpora. A refused run is recorded as a real-model evaluation with a named outcome and IS verified (presence of real invocations, the exact code, no publication, answered shards intact) — but it is **not** a published evaluation, so it cannot satisfy a real-run arm. Declaring it a pass would be the "missing evidence declared a pass" this task forbids.
+
+To close this task, one of these must happen (each is a change of definition or of the product, not something this executor may declare):
+
+1. the analyzer's prompts/decoding are changed so the configured model's replies comply with the frozen material (product change, with its own acceptance); or
+2. a model that complies with the frozen-only rule is configured for the evaluation and recorded as the declared producer; or
+3. the owner re-scopes the AC to accept a named refusal as the terminal evaluation outcome.
+
+Re-run recipe once one holds: `node scripts/analysis/domain-history-real-evaluation-produce.mjs --only <id>` (writes a new bundle under the project's runtime dir), then rebuild `docs/evidence/domain-history-real-evaluation.json` from the bundles and re-run `--check`.
+
+## Dark-axis record (ADR-007)
+
+- 该轴仍暗,理由:本轮只新增一个只读判定脚本、一个执行脚本与一个 node:test 见证文件（外加证据文档），没有改动 packages/ 的任何源文件，因此没有产生新的包依赖边或重复实现可供 L_D/L_G 测量；架构读数与上一轮（gap-domain-history-public-query-evidence）相同。
+
 ## Touches
 
 - scripts/analysis/domain-history-real-evaluation.mjs (new)
+- scripts/analysis/domain-history-real-evaluation-produce.mjs (new)
 - docs/evidence/domain-history-real-evaluation.json (new)
 - docs/evidence/domain-history-real-evaluation.md (new)
 - plugin/test/domain-history-evaluation-checker.test.mjs (new)
