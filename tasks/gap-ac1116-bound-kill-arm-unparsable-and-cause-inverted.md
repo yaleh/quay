@@ -3,7 +3,7 @@ id: gap-ac1116-bound-kill-arm-unparsable-and-cause-inverted
 title: AC-1116 的界杀臂自身不可执行且语义倒置：YAML 折叠把 `)if(` 粘成 SyntaxError（4 条 fail
   @53–60ms）、`cause:spawn` 被当成「在自己的界上被杀」（生产者里 spawn = 起不了 shell，界杀是 `timeout`）、读
   4MiB 尾巴而非全历史载体，且载体记录不出「被杀时应用的界」（AC-1072 落实 660000 挨着 60000ms 的 reason）
-status: ready
+status: done
 labels:
   - gap
   - defect
