@@ -248,7 +248,7 @@ $ grep -c 'export async function readTaskFacts' plugin/scripts/goal-driver.ts
 
 1. **人裁把 `goal/GOAL-927` 合回 develop** —— GOAL-927 章程保留的正是这个决定权。合回后主检出经 `syncDevelopToDoc` ff 跟上，AC1/AC7 自动成立，AC2/AC3/AC4 才有测量面。
 2. **另立一条不带 `goal_ac` 的任务**，从 develop 切分支、`git cherry-pick -x ab35e374f`（判据按**内容**而非祖先，写法同 peer 任务的 AC1），落地后主检出 ff 跟上。
-   ⛔ **不要**用本任务的工作树去做这件事：它以 `goal/GOAL-927` 为基（落后 develop 361 个提交），合进 develop 会把整条 goal 分支一起带入。
+   ⛔ **不要**用本任务的工作树去做这件事：它以 `goal/GOAL-927` 为基（实测 `git rev-list --count develop..goal/GOAL-927` = **361**、反向 `goal/GOAL-927..develop` = **4** ⇒ 想「合回 develop」是把整条 goal 分支带进来，不是一次快进）。
 
 ### 10. DoD 状态
 
@@ -264,6 +264,21 @@ $ grep -c 'export async function readTaskFacts' plugin/scripts/goal-driver.ts
 本轮 diff **不进入该图**：唯一改动是本任务体（`tasks/gap-ac1114-deadend-carrier-arm-never-runs.md`），无模块导入边变化；死局载体臂既有的 import 边（`goal-driver.ts:63` 经 `meta-driver.ts` 的 `createTask` / `HUMAN_CALL_LABEL`）未被触碰。⛔ 不写成 `L_D=0` / `L_G=0` —— 那是读数，本轮没有读数。
 
 该轴仍暗,理由:本轮只改任务体与读数，未新增或删除模块导入边，L_D/L_G 图不因本改动移动；L_T 由 §3 的现场读数与 §6 的 gate 读数覆盖。
+
+### 12. 本轮的执行读数（pre-merge）
+
+```
+$ bash scripts/test.sh --for-task gap-ac1114-deadend-carrier-arm-never-runs --allow-thin
+SCOPED_GATE_EXIT=0        # scoped gate 绿：tests 10 / pass 10 / fail 0，外加 delta-bare-filename / test-policy / isolation / suite-slot-SSoT 各 PASS
+$ node registry-bare-filename-scan.ts --check --root <worktree>
+PASS: … none in dead set (after=15)                      exit 0
+$ node anti-drift-touches-check.ts --task gap-ac1114-… --merge-target goal/GOAL-927
+ANTI-DRIFT OK: 0 actual file(s), all within declared Touches   exit 0
+$ node worker-driver.ts --write-scoped-gate-cache --task gap-ac1114-… --develop-sha fd28cbc1c
+{"event":"scoped-gate-cache-written","developSha":"fd28cbc1c27fb32d2db05c7950018b11b2605079"}
+```
+
+两点如实说明：①worktree 首跑 scoped gate 因 `PREBUILT_DIST_MISSING`（exit 3）退出 —— 见 `scripts/test.sh` 头注释，它只**消费**预构建产物；补跑 `build-dist.mjs` ×2 + `sync-vendor.sh --sync-dist` 后复跑才绿（这是**补齐消费面**，⛔ 不是把 build 当验证）。②本分支自己 **0 个文件**改动（`git status --porcelain` 空、anti-drift 也读 0）——本轮交付的是读数与停放判定，不是代码。
 
 ## Touches
 
