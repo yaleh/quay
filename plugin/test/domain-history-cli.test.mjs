@@ -458,6 +458,27 @@ test("2a page-size-1 enumeration reconstructs every collection item-for-item, wi
     assert.deepEqual(all.json.items.map((row) => row.value), source.items, `${queryKind}: the paged items ARE the report's items (typed fields intact)`);
   }
   assert.ok(kinds >= 5, `only ${kinds} collection(s) carried items — the arm would be a partial reading`);
+
+  // `member` and `evidence` are PROJECTIONS the report does not store as top-level collections: their
+  // counts are recomputed here from the report itself, never taken from the query under test.
+  const memberCount = report.themes.items.reduce((sum, theme) => sum + (Array.isArray(theme.members) ? theme.members.length : 0), 0);
+  const members = queryCli(root, ["--run", firstRun.runId, "--query", "member", "--page-size", "1", "--all"]);
+  assert.equal(members.status, 0, `member query exited ${members.status}: ${members.stderr.slice(0, 300)}`);
+  assert.equal(members.json.total, memberCount, "the member selection counts the themes' own members");
+  assert.equal(members.json.returned, memberCount);
+  assert.equal(members.json.pages, Math.max(memberCount, 1), "page size 1 over N members is N pages (or one empty page)");
+  const withMembers = report.themes.items.find((theme) => Array.isArray(theme.members) && theme.members.length > 0);
+  assert.ok(withMembers, "at least one theme carries members");
+  const filtered = queryCli(root, ["--run", firstRun.runId, "--query", "member", "--filter", `themeId=${withMembers.themeId}`, "--all"]);
+  assert.equal(filtered.status, 0);
+  assert.equal(filtered.json.total, withMembers.members.length, "the themeId filter narrows the member selection to that theme");
+  assert.ok(filtered.json.items.every((row) => row.value.themeId === withMembers.themeId), "every returned row belongs to the filtered theme");
+
+  const evidenceCount = Q.evidenceRefsOf(report).refs.length;
+  const evidenceIndex = queryCli(root, ["--run", firstRun.runId, "--query", "evidence", "--page-size", "1", "--all"]);
+  assert.equal(evidenceIndex.status, 0, `evidence query exited ${evidenceIndex.status}: ${evidenceIndex.stderr.slice(0, 300)}`);
+  assert.equal(evidenceIndex.json.total, evidenceCount, "the evidence index counts the report's own distinct evidence refs");
+  assert.deepEqual(evidenceIndex.json.items.map((row) => row.key), Q.evidenceRefsOf(report).refs.map((ref) => ref.evidenceId));
 });
 
 test("2b pagination mechanics: offsets are contiguous, totals constant, hasMore honest", () => {
