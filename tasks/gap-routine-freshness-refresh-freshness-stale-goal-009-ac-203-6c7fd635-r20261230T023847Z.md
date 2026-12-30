@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-203-6c7fd635-r2026
 title: "freshness-refresh: AC-203's newest evidence is 2026-12-23T15:52:59Z
   (carrier line 557, age 154.63h) and only 17 commits of window remain, below
   the 0.0936 fraction a coldstart-face"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
