@@ -1,0 +1,96 @@
+---
+id: gap-domain-history-q8-offline-readiness
+title: "Offline domain-history evaluation readiness: grounded codec, rejected
+  raw replies, kind validation and full facts"
+status: todo
+labels:
+  - gap
+  - defect
+  - domain-history
+parent: null
+children: []
+extra:
+  schema: execution
+  acceptance: bash scripts/test.sh
+    plugin/test/domain-history-offline-readiness.test.mjs && node
+    scripts/analysis/domain-history-offline-readiness.mjs --check
+depends_on:
+  - gap-domain-history-public-query-evidence
+goal_ac: AC-1107
+---
+## Proposal
+
+Repair the four Q8-discovered gaps as ONE offline end-to-end readiness deliverable for GOAL-932: grounded reply/codec handling, durable rejected-reply evidence, kind-correct public validation, and full available-fact input. Primary goal_ac is the existing AC-1107 public-contract obligation; this also repairs the existing AC-1104 codec, AC-1103 raw-evidence and AC-1105 fact-consumption boundaries. Do not create or change goal criteria. Keep the original real-evaluation acceptance separate: offline success is not Q8 semantic/model success and not Q9 release evidence.
+
+<!-- dedup-ref --> Mechanism dedup of every parsed open task found only gap-domain-history-real-project-evaluation discussing the failures; that task owns evaluation/evidence, not the packages/ implementation repair. Granularity decision: separate from that parked evaluation, but combine the four repair legs because they meet at the same public generation/frozen-evidence lifecycle and share report-service/CLI/regression fixtures. There is no independent real-model acceptance inside this repair. Preserve all previously completed Q1–Q7 work; do not reopen Q5 or repeat its fixed six counterexamples as current defects. Existing Q8 failure evidence and worktree must be preserved and reused, not discarded or relabelled as successful.
+
+## Plan
+
+1. Reproduce the existing failures offline before repair. The Quay frozen real snapshot carries shared-report-runtime -> authority-aware-snapshot, yet dependency-edge value with Unicode arrow is refused as if the corpus lacked the edge. Independent positive/negative comparison: ASCII arrow with the same endpoints passes; Unicode arrow fails; nonexistent edge fails. Source anchors: task-codec.ts dependency-edge branch and task-prompts.ts synthesis answer shape. Existing wesep invented-label and plantuml absent-section refusals are CORRECT adverse controls, not validator bugs to bypass. Preserve this attribution distinction.
+2. Make edge syntax and truth checks distinct. Support the declared arrow formats consistently (at least ASCII -> and Unicode right arrow with whitespace), require exactly two nonempty endpoints, and emit a named parse/format refusal for malformed values rather than a false corpus assertion. A syntactically valid nonexistent edge must still fail. Strengthen the existing prompts/structured reference contract so theme meanings are not invented source labels and citations select actual frozen section references; never silently replace a fabricated label/section to make it pass. If corrective feedback is added, keep the existing bounded retry policy, record every attempt and preserve default zero-retry/zero-model protections. No model/provider switch or live profile edit.
+3. Persist the complete returned raw reply for EVERY actual analyzer attempt, including decoder rejection, before retry or failure can discard it. Bind raw bytes/hash, run/shard/attempt, producer identity and refusal to an immutable run-scoped carrier using the existing run store. A rejected answer must not become an accepted shared-cache shard or a published artifact. Preserve failed/cancelled evidence, usage, old rows/readers, and previous eligible latest. Historical missing rejected bytes remain explicitly unavailable; they cannot be reconstructed from a reason string. Exercise process interruption after persistence with offline replies. Use safe scoped readers/paths, not arbitrary filesystem evidence access.
+4. Route public report validate by explicit kind/run identity through the SAME domain service and frozen artifact/query/evidence rules. A successful domain artifact must yield an evaluated domain validation, not claims-absent. Wrong/unknown kinds, corrupt/missing frozen bytes, cross-scope substitutions and incompatible run-kind must be named nonpass before claims fallback. Uncollected source, rejected/cancelled/nonterminal runs and integrity/semantic truth remain distinct. Keep legacy claims/default/latest/validate behavior and optional-graph independence. No second generator, role host or report manager.
+5. Wire full available facts without reinventing the Q5 collectors. First establish the boundary: the existing Q8 producer calls freezeDomainHistorySnapshot without facts; this does NOT prove the collectors themselves are missing. Reuse collectDomainFacts and existing source readers, freeze fact selection/authority/cutoffs with the accepted task corpus, and pass the same bundle through public planning/run handoff into actual requests and the artifact. If public plan/run needs glue, add it to the existing CLI/service, not a consumer-specific shortcut. Preserve an explicit task-only mode/historical artifacts. Real absence/unsupported/read-failed/rotation/truncation are honest coverage, never forced nonzero counts. Bounded output pages cannot become a silently bounded source corpus. Demonstrate on configured isolated stores with actual temporary git/task/goal/lifecycle/gate/attempt carriers, with complete multi-page enumeration and citations; Cloudpit/session contents are never inputs.
+6. Reuse/adopt the already-written Q8 harness and recorded failure evidence from its retained task worktree with provenance (currently branch task/gap-domain-history-real-project-evaluation, head 7cc804daf43043c9ab287ab1992613882b865332). Selectively integrate only its declared checker/producer/attribution/test/evidence files; do NOT merge its entire branch or task/goal metadata. Do not run its producer during this offline task. Preserve the original paid bundles under the authorized project runtimes and retain the prior failure document as immutable historical evidence. New implementation hashes must not be substituted into old run receipts. Historical failures are judged against their original implementation binding; current readiness uses new offline witnesses. Keep the harness portable, small-leaf/reuse discipline, full raw reply replay, and public-command semantics. The producer must acquire the full fact bundle, make a zero-model plan/cost preflight and refuse any live launch until the explicit accepted scope/role/budget matches; model access unavailable is not done.
+7. Own scripts/analysis/domain-history-offline-readiness.mjs --check and its node:test witness. Exercise real public command/service paths with preflight-verified exclusive generated OFFLINE launchers, not modelIdentity monkeypatches or fixtures returned as authentic real evaluations. Prove valid generation -> persisted raw replies -> full fact input -> published offline artifact -> public validate/query/evidence, plus all four negative legs. Retain original domain codec/runtime/query/facts/legacy compatibility controls and strengthen the relevant existing checkers; do not loosen their promises. All tests/checkers are build-free and live-model-free. A real build, if required to provide test artifacts, is a separate real build step, not inside tests or checker validation.
+
+## Acceptance Criteria
+
+- [ ] `bash scripts/test.sh plugin/test/domain-history-offline-readiness.test.mjs` exits 0 with nonzero cases. Real shipping codec accepts the SAME actual frozen dependency with ASCII and Unicode arrow, rejects malformed/multi-endpoint syntax by a format reading and rejects nonexistent edges by a factual reading. Invented member labels, nonexistent section refs, wrong hashes/scope and altered relation meanings still fail; fixtures are explicitly diagnostic-derived where historical refused raw bytes are absent.
+- [ ] `bash scripts/test.sh plugin/test/domain-history-offline-readiness.test.mjs` exits 0. A generated offline caller returning a contract-invalid answer leaves exact immutable raw bytes/hash and attempt/refusal/producer linkage on disk before retry/failure, recoverable after interruption with accurate usage. Such bytes are never accepted shared-cache hits, report publication or latest movement. Old attempt rows, successful reply replay and cancel/failure terminals remain compatible.
+- [ ] `bash scripts/test.sh plugin/test/domain-history-offline-readiness.test.mjs` exits 0. Actual public domain plan/run/validate/query/evidence on an isolated configured workspace works without a graph or Cloudpit. Validate is evaluated over the domain artifact and frozen source; unknown kind, mismatched run kind, forged evidence and corrupt/missing frozen bytes are named nonpass. Legacy claims/default/latest validation remains unchanged.
+- [ ] `bash scripts/test.sh plugin/test/domain-history-offline-readiness.test.mjs` exits 0. Existing collectors supply all five available non-task fact families plus tasks through the accepted public generation path; captured actual requests and persisted citations consume them, source coverage/counts/cursors re-derive over more than one page, and source/derived incompleteness remains explicit. The Q8 producer uses the same factful frozen handoff; its no-launch preflight is tested with an offline launcher and cannot initiate a paid invocation by default in this task.
+- [ ] `node scripts/analysis/domain-history-offline-readiness.mjs --check` exits 0 only on actual offline mechanism executions/carrier readings for the four legs. Named controls for false edge acceptance, rejected-raw loss, claims-fallback validation and fact-family omission each make the corresponding arm nonpass. Existing domain-history task-analysis/runtime/facts/query checkers retain their original adverse controls; no file-existence or copied receipt can satisfy readiness. No real-model or release success is asserted.
+
+## Definition of Done
+
+- [ ] Evidence records source revision, original counterexamples and discriminating controls, exact offline launcher identity, frozen task/fact scopes/hashes, rejected and accepted raw reply carriers, public validation/query/evidence results and command exits. Original paid failed runs are preserved with their old source/producer binding, never overwritten or fabricated into full raw replay.
+- [ ] Implementation, hermetic node:test witnesses and criterion run through the existing driver and genuine fan-in with no new directory/type cycles, global policy/model configuration change, second report engine, Cloudpit dependency, live models or nested build tests. All required offline acceptance genuinely passes; unmeasured architecture axes are named, not invented.
+- [ ] The retained evaluation tooling is made available without discarding its failed-run evidence; source ready, offline-ready, real evaluated and released remain independent. The repaired producer can preflight the next bounded Q8 evaluation with declared roots/IDs/exclusions, fact coverage, model/config identity, context/output/retry/wall protection and estimate. This task never launches that paid evaluation, completes Q8/Q9, or weakens their AC/DoD.
+
+## Touches
+
+- packages/quay/src/semantic/domain-history/task-codec.ts
+- packages/quay/src/semantic/domain-history/task-prompts.ts
+- packages/quay/src/semantic/domain-history/task-analyzer.ts
+- packages/quay/src/semantic/domain-history/analyzer.ts
+- packages/quay/src/semantic/domain-history/facts.ts
+- packages/quay/src/semantic/domain-history/snapshot.ts
+- packages/quay/src/semantic/domain-history/collection-service.ts (new)
+- packages/quay/src/report/report-service.ts
+- packages/quay/src/report/report-readings.ts
+- packages/quay/src/report/domain-validation.ts (new)
+- packages/quay/src/report/run-store/types.ts
+- packages/quay/src/report/run-store/run-manifest.ts
+- packages/quay/src/report/run-store/model-shards.ts
+- packages/quay/src/report/run-store/analyzer-attempts.ts (new)
+- packages/quay/src/cli/report.ts
+- packages/quay/src/cli/help.ts
+- packages/quay/src/semantic/domain-history/capabilities.ts
+- plugin/test/domain-history-offline-readiness.test.mjs (new)
+- plugin/test/fixtures/domain-history-q8-refusal-cases.json (new)
+- plugin/test/domain-history-task-analysis.test.mjs
+- plugin/test/domain-history-runtime.test.mjs
+- plugin/test/domain-history-cli.test.mjs
+- plugin/test/domain-history-facts.test.mjs
+- scripts/analysis/domain-history-offline-readiness.mjs (new)
+- scripts/analysis/domain-history-task-analysis.mjs
+- scripts/analysis/domain-history-runtime.mjs
+- scripts/analysis/domain-history-query.mjs
+- scripts/analysis/domain-history-facts.mjs
+- scripts/analysis/domain-history-real-evaluation.mjs (new)
+- scripts/analysis/domain-history-real-evaluation-produce.mjs (new)
+- scripts/analysis/domain-history-refusal-attribution.mjs (new)
+- plugin/test/domain-history-evaluation-checker.test.mjs (new)
+- docs/evidence/domain-history-real-evaluation.json (new)
+- docs/evidence/domain-history-real-evaluation.md (new)
+- docs/evidence/domain-history-q8-baseline-refusals.json (new)
+- docs/evidence/domain-history-q8-baseline-refusals.md (new)
+- docs/evidence/domain-history-offline-readiness.json (new)
+- docs/evidence/domain-history-offline-readiness.md (new)
+- tasks/gap-domain-history-q8-offline-readiness.md
+
+## Filing boundary
+
+Create todo, parent null, labels gap/defect/domain-history, goal_ac AC-1107, depends_on only the already completed public-query task. All checkboxes start unchecked. The same-session human authorized offline repair before more model expenditure and conditional Q8 recovery. Do not interpret that as permission to change provider/model profiles, call models inside this repair, publish a release or waive any current Q8 failure. No external task IDs or reverse dependency on the evaluation are introduced.
+
