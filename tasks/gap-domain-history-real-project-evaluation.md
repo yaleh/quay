@@ -2,7 +2,7 @@
 id: gap-domain-history-real-project-evaluation
 title: Real-project domain-history model evaluation through standalone public
   Quay commands
-status: needs-human
+status: todo
 labels:
   - gap
   - domain-history
@@ -16,6 +16,7 @@ extra:
     scripts/analysis/domain-history-real-evaluation.mjs --check
 depends_on:
   - gap-domain-history-public-query-evidence
+  - gap-domain-history-q8-offline-readiness
 goal_ac: AC-1108
 ---
 ## Proposal
@@ -32,6 +33,12 @@ Execute the separately user-approved real-model evaluation stage for GOAL-932 / 
 4. Replay every recorded raw reply through shipping codecs/analyzer without another paid call. Independently review supported, adverse and unresolved semantic samples against frozen raw evidence: multilabel themes/members, cross-unit relations with original kind/direction, developments/openItems, model versus mechanical authority and goal/commit/attempt coverage. Literal hash consistency is integrity, not semantic truth. Retain misleading/missing-ref controls that the shipping validator must reject; document genuine limitations without declaring missing evidence a pass.
 5. Write docs/evidence/domain-history-real-evaluation.json and .md with relocatable evidence references, precise scope and sample decisions, actual public-command outputs, implementation-before-run attribution and references to full raw runtime artifacts. No fabricated quality threshold or unmeasured numerical target. If required semantic/evidence correctness fails, leave acceptance unfinished; if resources are missing park unfinished with explicit resume prerequisites, never pass-external/done.
 6. Own scripts/analysis/domain-history-real-evaluation.mjs --check. It must read authentic source-produced runtime runs AFTER this implementation, not produce a fixture/model response seam or initiate new calls. Recompute provenance/hash/citation/coverage/public-command and reviewed-sample consistency. Missing/malformed evidence, replay-only/test-origin runs, preimplementation runs or unavailable required sources are named fail/not-evaluated nonzero. Add node:test checker controls with synthetic private evidence only; tests never invoke live models.
+
+7. Conditional re-authoring authorized by the human on 2026-12-30: keep this real-evaluation task independent of offline implementation. Do not make another paid call until the declared offline-readiness repair dependency has actually completed and its codec/raw-evidence/public-kind-validation/full-facts regression evidence is available on the authoritative implementation. A repaired-source declaration or a green test fixture is not real evaluation success. Reconcile this retained worktree with the integrated offline repair, preserve its existing commits/artifacts, and do not reintroduce the old codec or overwrite the original failure records.
+8. Before a new launch, perform a ZERO-MODEL preflight through the repaired public path. Enumerate the exact current selected IDs/exclusions, task/fact source coverage/authority/cutoffs, accepted frozen input/plan and code/prompt/codec identity for the already authorized wesep-js, plantuml-js and bounded Quay roots. Preserve the original frozen 32-task wesep failure as historical; a rerun of that snapshot is not today's all-tasks corpus. Current sources have moved, so disclose added/changed/absent tasks rather than forcing a remembered count. Verify all four offline repair legs with the original counterexamples or durable equivalent witnesses, including valid-versus-false edge controls, rejected raw durability, evaluated public domain validation and actual fact material in requests/citations. If repair/prebuilt artifacts are missing or checks fail, do not launch models or mark acceptance satisfied.
+9. Declare the next evaluation's existing workspace-owned role/model/configuration, per-shard input/output/context estimates, retries/wall/concurrency limits and expected call/token scope BEFORE invocation. Preserve configured protection; do not change live profiles/providers/models, silently raise the accepted budget, retry until lucky, or launch the full Quay store. The previous 500k-context/32k-output decision is historical evidence, not an automatic waiver for a different expanded corpus. Reuse only shards whose source/producer/prompt/codec/request cache identities genuinely match. Changed implementation/producer needs a fresh explicit binding and disclosed cost reading. Any budget/configuration uncertainty leaves paid launch refused and records the exact missing decision; never turn unavailable access/resources into done.
+10. After offline readiness and the accepted preflight hold, execute a new bounded real evaluation through the ONE public report runtime in the authorized project runtime directories. A small diagnostic is not a substitute for the principal requested corpus or the required real-small-project evaluation. Preserve every returned raw answer (accepted AND refused), failed attempts/usage and prior claims/domain latest semantics. Stop and diagnose named failures under the existing declared retry policy instead of blindly restarting the same model call. Existing bad label/section claims must still be rejected; no post-hoc repair of the model's claims into facts.
+11. Replay recorded replies and inspect actual public plan/run/status/show/query/evidence/validate output; public domain validation must genuinely evaluate the domain artifact, not count a claims-absent exit as a pass. At least the suitable Quay representative sample must exercise the available Goal/AC/Commit/lifecycle/gate/attempt/opaque-session facts through the same accepted snapshot; genuine missing/unsupported sources remain explicit, not fabricated. Keep the supported/adverse/unresolved semantic sample review INDEPENDENT of the generating worker, with frozen citations and named limitations. The generating worker cannot self-sign that independent review. Only genuine published reports plus the original required correctness/replay/public-command/independent-review evidence can satisfy the existing AC/DoD.
 
 ## Acceptance Criteria
 
@@ -136,3 +143,11 @@ Initially todo, parent null, strict same-store dependency. Filing does not execu
 - 失败步/判词：AC 未全勾（checked 2/7，剩余未勾 5）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
 - session_id：9d78160d-4653-4423-8cc1-0c927cde8ea3
+
+## Human-authorized conditional Q8 re-evaluation — 2026-12-30
+
+The human directly requested: “请在 GOAL-932 下按机制查重后创建修复任务，覆盖 Q8 暴露的 codec、raw 持久化、validate kind 路由和完整 facts 输入四项：先确认任务 ID 空闲再写入，写后用 task_get 核查；先离线修复并回归，再重新花费模型费用；有条件地恢复 Q8，做新一轮有界真实评估。” This authorizes re-authoring for a conditional new evaluation, not a finding that prior failures passed. The original refusals, attribution, source bindings, cached accepted replies, paid runtime evidence, Blocker/Needs-Human history and all AC/DoD wording/checkboxes are retained. The five remaining unchecked AC/DoD entries do not become true through recovery.
+
+The offline repair is carried by a concrete same-store dependency. Returning this task to todo arms the ordinary promotion path ONLY after that repair is done; it does not directly set ready, start a worker/driver, initiate a model, approve an unknown budget, change a profile or complete this task. Promotion, worker preflight, real execution, independent sample review and final evidence remain distinct. If the offline dependency or zero-model scope/cost/configuration preflight is unsatisfied, paid execution must not occur. There is no dependency on the release task and no relaxation of its required successful evaluation prerequisite.
+
+<!-- dedup-ref --> Traceability: gap-domain-history-q8-offline-readiness is the hard offline dependency declared in top-level depends_on, alongside the preserved gap-domain-history-public-query-evidence dependency. The offline repair must actually complete before this conditional evaluation can become author-to-ready eligible; offline readiness does not satisfy any of this task's real-evaluation AC/DoD.
