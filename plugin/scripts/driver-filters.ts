@@ -1161,6 +1161,18 @@ function sameStringArray(a: unknown, b: unknown): boolean {
   return A.length === B.length && A.every((v, i) => v === B[i]);
 }
 
+/** take-develop 拒绝的**两种终局事件名**（写侧唯一正本，⛔ 读侧不许另抄一份字面量）。
+ *
+ *  为什么成对导出（gap-meta-writedebouncedrefusalroundterminal）：消抖把「同因重复的阻塞记录」压成一条
+ *  `…-take-develop-refused`，但**每一轮**的终局仍落一条 `…-take-develop-refused-debounced`
+ *  （`writeDebouncedRefusalRoundTerminal`）。两个名字同属「本轮被拒」，只有写侧知道这个划分；
+ *  读侧（`collectSyncHealth`）若自己写一份事件名、而写侧改了名，读数就会重新变成
+ *  「持续被拒」与「从未被拒」同形——那正是本任务要消灭的缺陷形态（硬规则 3b/5b）。
+ *  `TAKE_DEVELOP_REFUSED_EVENT` = 新阻塞的起点（成因与 ts 只在这条上）；`…_DEBOUNCED_EVENT` =
+ *  重复轮，`debouncedAgainstTs` 指回它所重复的那次阻塞。 */
+export const TAKE_DEVELOP_REFUSED_EVENT = "doc-develop-sync-semantic-take-develop-refused";
+export const TAKE_DEVELOP_REFUSED_DEBOUNCED_EVENT = "doc-develop-sync-semantic-take-develop-refused-debounced";
+
 /** 同步成功/清除事件（消抖的「阻塞已结束」标记）。出现它 ⇒ 上一次 take-develop 拒绝代表的阻塞已不再
  *  持续，下一轮再拒绝是【新阻塞】，必须重新落痕（⛔ 不消抖）。 */
 function isSyncClearedEvent(e: string, r: Record<string, unknown>): boolean {
@@ -1208,7 +1220,7 @@ export function scanOngoingTakeDevelopRefusal(lines: readonly string[]): Ongoing
     let r: Record<string, unknown>;
     try { r = JSON.parse(t); } catch { corruptNewer = true; continue; }
     const e = String(r.event ?? "");
-    if (e === "doc-develop-sync-semantic-take-develop-refused") {
+    if (e === TAKE_DEVELOP_REFUSED_EVENT) {
       return {
         refusal: {
           reason: r.reason, offendingPaths: r.offendingPaths,
@@ -1218,6 +1230,9 @@ export function scanOngoingTakeDevelopRefusal(lines: readonly string[]): Ongoing
         corruptNewer,
       };
     }
+    // 消抖终局【不是】清除标记也不是「新阻塞」的起点：它重复的正是本次仍在持续的阻塞 ⇒ 既不返回
+    // （要继续往回扫到 canonical 那条，成因与 ts 只在那里），也不当作清除事件。
+    if (e === TAKE_DEVELOP_REFUSED_DEBOUNCED_EVENT) continue;
     if (isSyncClearedEvent(e, r)) return { refusal: null, corruptNewer };
   }
   return { refusal: null, corruptNewer };
@@ -1251,7 +1266,7 @@ function writeDebouncedRefusalRoundTerminal(
   againstTs: string | null,
 ): void {
   writeDocDevelopSyncEvent(root, {
-    event: "doc-develop-sync-semantic-take-develop-refused-debounced", phase: "take-develop", branch: cur,
+    event: TAKE_DEVELOP_REFUSED_DEBOUNCED_EVENT, phase: "take-develop", branch: cur,
     reason, offendingPaths,
     discardedCount: discarded.length, resolution,
     debouncedAgainstTs: againstTs,
@@ -1285,7 +1300,7 @@ function refuseTakeDevelop(
   }
   const dirt = workingTreeDirtiness(root);
   writeDocDevelopSyncEvent(root, {
-    event: "doc-develop-sync-semantic-take-develop-refused", phase: "take-develop", branch: cur,
+    event: TAKE_DEVELOP_REFUSED_EVENT, phase: "take-develop", branch: cur,
     reason, offendingPaths,
     workingTree: { trackedDirty: dirt.trackedDirty, untracked: dirt.untracked },
     discardedCount: discarded.length, discarded, resolution,

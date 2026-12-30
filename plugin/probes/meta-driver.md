@@ -228,9 +228,11 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
   `ongoingTakeDevelopRefusal` is a **tri-state** (`"none"` / `"ongoing"` / `"unknown"`) describing a
   take-develop refusal that is **still in force** — the last such marker in the WHOLE carrier, with no
   clearing event (a successful ff / a `semantic-resolved` / a `bidirectional` with `docToDevelop: true`)
-  after it. It exists because the refusal counts above are **windowed** while the writer debounces
-  same-cause refusals to one event: once that single event scrolls out of the window,
-  `semanticTakeDevelopRefused` is `0` **while the block is still on**, and `lastEvent` /
+  after it. It exists because the refusal counts above are **windowed**: every refused round leaves
+  its own terminal (`-take-develop-refused` for a NEW block, `-take-develop-refused-debounced` for a
+  repeat of the same cause — both counted in `semanticTakeDevelopRefused`), so a debounced block no
+  longer reads as `0`; but a block that outlasts the window scrolls out of it entirely and then
+  `semanticTakeDevelopRefused` IS `0` **while the block is still on**, and `lastEvent` /
   `lastDocToDevelop` both keep saying something healthy. Production reading that motivated it: one
   window with `semanticBegin=40` and exactly one terminal, 39 entries with no attributable outcome.
   `withinWindow:false` + `"ongoing"` is precisely "this block is invisible to the counts".
@@ -258,8 +260,15 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
   `docToDevelopEvents===0` means **not measured** for this dimension (no such record in the window),
   ⛔ not "everything succeeded". These counts are deliberately NOT in the digest (they change every
   round, which would defeat the change-detection gate) — read them when you are judging a sync
-  divergence, together with `semanticTakeDevelopRefused` (that one counts debounced refusal EVENTS;
-  this one counts round OUTCOMES — neither is a substitute for the other).
+  divergence, together with `semanticTakeDevelopRefused` (that one counts take-develop refusal
+  **terminals** — one per refused round, both the canonical and the `-debounced` form; this one counts
+  every doc→develop outcome, including failures from other causes). For a sustained take-develop block
+  the two agree round-for-round, which is what makes the count checkable; they differ when the failure
+  came from elsewhere (an align/ff failure never lands a refusal terminal). `semanticTakeDevelopRefused`
+  also carries `semanticTakeDevelopRefusedDebounced`, the part of it that came from repeat rounds:
+  `refused - refusedDebounced` = how many NEW blocks started inside the window — so one long block
+  (`1 / 32`) is distinguishable from 33 separate ones (`33 / 0`), and ⛔ the total alone never lets you
+  say "this kept being refused" without also saying whether the cause kept changing.
 - `metaRecords`: `proposed` META records (`meta/META-NNN.md`) — **messages sent TO you**. This is how
   a bare defect or requirement reaches you: a human (or any layer) writes a META record (the fifth
   store kind, peer to task/adr/goal/document — NOT a task label) via `quay meta write`, and it shows

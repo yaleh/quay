@@ -17,7 +17,7 @@ import {
   ts,
 } from "./driver-runtime.ts";
 import { driverRoundTerminalReading, driverScriptStaleness, type RoundOutcome } from "./driver-carrier-readings.ts";
-import { scanOngoingTakeDevelopRefusal } from "./driver-filters.ts";
+import { scanOngoingTakeDevelopRefusal, TAKE_DEVELOP_REFUSED_EVENT, TAKE_DEVELOP_REFUSED_DEBOUNCED_EVENT } from "./driver-filters.ts";
 
 // ── 机制生态读数（driver 是否在跑 / 同步是否在成功）──────────────────────────────────────────────
 // 为什么在这里：meta-driver 的职责是【发现机制层面的问题，并判断有没有机制在管它】。只看 goal
@@ -144,8 +144,28 @@ export interface SyncHealth {
    *  `takeDevelopDiscardingDoc` 新增了一个**终止态——拒绝**（被丢弃的提交不可弃 ⇒ 不 reset）。
    *  ⛔ 不数它就会重犯本接口上方 :739-741 已记过一次的错（「读数对主要失败态全盲」）：拒绝发生在
    *  `…-take-develop-refused` 事件上，而它后面还跟着一条双向同步汇总事件 ⇒ `lastEvent` 也读不到，
-   *  于是新状态在聚合读数里**既不入桶也不当最后事件** ⇒ 与「一切正常」同形（硬规则 3b）。 */
+   *  于是新状态在聚合读数里**既不入桶也不当最后事件** ⇒ 与「一切正常」同形（硬规则 3b）。
+   *
+   *  ⚠️ 2026-12-31 补（gap-meta-writedebouncedrefusalroundterminal）：这一格必须数**两种**拒绝终局。
+   *  写侧对同因拒绝消抖（`refuseTakeDevelop`：一次阻塞 = 一条 `…-take-develop-refused`），但被消抖的
+   *  那一轮**仍落一条本轮终局** `…-take-develop-refused-debounced`
+   *  （`writeDebouncedRefusalRoundTerminal`）。旧读侧只认前者 ⇒ 一个连续拒绝了 33 轮的阻塞读出
+   *  `semanticTakeDevelopRefused=0`，而同一窗口 `docToDevelopFailed=33` / `semanticConflict=33`
+   *  ⇒「一直在被拒绝」与「从未被拒绝」在聚合读数里**同形**（硬规则 3b；生产 2026-12-30T19:47:30Z
+   *  实测）。⇒ 两者都进这一格：「每一轮拒绝都有终局可见」才是这一维的定义。
+   *  子计数见 `semanticTakeDevelopRefusedDebounced`（⛔ 只给总和会让「一次长阻塞」与「N 次独立阻塞」
+   *  同形，硬规则 3）。
+   *
+   *  ⛔ 仍不是窗口外计数：本格只数窗口内的终局；「阻塞持续到窗口之外」由 `ongoingTakeDevelopRefusal`
+   *  承载。 */
   semanticTakeDevelopRefused: number;
+  /** `semanticTakeDevelopRefused` 中来自**消抖终局**（`…-take-develop-refused-debounced`）的那一部分。
+   *  `semanticTakeDevelopRefused - semanticTakeDevelopRefusedDebounced` = 窗口内以 **canonical** 拒绝
+   *  落痕的轮数 —— 写侧每开一个**新**阻塞才落 canonical（同因同路径重复被消抖），故这个差值是
+   *  「窗口内新开始了几个阻塞」。
+   *  ⛔ 不把它并进总数而不留痕：一次持续 33 轮的阻塞（成因不变、等人清理）与 33 次各自换成因的
+   *  独立阻塞，处置完全不同，只给总和会让两者同形。 */
+  semanticTakeDevelopRefusedDebounced: number;
   /** ⚠️ 2026-12-07 补（gap-meta-doc-develop-sync-semantic-take-develop-failed）：终局解的**另一个
    *  终止态——硬重置失败**（`git reset --hard develop` 抛错 ⇒ `…-take-develop-failed`）。
    *  写侧早就落这条事件（driver-filters.ts `takeDevelopDiscardingDoc`），但读侧无分支 ⇒ 它既不入桶、
@@ -179,17 +199,23 @@ export interface SyncHealth {
    *  **这一维本轮未测量**（硬规则 3b：⛔ 不得读成「全部成功」）。 */
   docToDevelopEvents: number;
   /** 窗口内 doc→develop **失败**的轮数（`bidirectional` 事件的 `docToDevelop` 为假）。
-   *  ⛔ 与 `semanticTakeDevelopRefused` 分工不同、不可互相替代：后者数的是**拒绝事件**，而写侧把同因
-   *  拒绝消抖成一条（一次阻塞 = 一条事件）⇒ 一条持续很久的阻塞在事件流里只占一行；每一轮的**结局**
-   *  却都落在 `bidirectional` 上。两个量一起读，才能区分「39 轮里 38 轮被拒」与「39 轮失败却没落痕」。 */
+   *  ⛔ 与 `semanticTakeDevelopRefused` 分工不同、不可互相替代：后者只数 **take-develop 拒绝**这一种
+   *  终局，本格数的是**所有** doc→develop 非成功结局（拒绝、对齐失败、ff 失败……）。
+   *  稳态下「一条持续阻塞」会让两格给出相同的轮数（33/33，2026-12-30 生产实测），正是这种相等让
+   *  「每轮都被拒」可被两个独立落点互核；差异出现在**非拒绝成因**的失败上——那些只进本格。
+   *  两个量一起读，才能区分「39 轮里 38 轮被拒」与「39 轮失败却没落痕」。 */
   docToDevelopFailed: number;
   /** ⚠️ 2026-12-15 补（gap-meta-collectsynchealth-2）：**仍在持续**的 take-develop 拒绝，三态。
    *
-   *  **为什么单列这一维**：`semanticTakeDevelopRefused` 只数【窗口内】的拒绝事件，而写侧按同因消抖
-   *  （一次阻塞 = 一条事件，`refuseTakeDevelop`）⇒ 一条持续很久的阻塞在窗口里只占一行，滑出去之后
-   *  `semanticTakeDevelopRefused=0` 而阻塞仍在。生产读数正是这样：同一窗口 `semanticBegin=40`、
-   *  终局只有 1，其余 39 次进入的结局无处可查，`lastDocToDevelop="ok"` 又让整份读数看起来健康
-   *  ⇒「一直在被拒绝」与「失败了没落痕」两种处境**同形**（硬规则 3b）。
+   *  **为什么单列这一维**：`semanticTakeDevelopRefused` 只数【窗口内】的拒绝终局。自
+   *  2026-12-31（gap-meta-writedebouncedrefusalroundterminal）起，持续阻塞的每一轮都留下一条消抖
+   *  终局，所以它不再「只占一行」；但代价是**窗口本身会被自己的痕迹挤满**——一条持续得比窗口更久的
+   *  阻塞，其终局会随窗口滑动全部滚出去 ⇒ `semanticTakeDevelopRefused=0` 而阻塞仍在。
+   *  单列这一维读的是【全载体】的持续态，⛔ 不靠把窗口外终局塞进计数（那会让
+   *  `semanticTakeDevelopRefused` 不再是「窗口内终局数」这个可被独立核对的量）。
+   *  生产读数（补数之前）：同一窗口 `semanticBegin=40`、终局只有 1，其余 39 次进入的结局无处可查，
+   *  `lastDocToDevelop="ok"` 又让整份读数看起来健康 ⇒「一直在被拒绝」与「失败了没落痕」两种处境
+   *  **同形**（硬规则 3b）。
    *
    *  ⛔ 三态，不用布尔：
    *    - `"none"`    — 载体里没有在持续的拒绝（从未拒绝，或最近一个标记是清除事件）；
@@ -226,6 +252,7 @@ export function collectSyncHealth(root: string, window = 200): SyncHealth {
     window, ffSynced: 0, notFf: 0, notFfBenign: 0, notFfBehind: 0, ffError: 0,
     semanticBegin: 0, semanticResolved: 0, semanticConflict: 0, semanticAlignFailed: 0, semanticFfFailed: 0,
     semanticTakeDevelopRefused: 0,
+    semanticTakeDevelopRefusedDebounced: 0,
     semanticTakeDevelopFailed: 0,
     // 缺省即「未评估」：载体不存在 / 读不出 / 窗口内无该事件时都落在这里（⛔ 不填 "ok"——
     // 把「没读到」当成「同步健康」正是本任务要消灭的那种同形，硬规则 3b）。
@@ -264,7 +291,16 @@ export function collectSyncHealth(root: string, window = 200): SyncHealth {
     else if (e === "doc-develop-sync-semantic-conflict") h.semanticConflict++;
     else if (e === "doc-develop-sync-semantic-align-failed") h.semanticAlignFailed++;
     else if (e === "doc-develop-sync-semantic-ff-failed") h.semanticFfFailed++;
-    else if (e === "doc-develop-sync-semantic-take-develop-refused") h.semanticTakeDevelopRefused++;
+    else if (e === TAKE_DEVELOP_REFUSED_EVENT) h.semanticTakeDevelopRefused++;
+    // 消抖终局也是【一轮拒绝的终局】：写侧对被消抖的那一轮落的就是这条事件
+    // （driver-filters.ts `writeDebouncedRefusalRoundTerminal`）。⛔ 只数 canonical 会让一条连续拒绝了
+    // N 轮的阻塞读出 0（生产 2026-12-30T19:47:30Z：refused=0 而 docToDevelopFailed=33）——
+    // 两个事件名同属「本轮被拒」，故都进总数；`…Debounced` 子计数保住「新阻塞 vs 重复轮」的区分。
+    // 事件名取自写侧的同一对常量（⛔ 不在读侧另写一份字面量——名字漂移正是本条缺陷的成因）。
+    else if (e === TAKE_DEVELOP_REFUSED_DEBOUNCED_EVENT) {
+      h.semanticTakeDevelopRefused++;
+      h.semanticTakeDevelopRefusedDebounced++;
+    }
     else if (e === "doc-develop-sync-semantic-take-develop-failed") h.semanticTakeDevelopFailed++;
     else if (e === "doc-develop-sync-bidirectional") {
       // doc→develop 的派生：写侧落 `String(docToDevelop)`（"true"/"false"），零晋升短路时落
@@ -288,11 +324,12 @@ export function collectSyncHealth(root: string, window = 200): SyncHealth {
     if (e) { h.lastEvent = e; h.lastTs = typeof r.ts === "string" ? r.ts : null; }
   }
   // gap-meta-collectsynchealth-2 — 仍在持续的拒绝：**全载体**扫，不是窗口扫。
-  // 上面的循环只数窗口内的拒绝事件，而写侧按同因消抖（一次阻塞 = 一条事件）⇒ 一条持续很久的阻塞
-  // 会随窗口滑动滚出去，`semanticTakeDevelopRefused` 归零而阻塞仍在 —— 「一直在被拒绝」与「失败了
-  // 没落痕」同形（生产读数：semanticBegin=40 / 终局 1）。原因不在这个函数少扫了几行，而在
-  // 「窗口内的计数」这一维**结构上**看不到持续态 ⇒ 单列一维，⛔ 不去把窗口外的拒绝加进计数
-  // （那会让 `semanticTakeDevelopRefused` 不再是「窗口内拒绝事件数」这个可被独立核对的量）。
+  // 上面的循环只数窗口内的拒绝【终局】；一条持续得比窗口更久的阻塞（每轮一条消抖终局，见上方
+  // `semanticTakeDevelopRefused` 的 2026-12-31 补）会把窗口自己填满并随后整体滚出去 ⇒ 计数归零而
+  // 阻塞仍在 —— 「一直在被拒绝」与「失败了没落痕」同形（生产读数：semanticBegin=40 / 终局 1）。
+  // 原因不在这个函数少扫了几行，而在「窗口内的计数」这一维**结构上**看不到持续态 ⇒ 单列一维，
+  // ⛔ 不去把窗口外的拒绝加进计数（那会让 `semanticTakeDevelopRefused` 不再是「窗口内终局数」这个
+  // 可被独立核对的量）。
   // 扫描器与写侧消抖共用（`driver-filters.scanOngoingTakeDevelopRefusal`），两处对「持续」同一定义。
   const refusalScan = scanOngoingTakeDevelopRefusal(lines);
   if (refusalScan.refusal !== null) {
