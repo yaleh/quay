@@ -81,6 +81,7 @@ import {
   refuseAnalyzer,
   validatePlannerBudget,
   type AnalyzerAdapter,
+  type AnalyzerCall,
   type AnalyzerFrozenInput,
   type AnalyzerFrozenSource,
   type AnalyzerOk,
@@ -89,6 +90,7 @@ import {
   type AnalyzerRefusal,
   type AnalyzerShard,
   type AnalyzerShardAnswer,
+  type AnalyzerShardContext,
   type AnalyzerShardRequest,
   type AnalyzerStampedIdentity,
 } from "./analyzer.ts";
@@ -108,6 +110,7 @@ import {
   taskSynthesisPrompt,
   taskUnitPrompt,
   unitIdOfShard,
+  type SynthesisUnitInput,
   type TaskCorpus,
   type TaskUnit,
 } from "./task-prompts.ts";
@@ -117,6 +120,7 @@ import {
   checkSynthesisReduce,
   payloadDigest,
   taskSubject,
+  themeIdOf as themeIdOfFromCodec,
   themeSubject,
   type DecodedSynthesisAnswer,
   type DecodedUnitAnswer,
@@ -205,8 +209,24 @@ export interface TaskDomainResponses {
 export interface TaskDomainAnalyzerOptions {
   /** The APPROVED authority-aware artifact this analysis reads. */
   snapshot: DomainHistorySnapshot;
+  /** REPLAY: recorded replies keyed by `<inputHash>:<shardId>`. A `string` value is the COMPLETE raw
+   *  reply exactly as it was recorded (byte-for-byte replay). */
   responses?: TaskDomainResponses;
+  /** MODEL: the shared async caller port — a production launcher (the configured role's model host)
+   *  OR a fake/recorded caller. Passing it is what makes this a MODEL-transport adapter; `responses`
+   *  is then unused. ⛔ A replay is a RECORDING; a model transport is a GENERATION, and the two are
+   *  never the same reading (`analysis.modelCalls` says which one happened). */
+  call?: AnalyzerCall | null;
+  /** WHICH transport this adapter is. Defaults to `model` when a caller is supplied, `replay`
+   *  otherwise — but it is stated EXPLICITLY wherever the two could disagree (a factory-built
+   *  generator is a model transport that carries no caller of its own, so the runtime supplies the
+   *  configured role's launcher). ⛔ The mode is never inferred from whether a call happened to be
+   *  made: it is what the manifest's `transport` and the document's `analysis.modelCalls` read. */
+  transport?: "replay" | "model";
   recordedAt?: string;
+  /** The model/provenance axis a MODEL transport records (e.g. `model:report-synthesizer`). A replay
+   *  names the replay and ⛔ never a model it did not call. */
+  modelIdentity?: string;
   /** How many task units one map shard carries. */
   batchSize?: number;
 }
@@ -244,7 +264,19 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
   const units = planTaskUnits(corpus.tasks.map((task) => task.taskId), batchSize);
   const tasksById = new Map<string, DomainSnapshotTask>();
   for (const task of approved.tasks) tasksById.set(task.taskId, task);
-  const modelIdentity = `replay:${TASK_DOMAIN_ANALYZER_REGISTRATION_ID}`;
+  // ── WHICH TRANSPORT THIS ADAPTER IS ─────────────────────────────────────────────────────────
+  // A supplied caller port makes this a MODEL-transport GENERATOR (the same awaited seam the runtime
+  // uses for `ExecuteRunOptions.call`, so a production launcher and a fake/recorded caller are the
+  // same seam). With no caller, the adapter is a REPLAY of recorded replies. ⛔ Neither is a default
+  // for the other: a replay that silently became a model call (or vice versa) would make
+  // `analysis.modelCalls` unreadable.
+  const injectedCall: AnalyzerCall | null = typeof options?.call === "function" ? options.call : null;
+  const transportMode: "replay" | "model" = options?.transport === "model" || options?.transport === "replay"
+    ? options.transport
+    : injectedCall !== null ? "model" : "replay";
+  const modelIdentity = transportMode === "model"
+    ? (typeof options?.modelIdentity === "string" && options.modelIdentity.trim() !== "" ? options.modelIdentity : "model:unstated")
+    : `replay:${TASK_DOMAIN_ANALYZER_REGISTRATION_ID}`;
 
   const unitOfShard = (shardId: string): TaskUnit | null => {
     const unitId = unitIdOfShard(shardId);
@@ -252,11 +284,19 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
     return units.find((unit) => unit.unitId === unitId) ?? null;
   };
 
-  const promptForShard = (shardId: string, inputHash: string): string => {
+  /** The reduce's OWN INPUT: every planned unit bound to the answer this execution has for it.
+   *  `null` ⇔ not answered yet (a plan-time estimate) — ⛔ never 「an empty answer」. */
+  const synthesisUnitsOf = (context?: AnalyzerShardContext): SynthesisUnitInput[] =>
+    units.map((unit) => {
+      const answered = context?.answers?.get(unit.shardId);
+      return { unitId: unit.unitId, taskIds: [...unit.taskIds], answer: answered === undefined ? null : answered };
+    });
+
+  const promptForShard = (shardId: string, inputHash: string, context?: AnalyzerShardContext): string => {
     const unit = unitOfShard(shardId);
     if (unit !== null) return taskUnitPrompt({ unit, corpus, inputHash });
     if (shardId === TASK_SYNTHESIS_SHARD_ID) {
-      return taskSynthesisPrompt({ corpus, inputHash, units: units.map((entry) => ({ unitId: entry.unitId, taskIds: entry.taskIds })) });
+      return taskSynthesisPrompt({ corpus, inputHash, units: synthesisUnitsOf(context) });
     }
     // ⛔ An unknown shard gets a prompt that can only be refused by the codec (wrong-shard): it never
     // produces an answer that could be read as a reading.
@@ -289,11 +329,16 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
     producerVersion: DOMAIN_HISTORY_PRODUCER_VERSION,
     codecVersion: TASK_DOMAIN_CODEC_VERSION,
     promptVersion: TASK_DOMAIN_PROMPT_VERSION,
-    implementation: "replay",
-    transport: {
-      mode: "replay",
-      reason: `the shards are answered from recorded replies (${options?.recordedAt ?? "recording instant not stated"}); zero model calls were made — a replay is NOT a model invocation`,
-    },
+    implementation: transportMode,
+    transport: transportMode === "model"
+      ? {
+          mode: "model",
+          reason: `the shards go through the shared async caller port (${modelIdentity}); a caller that injects its own port makes zero live calls, and the production launcher is the configured role's model host`,
+        }
+      : {
+          mode: "replay",
+          reason: `the shards are answered from recorded replies (${options?.recordedAt ?? "recording instant not stated"}); zero model calls were made — a replay is NOT a model invocation`,
+        },
     modelIdentity: () => modelIdentity,
     buildFrozenInput: (source: AnalyzerFrozenSource) => {
       const snapshotId = source && typeof source.snapshotId === "string" ? source.snapshotId : null;
@@ -324,27 +369,37 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
       const estimatedTokens = shards.reduce((sum, shard) => sum + shard.estimatedInputTokens + shard.estimatedOutputTokens, 0);
       return { ok: true, value: { fingerprint: fingerprintPlan(input.inputHash, budget, shards), budget, estimatedTokens, shards } };
     },
-    promptFor: (shard: AnalyzerShard, input: AnalyzerFrozenInput) => promptForShard(shard.shardId, input.inputHash),
-    requestFor: (shard: AnalyzerShard, input: AnalyzerFrozenInput): AnalyzerShardRequest => ({
+    promptFor: (shard: AnalyzerShard, input: AnalyzerFrozenInput, context?: AnalyzerShardContext) => promptForShard(shard.shardId, input.inputHash, context),
+    requestFor: (shard: AnalyzerShard, input: AnalyzerFrozenInput, context?: AnalyzerShardContext): AnalyzerShardRequest => ({
       kind: "analyzer-shard",
+      // The HOST's own kind vocabulary (map ⇔ a unit pass, reduce ⇔ the global synthesis) — see
+      // `AnalyzerShardRequest.shardKind`: the analyzer's kind token is not the host's.
+      shardKind: shard.kind,
+      shardLevel: shard.level,
       id: taskDomainReplayKey(input.inputHash, shard.shardId),
       shardId: shard.shardId,
       inputHash: input.inputHash,
-      prompt: promptForShard(shard.shardId, input.inputHash),
+      prompt: promptForShard(shard.shardId, input.inputHash, context),
       // ⛔ The ACCEPTED plan's own reservation, never this module's default.
       maxOutputTokens: Math.max(TASK_SHARD_OUTPUT_FLOOR, Math.trunc(shard.estimatedOutputTokens) || 0),
     }),
-    call: async (request: AnalyzerShardRequest): Promise<AnalyzerShardAnswer> => {
-      const recorded = Object.prototype.hasOwnProperty.call(responses, request.id) ? responses[request.id] : null;
-      if (recorded === null || recorded === undefined) {
-        return { text: null, attempts: 1, invocations: 0, reused: false, servedModel: null, terminal: "ok" };
-      }
-      // A recorded STRING is the raw reply verbatim (byte-exact replay); an object is re-serialized
-      // deterministically so a parsed recording still decodes to the same payload.
-      const text = typeof recorded === "string" ? recorded : JSON.stringify(recorded);
-      return { text, attempts: 1, invocations: 0, reused: false, servedModel: null, terminal: "ok" };
-    },
-    decode: (shard: AnalyzerShard, input: AnalyzerFrozenInput, text: string | null | undefined) => {
+    // ⛔ A REPLAY's caller answers with the RECORDED bytes (`invocations: 0`). A MODEL adapter with NO
+    // caller of its own answers `null` here: the runtime then supplies the production caller built
+    // from the configured role, or the run refuses `caller-absent` by name — ⛔ never a shard that
+    // 「answers itself」.
+    call: transportMode === "model"
+      ? injectedCall
+      : async (request: AnalyzerShardRequest): Promise<AnalyzerShardAnswer> => {
+          const recorded = Object.prototype.hasOwnProperty.call(responses, request.id) ? responses[request.id] : null;
+          if (recorded === null || recorded === undefined) {
+            return { text: null, attempts: 1, invocations: 0, reused: false, servedModel: null, terminal: "ok" };
+          }
+          // A recorded STRING is the raw reply verbatim (byte-exact replay); an object is re-serialized
+          // deterministically so a parsed recording still decodes to the same payload.
+          const text = typeof recorded === "string" ? recorded : JSON.stringify(recorded);
+          return { text, attempts: 1, invocations: 0, reused: false, servedModel: null, terminal: "ok" };
+        },
+    decode: (shard: AnalyzerShard, input: AnalyzerFrozenInput, text: string | null | undefined, context?: AnalyzerShardContext) => {
       const key = taskDomainReplayKey(input.inputHash, shard.shardId);
       if (typeof text !== "string" || text === "") {
         return refuseAnalyzer(
@@ -360,10 +415,11 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
         return { ok: true, value: { payload: decoded.value, digest: payloadDigest(decoded.value) } };
       }
       if (shard.shardId === TASK_SYNTHESIS_SHARD_ID) {
-        // The reduce's cross-unit checks (omitted relations) need the OTHER shards' answers, which
-        // are not available while THIS shard is decoded — so the decode judges what it can alone and
-        // `assemble` re-judges the payload against the units it actually received.
-        const decoded = decodeSynthesisAnswer({ shardId: shard.shardId, corpus, units: [], text });
+        // The reduce's cross-unit checks (omitted relations) need the OTHER shards' answers. The
+        // runtime hands them through the shard context, so the digest the reply echoes is re-derived
+        // over the SAME unit material the prompt printed; `assemble` re-judges the payload against
+        // the answers it actually received.
+        const decoded = decodeSynthesisAnswer({ shardId: shard.shardId, corpus, units: synthesisUnitsOf(context), text });
         if (isAnalyzerRefusal(decoded)) return decoded;
         return { ok: true, value: { payload: decoded.value, digest: payloadDigest(decoded.value) } };
       }
@@ -404,7 +460,7 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
         corpus,
         units: unitAnswers.map((unit) => {
           const planned = units.find((entry) => entry.unitId === unit.unitId);
-          return { unitId: unit.unitId, taskIds: planned ? planned.taskIds : unit.tasks.map((entry) => entry.taskId), relations: unit.relations };
+          return { unitId: unit.unitId, taskIds: planned ? planned.taskIds : unit.tasks.map((entry) => entry.taskId), answer: unit };
         }),
       });
       if (reduceProblem !== null) return reduceProblem;
@@ -573,9 +629,16 @@ function relationSortKey(relation: RawRelation): string {
   return [relation.kind, relation.fromRef, relation.toRef, relation.direction].join("\u0000");
 }
 
+/** The report-local id of a theme key. ONE derivation (the codec's `themeIdOf`), used by BOTH the
+ *  theme record and every relation endpoint, so a relation can always JOIN the theme it names (S6:
+ *  naming an endpoint by its reply-local KEY while the theme published a hashed id left
+ *  `theme:<key>` pointing at nothing). Re-exported here because this module is where the theme
+ *  records are built. */
+export const themeIdOf = themeIdOfFromCodec;
+
 function taskThemeOf(theme: RawTheme): DomainTheme {
   return {
-    themeId: `theme:${sha256Hex(theme.key).slice(0, 16)}`,
+    themeId: themeIdOf(theme.key),
     title: theme.title,
     summary: theme.summary,
     labels: [...theme.labels],
@@ -588,6 +651,8 @@ function taskThemeOf(theme: RawTheme): DomainTheme {
 
 function endpointSubject(ref: string, themes: readonly RawTheme[], corpus: TaskCorpus): SubjectRef {
   const theme = themes.find((candidate) => candidate.key === ref);
+  // A theme endpoint resolves to the THEME'S OWN report-local id (`themeIdOf`), ⛔ never to
+  // `theme:<reply key>` — the reply's key is not an id any theme record carries.
   if (theme) return themeSubject(theme.key, theme.title);
   const task = corpus.byId.get(ref);
   if (task) return taskSubject(task.taskId);
@@ -669,6 +734,36 @@ export const TASK_DOMAIN_ANALYZER = {
   codecVersion: TASK_DOMAIN_CODEC_VERSION,
   promptVersion: TASK_DOMAIN_PROMPT_VERSION,
   snapshotSchema: DOMAIN_HISTORY_SNAPSHOT_SCHEMA,
+} as const;
+
+// ── THE SHIPPING GENERATOR, BOUND PER RUN ─────────────────────────────────────────────────
+//
+// A domain analysis reads ONE approved authority-aware artifact. The artifact is not a module-global
+// fact and ⛔ must never be re-read from the store behind the runtime's back, so the generator is
+// REGISTERED AS A PER-RUN FACTORY: the runtime hands it the run's frozen source, and `create` returns
+// the adapter bound to that source's `domainSnapshot`.
+//
+// ⛔ This is NOT 「a registration stub」: the adapter it returns is the same one the recorded replay
+// uses — same plan, same prompts, same codec, same reduce — with a MODEL transport (the run supplies
+// the caller: the configured role's launcher in production, a fake/recorded caller in a test, in
+// which case zero model calls are made). ⛔ It is also not a capability claim about the WHOLE domain
+// analysis: it reads the `task` family only, and the report says so (task-only interim).
+export const TASK_DOMAIN_ANALYZER_FACTORY = {
+  kind: TASK_DOMAIN_ANALYZER_KIND,
+  registrationId: TASK_DOMAIN_ANALYZER_REGISTRATION_ID,
+  create(source: AnalyzerFrozenSource): AnalyzerOk<AnalyzerAdapter> | AnalyzerRefusal {
+    const artifact = source && typeof source === "object" ? source.domainSnapshot : null;
+    if (artifact === null || artifact === undefined || typeof artifact !== "object") {
+      return refuseAnalyzer(
+        "source-required",
+        "task-domain-analyzer",
+        "the frozen source carries no approved authority-aware artifact — this generator binds its corpus to that artifact, ⛔ never to a re-read of the moving store",
+      );
+    }
+    const built = createTaskDomainAnalyzer({ snapshot: artifact as DomainHistorySnapshot, transport: "model" });
+    if (isAnalyzerRefusal(built)) return built;
+    return built;
+  },
 } as const;
 
 export type { DomainHistoryReport, ValidationIssue, EvidenceRef, DecodedUnitAnswer };

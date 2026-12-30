@@ -39,7 +39,8 @@ import { analyzerShardCacheKey, readAnalyzerShard, writeAnalyzerShard, ANALYZER_
 import { analyzerReportFilePath, domainSnapshotFilePath } from "./run-store/layout.ts";
 import {
   LEGACY_CLAIMS_KIND,
-  dispatchAnalyzerAdapter,
+  registerAnalyzerAdapterFactory,
+  resolveAnalyzerAdapter,
   isAnalyzerRefusal,
   refuseAnalyzer,
   shippingAnalyzerAdapters,
@@ -55,8 +56,10 @@ import {
   type AnalyzerRefusal,
   type AnalyzerShard,
   type AnalyzerShardAnswer,
+  type AnalyzerShardContext,
   type AnalyzerShardRequest,
 } from "../semantic/domain-history/analyzer.ts";
+import { TASK_DOMAIN_ANALYZER_FACTORY } from "../semantic/domain-history/task-analyzer.ts";
 import {
   verifyDomainHistorySnapshot,
   type DomainHistorySnapshot,
@@ -77,7 +80,7 @@ import {
   type SynthesisPlan,
   type TokenReading,
 } from "./run-store/types.ts";
-import { createReportModelCall, resolveReportModelHostArgv } from "./report-model-call.ts";
+import { createAnalyzerModelCall, createReportModelCall, resolveReportModelHostArgv } from "./report-model-call.ts";
 import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE, reportJobProvenance, reportTransportFor, SERVED_MODEL_NOT_READ } from "../core/profile-roles.ts";
 import { resolveExtractionNamespace } from "./report-namespace.ts";
 import type { ExtractionNamespace, NamespaceResolution } from "./report-namespace.ts";
@@ -228,24 +231,27 @@ function initialAnalyzerState(kind: string, adapter: AnalyzerAdapter | null): An
  * The two registries answer two different questions and are both consulted: the CAPABILITY registry
  * says whether the kind is a contract kind at all (`unknown-kind`) and whether this Quay can run it
  * (`unimplemented-kind`), while the ADAPTER registry says whether *this process* has executable code
- * for it (`unregistered-kind`). The shipping adapter registry carries no domain adapter, so the
- * default path refuses a domain run by name — the capability lie this task must not introduce.
+ * for it (`unregistered-kind`) — or a PER-RUN generator that must be BOUND to the run's frozen source
+ * (`source-required` when no source is named).
  */
 export function resolveAnalyzerAdapterFor(
   registry: AnalyzerAdapterRegistry,
   kind: string | null | undefined,
+  source?: AnalyzerFrozenSource | null,
 ): { ok: true; adapter: AnalyzerAdapter | null } | AnalyzerRefusal {
   const requested = kind ?? LEGACY_CLAIMS_KIND;
   if (requested === LEGACY_CLAIMS_KIND) return { ok: true, adapter: null };
-  const dispatched = dispatchAnalyzerAdapter(registry, requested);
+  const dispatched = resolveAnalyzerAdapter(registry, requested, source ?? null);
   if (isAnalyzerRefusal(dispatched)) {
     // A contract kind with no executable adapter is 「本运行时没有可执行的适配器」 — named, and
-    // distinct from a typo (which `dispatchAnalyzerAdapter` already reports as `unknown-kind`).
+    // distinct from a typo (which `resolveAnalyzerAdapter` already reports as `unknown-kind`), from
+    // a per-run generator that was named without its artifact (`source-required`), and from a
+    // generator that IS registered but cannot be built for THIS source (its own refusal, kept).
     if (dispatched.code === "unregistered-kind") {
       return refuseAnalyzer(
         "unimplemented-kind",
         requested,
-        `${dispatched.reason}; this runtime executes only the legacy claims analyzer in its shipping registry (a registered domain GENERATOR arrives with a later cohort — recording answers by hand cannot be read as generation)`,
+        `${dispatched.reason}; this runtime executes the legacy claims analyzer plus the analyzers registered in its default adapter registry (a registered domain GENERATOR arrives with a later cohort — recording answers by hand cannot be read as generation)`,
       );
     }
     return dispatched;
@@ -265,8 +271,53 @@ export function resolveAnalyzerAdapterFor(
 // ⛔ Nothing is re-planned silently, no default budget is substituted, and an extra handoff field
 // is refused rather than ignored.
 
+// ── THE RUNTIME'S DEFAULT ADAPTER REGISTRY ─────────────────────────────────────────────────
+//
+// `shippingAnalyzerAdapters()` is the analyzer SEAM's own (empty-of-generators) registry: it carries
+// the legacy claims analyzer's absence-by-convention and ⛔ no domain generator, because a domain
+// generator is bound to the run's approved artifact rather than to a process.
+//
+// The RUNTIME therefore composes the registry it actually executes: the seam's registry PLUS the
+// task-only domain generator, registered as a PER-RUN FACTORY. That is what makes the generator
+// reachable through the SAME `report run` path as the claims analyzer:
+//   · a run that carries an approved authority-aware artifact binds it (the artifact travels on the
+//     frozen source), and its shards go through the shared caller port — the configured role's model
+//     host in production, or the caller's injected seam (a fake/recorded caller) in a test, in which
+//     case ZERO live model calls are made;
+//   · a run of that kind that carries NO approved artifact is refused by name (`source-required`),
+//     ⛔ never answered with an empty — or a legacy-projection — domain report.
+// ⛔ This is not a capability claim about the WHOLE domain analysis: the generator reads the `task`
+// family only, and every document it produces states that boundary (task-only interim).
+let defaultAdapters: AnalyzerAdapterRegistry | null = null;
+
+export function defaultAnalyzerAdapters(): AnalyzerAdapterRegistry {
+  if (defaultAdapters) return defaultAdapters;
+  const registry = shippingAnalyzerAdapters();
+  const registered = registerAnalyzerAdapterFactory(registry, TASK_DOMAIN_ANALYZER_FACTORY);
+  if (isAnalyzerRefusal(registered)) {
+    throw new Error(`default analyzer registry: ${registered.code}: ${registered.reason}`);
+  }
+  defaultAdapters = registry;
+  return registry;
+}
+
+/** The frozen source a MALFORMED handoff can contribute: `null` unless the value is shaped like an
+ *  authority-aware artifact. A refused prepare must refuse BY NAME — reading `manifest.workspaceScope`
+ *  out of `{}` would turn 「这份交接件不合法」 into a TypeError (硬规则 3b). */
+function handoffFrozenSourceFor(snapshot: unknown): AnalyzerFrozenSource | null {
+  if (snapshot === null || typeof snapshot !== "object" || Array.isArray(snapshot)) return null;
+  const manifest = (snapshot as { manifest?: unknown }).manifest;
+  if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)) return null;
+  if (typeof (manifest as { workspaceScope?: unknown }).workspaceScope !== "string") return null;
+  if (!Array.isArray((snapshot as { tasks?: unknown }).tasks)) return null;
+  return domainSnapshotFrozenSource(snapshot as DomainHistorySnapshot);
+}
+
 /** The frozen source an APPROVED domain snapshot contributes. `manifestHash` is folded into the
- *  input address, so this input can never collide with a legacy projection of the same rows. */
+ *  input address, so this input can never collide with a legacy projection of the same rows.
+ *  `domainSnapshot` carries the ARTIFACT ITSELF (not its hash): a generator whose prompts print the
+ *  frozen rows/themes binds its corpus from here, per run — ⛔ never from a module-global holder and
+ *  ⛔ never by re-reading the moving store. */
 export function domainSnapshotFrozenSource(snapshot: DomainHistorySnapshot): AnalyzerFrozenSource {
   return {
     snapshotId: snapshot.snapshotId,
@@ -280,6 +331,7 @@ export function domainSnapshotFrozenSource(snapshot: DomainHistorySnapshot): Ana
     })),
     malformed: Array.isArray(snapshot.manifest?.malformed) ? snapshot.manifest.malformed : [],
     manifestHash: snapshot.manifestHash,
+    domainSnapshot: snapshot,
   };
 }
 
@@ -483,7 +535,18 @@ export function prepareReportRun(options: PrepareRunOptions): PreparedRun {
   // unsupported kind still left `.quay/reports/snapshots/<hash>.json` behind — an orphan input
   // nobody owned (case C). Resolution + validation now run FIRST; the writes below are reached only
   // when every refusal has already been ruled out, so a refused prepare produces a ZERO delta.
-  const resolved = resolveAnalyzerAdapterFor(options.analyzerAdapters ?? shippingAnalyzerAdapters(), options.analyzerKind);
+  // ── THE FROZEN SOURCE COMES FIRST NOW: a PER-RUN generator is BUILT from it ───────────────
+  // A generator whose corpus is the run's approved artifact must be bound before anything can be
+  // asked of it (`plan` re-derivation, the handoff validation below), and the artifact travels ON the
+  // frozen source — so prepare builds the source from the handoff (when there is one) first.
+  const handoffSnapshot = options.domainHandoff !== undefined && options.domainHandoff !== null
+    ? ((options.domainHandoff as { snapshot?: unknown }).snapshot ?? null)
+    : null;
+  const resolved = resolveAnalyzerAdapterFor(
+    options.analyzerAdapters ?? defaultAnalyzerAdapters(),
+    options.analyzerKind,
+    handoffFrozenSourceFor(handoffSnapshot),
+  );
   if (isAnalyzerRefusal(resolved)) throw new AnalyzerRefusalError(resolved);
   const adapter = resolved.adapter;
   if (options.domainHandoff !== undefined && adapter === null) {
@@ -1366,6 +1429,9 @@ interface AnalyzerExecutionContext {
 interface AnalyzerShardOutcome {
   payload: unknown;
   digest: string;
+  /** The COMPLETE answer bytes this shard produced, byte for byte (⛔ not a re-serialised payload).
+   *  They are stored with the shard so a replay is a replay OF THE REPLY, not of the decoder. */
+  rawText: string;
   /** Caller attempts this shard cost (`1` ⇔ the first answer decoded). */
   attempts: number;
   /** Launcher invocations (`0` ⇔ a replay's recorded answer). */
@@ -1384,6 +1450,10 @@ interface AnalyzerShardOutcome {
  */
 const MAX_ANALYZER_SHARD_ATTEMPTS = 2;
 const RETRYABLE_ANALYZER_TERMINALS = new Set(["THREW", "SCHEMA_INVALID", "PAYLOAD_NOT_JSON", "PAYLOAD_UNPARSEABLE", "SPAWN_ERROR", "TIMEOUT"]);
+/** Terminals a second attempt cannot change: the host was never found, it refused the ARGV it was
+ *  given, or the role/profile could not be resolved. Re-sending the identical argv would reproduce
+ *  the identical rejection while adding a 「failed attempt」 that never cost a model call. */
+const NON_RETRYABLE_ANALYZER_TERMINALS = new Set(["HOST_UNAVAILABLE", "HOST_REJECTED", "LAUNCHER_UNAVAILABLE"]);
 
 async function answerAnalyzerShard(args: {
   adapter: AnalyzerAdapter;
@@ -1391,6 +1461,12 @@ async function answerAnalyzerShard(args: {
   shard: AnalyzerShardPlan;
   input: AnalyzerFrozenInput;
   cacheKey: string;
+  /** The request THIS execution sends (built with the answers it already holds — a reduce prompt
+   *  carries its map outputs, so it is not a function of the frozen input alone). */
+  request: AnalyzerShardRequest;
+  /** The answers this execution already has; handed to the codec with the same view the prompt was
+   *  built from, so the reply is judged against the material it was asked about. */
+  answers: ReadonlyMap<string, unknown>;
   checkCancel: () => void;
   now: () => Date;
   run: RunManifest;
@@ -1399,7 +1475,7 @@ async function answerAnalyzerShard(args: {
    *  must not erase the first. */
   onAttempt?: (reading: { attempts: number; invocations: number }) => void;
 }): Promise<AnalyzerShardOutcome> {
-  const request = args.adapter.requestFor(args.shard as unknown as AnalyzerShard, args.input);
+  const request = args.request;
   let attempts = 0;
   let invocations = 0;
   let actualTokens: number | null = null;
@@ -1449,9 +1525,9 @@ async function answerAnalyzerShard(args: {
       failureCode = threw !== null ? "THREW" : terminal;
       failure = threw !== null
         ? `model-call-failed: shard ${JSON.stringify(args.shard.shardId)}: the caller threw: ${threw}`
-        : `model-call-terminal: shard ${JSON.stringify(args.shard.shardId)}: the caller reported terminal ${JSON.stringify(terminal)}`;
+        : `model-call-terminal: shard ${JSON.stringify(args.shard.shardId)}: the caller reported terminal ${JSON.stringify(terminal)}${typeof answer.reason === "string" && answer.reason.trim() !== "" ? ` — ${answer.reason}` : ""}`;
     } else {
-      decoded = args.adapter.decode(args.shard as unknown as AnalyzerShard, args.input, answer.text ?? null);
+      decoded = args.adapter.decode(args.shard as unknown as AnalyzerShard, args.input, answer.text ?? null, { answers: args.answers });
       if (isAnalyzerRefusal(decoded)) {
         failureCode = decoded.code;
         failure = `${decoded.code}: ${decoded.subject}: ${decoded.reason}`;
@@ -1493,7 +1569,7 @@ async function answerAnalyzerShard(args: {
     args.onAttempt?.({ attempts, invocations });
 
     if (failure === null && decoded !== null && !isAnalyzerRefusal(decoded)) {
-      return { payload: decoded.value.payload, digest: decoded.value.digest, attempts, invocations, actualTokens: sawUsage ? null : actualTokens };
+      return { payload: decoded.value.payload, digest: decoded.value.digest, rawText: String(answer.text ?? ""), attempts, invocations, actualTokens: sawUsage ? null : actualTokens };
     }
     lastError = failure;
     // `answer-absent` is TERMINAL: a replay cannot conjure a recording, and a model that returned no
@@ -1502,7 +1578,7 @@ async function answerAnalyzerShard(args: {
     // A transport terminal is retryable when it names a transport-class failure; a malformed answer
     // is retryable only on a model transport (a replay's recorded bytes would decode identically).
     const retryable = failureCode === "THREW" || RETRYABLE_ANALYZER_TERMINALS.has(failureCode ?? "");
-    const decodeRetryable = failureCode !== null && !retryable && args.adapter.transport.mode === "model";
+    const decodeRetryable = failureCode !== null && !retryable && !NON_RETRYABLE_ANALYZER_TERMINALS.has(failureCode) && args.adapter.transport.mode === "model";
     if (attempt < MAX_ANALYZER_SHARD_ATTEMPTS && (retryable || decodeRetryable)) continue;
     throw new Error(lastError ?? "answer-absent: the shard was never answered");
   }
@@ -1518,7 +1594,9 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
     return finalise(root, run, "failed", { now, error: "analyzer-state-absent: the manifest named a non-default analyzer kind but carries no analyzer block", report: null, cancelled: false, usage: run.usage, startedAll });
   }
   // ── THIS PROCESS MUST HAVE THE EXECUTABLE ADAPTER ─────────────────────────────────────────
-  const resolved = resolveAnalyzerAdapterFor(options.analyzerAdapters ?? shippingAnalyzerAdapters(), state.kind);
+  const frozenSource: AnalyzerFrozenSource = snapshot !== null ? snapshot : domainSnapshotFrozenSource(domainSnapshot!);
+  // ── THIS PROCESS MUST HAVE THE EXECUTABLE ADAPTER, BOUND TO THIS RUN'S SOURCE ─────────────
+  const resolved = resolveAnalyzerAdapterFor(options.analyzerAdapters ?? defaultAnalyzerAdapters(), state.kind, frozenSource);
   if (isAnalyzerRefusal(resolved) || resolved.adapter === null) {
     const refusal = isAnalyzerRefusal(resolved) ? resolved : { code: "unimplemented-kind", subject: state.kind, reason: "no executable adapter was resolved in this process" };
     return finalise(root, run, "failed", { now, error: `${refusal.code}: ${refusal.subject}: ${refusal.reason}`, report: null, cancelled: false, usage: run.usage, startedAll });
@@ -1549,10 +1627,11 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
   // ── WHICH FRESHLY-READ INPUT, AND THE SHARED CALLER PORT (cases A + B) ───────────────────
   // The source is the artifact the run ACCEPTED (`accepted.source`), never a guess: the Q2 snapshot
   // route feeds the approved manifest + authority/selection/coverage; the legacy route feeds the
-  // legacy snapshot. The port is `ExecuteRunOptions.call` (the EXISTING seam) when the caller
-  // supplied one, else the adapter's own caller — there is no third, analyzer-only port.
-  const frozenSource: AnalyzerFrozenSource = snapshot !== null ? snapshot : domainSnapshotFrozenSource(domainSnapshot!);
-  const port: AnalyzerCall | null = typeof options.call === "function"
+  // legacy snapshot. `frozenSource` was built ABOVE, because a per-run generator is bound from it.
+  // The port is `ExecuteRunOptions.call` (the EXISTING seam) when the caller supplied one, else the
+  // adapter's own caller, else — for a MODEL-transport adapter that carries none — the production
+  // launcher this module builds from the configured role. There is no fourth, analyzer-only port.
+  const injectedPort: AnalyzerCall | null = typeof options.call === "function"
     ? async (request: AnalyzerShardRequest) => {
         // ⛔ ONE SEAM: the analyzer's port request is carried through the EXISTING `ModelCall`
         // shape. `id` is the shard's recording/cache identity (`<inputHash>:<shardId>`), so the
@@ -1569,9 +1648,41 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
           terminal: answer.terminal ?? "ok",
         };
       }
-    : adapter.call;
+    : null;
+  // ── THE PRODUCTION CALLER OF A MODEL-TRANSPORT ANALYZER (the shipping generation path) ────
+  // An adapter registered as a GENERATOR (the task-only domain analysis) carries no caller of its
+  // own: this process supplies the configured role's launcher through the SAME transport the claims
+  // report uses. ⛔ An injected seam always WINS (a fake/recorded caller therefore makes zero live
+  // calls), and a host that cannot be resolved becomes a NAMED terminal — never an empty report.
+  const probeHost = (): { argv: string[] | null; reason: string | null } =>
+    options.hostArgv !== undefined
+      ? { argv: options.hostArgv, reason: options.hostArgv === null ? "the report model host is not available (explicit null)" : null }
+      : resolveReportModelHostArgv();
+  let port: AnalyzerCall | null = injectedPort ?? adapter.call;
+  // (The production caller is built lazily below, inside the guarded block, so a run that never
+  // reaches a shard never resolves a host.)
   try {
     checkCancel();
+    if (port === null && adapter.transport.mode === "model") {
+      const host = probeHost();
+      // ── THE RUN'S OWN CONFIGURATION REACHES THE SHARDS, ⛔ NEVER A PRIVATE CEILING ─────────────
+      // `role` and `limits` are the SAME two values the claims path hands its adapter
+      // (`synthesisPlan.role` with the job's own role as the declared fallback, and the plan's
+      // limits) — so an analyzer shard and a claims shard of one workspace are launched through the
+      // same profile with the same turn/timeout bounds. `options.spawn` is threaded through too, so
+      // a caller that injects the transport seam injects it for BOTH families.
+      const plan: SynthesisPlan = run.synthesis ?? DETERMINISTIC_SYNTHESIS;
+      port = createAnalyzerModelCall({
+        root,
+        hostArgv: host.argv,
+        hostUnavailableReason: host.reason,
+        role: plan.role ?? REPORT_SYNTHESIZER_ROLE,
+        ...(plan.limits ? { limits: plan.limits } : {}),
+        ...(options.spawn !== undefined ? { spawn: options.spawn } : {}),
+        cancelCheck: () => { checkCancel(); return false; },
+        now,
+      });
+    }
     if (port === null) throw new Error("caller-absent: this adapter carries no async caller and the execution supplied none — a shard is never answered out of the adapter's own state");
     const freezeAttempt = begin("freeze");
     finish("freeze", freezeAttempt, phaseTokens("none", null, null, "the frozen snapshot is read back; no model call"), `snapshot ${frozenSource.snapshotId} froze ${frozenSource.tasks.length} task(s) (${snapshot !== null ? "legacy-snapshot" : "domain-snapshot"})`);
@@ -1663,7 +1774,14 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
         planFingerprint: identityBase.planFingerprint,
         inputHash: shard.inputHash,
       };
-      const key = analyzerShardCacheKey(identity, shard);
+      // ── THE REQUEST IS BUILT FROM WHAT THIS EXECUTION ALREADY HOLDS ──────────────────────
+      // A REDUCE prompt carries its map outputs, so the prompt — and therefore the cache axis —
+      // is a function of the answers, not of the frozen input alone. The key uses the prompt bytes
+      // ACTUALLY SENT (`sha256(request.prompt)`): keying by the PLAN's estimate would let a changed
+      // map answer reuse a stale reduce shard, which is exactly the MAP→reduce dependency S2 asks
+      // for, silently broken.
+      const request = adapter.requestFor(shard as unknown as AnalyzerShard, frozen.value, { answers });
+      const key = analyzerShardCacheKey(identity, { shardId: shard.shardId, promptHash: sha256Hex(request.prompt) });
       const cached = readAnalyzerShard(root, identity, key);
       if (cached.state === "unreadable") {
         // ⛔ Never a silent miss: a corrupt cache entry must stay visible instead of being
@@ -1684,6 +1802,8 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
           shard,
           input: frozen.value,
           cacheKey: key,
+          request,
+          answers,
           checkCancel,
           now,
           run,
@@ -1723,6 +1843,11 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
           level: shard.level,
           payload: outcome.payload,
           digest: outcome.digest,
+          // THE COMPLETE RAW REPLY, byte for byte (S4): the payload is the DECODER's reading, and a
+          // replay must be able to re-run the decoder over the original bytes — including the bytes
+          // a decoder change might read differently. A shard store that kept only the payload would
+          // make 「逐字节重放」 a claim about the fixture, not about the run.
+          rawText: outcome.rawText,
           recordedAt: now().toISOString(),
         });
         if (adapter.transport.mode === "replay") replayed += 1;

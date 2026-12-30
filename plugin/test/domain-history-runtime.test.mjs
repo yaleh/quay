@@ -392,8 +392,12 @@ test("1c unknown and unexecutable kinds are NAMED refusals that mint NO run", ()
     () => S.prepareReportRun({
       root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, analyzerKind: DOMAIN_KIND,
     }),
-    (err) => err.code === "unimplemented-kind",
-    "the SHIPPING registry carries no domain adapter, so a domain run is `unimplemented-kind` — never a claims run in disguise",
+    // AC-1104 (Q4) ships the task-only domain generator as a PER-RUN factory, so the refusal moved
+    // from 「no generator exists」 (`unimplemented-kind`) to 「this generator is bound to the run's
+    // approved artifact, and this run names none」 (`source-required`). ⛔ Still a NAMED refusal that
+    // mints no run — the property this test exists for — and ⛔ still never a claims run in disguise.
+    (err) => err.code === "source-required",
+    "the SHIPPING runtime binds the domain generator to an approved artifact, so a domain run without one is `source-required` — never a claims run in disguise, never an empty domain report",
   );
   const after = fs.existsSync(path.join(ws.root, ".quay", "reports", "runs"))
     ? fs.readdirSync(path.join(ws.root, ".quay", "reports", "runs")).length
@@ -1132,7 +1136,9 @@ test("11a a refused prepare leaves a COMPLETE zero delta: no snapshot, no run, n
   const tree = treeOf(ws.root);
   const refusals = [
     ["unknown-kind", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, analyzerKind: "not-a-kind" })],
-    ["unimplemented-kind", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, analyzerKind: DOMAIN_KIND })],
+    // AC-1104 moved this refusal from 「no generator」 to 「the generator needs this run's approved
+    // artifact」 — still a NAMED refusal, and this test's property is the ZERO DELTA it leaves.
+    ["source-required", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, analyzerKind: DOMAIN_KIND })],
     ["plan-unbuildable", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, analyzerKind: DOMAIN_KIND, analyzerAdapters: replayRegistry({}), analyzerBudget: { contextTokens: 100, outputReserveTokens: 8000 } })],
     ["handoff-kind-mismatch", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, domainHandoff: { snapshot: {}, plan: {} } })],
   ];

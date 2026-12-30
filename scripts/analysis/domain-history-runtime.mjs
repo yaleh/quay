@@ -561,7 +561,11 @@ await controlArm("CONTROL-NO-IMPLEMENTATION", "no-implementation", async () => {
   readings.push(["not-a-kind", attempt("not-a-kind")]);
   readings.push([DOMAIN_KIND, attempt(DOMAIN_KIND)]);
   if (readings[0][1] !== "unknown-kind") return { ok: false, code: "UNKNOWN-KIND-NOT-REFUSED", detail: `kind not-a-kind → ${JSON.stringify(readings[0][1])}` };
-  if (readings[1][1] !== "unimplemented-kind") return { ok: false, code: "UNIMPLEMENTED-KIND-NOT-REFUSED", detail: `the SHIPPING runtime resolved ${DOMAIN_KIND} → ${JSON.stringify(readings[1][1])} (a recorded-answer adapter must never be a shipping capability)` };
+  // AC-1104 (Q4) ships a PER-RUN task-only generator, so 「this runtime has no domain generator」
+  // is no longer the reading: the registered generator binds its corpus to the run's approved
+  // artifact, and a run that names none is refused `source-required`. ⛔ Still a NAMED refusal that
+  // mints nothing — ⛔ and still not a recorded-answer adapter shipped as a capability.
+  if (readings[1][1] !== "source-required") return { ok: false, code: "SOURCE-REQUIRED-NOT-REFUSED", detail: `the SHIPPING runtime resolved ${DOMAIN_KIND} → ${JSON.stringify(readings[1][1])} (the per-run generator must refuse a run that names no approved artifact)` };
   if (count() !== before) return { ok: false, code: "REFUSED-KIND-MINTED-A-RUN", detail: `a refused kind created ${count() - before} run director(ies)` };
   const descriptor = CAPREG.shippingAnalyzerRegistry().analyzers.get(DOMAIN_KIND);
   const runOp = descriptor?.operations?.find((op) => op.operation === "run");
@@ -572,7 +576,7 @@ await controlArm("CONTROL-NO-IMPLEMENTATION", "no-implementation", async () => {
   if (caps.ok !== true) return { ok: false, code: "CAPABILITY-PROBE-BROKEN", detail: `the capability probe refused its own kind: ${JSON.stringify(caps.code)}` };
   const advertised = caps.document.kinds.find((k) => k.kind === DOMAIN_KIND)?.operations.find((op) => op.operation === "run");
   if (advertised?.state === "implemented") return { ok: false, code: "CAPABILITY-LEAK", detail: "the capability DOCUMENT advertises domain run as implemented" };
-  return { ok: true, detail: `unknown kind → unknown-kind; shipping ${DOMAIN_KIND} → unimplemented-kind; 0 run(s) minted; capability registry advertises run=${JSON.stringify(runOp.state)}` };
+  return { ok: true, detail: `unknown kind → unknown-kind; shipping ${DOMAIN_KIND} → source-required; 0 run(s) minted; capability registry advertises run=${JSON.stringify(runOp.state)} (the task-only generator is its own operation)` };
 });
 
 // ── ARM: DIRECTION (the seam is one-way, and the runtime really imports it) ─────────────────
@@ -1077,7 +1081,7 @@ await controlArm("CONTROL-BUDGET", "budget", async () => {
     const before = treeOf(ws.root);
     const attempts = [
       ["unknown-kind", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, analyzerKind: "not-a-kind" })],
-      ["unimplemented-kind", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, analyzerKind: DOMAIN_KIND })],
+      ["source-required", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, analyzerKind: DOMAIN_KIND })],
       ["plan-unbuildable", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, analyzerKind: DOMAIN_KIND, analyzerAdapters: registryOf({}), analyzerBudget: { contextTokens: 100, outputReserveTokens: 8000 } })],
       ["handoff-kind-mismatch", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, domainHandoff: { snapshot: {}, plan: {} } })],
     ];
@@ -1094,7 +1098,7 @@ await controlArm("CONTROL-BUDGET", "budget", async () => {
     const delta = Object.keys(treeOf(ws.root)).filter((file) => !Object.prototype.hasOwnProperty.call(before, file));
     if (delta.length > 0) problems.push(`the refusals left ${delta.length} orphan file(s): ${JSON.stringify(delta.slice(0, 5))}`);
     if (problems.length > 0) fail("WRITE-DELTA", "REFUSAL-WROTE-SOMETHING", problems.join("; "));
-    else detail = `four named refusals (unknown-kind, unimplemented-kind, plan-unbuildable, handoff-kind-mismatch) left a COMPLETE zero delta over ${Object.keys(before).length} file(s) — no orphan snapshot, no run, no pointer`;
+    else detail = `four named refusals (unknown-kind, source-required, plan-unbuildable, handoff-kind-mismatch) left a COMPLETE zero delta over ${Object.keys(before).length} file(s) — no orphan snapshot, no run, no pointer`;
   } catch (err) {
     fail("WRITE-DELTA", "WRITE-DELTA-PROBE-THREW", `${(err && err.message) || String(err)}`);
     detail = null;

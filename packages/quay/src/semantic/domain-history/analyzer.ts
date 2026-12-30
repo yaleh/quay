@@ -137,6 +137,13 @@ export type AnalyzerRefusalCode =
   | "snapshot-invalid"
   | "snapshot-not-evaluated"
   | "unit-not-planned"
+  // ── A REGISTERED GENERATOR THAT IS BOUND PER RUN. `source-required` is a DIFFERENT reading from
+  //    `unregistered-kind`: the generator exists and is registered, but it binds its corpus to the
+  //    run's APPROVED artifact, so a resolution that names no artifact cannot produce an adapter.
+  | "source-required"
+  | "answer-raw-reply-lost"
+  | "answer-not-an-object"
+  | "answer-relation-drift"
   | "answer-malformed-json"
   | "answer-truncated"
   | "answer-wrong-shard"
@@ -199,6 +206,24 @@ export interface AnalyzerFrozenSource {
    *  legacy `quay-report-snapshot/v1` projection of the same rows. Omitted/NULL ⇔ the legacy snapshot
    *  route, whose address is (as before) the rows alone: absence is not a fabricated hash (硬规则 6). */
   manifestHash?: string | null;
+  /** The approved artifact ITSELF (not a hash of it), when the source IS that artifact. A generator
+   *  whose prompt material is the artifact's frozen rows/themes binds its corpus from HERE, per run —
+   *  ⛔ never from a module-global holder and ⛔ never by re-reading the store. A source that omits it
+   *  leaves a factory-backed analyzer refusing `source-required` by name. Typed `unknown` on purpose:
+   *  this seam is generic (it hosts every analyzer kind) and the concrete shape belongs to the
+   *  generator that owns the artifact's schema. */
+  domainSnapshot?: unknown;
+}
+
+/** What a shard's prompt may additionally depend on BEYOND the frozen input: the answers of the
+ *  shards already executed in this plan. A REDUCE prompt that must carry its MAP answers cannot be
+ *  a function of the frozen input alone, and a reduce prompt that does not carry them lets a
+ *  synthesis contradict the passes it is supposed to reduce. The runtime hands the answers it
+ *  already holds; an adapter that needs none ignores the argument (⛔ the parameter is not a
+ *  channel for the adapter's own state). */
+export interface AnalyzerShardContext {
+  /** `shardId → decoded payload` for the shards this execution has already answered/reused. */
+  readonly answers?: ReadonlyMap<string, unknown>;
 }
 
 /** The frozen source a plan is accepted against. `snapshotId` is the STALENESS anchor: a plan whose
@@ -233,6 +258,13 @@ export interface AnalyzerStampedIdentity {
 // production launcher are the same seam — not a second one invented for analyzers.
 export interface AnalyzerShardRequest {
   readonly kind: "analyzer-shard";
+  /** WHICH OF THE HOST'S TWO SCHEMAS this shard is: a unit pass (`map`) or the global synthesis
+   *  (`reduce`). The analyzer's own `kind` says 「an analyzer shard」; the launcher host selects its
+   *  prompt/citation schema with map|reduce, so both facts travel — ⛔ neither is re-derived from
+   *  the other at the boundary (that derivation is what sent the wrong token to the host). */
+  readonly shardKind: "map" | "reduce";
+  /** The shard's level in the plan (0 for every unit pass of this analyzer, 1 for the synthesis). */
+  readonly shardLevel: number;
   /** The recording/cache identity of THIS shard under THIS frozen input (`<inputHash>:<shardId>`). */
   readonly id: string;
   readonly shardId: string;
@@ -257,6 +289,10 @@ export interface AnalyzerShardAnswer {
   /** A NAMED terminal. Absent/`"ok"` ⇔ the caller produced an answer; anything else is a failure
    *  the runtime may retry (bounded) or report. */
   readonly terminal?: string | null;
+  /** WHY that terminal was reported — the caller's own reading (a host's exit status and stderr
+   *  tail, a spawn error). The runtime carries it into the attempt record, so 「failed」 is never
+   *  the whole story (⛔ never fabricated when the caller had none). */
+  readonly reason?: string | null;
 }
 
 export type AnalyzerCall = (request: AnalyzerShardRequest) => Promise<AnalyzerShardAnswer>;
@@ -278,16 +314,23 @@ export interface AnalyzerAdapter {
   buildFrozenInput(source: AnalyzerFrozenSource): AnalyzerOk<AnalyzerFrozenInput> | AnalyzerRefusal;
   /** The ACCEPTED plan. Deterministic for one frozen input + budget. */
   plan(input: AnalyzerFrozenInput, budget?: Partial<AnalyzerPlannerBudget>): AnalyzerOk<AnalyzerPlan> | AnalyzerRefusal;
-  /** The prompt bytes for one shard — the codec's encode half. */
-  promptFor(shard: AnalyzerShard, input: AnalyzerFrozenInput): string;
+  /** The prompt bytes for one shard — the codec's encode half. `context` carries the answers this
+   *  execution already holds, for a reduce whose prompt must carry its map outputs. */
+  promptFor(shard: AnalyzerShard, input: AnalyzerFrozenInput, context?: AnalyzerShardContext): string;
   /** The port request for one shard (the codec's encode half, request-shaped). */
-  requestFor(shard: AnalyzerShard, input: AnalyzerFrozenInput): AnalyzerShardRequest;
+  requestFor(shard: AnalyzerShard, input: AnalyzerFrozenInput, context?: AnalyzerShardContext): AnalyzerShardRequest;
   /** The adapter's OWN caller (a replay's recorded answers, or a production launcher). The runtime
    *  uses `ExecuteRunOptions.call` when the caller supplied one — the SAME seam, never a second. */
   call: AnalyzerCall | null;
   /** The codec's decode half: answer TEXT → the shard payload. `null` text ⇔ nothing recorded (a
-   *  NAMED `answer-absent` refusal, never an empty answer). */
-  decode(shard: AnalyzerShard, input: AnalyzerFrozenInput, text: string | null | undefined): AnalyzerOk<{ payload: unknown; digest: string }> | AnalyzerRefusal;
+   *  NAMED `answer-absent` refusal, never an empty answer). `context` carries the answers of the
+   *  shards already executed, so a reduce is judged against the material its prompt printed. */
+  decode(
+    shard: AnalyzerShard,
+    input: AnalyzerFrozenInput,
+    text: string | null | undefined,
+    context?: AnalyzerShardContext,
+  ): AnalyzerOk<{ payload: unknown; digest: string }> | AnalyzerRefusal;
   /** The deterministic reduce: every shard answer → the analyzer's report body. */
   assemble(input: AnalyzerFrozenInput, plan: AnalyzerPlan, answers: ReadonlyMap<string, unknown>): AnalyzerOk<unknown> | AnalyzerRefusal;
   /** Stamp the run's own identity onto the assembled body. */
@@ -303,10 +346,23 @@ export interface AnalyzerAdapter {
 export interface AnalyzerAdapterRegistry {
   readonly kind: "quay-report-analyzer-adapters/v1";
   readonly adapters: ReadonlyMap<AnalysisKind, AnalyzerAdapter>;
+  /** FACTORY registrations: an analyzer whose corpus is the run's APPROVED artifact is built per
+   *  run from the frozen source, ⛔ never held as a static adapter and ⛔ never bound through
+   *  module-global state. A factory is what makes such a generator SHIPPED (registered in the
+   *  runtime's default registry) without pretending it can run over any corpus it is handed. */
+  readonly factories: ReadonlyMap<AnalysisKind, AnalyzerAdapterFactory>;
+}
+
+/** A per-run analyzer registration. `create` is handed the frozen source of ONE run and returns the
+ *  adapter bound to it (or a NAMED refusal — e.g. a source that carries no approved artifact). */
+export interface AnalyzerAdapterFactory {
+  kind: AnalysisKind;
+  registrationId: string;
+  create(source: AnalyzerFrozenSource): AnalyzerOk<AnalyzerAdapter> | AnalyzerRefusal;
 }
 
 export function createAnalyzerAdapterRegistry(): AnalyzerAdapterRegistry {
-  return { kind: "quay-report-analyzer-adapters/v1", adapters: new Map() };
+  return { kind: "quay-report-analyzer-adapters/v1", adapters: new Map(), factories: new Map() };
 }
 
 function isKnownKind(value: unknown): value is AnalysisKind {
@@ -343,9 +399,15 @@ export function registerAnalyzerAdapter(registry: AnalyzerAdapterRegistry, adapt
       return refuseAnalyzer("malformed-registration", candidate.kind, `transport must name one of ${JSON.stringify(modes)} and a non-empty reason — 「how are the answers carried」 is a reading, never a default`);
     }
     // A shard is answered ONLY through the port; a replay/model adapter that carries no caller is a
-    // registration whose runs could never execute (named here, not discovered at map time).
-    if (typeof candidate.call !== "function") {
+    // registration whose runs could never execute (named here, not discovered at map time). A
+    // REPLAY has no production caller to fall back on — its recorded bytes ARE its caller. A MODEL
+    // transport may leave `call` null: then the runtime supplies the production caller built from
+    // the configured role (⛔ that substitution happens in the report layer, never here).
+    if (transport.mode !== "model" && typeof candidate.call !== "function") {
       return refuseAnalyzer("malformed-registration", candidate.kind, `call must be a function: a ${transport.mode} adapter answers its shards through the shared async caller port, ⛔ never out of its own state`);
+    }
+    if (transport.mode === "model" && candidate.call !== null && candidate.call !== undefined && typeof candidate.call !== "function") {
+      return refuseAnalyzer("malformed-registration", candidate.kind, "call must be a function or null on a model adapter — null means the runtime supplies the configured-role caller, ⛔ never 「answers itself」");
     }
   }
   const map = registry.adapters as Map<AnalysisKind, AnalyzerAdapter>;
@@ -359,12 +421,72 @@ export function registerAnalyzerAdapter(registry: AnalyzerAdapterRegistry, adapt
 /** Address one analyzer by kind. The three refusals stay distinguishable: a typo (`unknown-kind`),
  *  a contract kind nothing implements (`unregistered-kind`), and a registered-but-inexecutable
  *  kind (`unimplemented-kind`) are three different things a caller must be able to tell apart. */
+/** Register a PER-RUN analyzer: the adapter is built from the run's frozen source, so the registry
+ *  can carry a generator whose corpus is an approved artifact without ever holding one globally. */
+export function registerAnalyzerAdapterFactory(registry: AnalyzerAdapterRegistry, factory: unknown): AnalyzerOk<null> | AnalyzerRefusal {
+  if (typeof factory !== "object" || factory === null || Array.isArray(factory)) {
+    return refuseAnalyzer("malformed-registration", "analyzer-adapter-factory", "a factory registration must be an object {kind, registrationId, create}");
+  }
+  const candidate = factory as Partial<AnalyzerAdapterFactory>;
+  if (!isKnownKind(candidate.kind)) {
+    return refuseAnalyzer("unknown-kind", String(candidate.kind ?? "(missing)"), `kind must be one of ${JSON.stringify(ANALYSIS_KINDS)} — an unlisted kind has no report contract`);
+  }
+  if (typeof candidate.registrationId !== "string" || candidate.registrationId.trim() === "") {
+    return refuseAnalyzer("malformed-registration", candidate.kind, "registrationId must be a non-empty string");
+  }
+  if (typeof candidate.create !== "function") {
+    return refuseAnalyzer("malformed-registration", candidate.kind, "create must be a function — a factory that cannot build the adapter advertises a generator it does not have");
+  }
+  const factories = registry.factories as Map<AnalysisKind, AnalyzerAdapterFactory>;
+  const adapters = registry.adapters as Map<AnalysisKind, AnalyzerAdapter>;
+  if (factories.has(candidate.kind) || adapters.has(candidate.kind)) {
+    return refuseAnalyzer("duplicate-registration", candidate.kind, `an analyzer for ${candidate.kind} is already registered in this runtime — one kind, one executable`);
+  }
+  factories.set(candidate.kind, candidate as AnalyzerAdapterFactory);
+  return { ok: true, value: null };
+}
+
+/** Address one analyzer by kind, BINDING a factory-backed kind to the run's frozen source. The
+ *  three refusals stay distinguishable: a typo (`unknown-kind`), a contract kind nothing implements
+ *  (`unregistered-kind`), and a generator that IS registered but needs the run's approved artifact
+ *  (`source-required`) are three different things a caller must be able to tell apart. */
+export function resolveAnalyzerAdapter(
+  registry: AnalyzerAdapterRegistry,
+  kind: unknown,
+  source?: AnalyzerFrozenSource | null,
+): AnalyzerOk<AnalyzerAdapter> | AnalyzerRefusal {
+  const direct = registry.adapters.get(kind as AnalysisKind);
+  if (direct) return dispatchAnalyzerAdapter(registry, kind);
+  if (!isKnownKind(kind)) {
+    return refuseAnalyzer("unknown-kind", String(kind ?? "(missing)"), `kind must be one of ${JSON.stringify(ANALYSIS_KINDS)}`);
+  }
+  const factory = registry.factories.get(kind);
+  if (!factory) {
+    return refuseAnalyzer("unregistered-kind", kind, `no analyzer is registered for kind ${kind} in this runtime — 「尚未实现」 is a named refusal, never an empty successful report`);
+  }
+  if (!source || typeof source !== "object") {
+    return refuseAnalyzer(
+      "source-required",
+      kind,
+      `${factory.registrationId} is registered and binds its corpus to the run's APPROVED artifact — a resolution that names no frozen source cannot build it (⛔既是「已登记」又「无法凭空构造」)`,
+    );
+  }
+  return factory.create(source);
+}
+
+/** Address one analyzer by kind. The three refusals stay distinguishable: a typo (`unknown-kind`),
+ *  a contract kind nothing implements (`unregistered-kind`), and a registered-but-inexecutable
+ *  kind (`unimplemented-kind`) are three different things a caller must be able to tell apart. */
 export function dispatchAnalyzerAdapter(registry: AnalyzerAdapterRegistry, kind: unknown): AnalyzerOk<AnalyzerAdapter> | AnalyzerRefusal {
   if (!isKnownKind(kind)) {
     return refuseAnalyzer("unknown-kind", String(kind ?? "(missing)"), `kind must be one of ${JSON.stringify(ANALYSIS_KINDS)}`);
   }
   const adapter = registry.adapters.get(kind);
   if (!adapter) {
+    const factory = registry.factories.get(kind);
+    if (factory) {
+      return refuseAnalyzer("source-required", kind, `${factory.registrationId} is registered as a PER-RUN generator: it is built from the run's approved artifact, so addressing the kind alone names no corpus (⛔ this is NOT 「unregistered」)`);
+    }
     return refuseAnalyzer("unregistered-kind", kind, `no analyzer is registered for kind ${kind} in this runtime — 「尚未实现」 is a named refusal, never an empty successful report`);
   }
   if (adapter.implementation !== "legacy-claims" && adapter.implementation !== "replay" && adapter.implementation !== "model") {
@@ -678,6 +800,8 @@ export function createDomainReplayAnalyzer(options: DomainReplayOptions): Analyz
     promptFor: (shard, input) => domainShardPrompt(shard, input),
     requestFor: (shard, input) => ({
       kind: "analyzer-shard",
+      shardKind: shard.kind,
+      shardLevel: shard.level,
       id: domainReplayKey(input.inputHash, shard.shardId),
       shardId: shard.shardId,
       inputHash: input.inputHash,

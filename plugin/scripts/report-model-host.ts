@@ -101,7 +101,32 @@ export type ReportModelTerminal =
   | "EXIT_NONZERO"
   | "TIMEOUT"
   | "SPAWN_ERROR"
-  | "LAUNCHER_UNAVAILABLE";
+  | "LAUNCHER_UNAVAILABLE"
+  | "NO_ANSWER_TEXT";
+
+/**
+ * ── WHAT THE ANSWER MUST BE (two callers, two answer shapes, ONE host) ───────────────────────
+ *
+ * `claims` (the DEFAULT, byte-for-byte the original): the answer is
+ * `{"claims":[{"text":…,"unitId"|"claimId"|"unitIndex"|"claimIndex":…}]}` — the claims report's
+ * shape, judged here against that schema.
+ *
+ * `raw`: the answer is the MODEL'S OWN TEXT, carried through unchanged. The domain-history
+ * analyzers answer ONE JSON DOCUMENT with named typed fields, and forcing that document through the
+ * claims codec was a boundary defect measured on 2026-12-30: a valid recorded domain unit answer
+ * reached `parseReportModelStream` and was refused `SCHEMA_INVALID` (「the payload has no claims
+ * array」). The alternative — hiding the document inside `claims[].text` — is exactly the
+ * string-encoding the domain contract refuses, so the answer shape is what has to change, not the
+ * payload.
+ *
+ * ⛔ `raw` is NOT 「no validation」. The host still proves the four things a call must prove
+ * (a result event, no `is_error`, no turn/token truncation, some answer text) and reports each
+ * failure by its OWN terminal; the SHAPE judgment belongs to the caller's codec (the domain
+ * analyzer's strict whole-reply decoder), which is the only layer that knows the domain schema.
+ * ⛔ And `raw` does not touch the claims path: with no `--answer-mode`, every existing reading of
+ * this host is unchanged.
+ */
+export type ReportModelAnswerMode = "claims" | "raw";
 
 export interface ReportModelClaim {
   text: string;
@@ -135,6 +160,8 @@ export interface ReportModelUsage {
 export interface ReportModelHostRequest {
   callId: string;
   kind: "map" | "reduce";
+  /** Which ANSWER SHAPE this call accepts. Omitted ⇒ `claims` (the original, unchanged path). */
+  answerMode?: ReportModelAnswerMode;
   level: number;
   prompt: string;
   maxOutputTokens: number;
@@ -148,8 +175,14 @@ export interface ReportModelHostResult {
   ok: boolean;
   callId: string;
   kind: "map" | "reduce";
+  /** The mode this answer was judged under (`claims` when the caller named none). */
+  answerMode: ReportModelAnswerMode;
   level: number;
   claims: ReportModelClaim[];
+  /** The model's answer TEXT, byte-for-byte, in `raw` mode. `null` in `claims` mode (there the
+   *  answer IS the claim array) and whenever no answer text was produced. ⛔ Never trimmed: a
+   *  caller that replays these bytes must get the same bytes back. */
+  rawAnswer: string | null;
   /** The model the launcher reported SERVING this call (init/assistant/modelUsage) — null when it
    *  reported none. ⛔ Never substituted with the declared `--model` alias: alias ≠ served model. */
   servedModel: string | null;
@@ -175,6 +208,9 @@ export interface ParsedStream {
   terminal: ReportModelTerminal;
   reason: string | null;
   claims: ReportModelClaim[];
+  /** The model's answer text in `raw` mode (`null` in `claims` mode) — the complete returned
+   *  string, not a re-serialisation of a parsed payload. */
+  rawAnswer: string | null;
   servedModel: string | null;
   usage: ReportModelUsage;
   turns: number | null;
@@ -284,8 +320,12 @@ export function servedModelOf(events: ReadonlyArray<Record<string, unknown>>): s
  * / `MAX_TURNS` (it ran out of turns) / `TRUNCATED` (the budget cut the answer) / `PAYLOAD_*` (the
  * model did not answer in the required shape).
  */
-export function parseReportModelStream(stdout: string, request: Pick<ReportModelHostRequest, "kind" | "maxTurns">): ParsedStream {
+export function parseReportModelStream(
+  stdout: string,
+  request: Pick<ReportModelHostRequest, "kind" | "maxTurns"> & { answerMode?: ReportModelAnswerMode },
+): ParsedStream {
   const events = streamEvents(stdout);
+  const answerMode: ReportModelAnswerMode = request.answerMode ?? "claims";
 
   let turns: number | null = null;
   let stopReason: string | null = null;
@@ -344,6 +384,7 @@ export function parseReportModelStream(stdout: string, request: Pick<ReportModel
 
   const base = {
     claims: [] as ReportModelClaim[],
+    rawAnswer: null as string | null,
     servedModel: servedModelOf(events),
     usage,
     turns,
@@ -372,6 +413,22 @@ export function parseReportModelStream(stdout: string, request: Pick<ReportModel
   // The answer text: the `result` event's own `result`, else the last assistant text. The result
   // event is REQUIRED above, so this fallback only matters when `result` is not a string.
   const body = resultText ?? assistantText;
+  // ── RAW MODE STOPPING HERE IS THE POINT ──────────────────────────────────────────────────────
+  // Everything above is about 「did a turn complete, and was it cut off」 — facts this host owns.
+  // What the text MEANS is the caller's schema, and the domain analyzer's codec judges it strictly
+  // (whole-object only, `answer-malformed-json` / `answer-truncated` / `answer-wrong-shard` …).
+  // ⛔ So `raw` hands the text back UNCHANGED — no trim, no brace-slicing, no re-serialisation:
+  // the bytes the model produced are the bytes the caller replays.
+  if (answerMode === "raw") {
+    if (body === null || body === "") {
+      return {
+        ...base,
+        terminal: "NO_ANSWER_TEXT",
+        reason: body === null ? "the launcher completed a turn with no answer text" : "the launcher completed a turn with an EMPTY answer text",
+      };
+    }
+    return { ...base, rawAnswer: body, terminal: "ok", reason: null };
+  }
   if (body === null) {
     return { ...base, terminal: "SCHEMA_INVALID", reason: "the result event carried no text and no assistant text was seen" };
   }
@@ -499,13 +556,16 @@ export function resolveLaunchRoot(root: string): string {
 export async function runReportModelHost(options: RunReportModelHostOptions): Promise<ReportModelHostResult> {
   const now = options.now ?? (() => Date.now());
   const request = options.request;
+  const answerMode: ReportModelAnswerMode = request.answerMode ?? "claims";
   const started = now();
   const base = {
     schema: REPORT_MODEL_CALL_SCHEMA as typeof REPORT_MODEL_CALL_SCHEMA,
     callId: request.callId,
     kind: request.kind,
+    answerMode,
     level: request.level,
     claims: [] as ReportModelClaim[],
+    rawAnswer: null as string | null,
     servedModel: null as string | null,
     declaredModel: null as string | null,
     usage: emptyUsage(),
@@ -551,6 +611,7 @@ export async function runReportModelHost(options: RunReportModelHostOptions): Pr
     ...withArgv,
     ok,
     claims: parsed.claims,
+    rawAnswer: parsed.rawAnswer,
     servedModel: parsed.servedModel,
     usage: parsed.usage,
     turns: parsed.turns,
@@ -573,6 +634,11 @@ Options:
                         .quay/profiles.yml, else the kernel plugin root).
   --call-id <id>        The plan's batch id (map) or reduce item id — echoed back.
   --kind <map|reduce>   Which prompt schema the answer must satisfy (unitId vs claimId).
+  --answer-mode <claims|raw>
+                        \`claims\` (default): the answer must be {"claims":[…]}.
+                        \`raw\`: the answer is the model's OWN text, returned verbatim in
+                        \`rawAnswer\` and judged by the CALLER's codec (the domain analyzers'
+                        strict whole-reply decoder) — ⛔ no claims requirement, no trimming.
   --level <n>           Reduce level (0 for map). Default 0.
   --max-turns <n>       Turn ceiling; a call that exceeds it is MAX_TURNS. Default ${REPORT_MODEL_MAX_TURNS}.
   --timeout-ms <n>      Per-call wall bound (SIGKILL). Default ${REPORT_MODEL_TIMEOUT_MS}.
@@ -596,6 +662,16 @@ async function main(): Promise<void> {
   const root = flagValue(argv, "--root") ?? process.cwd();
   const callId = flagValue(argv, "--call-id");
   const kind = flagValue(argv, "--kind");
+  // An UNKNOWN mode is a usage error, ⛔ never a silent fall back to `claims`: a caller that asked
+  // for raw text and got the claims codec would be told its domain answer had 「no claims array」,
+  // which is true and useless. Same for the reverse.
+  const answerModeFlag = flagValue(argv, "--answer-mode");
+  const answerMode: ReportModelAnswerMode = answerModeFlag === undefined ? "claims" : (answerModeFlag as ReportModelAnswerMode);
+  if (answerMode !== "claims" && answerMode !== "raw") {
+    process.stderr.write(`report-model-host: --answer-mode requires "claims" or "raw" (got ${JSON.stringify(answerModeFlag)})\n` + USAGE + "\n");
+    process.exitCode = 2;
+    return;
+  }
   if (!callId || (kind !== "map" && kind !== "reduce")) {
     process.stderr.write("report-model-host: --call-id and --kind <map|reduce> are required\n" + USAGE + "\n");
     process.exitCode = 2;
@@ -630,6 +706,7 @@ async function main(): Promise<void> {
     request: {
       callId,
       kind,
+      answerMode,
       level: intFlag("--level", 0, 0),
       prompt,
       maxOutputTokens: intFlag("--max-output-tokens", 0, 0),

@@ -84,6 +84,10 @@ export interface AnalyzerShardCacheRecord {
   payload: unknown;
   /** sha256 of the payload's canonical bytes — the binding `assemble` can re-check. */
   digest: string;
+  /** THE COMPLETE ANSWER BYTES exactly as they were returned (S4). `payload` is what the DECODER
+   *  read; this is what it read it FROM, so a replay re-runs the decoder instead of replaying its
+   *  conclusion — a decoder change is then a real diff, not an invisible one. */
+  rawText: string;
   recordedAt: string;
 }
 
@@ -125,6 +129,11 @@ export function readAnalyzerShard(
     return { state: "unreadable", record: null, reason: `not a ${ANALYZER_SHARD_SCHEMA} document` };
   }
   if (record.key !== key) return { state: "unreadable", record: null, reason: `the shard names key ${record.key.slice(0, 12)}…, not the requested ${key.slice(0, 12)}…` };
+  // A shard written before the raw reply was retained cannot be replayed byte-for-byte, so it is NOT
+  // a hit: 「读不懂/读不全」 must never share a shape with 「合格」 (硬规则 3b).
+  if (typeof record.rawText !== "string") {
+    return { state: "unreadable", record: null, reason: "the shard carries no raw reply — a replay needs the bytes the decoder read, not only its conclusion" };
+  }
   const stored = stableStringify(record.identity);
   const requested = stableStringify(identity);
   if (stored !== requested) {

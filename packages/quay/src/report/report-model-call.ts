@@ -39,6 +39,7 @@ import { REPORT_CANCELLED_MESSAGE, type ModelAnswer, type ModelCall, type ModelM
 import { finiteNumberOrNull } from "../kernel/finite-number.ts";
 import { readModelShard, writeModelShard } from "./run-store/model-shards.ts";
 import type { ModelCallRecord, ModelShardRecord, TokenReading } from "./run-store/types.ts";
+import type { AnalyzerCall, AnalyzerShardAnswer, AnalyzerShardRequest } from "../semantic/domain-history/analyzer.ts";
 import { resolvePluginScriptExec } from "../core/plugin-root.ts";
 import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE } from "../core/profile-roles.ts";
 
@@ -152,6 +153,11 @@ export interface ReportModelHostAnswer {
   callId: string;
   kind: "map" | "reduce";
   level: number;
+  /** The answer shape the host judged under (`claims` when the caller named none — legacy docs may
+   *  omit it, and an omitted mode is read as the claims mode the host has always used). */
+  answerMode?: "claims" | "raw";
+  /** In `raw` mode: the model's answer text, byte-for-byte. `null`/absent otherwise. */
+  rawAnswer?: string | null;
   /** A claim cites the thing it read by ID (the original shape) or by 0-based POSITION (the repair
    *  shape — see `canonicalizeClaims`). */
   claims: Array<{ text: string; unitId?: string; claimId?: string; unitIndex?: number; claimIndex?: number }>;
@@ -691,6 +697,192 @@ export function createReportModelCall(
   };
 
   return { call, ledger };
+}
+
+// ── THE RAW-TEXT CALLER (analyzer shards) ────────────────────────────────────────────────────
+//
+// `createReportModelCall` above decodes the launcher's answer as a CLAIM LIST — that is the claims
+// report's reply shape, and forcing a domain answer through it would be exactly the 「把结构塞进
+// claims 字符串」 encoding the domain contract refuses. An analyzer shard answers ONE JSON document
+// with named fields, so this caller asks the SAME host for the model's TEXT (`--answer-mode raw`)
+// and hands it to the analyzer's codec unchanged.
+//
+// ⛔ This is NOT a second transport and NOT a bypass of the host: it reuses the SAME host script,
+// the SAME launcher/role resolution (the host resolves `launchArgv` from the workspace profile), the
+// SAME configured role, limits, timeout margin and spawn. What changes is the ANSWER SHAPE the host
+// judges — and that is the one thing the hosts's two callers legitimately disagree about.
+//
+// ── THE THREE READINGS A FAILED ATTEMPT MUST KEEP APART (硬规则 3b, 2026-12-30 refutation) ────
+//   1. `HOST_UNAVAILABLE` — the host script was not found: NO process was started (`attempts: 0`).
+//   2. `HOST_REJECTED`    — the host exited 2 (a usage error): it refused the ARGV before it built a
+//                           launcher argv, so NO model was ever launched (`invocations: 0`).
+//   3. `HOST_UNREADABLE`  — the host printed no answer document and exited for another reason: an
+//                           invocation cannot be READ from that, so ⛔ neither 「a model ran」 nor
+//                           「it did not」 is claimed (`invocations: 0`, and the reason names the
+//                           exit status and the stderr tail).
+// A document whose terminal is `LAUNCHER_UNAVAILABLE` is the same fact as (2) one layer later (the
+// role/profile could not be resolved), while `RESULT_IS_ERROR`/`MAX_TURNS`/`TRUNCATED` mean a model
+// DID run and its answer was bad — those keep `invocations: 1`. ⛔ And the process's EXIT STATUS is
+// honoured: a document that says `ok` from a host that exited non-zero is `EXIT_NONZERO`.
+export interface AnalyzerModelCallOptions {
+  root: string;
+  /** The launcher argv prefix (`resolveReportModelHostArgv`). `null` ⇒ the model path is unavailable. */
+  hostArgv: string[] | null;
+  hostUnavailableReason?: string | null;
+  /** The configured ROLE the launcher runs as. Omitted ⇒ this job's own role. */
+  role?: string | null;
+  /** The RUN's own `synthesis.limits` (the claims path's identical seam) — omitted ⇒ the defaults,
+   *  ⛔ never a private analyzer-only ceiling. */
+  limits?: Partial<ReportModelLimits>;
+  /** Test seam: defaults to `spawnReportModelHost`. */
+  spawn?: SpawnFn | null;
+  cancelCheck?: (() => boolean) | null;
+  now?: () => Date;
+}
+
+/** So a host that crashed mid-write still tells the operator WHAT it said on stderr. */
+function stderrTail(stderr: string, max = 400): string | null {
+  const text = String(stderr ?? "").trim();
+  if (text === "") return null;
+  return text.length <= max ? text : `…${text.slice(-max)}`;
+}
+
+/** The host terminals that name a failure BEFORE any launcher process existed: an unresolvable
+ *  role/argv (`LAUNCHER_UNAVAILABLE`) or a launcher that could not be started (`SPAWN_ERROR`).
+ *  ⛔ `TIMEOUT` is NOT here: it names a process that ran to its bound. */
+const PRE_LAUNCH_HOST_TERMINALS = new Set(["LAUNCHER_UNAVAILABLE", "SPAWN_ERROR"]);
+
+export function createAnalyzerModelCall(options: AnalyzerModelCallOptions): AnalyzerCall {
+  const limits: ReportModelLimits = { ...DEFAULT_MODEL_LIMITS, ...(options.limits ?? {}) };
+  const spawnFn: SpawnFn = options.spawn ?? spawnReportModelHost;
+  const now = options.now ?? (() => new Date());
+  const role: string = options.role ?? REPORT_MODEL_ROLE;
+  // The host's own `--kind` vocabulary. An analyzer shard's `kind` is `"analyzer-shard"` (its shape
+  // in the analyzer contract); the HOST selects its prompt/citation schema with map|reduce, so the
+  // request carries which of the two this shard is. ⛔ Passing the analyzer's own kind token to the
+  // host made it exit 2 before any launcher was built (measured 2026-12-30).
+  const hostKind = (request: AnalyzerShardRequest): "map" | "reduce" => request.shardKind;
+  return async (request: AnalyzerShardRequest): Promise<AnalyzerShardAnswer> => {
+    if (options.cancelCheck?.() === true) throw new Error(REPORT_CANCELLED_MESSAGE);
+    if (!options.hostArgv || options.hostArgv.length === 0) {
+      // Fail closed BY NAME and ⛔ NOT as an invocation: no process was started, so the run may not
+      // read this shard as a paid call — and may not read its absence as an empty answer either.
+      return {
+        text: null,
+        attempts: 0,
+        invocations: 0,
+        reused: false,
+        servedModel: null,
+        terminal: "HOST_UNAVAILABLE",
+        reason: options.hostUnavailableReason ?? "the report model host is not available",
+      };
+    }
+    const argv = [
+      ...options.hostArgv,
+      "--root", options.root,
+      "--call-id", request.id,
+      "--kind", hostKind(request),
+      // ⛔ The domain answer is the model's OWN text; the claims codec is not applied to it here or there.
+      "--answer-mode", "raw",
+      "--level", String(request.shardLevel),
+      "--role", role,
+      "--max-turns", String(limits.maxTurns),
+      "--timeout-ms", String(limits.timeoutMs),
+      "--max-output-tokens", String(request.maxOutputTokens),
+    ];
+    const r = await spawnFn(argv, { cwd: options.root, timeoutMs: limits.timeoutMs + HOST_PARENT_MARGIN_MS, stdinData: request.prompt });
+    const transport = classifyTransportFailure(r.error);
+    if (transport) {
+      // A TIMEOUT names a process that ran to the bound; a SPAWN_ERROR names one that never started.
+      return {
+        text: null,
+        attempts: 1,
+        invocations: transport.terminal === "TIMEOUT" ? 1 : 0,
+        reused: false,
+        servedModel: null,
+        terminal: transport.terminal,
+        reason: transport.reason,
+      };
+    }
+    const answer = parseHostAnswer(r.stdout);
+    if (answer === null) {
+      const rejected = r.status === 2;
+      return {
+        text: null,
+        attempts: 1,
+        invocations: 0,
+        reused: false,
+        servedModel: null,
+        terminal: rejected ? "HOST_REJECTED" : "HOST_UNREADABLE",
+        reason: rejected
+          ? `the host refused its argv (exit 2) before building a launcher argv: ${stderrTail(r.stderr) ?? "no stderr"} — no model was launched`
+          : `the host printed no ${REPORT_MODEL_CALL_SCHEMA} document (exit ${String(r.status)}): ${stderrTail(r.stderr) ?? "no stderr"} — an invocation cannot be read from this`,
+      };
+    }
+    if (answer.terminal !== "ok") {
+      // The host's own PRE-LAUNCH refusals: no role/argv could be built, or the launcher process
+      // itself could not be started. Neither launched a model, so neither may read as an invocation.
+      const launched = !PRE_LAUNCH_HOST_TERMINALS.has(answer.terminal);
+      return {
+        text: null,
+        attempts: 1,
+        invocations: launched ? 1 : 0,
+        reused: false,
+        servedModel: answer.servedModel ?? null,
+        terminal: answer.terminal,
+        reason: answer.reason ?? null,
+      };
+    }
+    if (r.status !== null && r.status !== 0) {
+      // The document says 「ok」 but the process did not: ⛔ the exit status is not decoration.
+      return {
+        text: null,
+        attempts: 1,
+        invocations: 1,
+        reused: false,
+        servedModel: answer.servedModel ?? null,
+        terminal: "EXIT_NONZERO",
+        reason: `the host reported ok but exited ${String(r.status)}: ${stderrTail(r.stderr) ?? "no stderr"}`,
+      };
+    }
+    if (answer.answerMode !== "raw") {
+      // A CLAIMS answer is not a domain answer. Joining its `claims[].text` would be the string
+      // encoding the contract refuses, so this is a NAMED refusal, ⛔ never a reinterpretation.
+      return {
+        text: null,
+        attempts: 1,
+        invocations: 1,
+        reused: false,
+        servedModel: answer.servedModel ?? null,
+        terminal: "SCHEMA_INVALID",
+        reason: `the host judged this answer in ${JSON.stringify(answer.answerMode ?? "claims")} mode; an analyzer shard requires --answer-mode raw`,
+      };
+    }
+    const text = typeof answer.rawAnswer === "string" ? answer.rawAnswer : null;
+    if (text === null) {
+      return {
+        text: null,
+        attempts: 1,
+        invocations: 1,
+        reused: false,
+        servedModel: answer.servedModel ?? null,
+        terminal: "NO_ANSWER_TEXT",
+        reason: "the host reported ok without an answer text",
+      };
+    }
+    return {
+      // ⛔ The COMPLETE returned bytes, unchanged (no trim, no re-serialisation): the runtime stores
+      // them as the shard's `rawText`, which is what makes a replay a replay OF THE REPLY.
+      text,
+      attempts: 1,
+      invocations: 1,
+      reused: false,
+      servedModel: answer.servedModel ?? null,
+      usage: answer.usage && answer.usage.source === "launcher" ? { actualTokens: finiteNumberOrNull(answer.usage.actualTokens) } : null,
+      terminal: "ok",
+      reason: null,
+    };
+  };
 }
 
 /** The token reading a model-backed run publishes. Kept here so the service and the adapter cannot

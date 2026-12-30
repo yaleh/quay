@@ -36,6 +36,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -58,6 +59,7 @@ const A = await import(mod("packages/quay/src/semantic/domain-history/analyzer.t
 const C = await import(mod("packages/quay/src/semantic/domain-history/contract.ts"));
 const CAP = await import(mod("packages/quay/src/semantic/domain-history/capabilities.ts"));
 const S = await import(mod("packages/quay/src/report/report-service.ts"));
+const RMC = await import(mod("packages/quay/src/report/report-model-call.ts"));
 const RRS = await import(mod("packages/quay/src/report/report-run-store.ts"));
 const LP = await import(mod("packages/quay/src/report/run-store/latest-pointer.ts"));
 const RM = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
@@ -296,15 +298,19 @@ test("2a a recorded reply replays BYTE-FOR-BYTE through the caller port, and two
 
   // THE CALLER PORT: the adapter answers with the fixture's EXACT bytes, and says it invoked nothing.
   const replayed = adapterFor(snapshot, responsesKeyedTo(frozen.value.inputHash, replies));
+  // The reduce's answer is judged against the MATERIAL ITS PROMPT PRINTED, so the direct calls below
+  // carry the answers the runtime would hand it (`{answers}`) — the same view the prompt is built from.
+  const answersSoFar = new Map();
   for (const shard of plan.value.shards) {
-    const request = replayed.requestFor(shard, frozen.value);
+    const request = replayed.requestFor(shard, frozen.value, { answers: answersSoFar });
     const answer = await replayed.call(request);
     assert.equal(answer.text, replies.get(shard.shardId), `shard ${shard.shardId} was not replayed byte-for-byte`);
     assert.equal(answer.invocations, 0, "a replay is not a model invocation");
     assert.equal(answer.servedModel, null, "a replay names no model");
-    const decoded = replayed.decode(shard, frozen.value, answer.text);
+    const decoded = replayed.decode(shard, frozen.value, answer.text, { answers: answersSoFar });
     assert.equal(decoded.ok, true, `the recorded reply did not decode: ${JSON.stringify(decoded)}`);
     assert.match(decoded.value.digest, /^[0-9a-f]{64}$/);
+    answersSoFar.set(shard.shardId, decoded.value.payload);
   }
 
   // TWO full runs on ONE workspace (the same scope, two run ids): the READINGS must be identical,
@@ -500,7 +506,539 @@ test("7a each injected control failure turns its OWN arm red", () => {
   }
 });
 
-// ══ 8. LEGACY ANTI-ROLLBACK ═════════════════════════════════════════════════════════════════
+// ══ 9. GENERATION (production-shaped, reachable, zero live calls) ════════════════════════════
+
+test("9a the runtime's DEFAULT registry carries the generator, and it runs with an injected caller", async () => {
+  const ws = makeWorkspace("generation");
+  const snapshot = freezeBoundQ2(ws);
+  const source = S.domainSnapshotFrozenSource(snapshot);
+
+  // The generator is REGISTERED (a per-run factory), not constructed by this test.
+  const shipped = S.defaultAnalyzerAdapters();
+  const resolved = A.resolveAnalyzerAdapter(shipped, DOMAIN_KIND, source);
+  assert.equal(resolved.ok, true, `the default registry did not resolve the generator: ${JSON.stringify(resolved)}`);
+  assert.equal(resolved.value.implementation, "model", "a shipping generator is a MODEL transport, not a recorded replay");
+  assert.equal(resolved.value.transport.mode, "model");
+  assert.equal(resolved.value.call, null, "the shipping generator carries no caller of its own — the run supplies one");
+  // ⛔ 「registered」 is not 「runs over anything」: without the run's approved artifact it refuses by name.
+  const withoutArtifact = A.resolveAnalyzerAdapter(shipped, DOMAIN_KIND, null);
+  assert.equal(withoutArtifact.ok, false);
+  assert.equal(withoutArtifact.code, "source-required");
+  assert.equal(A.dispatchAnalyzerAdapter(shipped, DOMAIN_KIND).code, "source-required", "⛔ `unregistered-kind` would say the generator does not exist");
+
+  const frozen = resolved.value.buildFrozenInput(source);
+  assert.equal(frozen.ok, true);
+  const plan = resolved.value.plan(frozen.value, { contextTokens: 120_000, outputReserveTokens: 16_000 });
+  assert.equal(plan.ok, true);
+  const prepared = S.prepareReportRun({
+    root: ws.root,
+    tasks: ws.tasks,
+    provider: "native",
+    namespace: ws.namespace,
+    analyzerKind: DOMAIN_KIND,
+    domainHandoff: {
+      snapshot,
+      plan: plan.value,
+      reference: { ref: snapshot.manifest.authority?.ref ?? null, refSha: snapshot.manifest.authority?.refSha ?? null },
+      protection: S.domainSnapshotProtection(snapshot),
+    },
+  });
+  // An INJECTED caller: the recorded bytes, announced as no invocation ⇒ zero live model calls.
+  const replies = rawReplies();
+  let served = 0;
+  const fakeCall = async (request) => {
+    served += 1;
+    const shardId = String(request.id).slice(String(request.id).indexOf(":") + 1);
+    return { text: replies.get(shardId) ?? null, attempts: 1, invocations: 0, reused: false, servedModel: null, terminal: "ok" };
+  };
+  const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, call: fakeCall });
+  assert.equal(result.run.phase, "succeeded", result.error);
+  const manifest = RM.readRun(ws.root, prepared.runId).run;
+  assert.equal(manifest.analyzer.transport.mode, "model");
+  assert.equal(manifest.progress.modelCalls, 0, "the injected caller invoked no model");
+  assert.equal(served, 3, "every planned shard was answered through the caller port");
+  const artifact = RRS.readAnalyzerArtifact(ws.root, prepared.runId, A.validateDomainArtifact);
+  assert.equal(artifact.state, "ok");
+  assert.equal(artifact.document.themes.items.length, FIXTURE.expected.themes.count, "the generated document is the same synthesis");
+  assert.equal(artifact.document.relations.items.length, FIXTURE.expected.relations.items.length);
+});
+
+test("9b the shard store keeps the COMPLETE raw reply, byte for byte", async () => {
+  const ws = makeWorkspace("raw-reply");
+  const run = await runDomain(ws);
+  assert.equal(run.result.run.phase, "succeeded", run.result.error);
+  const shardDir = path.join(ws.root, ".quay", "reports", "analyzers", DOMAIN_KIND, "shards");
+  const files = fs.readdirSync(shardDir).filter((name) => name.endsWith(".json"));
+  assert.equal(files.length, 3);
+  const replies = rawReplies();
+  for (const name of files) {
+    const record = JSON.parse(fs.readFileSync(path.join(shardDir, name), "utf8"));
+    assert.equal(record.rawText, replies.get(record.shardId), `shard ${record.shardId} did not retain the reply bytes it decoded`);
+    assert.match(record.digest, /^[0-9a-f]{64}$/);
+  }
+});
+
+// ══ 10. SYNTHESIS SEES ITS MAP OUTPUTS (S2) ═════════════════════════════════════════════════
+
+test("10a the reduce prompt carries the map readings, so a re-stated map relation changes its bytes", () => {
+  const ws = makeWorkspace("sees-map");
+  const snapshot = freezeBoundQ2(ws);
+  const observedAt = { basis: "observed", precision: "second", at: snapshot.frozenAt, interval: null };
+  const corpus = TP.buildTaskCorpus(snapshot, observedAt);
+  const units = TP.planTaskUnits(FIXTURE.corpus.tasks.map((task) => task.id));
+  const answersOf = () =>
+    units.map((unit) => {
+      const decoded = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: rawReplies().get(unit.shardId) });
+      assert.equal(decoded.ok, true, JSON.stringify(decoded));
+      return { unitId: unit.unitId, taskIds: unit.taskIds, answer: decoded.value };
+    });
+  const base = TP.taskSynthesisPrompt({ corpus, inputHash: "probe", units: answersOf() });
+  assert.match(base, /the runtime task builds on the frozen corpus/, "the global prompt must print the unit relation notes it is asked to reduce");
+  const edited = answersOf();
+  edited[0].answer.relations[0].note = "the OPPOSITE of what this unit recorded";
+  const changed = TP.taskSynthesisPrompt({ corpus, inputHash: "probe", units: edited });
+  assert.notEqual(changed, base, "a re-stated MAP relation left the global prompt byte-identical — the synthesis never sees its units");
+  const digestOf = (prompt) => JSON.parse(prompt.slice(0, prompt.indexOf("\n}\n") + 2)).corpusDigest;
+  assert.notEqual(digestOf(changed), digestOf(base), "the binding must move with the map material it covers");
+});
+
+// ══ 11. SEMANTIC PRESERVATION (S1 / S3 / S5 / S6) ═══════════════════════════════════════════
+
+test("11a both sides, the stated note and the citation set are judged; a non-object reply is not unwrapped", () => {
+  const ws = makeWorkspace("preservation");
+  const snapshot = freezeBoundQ2(ws);
+  const observedAt = { basis: "observed", precision: "second", at: snapshot.frozenAt, interval: null };
+  const corpus = TP.buildTaskCorpus(snapshot, observedAt);
+  const units = TP.planTaskUnits(FIXTURE.corpus.tasks.map((task) => task.id));
+  const answers = units.map((unit) => {
+    const decoded = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: rawReplies().get(unit.shardId) });
+    assert.equal(decoded.ok, true);
+    return { unitId: unit.unitId, taskIds: unit.taskIds, answer: decoded.value };
+  });
+  const judge = (mutate) => {
+    const payload = JSON.parse(rawReplies().get(FIXTURE.replies.synthesis.shardId));
+    mutate(payload);
+    return TC.decodeSynthesisAnswer({ shardId: "task:synthesis", corpus, units: answers, text: JSON.stringify(payload) });
+  };
+
+  // S1 — the same side's citation repeated is NOT a second side.
+  const duplicated = judge((payload) => {
+    const cross = payload.relations.find((relation) => relation.from === "gap-domain-d" && relation.to === "gap-domain-f");
+    cross.evidence = [cross.evidence[0], { ...cross.evidence[0] }];
+  });
+  assert.equal(duplicated.ok, false);
+  assert.equal(duplicated.code, "answer-multi-evidence-missing", `a duplicated side read as ${duplicated.code}`);
+
+  // S3 — a unit relation re-stated (note or citations) by the reduce is a DIFFERENT claim.
+  const reworded = judge((payload) => { payload.relations[0].note = "the OPPOSITE of what the unit recorded"; });
+  assert.equal(reworded.ok, false);
+  assert.equal(reworded.code, "answer-relation-drift", `a re-worded relation read as ${reworded.code}`);
+  const recitation = judge((payload) => {
+    const first = payload.relations[0];
+    first.evidence = [first.evidence[1], { ...first.evidence[1] }];
+  });
+  assert.equal(recitation.ok, false);
+  assert.equal(recitation.code, "answer-relation-drift", `a re-cited relation read as ${recitation.code}`);
+
+  // S5 — an array-wrapped object and a reply carrying a second document are NOT answers.
+  const unit = units[0];
+  const wrapped = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: `[${rawReplies().get(unit.shardId)}]` });
+  assert.equal(wrapped.ok, false);
+  assert.equal(wrapped.code, "answer-not-an-object", `a list-wrapped reply read as ${wrapped.code}`);
+  const twoDocs = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: `${rawReplies().get(unit.shardId)}{"truncated":` });
+  assert.equal(twoDocs.ok, false);
+  assert.equal(twoDocs.code, "answer-malformed-json", `a reply carrying a second document read as ${twoDocs.code}`);
+
+  // S6 — the endpoint a reply-local theme KEY resolves to IS the theme's own published id.
+  const themeKey = FIXTURE.expected.themes.items[0].key;
+  const publishedId = `theme:${crypto.createHash("sha256").update(themeKey).digest("hex").slice(0, 16)}`;
+  assert.equal(TC.themeSubject(themeKey, null).subjectId, publishedId);
+  assert.equal(TC.themeSubject(themeKey, null).localId, publishedId);
+  assert.equal(TA.themeIdOf(themeKey), publishedId);
+});
+
+// ══ 12. CAPABILITY SURFACE ══════════════════════════════════════════════════════════════════
+
+test("12a the capability document advertises the task-only generator as its OWN operation", () => {
+  const caps = CAP.buildCapabilitiesDocument();
+  assert.equal(caps.ok, true);
+  const domain = caps.document.kinds.find((kind) => kind.kind === DOMAIN_KIND);
+  const op = (name) => domain.operations.find((operation) => operation.operation === name)?.state;
+  assert.equal(op("run-task-only"), "implemented", "the shipped task-only generator must be readable as a capability");
+  // ⛔ and the FULL domain analysis is still refused: five of six families have no collector.
+  assert.equal(op("run"), "unsupported");
+  assert.equal(op("publish"), "unsupported");
+  const taskRow = domain.sources.find((row) => row.source === "task");
+  assert.equal(taskRow.state, "unimported", "the FULL document still collects no family — the task-only slice is a separate operation");
+  // The runtime's registry is not the capability document: one is per-run binding, the other a claim.
+  assert.equal(A.dispatchAnalyzerAdapter(S.defaultAnalyzerAdapters(), DOMAIN_KIND).code, "source-required");
+});
+
+// ══ 14. THE PRODUCTION HOST BOUNDARY ════════════════════════════════════════════════════════
+//
+// Independent Q4 refutation (2026-12-30): the shipping caller sent the host `--kind analyzer-shard`
+// while `report-model-host.ts` accepts only `map|reduce`, so a real domain run was refused with exit
+// 2 BEFORE any profile/model was resolved; and the host's claims codec refused a valid domain answer
+// (`the payload has no claims array`). Faking `options.call` proves neither: it bypasses the host.
+//
+// The three tests below close that by exercising the SAME boundary production uses:
+//   · the REAL host script, as a PROCESS (its own argv parsing, launcher resolution, stream-json
+//     parser and result decoder), with a FAKE launcher that prints a canned stream — ⛔ zero live
+//     model calls (the launcher is a generated script answering from the recorded fixture);
+//   · the shipping CALLER (`createAnalyzerModelCall`) over that process;
+//   · the shipping RUNTIME (`executeReportRun`) with NO recorded replies, NO injected caller and NO
+//     injected spawn — only the host script path is pinned to THIS checkout (the installed plugin
+//     root inside a worktree resolves to the main checkout, whose host may predate this change).
+
+const HOST_SCRIPT = path.join(REPO_ROOT, "plugin", "scripts", "report-model-host.ts");
+const HOST_ARGV = [process.execPath, "--no-warnings", "--experimental-strip-types", HOST_SCRIPT];
+
+/** A generated LAUNCHER (what `profiles.yml` would name) that answers the shard id it is asked for
+ *  from the recorded fixture, as a real `stream-json` result event. `claims:true` answers the
+ *  legacy claims shape instead — the anti-rollback control. */
+function makeFakeLauncher(root, { claims = false } = {}) {
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.mkdirSync(path.join(root, ".claude"), { recursive: true });
+  const script = path.join(root, "fake-launcher.mjs");
+  fs.writeFileSync(
+    script,
+    [
+      "#!/usr/bin/env node",
+      'import fs from "node:fs";',
+      "const prompt = fs.readFileSync(0, \"utf8\");",
+      `const ANSWER = ${JSON.stringify(claims ? JSON.stringify({ claims: [{ text: "ledger text", unitId: "u1" }] }) : null)};`,
+      `const FIXTURE = ${JSON.stringify(FIXTURE_PATH)};`,
+      "let answer = ANSWER;",
+      "if (answer === null) {",
+      "  const fixture = JSON.parse(fs.readFileSync(FIXTURE, \"utf8\"));",
+      "  const match = /\"shardId\"\\s*:\\s*\"([^\"]+)\"/.exec(prompt);",
+      "  const shardId = match ? match[1] : null;",
+      "  const recorded = shardId === fixture.replies.synthesis.shardId",
+      "    ? fixture.replies.synthesis",
+      "    : fixture.replies.units.find((unit) => unit.shardId === shardId);",
+      "  if (!recorded) { process.stderr.write(`fake launcher: no recorded reply for ${JSON.stringify(shardId)}\\n`); process.exit(9); }",
+      "  answer = recorded.raw;",
+      "}",
+      "process.stdout.write(JSON.stringify({",
+      '  type: "result", subtype: "success", is_error: false, result: answer, num_turns: 1,',
+      '  duration_ms: 1, total_cost_usd: 0.0001,',
+      '  modelUsage: { "fixture-model-1": { input_tokens: 11, output_tokens: 22 } },',
+      '  usage: { input_tokens: 11, output_tokens: 22 },',
+      '}) + "\\n");',
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  fs.chmodSync(script, 0o755);
+  fs.writeFileSync(
+    path.join(root, ".quay", "profiles.yml"),
+    [
+      "version: 1",
+      "profiles:",
+      "  llm-default:",
+      `    launcher: ${script}`,
+      "    model: fixture-model-1",
+      "    bare: false",
+      "    auth: key",
+      "roles:",
+      "  report-synthesizer:",
+      "    profile: llm-default",
+      "    name: q4-fake-synthesizer",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  fs.writeFileSync(path.join(root, ".claude", "launch.settings.json"), JSON.stringify({ env: {} }), "utf8");
+  return script;
+}
+
+/** The analyzer's OWN request for one planned shard, produced by the shipping codec/prompt path —
+ *  ⛔ not a hand-built stub, so the kind/level fields the host needs are the ones it really sends. */
+function shardRequest(snapshot, shardId) {
+  const instance = TA.createTaskDomainAnalyzer({ snapshot, transport: "model" });
+  assert.equal(instance.ok, true);
+  const frozen = instance.value.buildFrozenInput(S.domainSnapshotFrozenSource(snapshot));
+  assert.equal(frozen.ok, true);
+  const plan = instance.value.plan(frozen.value, { contextTokens: 120_000, outputReserveTokens: 16_000 });
+  assert.equal(plan.ok, true);
+  const shard = plan.value.shards.find((entry) => entry.shardId === shardId);
+  assert.ok(shard, `the plan carries no shard ${shardId}`);
+  return { adapter: instance.value, request: instance.value.requestFor(shard, frozen.value) };
+}
+
+test("13a the REAL host answers domain shards in raw mode, and its claims codec stays off that answer", async () => {
+  const ws = makeWorkspace("host-raw");
+  makeFakeLauncher(ws.root);
+  const snapshot = freezeBoundQ2(ws);
+  const call = RMC.createAnalyzerModelCall({ root: ws.root, hostArgv: HOST_ARGV, role: "report-synthesizer" });
+  const replies = rawReplies();
+
+  // ── A UNIT PASS (map) AND THE GLOBAL SYNTHESIS (reduce) BOTH REACH THE HOST ────────────────
+  // The old argv (`--kind analyzer-shard`) was refused before any launcher existed; these two
+  // requests carry the host's own kind vocabulary, built by the shipping `requestFor`.
+  for (const shardId of [FIXTURE.replies.units[0].shardId, FIXTURE.replies.synthesis.shardId]) {
+    const { request } = shardRequest(snapshot, shardId);
+    const answer = await call(request);
+    assert.equal(answer.terminal, "ok", `the host refused shard ${shardId}: ${answer.terminal} — ${answer.reason}`);
+    assert.equal(answer.invocations, 1, "one launcher process carried the shard");
+    assert.equal(answer.attempts, 1);
+    assert.equal(answer.servedModel, "fixture-model-1", "the served model is read OFF THE STREAM by the host");
+    assert.equal(answer.usage.actualTokens, 33, "the host's usage reading came off the result event");
+    assert.equal(answer.text, replies.get(shardId), `the reply bytes for ${shardId} were not preserved verbatim through the host`);
+  }
+
+  // ── THE CLAIMS CODEC DOES NOT JUDGE A DOMAIN ANSWER, BUT STILL JUDGES ITS OWN ─────────────
+  // ① the SAME canned domain answer through the DEFAULT (claims) mode is refused BY NAME — this is
+  //   the reading the refutation measured (`the payload has no claims array`), kept as the proof
+  //   that raw mode is a real switch and not a loosening of the claims path.
+  const domainPrompt = shardRequest(snapshot, FIXTURE.replies.units[0].shardId).request.prompt;
+  const claimsModeOverDomain = spawnSync(
+    process.execPath,
+    ["--no-warnings", "--experimental-strip-types", HOST_SCRIPT, "--root", ws.root, "--call-id", "claims-over-domain", "--kind", "map", "--role", "report-synthesizer"],
+    { input: domainPrompt, encoding: "utf8" },
+  );
+  assert.equal(claimsModeOverDomain.status, 0, claimsModeOverDomain.stderr);
+  const claimsDoc = JSON.parse(claimsModeOverDomain.stdout.trim().split("\n").pop());
+  assert.equal(claimsDoc.answerMode, "claims");
+  assert.equal(claimsDoc.terminal, "SCHEMA_INVALID");
+  assert.match(String(claimsDoc.reason), /no `claims` array/);
+  assert.equal(claimsDoc.rawAnswer, null, "a claims-mode document carries no raw answer");
+
+  // ② A CLAIMS ANSWER STILL WORKS (anti-rollback: the legacy path is unchanged by raw mode).
+  const claimsWs = makeWorkspace("host-claims");
+  makeFakeLauncher(claimsWs.root, { claims: true });
+  const claimsHost = spawnSync(
+    process.execPath,
+    ["--no-warnings", "--experimental-strip-types", HOST_SCRIPT, "--root", claimsWs.root, "--call-id", "claims-1", "--kind", "map", "--role", "report-synthesizer"],
+    { input: "prompt", encoding: "utf8" },
+  );
+  assert.equal(claimsHost.status, 0, claimsHost.stderr);
+  const claimsOut = JSON.parse(claimsHost.stdout.trim().split("\n").pop());
+  assert.equal(claimsOut.terminal, "ok");
+  assert.deepEqual(claimsOut.claims, [{ text: "ledger text", unitId: "u1" }]);
+});
+
+test("13b a host that refused its argv, or exited non-zero, is named — and costs no invocation", async () => {
+  const ws = makeWorkspace("host-refusals");
+  makeFakeLauncher(ws.root);
+  const snapshot = freezeBoundQ2(ws);
+  const { request } = shardRequest(snapshot, FIXTURE.replies.units[0].shardId);
+  const options = { root: ws.root, hostArgv: HOST_ARGV, role: "report-synthesizer" };
+
+  // ① THE PRE-FIX ARGV IS REFUSED BY THE REAL HOST, BEFORE ANY LAUNCHER — the exact boundary the
+  //   refutation measured. (Exit 2 = usage error; ⛔ not 「the model failed」.)
+  const stale = spawnSync(
+    process.execPath,
+    ["--no-warnings", "--experimental-strip-types", HOST_SCRIPT, "--root", ws.root, "--call-id", "stale", "--kind", "analyzer-shard", "--answer-mode", "raw"],
+    { input: request.prompt, encoding: "utf8" },
+  );
+  assert.equal(stale.status, 2);
+  assert.match(stale.stderr, /--kind <map\|reduce> are required/);
+
+  // ② READ THROUGH THE CALLER: no document + exit 2 ⇒ HOST_REJECTED, ZERO invocations.
+  const rejected = await RMC.createAnalyzerModelCall({ ...options, spawn: async () => ({ status: 2, stdout: "", stderr: "report-model-host: usage error", error: null }) })(request);
+  assert.equal(rejected.terminal, "HOST_REJECTED");
+  assert.equal(rejected.invocations, 0, "a refused argv launched no model");
+  assert.equal(rejected.text, null);
+  assert.match(String(rejected.reason), /exit 2/);
+
+  // ③ A DOCUMENT THAT SAYS ok FROM A PROCESS THAT EXITED 1 IS NOT ok.
+  const doc = { schema: "quay-report-model-call/v1", ok: true, callId: request.id, kind: "map", answerMode: "raw", level: 0, claims: [], rawAnswer: "{}", servedModel: null, declaredModel: null, usage: { actualTokens: null, inputTokens: null, outputTokens: null, cacheReadInputTokens: null, cacheCreationInputTokens: null, costUsd: null, source: "none" }, turns: 1, stopReason: null, terminal: "ok", reason: null, launcher: null, argv: [], promptChars: 1, promptViaStdin: true, wallMs: 1, stdoutBytes: 1, stderrTail: null };
+  const nonzero = await RMC.createAnalyzerModelCall({ ...options, spawn: async () => ({ status: 1, stdout: JSON.stringify(doc) + "\n", stderr: "boom", error: null }) })(request);
+  assert.equal(nonzero.terminal, "EXIT_NONZERO");
+  assert.equal(nonzero.text, null, "a non-zero exit may not publish an answer");
+
+  // ④ THE HOST ITSELF COULD NOT BUILD A LAUNCHER ARGV (a role the carrier does not declare):
+  //    the host reports it by name and NO launcher was started.
+  const noLauncher = await RMC.createAnalyzerModelCall({ ...options, spawn: async () => ({ status: 0, stdout: JSON.stringify({ ...doc, ok: false, terminal: "LAUNCHER_UNAVAILABLE", reason: 'ROLE_UNDECLARED: role "report-synthesizer"', rawAnswer: null }) + "\n", stderr: "", error: null }) })(request);
+  assert.equal(noLauncher.terminal, "LAUNCHER_UNAVAILABLE");
+  assert.equal(noLauncher.invocations, 0);
+
+  // ⑤ A LAUNCHER THAT CANNOT BE STARTED (the profile names a path that does not exist) — the REAL
+  //    host's own SPAWN_ERROR reading, with no process and no invocation.
+  const brokenWs = makeWorkspace("host-broken-launcher");
+  makeFakeLauncher(brokenWs.root);
+  fs.writeFileSync(
+    path.join(brokenWs.root, ".quay", "profiles.yml"),
+    ["version: 1", "profiles:", "  llm-default:", `    launcher: ${path.join(brokenWs.root, "no-such-launcher.sh")}`, "    model: fixture-model-1", "    bare: false", "    auth: key", "roles:", "  report-synthesizer:", "    profile: llm-default", "    name: q4-fake-synthesizer", ""].join("\n"),
+    "utf8",
+  );
+  const broken = await RMC.createAnalyzerModelCall({ root: brokenWs.root, hostArgv: HOST_ARGV, role: "report-synthesizer" })(request);
+  assert.notEqual(broken.terminal, "ok", "a launcher that was never started cannot produce an answer");
+  assert.equal(broken.invocations, 0, `the host reported ${broken.terminal}: no model ran`);
+
+  // ⑥ NO HOST AT ALL: no process, no attempt, a NAMED terminal.
+  const absent = await RMC.createAnalyzerModelCall({ root: ws.root, hostArgv: null })(request);
+  assert.equal(absent.terminal, "HOST_UNAVAILABLE");
+  assert.equal(absent.attempts, 0);
+  assert.equal(absent.invocations, 0);
+
+  // ⑦ A CLAIMS-MODE DOCUMENT IS NOT A DOMAIN ANSWER (no claim text is ever joined into `text`).
+  const claimsDoc = { ...doc, answerMode: "claims", rawAnswer: null, claims: [{ text: "ledger text", unitId: "u1" }] };
+  const mismatched = await RMC.createAnalyzerModelCall({ ...options, spawn: async () => ({ status: 0, stdout: JSON.stringify(claimsDoc) + "\n", stderr: "", error: null }) })(request);
+  assert.equal(mismatched.terminal, "SCHEMA_INVALID");
+  assert.equal(mismatched.text, null);
+
+  // ⑧ THE ARGV THE CALLER BUILDS NAMES THE HOST'S KIND, THE RAW MODE, THE ROLE AND THE LIMITS —
+  //   the four values the boundary refutation found dropped or mis-sent.
+  let seen = null;
+  await RMC.createAnalyzerModelCall({
+    ...options,
+    role: "report-synthesizer",
+    limits: { maxTurns: 3, timeoutMs: 12_345 },
+    spawn: async (argv, opts) => {
+      seen = { argv, prompt: opts.stdinData };
+      return { status: 0, stdout: JSON.stringify({ ...doc, callId: request.id }) + "\n", stderr: "", error: null };
+    },
+  })(request);
+  assert.ok(seen, "the caller did not reach its spawn seam");
+  const flag = (name) => seen.argv[seen.argv.indexOf(name) + 1];
+  assert.equal(flag("--kind"), request.shardKind, "the host is handed the shard's map|reduce kind, ⛔ never the analyzer's own kind token");
+  assert.equal(flag("--answer-mode"), "raw");
+  assert.equal(flag("--role"), "report-synthesizer");
+  assert.equal(flag("--max-turns"), "3", "the run's own turn ceiling reaches the host");
+  assert.equal(flag("--timeout-ms"), "12345", "the run's own wall bound reaches the host");
+  assert.equal(seen.prompt, request.prompt, "the prompt travels on stdin, unchanged");
+});
+
+test("14a the runtime's PRODUCTION launcher path generates the same artifact with no recorded replies and no injected seam", async () => {
+  const ws = makeWorkspace("production-host");
+  makeFakeLauncher(ws.root);
+  const snapshot = freezeBoundQ2(ws);
+  const source = S.domainSnapshotFrozenSource(snapshot);
+  const generator = A.resolveAnalyzerAdapter(S.defaultAnalyzerAdapters(), DOMAIN_KIND, source);
+  assert.equal(generator.ok, true);
+  const frozen = generator.value.buildFrozenInput(source);
+  assert.equal(frozen.ok, true);
+  const plan = generator.value.plan(frozen.value, { contextTokens: 120_000, outputReserveTokens: 16_000 });
+  assert.equal(plan.ok, true);
+  const prepared = S.prepareReportRun({
+    root: ws.root,
+    tasks: ws.tasks,
+    provider: "native",
+    namespace: ws.namespace,
+    analyzerKind: DOMAIN_KIND,
+    domainHandoff: {
+      snapshot,
+      plan: plan.value,
+      reference: { ref: snapshot.manifest.authority?.ref ?? null, refSha: snapshot.manifest.authority?.refSha ?? null },
+      protection: S.domainSnapshotProtection(snapshot),
+    },
+  });
+  // ⛔ NO `call`, NO `spawn`, NO recorded replies: the run reaches the real host process, which
+  // reaches the configured role's launcher (the generated fake) — the production shape, zero live
+  // model calls. Only the host SCRIPT path is pinned to this checkout (see the section header).
+  const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, hostArgv: HOST_ARGV });
+  assert.equal(result.run.phase, "succeeded", result.error);
+  const manifest = RM.readRun(ws.root, prepared.runId).run;
+  assert.equal(manifest.analyzer.transport.mode, "model");
+  assert.equal(manifest.progress.modelCalls, 3, "three shards went through the launcher host");
+  assert.equal(manifest.analyzer.shards.invocations, 3);
+  assert.ok(
+    (manifest.modelCalls ?? []).every((record) => record.status === "ok" && record.servedModel === "fixture-model-1"),
+    `the attempt ledger does not read like three launcher calls: ${JSON.stringify(manifest.modelCalls)}`,
+  );
+  const artifact = RRS.readAnalyzerArtifact(ws.root, prepared.runId, A.validateDomainArtifact);
+  assert.equal(artifact.state, "ok", JSON.stringify(artifact.issues ?? []));
+  const document = artifact.document;
+  // THE SAME SYNTHESIS the recorded replay produces — produced here through the production path.
+  assert.equal(document.themes.items.length, FIXTURE.expected.themes.count);
+  assert.equal(document.relations.items.length, FIXTURE.expected.relations.items.length);
+  assert.equal(document.coverage.find((row) => row.source === "task").state, "evaluated-nonzero");
+  assert.equal(document.coverage.find((row) => row.source === "goal").state, "unimported");
+  // THE MODEL'S BYTES SURVIVED THE HOST: each shard's stored rawText is the canned reply verbatim.
+  const replies = rawReplies();
+  const shardDir = path.join(ws.root, ".quay", "reports", "analyzers", DOMAIN_KIND, "shards");
+  const records = fs.readdirSync(shardDir).filter((name) => name.endsWith(".json"));
+  assert.equal(records.length, 3);
+  for (const name of records) {
+    const record = JSON.parse(fs.readFileSync(path.join(shardDir, name), "utf8"));
+    assert.equal(record.rawText, replies.get(record.shardId), `shard ${record.shardId} lost the reply bytes on the production path`);
+  }
+});
+
+test("14b the RUN's declared role/limits and the caller's spawn reach the analyzer shards (no private ceiling)", async () => {
+  const ws = makeWorkspace("production-seam");
+  const snapshot = freezeBoundQ2(ws);
+  const source = S.domainSnapshotFrozenSource(snapshot);
+  const generator = A.resolveAnalyzerAdapter(S.defaultAnalyzerAdapters(), DOMAIN_KIND, source);
+  assert.equal(generator.ok, true);
+  const frozen = generator.value.buildFrozenInput(source);
+  assert.equal(frozen.ok, true);
+  const plan = generator.value.plan(frozen.value, { contextTokens: 120_000, outputReserveTokens: 16_000 });
+  assert.equal(plan.ok, true);
+  const prepared = S.prepareReportRun({
+    root: ws.root,
+    tasks: ws.tasks,
+    provider: "native",
+    namespace: ws.namespace,
+    analyzerKind: DOMAIN_KIND,
+    // THE RUN'S OWN CONFIGURATION — what the claims path's synthesis plan carries.
+    synthesis: { source: "model", role: "report-synthesizer", limits: { timeoutMs: 60_000, maxTurns: 3, concurrency: 1, retries: 0, maxWallMs: 0, retryBackoffMs: 0 } },
+    domainHandoff: {
+      snapshot,
+      plan: plan.value,
+      reference: { ref: snapshot.manifest.authority?.ref ?? null, refSha: snapshot.manifest.authority?.refSha ?? null },
+      protection: S.domainSnapshotProtection(snapshot),
+    },
+  });
+  const replies = rawReplies();
+  const calls = [];
+  // A SPAWN SEAM (not `options.call`): the analyzer shards still go through the HOST ARGV, and this
+  // fake answers with the host's own document shape — so what is proven here is the wiring of the
+  // run's configuration into that argv, ⛔ not a caller that bypasses the host.
+  const spawn = async (argv, opts) => {
+    calls.push({ argv, prompt: opts.stdinData });
+    const match = /"shardId"\s*:\s*"([^"]+)"/.exec(String(opts.stdinData ?? ""));
+    const shardId = match ? match[1] : null;
+    const text = replies.get(shardId);
+    if (text === undefined) return { status: 0, stdout: "", stderr: `no fixture reply for ${shardId}`, error: null };
+    const doc = {
+      schema: "quay-report-model-call/v1",
+      ok: true,
+      callId: argv[argv.indexOf("--call-id") + 1],
+      kind: argv[argv.indexOf("--kind") + 1],
+      answerMode: "raw",
+      level: 0,
+      claims: [],
+      rawAnswer: text,
+      servedModel: "fixture-model-1",
+      declaredModel: null,
+      usage: { actualTokens: 33, inputTokens: 11, outputTokens: 22, cacheReadInputTokens: null, cacheCreationInputTokens: null, costUsd: null, source: "launcher" },
+      turns: 1,
+      stopReason: null,
+      terminal: "ok",
+      reason: null,
+      launcher: "fake",
+      argv,
+      promptChars: String(opts.stdinData ?? "").length,
+      promptViaStdin: true,
+      wallMs: 1,
+      stdoutBytes: 0,
+      stderrTail: null,
+    };
+    return { status: 0, stdout: JSON.stringify(doc) + "\n", stderr: "", error: null };
+  };
+  const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, spawn });
+  assert.equal(result.run.phase, "succeeded", result.error);
+  assert.equal(calls.length, 3, "every planned shard went through the host argv");
+  for (const { argv } of calls) {
+    const flag = (name) => argv[argv.indexOf(name) + 1];
+    assert.equal(flag("--answer-mode"), "raw", "a domain shard is never judged by the claims codec");
+    assert.ok(["map", "reduce"].includes(flag("--kind")), `the host is handed a kind it accepts (got ${flag("--kind")})`);
+    assert.equal(flag("--role"), "report-synthesizer", "the RUN's declared role reaches the launcher argv");
+    assert.equal(flag("--max-turns"), "3", "the RUN's limits reach the launcher argv, ⛔ not an analyzer-private default");
+    assert.equal(flag("--timeout-ms"), "60000");
+  }
+  const manifest = RM.readRun(ws.root, prepared.runId).run;
+  assert.equal(manifest.progress.modelCalls, 3);
+  assert.equal(manifest.analyzer.shards.invocations, 3);
+  const artifact = RRS.readAnalyzerArtifact(ws.root, prepared.runId, A.validateDomainArtifact);
+  assert.equal(artifact.state, "ok", JSON.stringify(artifact.issues ?? []));
+  assert.equal(artifact.document.themes.items.length, FIXTURE.expected.themes.count);
+});
+
+// ══ 13. LEGACY ANTI-ROLLBACK ═════════════════════════════════════════════════════════════════
 
 test("8a a domain run leaves the legacy claims schema, bytes and pointer untouched", async () => {
   const ws = makeWorkspace("antirollback");

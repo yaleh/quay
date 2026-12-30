@@ -51,7 +51,7 @@ import {
 import type { PlannerBudget } from "../report/report-planner.ts";
 import { DEFAULT_MODEL_LIMITS, REPORT_MODEL_ROLE, type ReportModelLimits } from "../report/report-model-call.ts";
 import type { SynthesisPlan } from "../report/run-store/types.ts";
-import { executeReportRun, prepareReportRun, resumeReportRun, type ExecuteRunResult } from "../report/report-service.ts";
+import { executeReportRun, domainSnapshotProtection, prepareReportRun, resumeReportRun, type ExecuteRunResult } from "../report/report-service.ts";
 import {
   createAnalyzerAdapterRegistry,
   createDomainReplayAnalyzer,
@@ -61,6 +61,7 @@ import {
   LEGACY_CLAIMS_KIND,
   DOMAIN_ANALYZER_KIND as DOMAIN_HISTORY_KIND,
   type AnalyzerAdapterRegistry,
+  type AnalyzerPlan,
 } from "../semantic/domain-history/analyzer.ts";
 import { resolveExtractionNamespace, type NamespaceResolution } from "../report/report-namespace.ts";
 import { latestReport, showReport, validateReport, type LatestDocument, type ShowDocument, type ValidateDocument } from "../report/report-readings.ts";
@@ -288,6 +289,44 @@ export async function executeDetachedRun(root: string, runId: string, budget: Pa
   return executeReportRun({ root, runId, budget, ...(adapters ? { analyzerAdapters: adapters } : {}) });
 }
 
+/** `report run --kind domain-history --domain-handoff <file>`: the APPROVED authority-aware artifact
+ *  this run's corpus is. A domain generator binds to it PER RUN (⛔ never to a re-read of the moving
+ *  store), so the CLI has to be able to hand one over — without this flag `report run --kind
+ *  domain-history` can only refuse `source-required`, which is honest but not reachable.
+ *
+ *  The document is `{ snapshot, plan }`: the Q2 artifact plus the plan the caller ACCEPTED. Prepare
+ *  re-derives that plan and refuses a mismatch by name, so an edited artifact cannot ride in under a
+ *  stale acceptance. A browser of the file never becomes a second verifier: `prepareReportRun`
+ *  validates the artifact, the binding, the reference and the protection counts itself. */
+function loadDomainHandoffFile(file: string): {
+  snapshot: Parameters<typeof domainSnapshotProtection>[0];
+  plan: AnalyzerPlan;
+  reference: { ref: string | null; refSha: string | null };
+  protection: ReturnType<typeof domainSnapshotProtection>;
+} {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (e) {
+    throw new Error(`--domain-handoff ${file}: the approved artifact is unreadable (${(e as Error).message})`);
+  }
+  const document = parsed as { snapshot?: unknown; plan?: unknown } | null;
+  if (!document || typeof document !== "object" || !document.snapshot || typeof document.snapshot !== "object") {
+    throw new Error(`--domain-handoff ${file}: the document must be {"snapshot": <approved authority-aware artifact>, "plan": <the accepted plan>}`);
+  }
+  if (!document.plan || typeof document.plan !== "object") {
+    throw new Error(`--domain-handoff ${file}: the document carries no accepted plan — the runtime executes the plan the caller accepted, ⛔ it never re-plans an approved corpus`);
+  }
+  const snapshot = document.snapshot as Parameters<typeof domainSnapshotProtection>[0];
+  const authority = (snapshot as unknown as { manifest?: { authority?: { ref?: string | null; refSha?: string | null } } }).manifest?.authority ?? null;
+  return {
+    snapshot,
+    plan: document.plan as AnalyzerPlan,
+    reference: { ref: authority?.ref ?? null, refSha: authority?.refSha ?? null },
+    protection: domainSnapshotProtection(snapshot),
+  };
+}
+
 async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOutcome> {
   const executeRun = str(flags, "execute-run");
   const resumeRun = str(flags, "resume");
@@ -360,6 +399,15 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
   // ⛔ An unreadable value is NOT defaulted to claims: 「问错了 kind」 and 「按 claims 跑」 must never
   // be the same outcome.
   const kindFlag = str(flags, "kind");
+  const handoffFlag = str(flags, "domain-handoff");
+  let handoff: ReturnType<typeof loadDomainHandoffFile> | null = null;
+  if (handoffFlag !== null) {
+    try {
+      handoff = loadDomainHandoffFile(handoffFlag);
+    } catch (e) {
+      return { runId: "", phase: "failed", reportId: null, error: `report run: ${(e as Error).message}`, cancelled: false, stdout: "", exitCode: 1 };
+    }
+  }
   let adaptersFromEnv: AnalyzerAdapterRegistry | undefined;
   try {
     adaptersFromEnv = analyzerAdaptersFromEnv();
@@ -415,6 +463,12 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
         // this process has no executable adapter for is refused BY NAME (below), never downgraded.
         ...(kindFlag !== null ? { analyzerKind: kindFlag } : {}),
         ...(kindFlag !== null && adaptersFromEnv ? { analyzerAdapters: adaptersFromEnv } : {}),
+        // ── THE APPROVED ARTIFACT (GOAL-932 / AC-1104) ─────────────────────────────────────
+        // A domain generator is bound to this run's approved snapshot; the runtime resolves it from
+        // the artifact carried here (`source-required` when a domain run names none). ⛔ The claims
+        // analyzer never receives one (`handoff-kind-mismatch`), so this flag cannot silently change
+        // what a default run reads.
+        ...(handoff !== null ? { domainHandoff: handoff } : {}),
         });
       } catch (e) {
         // A NAMED analyzer refusal at prepare time: no run is minted, so nothing downstream can read
@@ -836,6 +890,10 @@ export async function handleReport({ sub, flags }: CliCtx) {
       "  namespace: --model names the EXTRACTION namespace (the cache key), not the synthesis model.\n" +
       "  --kind names the ANALYSIS kind (default report-claims). A kind this runtime ships no executable\n" +
       "         adapter for is refused by name: it is never downgraded to the claims analyzer.\n" +
+      "  --domain-handoff <file> the APPROVED authority-aware artifact this run's corpus is\n" +
+      "         ({\"snapshot\": <Q2 artifact>, \"plan\": <the plan the caller accepted>}). A domain generator\n" +
+      "         is bound per run to that artifact; `--kind domain-history` without it is refused by name\n" +
+      "         (source-required), never answered with an empty domain report.\n" +
       "            Omitted => loop.semantic_warmup.served_model in .quay/config.yml (canonical),\n" +
       "            else the single namespace the extraction cache holds, else 'unassigned'.\n" +
       "  status    [--root <ws>] [--run <runId>] [--json]\n" +

@@ -64,6 +64,7 @@ import {
   promptTaskOf,
   corpusDigestOf,
   type CorpusTask,
+  type SynthesisUnitInput,
   type TaskCorpus,
   type TaskUnit,
 } from "./task-prompts.ts";
@@ -130,66 +131,117 @@ export interface DecodedSynthesisAnswer {
 
 // ── JSON extraction ──────────────────────────────────────────────────────────────────────
 
-/** Extract ONE JSON object from a reply. A bare object, a fenced block, or an object embedded in
- *  prose are accepted — a reply that carries an ARRAY or no object at all is `null` (the caller turns
- *  that into a named refusal, ⛔ never into an empty payload). */
+interface StructureScan {
+  /** The first non-whitespace character (⛔ `{` alone is not enough: a leading `[` answers a LIST). */
+  first: string;
+  /** The byte index just past the closing bracket, or `null` when the structure never closes. */
+  closedAt: number | null;
+  /** Non-whitespace follows the closing bracket. */
+  trailing: boolean;
+}
+
+/** Scan the reply's structure WITHOUT repairing anything: brace depth outside string literals, the
+ *  index it closes at, and whether anything follows. This is what lets 「截断」、「追加了第二份文档」
+ *  and 「根本不是 JSON」 be three different readings instead of one guess (硬规则 3b). */
+function scanStructure(text: string): StructureScan {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let started = false;
+  let closedAt: number | null = null;
+  const firstNonSpace = text.search(/\S/);
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (!started) {
+      if (/\s/.test(char)) continue;
+      started = true;
+    }
+    if (closedAt !== null) continue;
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === "{" || char === "[") depth += 1;
+    else if (char === "}" || char === "]") {
+      depth -= 1;
+      if (depth === 0) closedAt = index + 1;
+    }
+  }
+  const first = firstNonSpace === -1 ? "" : text[firstNonSpace];
+  const trailing = closedAt === null ? false : text.slice(closedAt).trim() !== "";
+  return { first, closedAt, trailing };
+}
+
+/** Extract ONE JSON object from a reply — and only ONE. Accepted: the WHOLE reply is a JSON object,
+ *  or the WHOLE reply is one fenced ```json block holding a JSON object. ⛔ Rejected (by the caller's
+ *  named refusal, never silently repaired): a LIST-wrapped object, and an object followed by more
+ *  content — brace-slicing used to turn both of those into 「a valid answer」 (S5). */
 export function extractJsonObject(text: string): string | null {
   if (typeof text !== "string") return null;
   const trimmed = text.trim();
   if (trimmed === "") return null;
-  const candidates: string[] = [trimmed];
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-  if (fenced && typeof fenced[1] === "string") candidates.push(fenced[1].trim());
-  const first = trimmed.indexOf("{");
-  const last = trimmed.lastIndexOf("}");
-  if (first !== -1 && last > first) candidates.push(trimmed.slice(first, last + 1));
-  for (const candidate of candidates) {
-    try {
-      const parsed: unknown = JSON.parse(candidate);
-      if (isPlainRecord(parsed)) return JSON.stringify(parsed);
-    } catch {
-      // try the next candidate
-    }
+  const direct = parseWhole(trimmed);
+  if (direct.state === "ok") return isPlainRecord(direct.value) ? JSON.stringify(direct.value) : null;
+  // ONE fenced block, and nothing outside it. A fence with prose around it is not a reply we can
+  // trust to be the whole answer either.
+  const fenced = /^```(?:json)?\s*\n?([\s\S]*?)\n?\s*```$/i.exec(trimmed);
+  if (fenced && typeof fenced[1] === "string") {
+    const inner = parseWhole(fenced[1].trim());
+    if (inner.state === "ok" && isPlainRecord(inner.value)) return JSON.stringify(inner.value);
   }
   return null;
 }
 
-/** A parse failure split into the two readings a caller must be able to tell apart: a CUT-OFF reply
- *  and a reply that is simply not JSON. */
+function parseWhole(text: string): { state: "ok"; value: unknown } | { state: "error"; message: string } {
+  try {
+    return { state: "ok", value: JSON.parse(text) };
+  } catch (error) {
+    return { state: "error", message: (error as Error).message ?? "" };
+  }
+}
+
+/** A parse failure split into the readings a caller must be able to tell apart: a CUT-OFF reply, a
+ *  reply that carries a valid JSON value which is NOT an object (a list-wrapped answer), a reply that
+ *  carries MORE THAN ONE document, and text that is simply not JSON. */
 function parseReply(text: unknown): AnalyzerOk<Record<string, unknown>> | AnalyzerRefusal {
   if (typeof text !== "string" || text.trim() === "") {
     return refuseAnalyzer("answer-absent", "task-reply", "the reply carries no text — nothing was recorded for this shard");
   }
   const extracted = extractJsonObject(text);
-  if (extracted === null) {
-    // Why the two are distinguishable: a truncated JSON body is the signature of a cut stream (a
-    // real failure mode of a model transport), while other text is a malformed answer. They lead to
-    // different decisions (retry the call vs. record a bad recording), so they get different codes.
-    const slice = text.trim();
-    const looksCut = !slice.endsWith("}") && (slice.startsWith("{") || slice.includes("```"));
-    try {
-      JSON.parse(slice);
-    } catch (error) {
-      const message = (error as Error).message ?? "";
-      const unterminated = /Unterminated|Unexpected end of JSON input|end of data/i.test(message);
-      if (unterminated || looksCut) {
-        return refuseAnalyzer(
-          "answer-truncated",
-          "task-reply",
-          `the reply ends before its JSON closes (${message || "no closing brace"}); a cut-off answer is a TRUNCATED reading, never an empty one`,
-        );
-      }
-      return refuseAnalyzer("answer-malformed-json", "task-reply", `the reply is not JSON (${message})`);
-    }
-    return refuseAnalyzer("answer-malformed-json", "task-reply", "the reply carries no JSON OBJECT (an array or a bare scalar is not an answer)");
+  if (extracted !== null) return { ok: true, value: JSON.parse(extracted) as Record<string, unknown> };
+  const trimmed = text.trim();
+  const scan = scanStructure(trimmed);
+  const whole = scan.closedAt !== null && !scan.trailing ? parseWhole(trimmed) : { state: "error" as const, message: "" };
+  if (whole.state === "ok" && !isPlainRecord(whole.value)) {
+    return refuseAnalyzer(
+      "answer-not-an-object",
+      "task-reply",
+      `the reply is valid JSON but not ONE OBJECT (it starts with ${JSON.stringify(scan.first)}) — a list-wrapped or scalar answer is refused, ⛔ never unwrapped into a payload`,
+    );
   }
-  try {
-    const parsed: unknown = JSON.parse(extracted);
-    if (!isPlainRecord(parsed)) return refuseAnalyzer("answer-malformed-json", "task-reply", "the extracted JSON is not an object");
-    return { ok: true, value: parsed };
-  } catch (error) {
-    return refuseAnalyzer("answer-malformed-json", "task-reply", `the reply is not JSON (${(error as Error).message})`);
+  if (scan.closedAt !== null && scan.trailing) {
+    return refuseAnalyzer(
+      "answer-malformed-json",
+      "task-reply",
+      "the reply carries MORE THAN ONE JSON document (a complete structure followed by more content) — an answer is ONE object, ⛔ never sliced out of a longer stream",
+    );
   }
+  if (scan.closedAt === null && (scan.first === "{" || scan.first === "[")) {
+    return refuseAnalyzer(
+      "answer-truncated",
+      "task-reply",
+      "the reply ends before its JSON closes; a cut-off answer is a TRUNCATED reading, never an empty one",
+    );
+  }
+  const direct = parseWhole(trimmed);
+  const message = direct.state === "error" ? direct.message : "";
+  return refuseAnalyzer("answer-malformed-json", "task-reply", `the reply is not JSON (${message || "the reply carries no JSON object"})`);
 }
 
 // ── shared field readers (each names what it refused) ────────────────────────────────────
@@ -372,7 +424,15 @@ function relationList(
   value: unknown,
   subject: string,
   corpus: TaskCorpus,
-  options: { endpoints: (ref: string) => boolean; minEvidence: (fromRef: string, toRef: string) => number; endpointProblem: (ref: string) => string | null },
+  options: {
+    endpoints: (ref: string) => boolean;
+    minEvidence: (fromRef: string, toRef: string) => number;
+    endpointProblem: (ref: string) => string | null;
+    /** The frozen task ids that CONSTITUTE one endpoint (a task is itself; a theme is its members).
+     *  A relation that spans two subjects must be cited from BOTH sides, and 「两侧」 is a fact about
+     *  the endpoints, ⛔ never a count of the reference array. */
+    sideTaskIds: (ref: string) => ReadonlySet<string> | null;
+  },
 ): AnalyzerOk<RawRelation[]> | AnalyzerRefusal {
   if (value === undefined || value === null) return { ok: true, value: [] };
   if (!Array.isArray(value)) return refuseAnalyzer("answer-shape-invalid", `${subject}.relations`, "relations must be an array");
@@ -413,8 +473,37 @@ function relationList(
     // are two different named readings.
     const evidence = resolveEvidenceList(raw.evidence, at, corpus, 1);
     if (isAnalyzerRefusal(evidence)) return evidence;
-    if (min > 1 && evidence.value.length < min) {
-      return refuseAnalyzer("answer-multi-evidence-missing", at, `a cross-unit relation needs at least ${min} evidence references (got ${evidence.value.length})`);
+    if (min > 1) {
+      if (evidence.value.length < min) {
+        return refuseAnalyzer("answer-multi-evidence-missing", at, `a cross-unit relation needs at least ${min} evidence references (got ${evidence.value.length})`);
+      }
+      // ⛔ COUNT IS NOT COVERAGE (S1): two copies of the SAME side's citation are not evidence that
+      // two units' material was joined, so the floor is `min` DISTINCT cited tasks — AND every TASK
+      // endpoint of the relation must actually be cited. A THEME endpoint is the one exception: a
+      // theme is a cluster with no locator of its own, so it is cited THROUGH the material the reply
+      // names (⛔ requiring one of its own members would reject every theme endpoint, which is not
+      // preservation either).
+      const cited = evidence.value.map((ref) => ref.locator.ref);
+      const distinct = new Set(cited);
+      if (distinct.size < min) {
+        return refuseAnalyzer(
+          "answer-multi-evidence-missing",
+          at,
+          `the relation ${JSON.stringify(from.value)}->${JSON.stringify(to.value)} cites ${evidence.value.length} reference(s) but only ${distinct.size} DISTINCT task(s) (${JSON.stringify([...distinct])}) — repeating one side's citation is not a second side`,
+        );
+      }
+      const fromSide = options.sideTaskIds(from.value);
+      const toSide = options.sideTaskIds(to.value);
+      const fromCited = fromSide === null ? null : cited.some((taskId) => fromSide.has(taskId));
+      const toCited = toSide === null ? null : cited.some((taskId) => toSide.has(taskId));
+      if (fromCited === false || toCited === false) {
+        const missing = [fromCited === false ? `from ${JSON.stringify(from.value)}` : null, toCited === false ? `to ${JSON.stringify(to.value)}` : null].filter(Boolean).join(" and ");
+        return refuseAnalyzer(
+          "answer-multi-evidence-missing",
+          at,
+          `the relation ${JSON.stringify(from.value)}->${JSON.stringify(to.value)} cites ${evidence.value.length} reference(s) but NONE from ${missing} — each TASK endpoint of a spanning relation must be cited`,
+        );
+      }
     }
     out.push({ kind: kind.value, direction: direction.value as RelationDirection, fromRef: from.value, toRef: to.value, labels: labels.value, note: note.value, evidence: evidence.value });
   }
@@ -516,6 +605,9 @@ export function decodeUnitAnswer(input: UnitDecodeInput): AnalyzerOk<DecodedUnit
     endpoints: (ref) => unitTaskIds.has(ref),
     minEvidence: () => 1,
     endpointProblem: (ref) => (input.corpus.byId.has(ref) ? "sits in another unit — a cross-unit relation belongs to the global pass" : "is not in the frozen corpus"),
+    // A unit relation never spans two subjects (its evidence floor is 1), so the endpoint's own task
+    // is the whole side. Kept total so the rule is ONE function, not a special case per pass.
+    sideTaskIds: (ref) => (unitTaskIds.has(ref) ? new Set([ref]) : null),
   });
   if (isAnalyzerRefusal(relations)) return relations;
   return { ok: true, value: { shardId: input.shardId, unitId: input.unit.unitId, tasks, relations: relations.value } };
@@ -527,7 +619,7 @@ export interface SynthesisDecodeInput {
   shardId: string;
   corpus: TaskCorpus;
   /** The decoded unit answers — the reduce's input, and the set the reply must not drop. */
-  units: ReadonlyArray<{ unitId: string; taskIds: readonly string[]; relations: readonly RawRelation[] }>;
+  units: ReadonlyArray<SynthesisUnitInput>;
   /** reply text */
   text: string | null | undefined;
 }
@@ -583,8 +675,27 @@ function coverageClaimProblem(payload: Record<string, unknown>, corpus: TaskCorp
 export interface SynthesisCheckInput {
   shardId: string;
   corpus: TaskCorpus;
-  units: ReadonlyArray<{ unitId: string; taskIds: readonly string[]; relations: readonly RawRelation[] }>;
+  units: ReadonlyArray<SynthesisUnitInput>;
   payload: Record<string, unknown>;
+}
+
+/** The relations ONE unit reading actually recorded. `answer` is the decoded MAP payload (the same
+ *  value the prompt printed), so 「the reduce dropped/rewrote it」 is judged against the reading, not
+ *  against a count. */
+export function unitRelationsOf(unit: SynthesisUnitInput): RawRelation[] {
+  const answer = unit.answer;
+  if (!isPlainRecord(answer) || !Array.isArray(answer.relations)) return [];
+  return answer.relations as unknown as RawRelation[];
+}
+
+/** A relation's identity as the reduce must preserve it: kind/direction/endpoints PLUS the stated
+ *  note and the cited references. Matching only the first four let a synthesis invert what a unit
+ *  said and still publish (S3). */
+function relationIdentity(relation: RawRelation): string {
+  const cited = (Array.isArray(relation.evidence) ? relation.evidence : [])
+    .map((ref) => `${ref?.locator?.ref ?? ""}\u0000${ref?.locator?.selector ?? ""}`)
+    .sort();
+  return [relation.kind, relation.direction, relation.fromRef, relation.toRef, relation.note ?? "", cited.join("\u0001")].join("\u0000");
 }
 
 /** Decode the GLOBAL (reduce) answer from TEXT: parse, refuse claims-encoded structure, then judge the
@@ -608,7 +719,10 @@ export function checkSynthesisPayload(input: SynthesisCheckInput): AnalyzerOk<De
   if (payload.shardId !== input.shardId) {
     return refuseAnalyzer("answer-wrong-shard", input.shardId, `the reply answers shard ${JSON.stringify(payload.shardId)}`);
   }
-  const expectedDigest = corpusDigestOf(input.corpus.tasks.map(promptTaskOf), false);
+  // THE BINDING COVERS THE REDUCE'S WHOLE INPUT: the digested corpus AND the map readings the
+  // global prompt printed beside it. A synthesis recorded against other unit readings (a different
+  // relation note, a different citation) is `answer-corpus-drift`, ⛔ never 「this run's answer」.
+  const expectedDigest = corpusDigestOf(input.corpus.tasks.map(promptTaskOf), false, input.units);
   if (payload.corpusDigest !== expectedDigest) {
     return refuseAnalyzer(
       "answer-corpus-drift",
@@ -718,6 +832,8 @@ export function checkSynthesisPayload(input: SynthesisCheckInput): AnalyzerOk<De
   }
   const unitByTask = new Map<string, string>();
   for (const unit of input.units) for (const taskId of unit.taskIds) unitByTask.set(taskId, unit.unitId);
+  const themeMembers = new Map<string, Set<string>>();
+  for (const theme of themes) themeMembers.set(theme.key, new Set(theme.members.map((member) => member.taskId)));
   const relations = relationList(payload.relations, "synthesis", input.corpus, {
     // An endpoint is a frozen task OR a theme key this answer listed. The UNIT each task belongs to
     // only decides how many evidence refs a relation needs — and when this payload is checked in
@@ -731,6 +847,13 @@ export function checkSynthesisPayload(input: SynthesisCheckInput): AnalyzerOk<De
       return fromUnit !== undefined && toUnit !== undefined && fromUnit !== toUnit ? 2 : 1;
     },
     endpointProblem: (ref) => "is neither a frozen task nor a theme key listed in this answer",
+    // A TASK endpoint must be cited by its own material. A THEME endpoint is a CLUSTER: it has no
+    // locator of its own, so it is cited through whatever the reply names (`null` = no side rule),
+    // and the DISTINCT-citation floor above is what keeps a one-sided pair from passing.
+    sideTaskIds: (ref) => {
+      if (themeMembers.has(ref)) return null;
+      return input.corpus.byId.has(ref) ? new Set([ref]) : null;
+    },
   });
   if (isAnalyzerRefusal(relations)) return relations;
   const decoded: DecodedSynthesisAnswer = { shardId: input.shardId, themes, relations: relations.value };
@@ -742,7 +865,7 @@ export function checkSynthesisPayload(input: SynthesisCheckInput): AnalyzerOk<De
 export interface SynthesisReduceInput {
   shardId: string;
   corpus: TaskCorpus;
-  units: ReadonlyArray<{ unitId: string; taskIds: readonly string[]; relations: readonly RawRelation[] }>;
+  units: ReadonlyArray<SynthesisUnitInput>;
 }
 
 /**
@@ -780,17 +903,41 @@ export function checkSynthesisReduce(decoded: DecodedSynthesisAnswer, input: Syn
       );
     }
   }
-  // THE REDUCE MUST NOT DROP: every relation a unit recorded is carried again, with the same
-  // kind/direction/endpoints. A synthesis that silently omits one is a lossy domain report.
-  const carried = new Set(decoded.relations.map((relation) => `${relation.kind}|${relation.direction}|${relation.fromRef}|${relation.toRef}`));
+  // THE REDUCE MUST NOT DROP — AND MUST NOT REWRITE. Every relation a unit recorded is carried
+  // again with the same kind/direction/endpoints, the SAME stated note and the SAME cited
+  // references. Matching only the four structural fields let a synthesis invert what a unit said
+  // and publish it under the unit's identity (S3) — a reduce that changes the claim is not a
+  // reduce, so it is `answer-relation-drift`, a DIFFERENT reading from `answer-omitted-relation`.
+  const carried = new Map<string, RawRelation[]>();
+  for (const relation of decoded.relations) {
+    const key = `${relation.kind}|${relation.direction}|${relation.fromRef}|${relation.toRef}`;
+    const bucket = carried.get(key);
+    if (bucket) bucket.push(relation);
+    else carried.set(key, [relation]);
+  }
   for (const unit of input.units) {
-    for (const relation of unit.relations) {
+    for (const relation of unitRelationsOf(unit)) {
       const key = `${relation.kind}|${relation.direction}|${relation.fromRef}|${relation.toRef}`;
-      if (!carried.has(key)) {
+      const matches = carried.get(key);
+      if (!matches || matches.length === 0) {
         return refuseAnalyzer(
           "answer-omitted-relation",
           input.shardId,
           `unit ${JSON.stringify(unit.unitId)} recorded the relation ${key} and the global pass dropped it — the synthesis reduces the units, it does not discard them`,
+        );
+      }
+      const identity = relationIdentity(relation);
+      if (!matches.some((candidate) => relationIdentity(candidate) === identity)) {
+        const structural = matches[0];
+        const differing: string[] = [];
+        if ((structural.note ?? "") !== (relation.note ?? "")) differing.push(`note ${JSON.stringify(structural.note)} vs the unit's ${JSON.stringify(relation.note)}`);
+        const citedOf = (candidate: RawRelation) =>
+          (Array.isArray(candidate.evidence) ? candidate.evidence : []).map((ref) => `${ref?.locator?.ref ?? ""}#${ref?.locator?.selector ?? ""}`).sort().join(",");
+        if (citedOf(structural) !== citedOf(relation)) differing.push(`evidence [${citedOf(structural)}] vs the unit's [${citedOf(relation)}]`);
+        return refuseAnalyzer(
+          "answer-relation-drift",
+          input.shardId,
+          `the global pass carried unit ${JSON.stringify(unit.unitId)}'s relation ${key} with a DIFFERENT reading (${differing.join("; ") || "a different stated content"}) — the reduce carries a unit's relation unchanged, ⛔ it does not re-word or re-cite it`,
         );
       }
     }
@@ -809,9 +956,16 @@ export function taskSubject(taskId: string): SubjectRef {
   return { localId: taskId, state: "resolved", subjectId: taskId, label: taskId };
 }
 
-/** A stable subject for a theme key (a proposed cluster — still a resolved report-local subject). */
+/** A stable subject for a theme key (a proposed cluster — still a resolved report-local subject).
+ *  The id is derived from the KEY exactly as the theme record derives its own `themeId`, so a
+ *  relation's endpoint and the theme it means are the SAME subject and can be joined (S6). */
+export function themeIdOf(key: string): string {
+  return `theme:${sha256Hex(key).slice(0, 16)}`;
+}
+
 export function themeSubject(key: string, title: string | null): SubjectRef {
-  return { localId: `theme:${key}`, state: "resolved", subjectId: `theme:${key}`, label: title };
+  const id = themeIdOf(key);
+  return { localId: id, state: "resolved", subjectId: id, label: title };
 }
 
 export type { TemporalReading, SourceKind };
