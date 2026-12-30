@@ -153,9 +153,15 @@ node --test packages/quay/test/directory-cycle.test.mjs
 
 - `node --test packages/quay/test/domain-history-layering.test.mjs` = **8 pass / 0 fail**
 - `node --test packages/quay/test/directory-cycle.test.mjs` = **13 pass / 0 fail**（AC 点名的 13/13 保持）
-- 逐字相同的 scoped 门 `bash scripts/test.sh --for-task <本任务> --allow-thin` = 见下方 DoD 记录
-- `plugin/scripts/anti-drift-touches-check.ts --task <本任务> --worktree <本 worktree> --merge-target develop` = OK
-- `plugin/scripts/registry-bare-filename-scan.ts --check --root <本 worktree>` = 见下方 DoD 记录
+- 逐字相同的 scoped 门 `bash scripts/test.sh --for-task <本任务> --allow-thin` = **exit 0，86 pass / 0 fail**；
+  新守卫**在选中集内**（输出里的 `+ packages/quay/test/domain-history-layering.test.mjs`），
+  选择率 1/14 Touches 条目 ⇒ `--allow-thin`（thin 的成因是 12 个源文件本任务一个都没改，守的是结构不变量）
+- `plugin/scripts/anti-drift-touches-check.ts --task <本任务> --worktree <本 worktree> --merge-target develop`
+  = **OK**（1 个实际文件，落在已声明的 Touches 内）
+- `plugin/scripts/registry-bare-filename-scan.ts --check --root <本 worktree>` = **PASS**（after=15，none in dead set）
+- 前置（记录以免下一轮当成 flake）：worktree provisioning **不产出 dist**，首次 scoped 门以
+  `PREBUILT_DIST_MISSING`（exit 3）落败 —— 那是「没跑」而不是「红」；按脚本自带的指令先跑
+  `node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist`，随即转绿。
 
 ## Residual Disposition
 - `metric_family`: god-package
