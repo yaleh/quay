@@ -6,6 +6,17 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { Task, AdrRecord, Manifest, TaskDeleteResult, GoalRecord, MetaRecord } from './abi.ts';
 
+// The shape the unwrap helpers below accept: one MCP `tools/call` answer.
+// The `[x: string]: unknown` index signature is REQUIRED, not cosmetic: the
+// SDK's `client.callTool` return type is a UNION whose compatibility member
+// (`{ toolResult }`) shares NONE of isError/content/structuredContent. A
+// property-only all-optional parameter type is a "weak type", and TS rejects
+// assigning that union to it (TS2345 "no properties in common"). The index
+// signature mirrors the SDK's own shape and lets the union assign cleanly.
+// Named once here so the list / get / write / gate unwraps cannot drift apart
+// (semantic-dedup-scan `provider-client-get-write-wrappers`).
+type ToolResult = { [x: string]: unknown; isError?: boolean; content?: unknown; structuredContent?: unknown };
+
 export interface ConnectProviderOptions {
   command: string;
   args: string[];
@@ -119,7 +130,11 @@ export async function connectProvider({ command, args, env, cwd }: ConnectProvid
     // a per-task frontmatter parse failure is now PARTIAL SUCCESS (isError:false
     // with a `malformed` array), so it never reaches this throw in the first
     // place.
-    if (r.isError) throw new Error((r.content as Array<{text?: string}>)?.[0]?.text ?? "task_list failed");
+    // Same throw as every other verb — the shared helper's fallback text for this
+    // tool is exactly the "task_list failed" message this line used to spell out
+    // itself (semantic-dedup-scan `provider-client-get-write-wrappers`: the
+    // reported eight are the cluster, this was the ninth copy of the same shape).
+    if (r.isError) throwToolFailure(r, "task_list");
     const sc = (r.structuredContent ?? {}) as Partial<TaskListResult>;
     // gap-abi-task-list-times-out-at-2000-tasks-head-of-line-blocks-mcp: forward the
     // Provider's paging metadata verbatim when it sent any (see TaskListResult). Each
@@ -137,10 +152,43 @@ export async function connectProvider({ command, args, env, cwd }: ConnectProvid
     };
   }
 
+  // ── Record verbs (get / write / gate) — one unwrap per OUTCOME SHAPE ──
+  // semantic-dedup-scan `provider-client-get-write-wrappers`: the four kinds'
+  // get/write wrappers were mechanical copies differing only in (tool name,
+  // payload key), and the two gate verbs (task_check / goal_gate) were a third
+  // copy of the throw shape — while the list verbs already shared
+  // unwrapKindList. These three helpers give the record verbs the same
+  // treatment: each owns ONE outcome shape, and every wrapper below keeps its
+  // (unchanged) semantics —
+  //
+  //   get   — isError ⇒ null    (a get answers "absent"; pre-existing semantics)
+  //   write — isError ⇒ throw   (a failed write is never a silent null)
+  //   gate  — isError ⇒ throw; else the provider's verdict verbatim
+  //
+  // Three helpers rather than one flag-driven one ON PURPOSE: that difference is
+  // the whole contract, and a boolean argument would hide it at every call site.
+  function throwToolFailure(r: ToolResult, toolName: string): never {
+    throw new Error((r.content as Array<{ text?: string }> | undefined)?.[0]?.text ?? `${toolName} failed`);
+  }
+  /** get: a provider that answered with isError yields null; else `structuredContent[key]`. */
+  function unwrapKindGet<T>(r: ToolResult, key: string): T | null {
+    if (r.isError) return null;
+    return ((r.structuredContent as Record<string, T | undefined> | undefined)?.[key]) ?? null;
+  }
+  /** write: a failed write THROWS; a successful one yields `structuredContent[key]`. */
+  function unwrapKindWrite<T>(r: ToolResult, toolName: string, key: string): T {
+    if (r.isError) throwToolFailure(r, toolName);
+    return (((r.structuredContent as Record<string, T | undefined> | undefined)?.[key]) ?? null) as T;
+  }
+  /** gate: throw on failure; hand back the provider's verdict verbatim. */
+  function unwrapKindGate(r: ToolResult, toolName: string): unknown {
+    if (r.isError) throwToolFailure(r, toolName);
+    return r.structuredContent ?? null;
+  }
+
   async function taskGet(id: string): Promise<Task> {
     const r = await client.callTool({ name: "task_get", arguments: { id } });
-    if (r.isError) return null as unknown as Task;
-    return (r.structuredContent as {task?: Task})?.task ?? null as unknown as Task;
+    return unwrapKindGet<Task>(r, "task") as Task;
   }
 
   // QN-024 (iteration 10): generic task_write passthrough — no
@@ -150,15 +198,16 @@ export async function connectProvider({ command, args, env, cwd }: ConnectProvid
   // given, same as taskList/taskGet forward whatever filter/id is given.
   async function taskWrite(patch: Record<string, unknown>): Promise<Task> {
     const r = await client.callTool({ name: "task_write", arguments: patch });
-    if (r.isError) throw new Error((r.content as Array<{text?: string}>)?.[0]?.text ?? "task_write failed");
-    return (r.structuredContent as {task?: Task})?.task ?? null as unknown as Task;
+    return unwrapKindWrite<Task>(r, "task_write", "task");
   }
 
   // gap-abi-missing-commit-delete-dependson-primitives: task_delete passthrough, mirroring taskWrite.
   // A not-found id surfaces as isError from the provider → throw (fail-closed, never a silent no-op).
+  // Its own non-throwing half is the `no result` fallback, so it is the ONE verb that cannot use
+  // unwrapKindWrite; it shares the throw half (throwToolFailure) rather than copying it.
   async function taskDelete(id: string): Promise<TaskDeleteResult> {
     const r = await client.callTool({ name: "task_delete", arguments: { id } });
-    if (r.isError) throw new Error((r.content as Array<{text?: string}>)?.[0]?.text ?? "task_delete failed");
+    if (r.isError) throwToolFailure(r, "task_delete");
     return (r.structuredContent ?? { id, ok: false, reason: "no result" }) as TaskDeleteResult;
   }
 
@@ -170,8 +219,7 @@ export async function connectProvider({ command, args, env, cwd }: ConnectProvid
   // reports, same as taskList/taskGet/taskWrite already do.
   async function taskCheck(id: string): Promise<unknown> {
     const r = await client.callTool({ name: "task_check", arguments: { id } });
-    if (r.isError) throw new Error((r.content as Array<{text?: string}>)?.[0]?.text ?? "task_check failed");
-    return r.structuredContent ?? null;
+    return unwrapKindGate(r, "task_check");
   }
 
   // ── ADR / Goal / Meta list verbs — "failure is loud, empty/unsupported are not" ──
@@ -208,16 +256,10 @@ export async function connectProvider({ command, args, env, cwd }: ConnectProvid
   }
   /** Shared unwrap for the three OPTIONAL-kind list verbs: throw on a genuine
    *  call failure; resolve to [] for both "empty" and "unsupported". */
-  // The `[x: string]: unknown` index signature is REQUIRED, not cosmetic: the
-  // SDK's `client.callTool` return type is a UNION whose compatibility member
-  // (`{ toolResult }`) shares NONE of isError/content/structuredContent. A
-  // property-only all-optional parameter type is a "weak type", and TS rejects
-  // assigning that union to it (TS2345 "no properties in common"). The index
-  // signature mirrors the SDK's own shape and lets the union assign cleanly.
-  function unwrapKindList<T>(r: { [x: string]: unknown; isError?: boolean; content?: unknown; structuredContent?: unknown }, toolName: string, key: string): T[] {
+  function unwrapKindList<T>(r: ToolResult, toolName: string, key: string): T[] {
     if (r.isError) {
       if (isUnsupportedToolCall(r, toolName)) return [];
-      throw new Error((r.content as Array<{ text?: string }>)?.[0]?.text ?? `${toolName} failed`);
+      throwToolFailure(r, toolName);
     }
     return ((r.structuredContent as Record<string, T[]> | undefined)?.[key]) ?? [];
   }
@@ -234,14 +276,12 @@ export async function connectProvider({ command, args, env, cwd }: ConnectProvid
 
   async function adrGet(id: string): Promise<AdrRecord> {
     const r = await client.callTool({ name: "adr_get", arguments: { id } });
-    if (r.isError) return null as unknown as AdrRecord;
-    return (r.structuredContent as {adr?: AdrRecord})?.adr ?? null as unknown as AdrRecord;
+    return unwrapKindGet<AdrRecord>(r, "adr") as AdrRecord;
   }
 
   async function adrWrite(patch: Record<string, unknown>): Promise<AdrRecord> {
     const r = await client.callTool({ name: "adr_write", arguments: patch });
-    if (r.isError) throw new Error((r.content as Array<{text?: string}>)?.[0]?.text ?? "adr_write failed");
-    return (r.structuredContent as {adr?: AdrRecord})?.adr ?? null as unknown as AdrRecord;
+    return unwrapKindWrite<AdrRecord>(r, "adr_write", "adr");
   }
 
   // ── Goal ABI (separate object kind — provider-backed storage, SPEC §5.2). Same
@@ -258,20 +298,17 @@ export async function connectProvider({ command, args, env, cwd }: ConnectProvid
 
   async function goalGet(id: string): Promise<GoalRecord> {
     const r = await client.callTool({ name: "goal_get", arguments: { id } });
-    if (r.isError) return null as unknown as GoalRecord;
-    return (r.structuredContent as {goal?: GoalRecord})?.goal ?? null as unknown as GoalRecord;
+    return unwrapKindGet<GoalRecord>(r, "goal") as GoalRecord;
   }
 
   async function goalWrite(patch: Record<string, unknown>): Promise<GoalRecord> {
     const r = await client.callTool({ name: "goal_write", arguments: patch });
-    if (r.isError) throw new Error((r.content as Array<{text?: string}>)?.[0]?.text ?? "goal_write failed");
-    return (r.structuredContent as {goal?: GoalRecord})?.goal ?? null as unknown as GoalRecord;
+    return unwrapKindWrite<GoalRecord>(r, "goal_write", "goal");
   }
 
   async function goalGate(id: string): Promise<unknown> {
     const r = await client.callTool({ name: "goal_gate", arguments: { id } });
-    if (r.isError) throw new Error((r.content as Array<{text?: string}>)?.[0]?.text ?? "goal_gate failed");
-    return r.structuredContent ?? null;
+    return unwrapKindGate(r, "goal_gate");
   }
 
   // ── Meta ABI (separate object kind — message→meta-driver, answered on the same record). Same
@@ -287,14 +324,12 @@ export async function connectProvider({ command, args, env, cwd }: ConnectProvid
 
   async function metaGet(id: string): Promise<MetaRecord> {
     const r = await client.callTool({ name: "meta_get", arguments: { id } });
-    if (r.isError) return null as unknown as MetaRecord;
-    return (r.structuredContent as {meta?: MetaRecord})?.meta ?? null as unknown as MetaRecord;
+    return unwrapKindGet<MetaRecord>(r, "meta") as MetaRecord;
   }
 
   async function metaWrite(patch: Record<string, unknown>): Promise<MetaRecord> {
     const r = await client.callTool({ name: "meta_write", arguments: patch });
-    if (r.isError) throw new Error((r.content as Array<{text?: string}>)?.[0]?.text ?? "meta_write failed");
-    return (r.structuredContent as {meta?: MetaRecord})?.meta ?? null as unknown as MetaRecord;
+    return unwrapKindWrite<MetaRecord>(r, "meta_write", "meta");
   }
 
   async function manifest(): Promise<Manifest> {

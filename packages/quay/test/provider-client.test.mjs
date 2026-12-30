@@ -199,6 +199,117 @@ test("AC4/DoD2 — no `if (r.isError) return []` remains in packages/quay/src; a
   assert.match(pc, /unwrapKindList<AdrRecord>\(r, "adr_list"/, "adrList uses the shared unwrap");
   assert.match(pc, /unwrapKindList<GoalRecord>\(r, "goal_list"/, "goalList uses the shared unwrap");
   assert.match(pc, /unwrapKindList<MetaRecord>\(r, "meta_list"/, "metaList uses the shared unwrap");
-  // taskList is unchanged (AC "不做"): it still throws directly on isError.
-  assert.match(pc, /task_list failed/, "taskList keeps its own throw-on-isError");
+  // taskList is unchanged (AC "不做"): it still THROWS on isError — never a silent
+  // []. Since semantic-dedup-scan `provider-client-get-write-wrappers` that throw is
+  // the ONE shared one (throwToolFailure) instead of an inlined copy; its fallback
+  // text is still `task_list failed` (produced by the helper's `${toolName} failed`).
+  assert.match(pc, /throwToolFailure\(r, "task_list"\)/, "taskList keeps its throw-on-isError");
+});
+
+// ── semantic-dedup-scan `provider-client-get-write-wrappers` ──────────────────
+// The four get wrappers (task/adr/goal/meta) and the four write wrappers were
+// mechanical copies differing only in (tool name, payload key); the two gate
+// verbs (task_check / goal_gate) were a third copy of the throw shape. They now
+// route through ONE helper per outcome shape — unwrapKindGet / unwrapKindWrite /
+// unwrapKindGate — over one shared throw (throwToolFailure), the same treatment
+// the list verbs already had. This section pins BOTH halves of the ruling:
+//   (a) the extraction is real (static: no wrapper keeps its own copy), and
+//   (b) the three outcome shapes are UNCHANGED (behavioural, read off the REAL
+//       native provider — no fixture stands in for the ABI call):
+//         get   — isError ⇒ null (never a throw)
+//         write — isError ⇒ throw
+//         gate  — isError ⇒ throw; else the provider's verdict verbatim
+
+test("dedup/AC — every record verb routes through the shared unwrap, and exactly one copy of each shape remains", () => {
+  const pc = fs.readFileSync(path.join(SRC_DIR, "provider-client.ts"), "utf8");
+
+  // One helper per outcome shape, all typed on the ONE ToolResult alias.
+  assert.match(pc, /type ToolResult = \{ \[x: string\]: unknown; isError\?: boolean; content\?: unknown; structuredContent\?: unknown \};/,
+    "the call-result shape is named once (ToolResult)");
+  assert.match(pc, /function unwrapKindGet<T>\(r: ToolResult, key: string\): T \| null/);
+  assert.match(pc, /function unwrapKindWrite<T>\(r: ToolResult, toolName: string, key: string\): T/);
+  assert.match(pc, /function unwrapKindGate\(r: ToolResult, toolName: string\): unknown/);
+  assert.match(pc, /function throwToolFailure\(r: ToolResult, toolName: string\): never/);
+
+  // Every wrapper calls the helper WITH ITS OWN tool name / payload key — i.e. the
+  // extraction kept the per-verb difference, it did not average it away.
+  const routes = [
+    'unwrapKindGet<Task>(r, "task")',
+    'unwrapKindWrite<Task>(r, "task_write", "task")',
+    'unwrapKindGate(r, "task_check")',
+    'unwrapKindGet<AdrRecord>(r, "adr")',
+    'unwrapKindWrite<AdrRecord>(r, "adr_write", "adr")',
+    'unwrapKindGet<GoalRecord>(r, "goal")',
+    'unwrapKindWrite<GoalRecord>(r, "goal_write", "goal")',
+    'unwrapKindGate(r, "goal_gate")',
+    'unwrapKindGet<MetaRecord>(r, "meta")',
+    'unwrapKindWrite<MetaRecord>(r, "meta_write", "meta")',
+  ];
+  for (const route of routes) {
+    assert.ok(pc.includes(`return ${route}`), `a wrapper routes through the shared unwrap: ${route}`);
+  }
+
+  // Nothing is left holding a private copy of a shape: exactly one isError→null
+  // site (inside unwrapKindGet) and exactly one throw-text construction (inside
+  // throwToolFailure). A count, not a keyword hit — the comments above the
+  // helpers name both shapes, so a bare /if (r.isError) return null/ match would
+  // pass on prose alone.
+  assert.equal((pc.match(/if \(r\.isError\) return null/g) ?? []).length, 1,
+    "exactly ONE isError→null site (unwrapKindGet)");
+  assert.equal((pc.match(/throw new Error\(\(r\.content/g) ?? []).length, 1,
+    "exactly ONE throw-text construction (throwToolFailure)");
+});
+
+test("dedup/AC — the get/write/gate outcome shapes are unchanged against the REAL native provider", async () => {
+  const c = mkCarriers("verbs");
+  const client = await connectNative(c);
+  try {
+    // ── success legs first, so a get that always answered null could never pass ──
+    const adr = await client.adrWrite({ id: "ADR-901", title: "dedup extraction", status: "proposed" });
+    assert.equal(adr.id, "ADR-901", "adrWrite yields the written record");
+    assert.equal((await client.adrGet("ADR-901")).title, "dedup extraction", "adrGet yields the record");
+
+    const meta = await client.metaWrite({ id: "META-901", title: "m" });
+    assert.equal(meta.id, "META-901", "metaWrite yields the written record");
+    assert.equal((await client.metaGet("META-901")).title, "m", "metaGet yields the record");
+
+    // A criterion record (AC-NNN) is the goal-kind write leg: its completeness
+    // contract does not need an AC pointing at it, unlike a GOAL's.
+    const ac = await client.goalWrite({
+      id: "AC-901",
+      goal: "GOAL-901",
+      criterion: "true",
+      expect: "pass",
+      origin: "semantic-dedup-scan test fixture (tmp store)",
+    });
+    assert.equal(ac.id, "AC-901", "goalWrite yields the written record");
+    assert.equal((await client.goalGet("AC-901")).id, "AC-901", "goalGet yields the record");
+
+    // ── get: isError ⇒ null (unchanged semantics — a get answers "absent") ──
+    assert.equal(await client.taskGet("no-such-task"), null, "taskGet: isError → null");
+    assert.equal(await client.adrGet("ADR-999"), null, "adrGet: isError → null");
+    assert.equal(await client.goalGet("GOAL-999"), null, "goalGet: isError → null");
+    assert.equal(await client.metaGet("META-999"), null, "metaGet: isError → null");
+
+    // ── write: isError ⇒ throw (never a silent null) ──
+    await assert.rejects(() => client.adrWrite({ id: "ADR-902", status: "done" }),
+      /invalid ADR status/, "adrWrite throws on a provider-rejected patch");
+    await assert.rejects(() => client.metaWrite({ id: "META-902", status: "done" }),
+      /invalid meta status/, "metaWrite throws on a provider-rejected patch");
+    await assert.rejects(() => client.goalWrite({ id: "AC-902", goal: "GOAL-901", criterion: "true", expect: "pass" }),
+      /origin is required/, "goalWrite throws on a provider-rejected patch");
+    await assert.rejects(() => client.taskWrite({}),
+      /./, "taskWrite throws on a provider-rejected patch");
+
+    // ── gate: isError ⇒ throw; else the provider's verdict VERBATIM ──
+    await assert.rejects(() => client.goalGate("GOAL-999"), /no such goal/,
+      "goalGate throws on a provider-rejected id");
+    // task_check answers a NON-error verdict for an unknown id — the wrapper must
+    // hand that verdict through unchanged rather than coerce it (null/throw).
+    const verdict = await client.taskCheck("no-such-task");
+    assert.equal(verdict?.ok, false, "taskCheck passes the provider's verdict through verbatim");
+    assert.equal(verdict?.reason, "not found", "the verdict's own reason survives the unwrap");
+  } finally {
+    await client.close();
+  }
 });
