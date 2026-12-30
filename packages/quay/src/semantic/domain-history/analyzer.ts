@@ -180,7 +180,24 @@ export type AnalyzerRefusalCode =
   // 「the frozen corpus carries no dependency edge」 — blaming the data for the parser (硬规则 3b).
   | "answer-edge-syntax-invalid"
   | "answer-duplicate-theme"
-  | "answer-empty-synthesis";
+  | "answer-empty-synthesis"
+  // ── the COMPACT (short-reference) protocol's four citation readings (AC-1104, v5) ──────────
+  // The v4 answer made the model RETYPE each heading/hash; v5 lets it SELECT a frozen token. That
+  // moves the failure surface from transcription to REFERENCE RESOLUTION, so resolution has to be
+  // four-valued: a token from another shard/run/scope, a token this catalog never bound, a mapping
+  // modified after the prompt printed it, and a reply produced against an incompatible catalog are
+  // four different defects. One 「bad ref」 code would hide three of them (硬规则 3/3b).
+  | "answer-unknown-ref"
+  | "answer-foreign-ref"
+  | "answer-ref-reassigned"
+  | "answer-catalog-drift"
+  // The OTHER half of 3b: a decode that was handed NO catalog cannot judge a token at all. It says
+  // so by name instead of resolving nothing and passing.
+  | "answer-catalog-absent"
+  // The reply is internally consistent but declares the OTHER answer contract — a v4 reply replayed
+  // into a v5 slot (or the reverse). ⛔ Neither a shape error nor corpus drift: the two contracts
+  // share the corpus binding on purpose, so only the DECLARED contract can tell them apart.
+  | "answer-contract-mismatch";
 
 export interface AnalyzerRefusal {
   ok: false;

@@ -1,0 +1,48 @@
+{
+  "schema": "quay-domain-history-compact-answer/v1",
+  "task": "gap-domain-history-compact-answer-contract",
+  "goalAc": "AC-1104",
+  "note": "A SMALL, HERMETIC task corpus for the compact (v5) answer contract. It is synthetic on purpose — the point is NOT to reproduce a project, it is to carry the THREE properties the protocol has to survive: (1) frozen headings the model must never have to retype, including CHINESE headings and a case-only NEAR-DUPLICATE pair (`RHF 边界` vs `Rhf 边界`) — the exact shape of Q8's real `Rhf` transcription failure; (2) MORE THAN ONE unit (`batchSize` 2 ⇒ two map shards) so a CROSS-UNIT relation and the global relation pass are real; (3) MANY-LABEL members, so a theme cannot be reduced to one label per member. Every task file here is written to an isolated mkdtemp workspace; nothing is read from the repo's own task store.",
+  "recordedAt": "2026-12-31T00:00:00.000Z",
+  "batchSize": 2,
+  "corpus": {
+    "tasks": [
+      {
+        "id": "compact-alpha",
+        "title": "freeze the corpus once and keep per-field authority",
+        "status": "done",
+        "labels": ["gap", "domain-history", "compact"],
+        "dependsOn": [],
+        "goalAc": "AC-1104",
+        "body": "## Proposal\ncompact-alpha freezes one corpus and states which authority each field carries, so a later reader never has to re-derive authority from prose.\n\n## Plan\nThe freeze is one pass over the approved artifact; a second freeze of unchanged content is a different DOCUMENT.\n\n## RHF 边界\ncompact-alpha stops at the corpus boundary: it does not read the store, and it does not publish a report.\n\n## Acceptance Criteria\n- [x] the corpus is frozen once and its authority is stated per field.\n\n## Definition of Done\n- [x] the frozen artifact re-derives from its own bytes.\n"
+      },
+      {
+        "id": "compact-beta",
+        "title": "assemble the report from the frozen readings only",
+        "status": "done",
+        "labels": ["gap", "domain-history", "report"],
+        "dependsOn": ["compact-alpha"],
+        "goalAc": "AC-1104",
+        "body": "## Proposal\ncompact-beta assembles the published document from the frozen readings and from nothing else, so a later edit to the store cannot change a published report.\n\n## Plan\nAssembly is a deterministic reduce over the validated shard answers.\n\n## Rhf 边界\ncompact-beta stops at the report boundary: it publishes, and it never re-collects.\n\n## Acceptance Criteria\n- [x] the document is assembled only from validated shard answers.\n\n## Definition of Done\n- [x] a published report is unchanged by a later store edit.\n"
+      },
+      {
+        "id": "compact-gamma",
+        "title": "carry the frozen fact families into the artifact",
+        "status": "ready",
+        "labels": ["gap", "facts", "compact"],
+        "dependsOn": ["compact-beta"],
+        "goalAc": "AC-1104",
+        "body": "## Proposal\ncompact-gamma carries every collected fact family into the frozen artifact with its own state and exact record count.\n\n## Plan\nThe facts bundle is frozen with the corpus, so a report and its facts are one object.\n\n## Acceptance Criteria\n- [ ] every collected family is present with its exact count.\n\n## Definition of Done\n- [ ] an uncollected family has no count at all.\n"
+      },
+      {
+        "id": "compact-delta",
+        "title": "document the answer contract for consumers",
+        "status": "todo",
+        "labels": ["docs", "compact"],
+        "dependsOn": ["compact-alpha"],
+        "goalAc": "AC-1104",
+        "body": "## Proposal\ncompact-delta writes down the answer contract so a consumer can tell what a citation is and what it is not.\n\n## Plan\nThe document names the short-token protocol and the four reference refusals.\n\n## Acceptance Criteria\n- [ ] the document names the protocol and the four refusals.\n\n## Definition of Done\n- [ ] a reader can decide from the document alone whether a citation is well formed.\n"
+      }
+    ]
+  }
+}

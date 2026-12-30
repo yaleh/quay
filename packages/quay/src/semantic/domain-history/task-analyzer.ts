@@ -130,6 +130,17 @@ import {
   type RawRelation,
   type RawTheme,
 } from "./task-codec.ts";
+import {
+  COMPACT_CODEC_VERSION,
+  COMPACT_PROMPT_VERSION,
+  compactSynthesisPrompt,
+  compactUnitPrompt,
+  decodeCompactSynthesisAnswer,
+  decodeCompactUnitAnswer,
+  synthesisCatalogOf,
+  unitCatalogOf,
+} from "./compact-answer.ts";
+import type { ReferenceCatalog } from "./reference-catalog.ts";
 
 // ── identity of this producer ──────────────────────────────────────────────────────────────
 
@@ -139,6 +150,11 @@ export const TASK_DOMAIN_ANALYZER_REGISTRATION_ID = "analyzer/domain-history-tas
 export const TASK_DOMAIN_PRODUCER_ID = "analyzer/domain-history-task/v1";
 export const TASK_DOMAIN_CODEC_VERSION = "quay-domain-history-task-codec/v2";
 export const TASK_DOMAIN_PROMPT_VERSION = TASK_PROMPT_VERSION;
+/** The SAME two axes under the compact (v5) contract. They move TOGETHER with `answerProtocol`, so a
+ *  v4 shard and a v5 shard never share a cache identity — 「the reply answered a different contract」
+ *  is a cache MISS, not a silently reused answer (硬规则 3b: 读不懂 ≠ 合格). */
+export const TASK_DOMAIN_CODEC_VERSION_COMPACT = COMPACT_CODEC_VERSION;
+export const TASK_DOMAIN_PROMPT_VERSION_COMPACT = COMPACT_PROMPT_VERSION;
 
 /** Every family this analysis does NOT read. The list is the boundary, not a to-do: each one is a
  *  coverage row that must stay `unimported` here (a fabricated `evaluated-zero` is refused by the
@@ -232,6 +248,22 @@ export interface TaskDomainAnalyzerOptions {
   modelIdentity?: string;
   /** How many task units one map shard carries. */
   batchSize?: number;
+  /**
+   * WHICH ANSWER CONTRACT this adapter asks for and reads back (AC-1104, task
+   * gap-domain-history-compact-answer-contract).
+   *
+   *   "legacy"  (default) — the v4 contract: the reply TRANSCRIBES `{taskId, section, excerptHash}`
+   *                       for every citation. Every recorded artifact, every replayed reply and every
+   *                       stored cache shard in this workspace was produced under it, so it stays the
+   *                       default and old material keeps replaying under the contract it declared.
+   *   "compact"           — the v5 contract: the prompt freezes a short-reference catalog and the
+   *                       reply SELECTS tokens. New generation uses it; it cannot read a v4 reply
+   *                       (`answer-contract-mismatch`) and a v4 adapter cannot read a v5 reply.
+   *
+   * ⛔ The protocol is a DECLARED axis, never inferred from the bytes: an adapter that guessed from
+   * the reply would serve one contract's cache to the other's request.
+   */
+  answerProtocol?: "legacy" | "compact";
 }
 
 export function taskDomainReplayKey(inputHash: string, shardId: string): string {
@@ -316,11 +348,39 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
       return { unitId: unit.unitId, taskIds: [...unit.taskIds], answer: answered === undefined ? null : answered };
     });
 
+  // ── WHICH ANSWER CONTRACT ────────────────────────────────────────────────────────────────
+  // A DECLARED axis on the analyzer, not a per-reply guess (see `answerProtocol` above). It moves the
+  // prompt bytes, the answer schema and the codec version TOGETHER, so the shard cache the runtime
+  // keys on those axes can never hand a v4 reply to a v5 request.
+  const answerProtocol: "legacy" | "compact" = options?.answerProtocol === "compact" ? "compact" : "legacy";
+
+  /** The frozen reference catalog for ONE shard of THIS run. Memoized per (inputHash, shardId)
+   *  because the prompt and the decoder must resolve the SAME table — deriving it twice would make
+   *  「the token the prompt printed」 and 「the token the codec accepts」 two different catalogs. */
+  const catalogs = new Map<string, ReferenceCatalog>();
+  const catalogForShard = (shardId: string, inputHash: string): ReferenceCatalog | null => {
+    const key = `${inputHash}\u0000${shardId}`;
+    const cached = catalogs.get(key);
+    if (cached !== undefined) return cached;
+    const unit = unitOfShard(shardId);
+    const built = unit !== null
+      ? unitCatalogOf(corpus, unit, inputHash)
+      : shardId === TASK_SYNTHESIS_SHARD_ID ? synthesisCatalogOf(corpus, inputHash) : null;
+    if (built !== null) catalogs.set(key, built);
+    return built;
+  };
+
   const promptForShard = (shardId: string, inputHash: string, context?: AnalyzerShardContext): string => {
     const unit = unitOfShard(shardId);
-    if (unit !== null) return taskUnitPrompt({ unit, corpus, inputHash });
+    if (unit !== null) {
+      return answerProtocol === "compact"
+        ? compactUnitPrompt({ unit, corpus, inputHash })
+        : taskUnitPrompt({ unit, corpus, inputHash });
+    }
     if (shardId === TASK_SYNTHESIS_SHARD_ID) {
-      return taskSynthesisPrompt({ corpus, inputHash, units: synthesisUnitsOf(context) });
+      return answerProtocol === "compact"
+        ? compactSynthesisPrompt({ corpus, inputHash, units: synthesisUnitsOf(context) })
+        : taskSynthesisPrompt({ corpus, inputHash, units: synthesisUnitsOf(context) });
     }
     // ⛔ An unknown shard gets a prompt that can only be refused by the codec (wrong-shard): it never
     // produces an answer that could be read as a reading.
@@ -351,8 +411,8 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
     registrationId: TASK_DOMAIN_ANALYZER_REGISTRATION_ID,
     schema: DOMAIN_HISTORY_SCHEMA,
     producerVersion: DOMAIN_HISTORY_PRODUCER_VERSION,
-    codecVersion: TASK_DOMAIN_CODEC_VERSION,
-    promptVersion: TASK_DOMAIN_PROMPT_VERSION,
+    codecVersion: answerProtocol === "compact" ? TASK_DOMAIN_CODEC_VERSION_COMPACT : TASK_DOMAIN_CODEC_VERSION,
+    promptVersion: answerProtocol === "compact" ? TASK_DOMAIN_PROMPT_VERSION_COMPACT : TASK_DOMAIN_PROMPT_VERSION,
     implementation: transportMode,
     transport: transportMode === "model"
       ? {
@@ -442,7 +502,9 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
       }
       const unit = unitOfShard(shard.shardId);
       if (unit !== null) {
-        const decoded = decodeUnitAnswer({ shardId: shard.shardId, unit, corpus, text });
+        const decoded = answerProtocol === "compact"
+          ? decodeCompactUnitAnswer({ shardId: shard.shardId, unit, corpus, catalog: catalogForShard(shard.shardId, input.inputHash), text })
+          : decodeUnitAnswer({ shardId: shard.shardId, unit, corpus, text });
         if (isAnalyzerRefusal(decoded)) return decoded;
         return { ok: true, value: { payload: decoded.value, digest: payloadDigest(decoded.value) } };
       }
@@ -451,7 +513,15 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
         // runtime hands them through the shard context, so the digest the reply echoes is re-derived
         // over the SAME unit material the prompt printed; `assemble` re-judges the payload against
         // the answers it actually received.
-        const decoded = decodeSynthesisAnswer({ shardId: shard.shardId, corpus, units: synthesisUnitsOf(context), text });
+        const decoded = answerProtocol === "compact"
+          ? decodeCompactSynthesisAnswer({
+              shardId: shard.shardId,
+              corpus,
+              catalog: catalogForShard(shard.shardId, input.inputHash),
+              units: synthesisUnitsOf(context),
+              text,
+            })
+          : decodeSynthesisAnswer({ shardId: shard.shardId, corpus, units: synthesisUnitsOf(context), text });
         if (isAnalyzerRefusal(decoded)) return decoded;
         return { ok: true, value: { payload: decoded.value, digest: payloadDigest(decoded.value) } };
       }

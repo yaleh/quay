@@ -1,0 +1,862 @@
+// domain-history/compact-answer.ts — the COMPACT (short-reference) ANSWER CONTRACT of Quay's
+// task/theme domain synthesis (GOAL-932 / AC-1104, task gap-domain-history-compact-answer-contract).
+//
+// ── THE DEFECT THIS REPLACES ───────────────────────────────────────────────────────────────────
+// Under the v4 contract an evidence citation is an OBJECT the model must TRANSCRIBE:
+//
+//   {"taskId": "gap-domain-history-shared-report-runtime",
+//    "section": "实现边界",                      ← the frozen heading, verbatim, in Chinese
+//    "excerptHash": "87f68fb0cb134c3d65c567d2b7b1a8de8facf0e9d764edfc81bdc8d1c87dda76"}
+//
+// Q8's real runs failed on exactly that transcription: a copied heading that did not match the frozen
+// one (`Rhf`), the same object placed a level too high (`development.evidence`), an unbalanced JSON
+// document. The evidence was right; the STRING was wrong — and the codec was right to refuse, because
+// 「a citation whose bytes nobody can re-derive」 is not a reading.
+//
+// ── WHAT V5 CHANGES, AND WHAT IT DELIBERATELY DOES NOT ────────────────────────────────────────
+// The prompt freezes a catalog (`reference-catalog.ts`) and the reply SELECTS a token:
+//
+//   {"evidence": ["s7f3a12-03"]}
+//
+// That is the whole protocol change. ⛔ It is NOT a relaxation of the truth conditions, and the way
+// this file guarantees that is STRUCTURAL, not a promise in a comment:
+//
+//   translate  (compact reply + catalog)  →  a LEGACY-SHAPED payload
+//   judge      (legacy payload, corpus)   →  the SHIPPING `decodeUnitAnswer` / `decodeSynthesisAnswer`
+//
+// The compact front-end only RESOLVES tokens; every judgement — invented theme labels, a fabricated
+// coverage reading, a dropped unit relation, a cross-unit relation cited from one side only, a
+// dependency-edge basis the corpus does not carry — stays in the ONE decoder that already owns it.
+// That is what makes 「a legitimate old answer and a legitimate new answer reassemble to equivalent
+// complete DOMAIN semantics」 a property of the CODE rather than a claim this file asserts about
+// itself: both front-ends converge on the same verdict, and a compact answer is accepted exactly
+// when the equivalent v4 answer would have been.
+//
+// ── WHY THE TRANSLATION IS THE RIGHT SEAM ────────────────────────────────────────────────────
+// A second decoder beside the first would be a second place for the rules to live, and the two would
+// drift (「an old reply no longer decodes under the new codec」 is exactly the drift a cache axis is
+// supposed to make visible, not hide). A translator cannot drift: it has no opinions. Everything it
+// can refuse on its own is a REFERENCE-RESOLUTION defect — the four named readings documented in
+// `reference-catalog.ts` (`answer-unknown-ref`, `answer-foreign-ref`, `answer-ref-reassigned`,
+// `answer-catalog-drift`) — plus `answer-contract-mismatch` for a reply that declares the OTHER
+// contract in a slot that asked for this one. Everything else it hands over unchanged.
+
+import { refuseAnalyzer, isAnalyzerRefusal, type AnalyzerOk, type AnalyzerRefusal } from "./analyzer.ts";
+import { isPlainRecord } from "../../kernel/plain-record.ts";
+import { canonicalJson } from "./contract.ts";
+import {
+  decodeUnitAnswer,
+  decodeSynthesisAnswer,
+  parseReply,
+  parseDependencyEdge,
+  type DecodedUnitAnswer,
+  type DecodedSynthesisAnswer,
+} from "./task-codec.ts";
+import {
+  TASK_SYNTHESIS_SHARD_ID,
+  TASK_UNIT_ANSWER_SCHEMA,
+  TASK_SYNTHESIS_ANSWER_SCHEMA,
+  corpusDigestOf,
+  promptTaskOf,
+  synthesisFactMaterial,
+  unitFactMaterial,
+  type CorpusFact,
+  type CorpusTask,
+  type SynthesisUnitInput,
+  type TaskCorpus,
+  type TaskUnit,
+} from "./task-prompts.ts";
+import {
+  REFERENCE_CATALOG_VERSION,
+  buildReferenceCatalog,
+  catalogIndexOf,
+  resolveReference,
+  verifySectionEntry,
+  type CatalogSectionEntry,
+  type ReferenceCatalog,
+} from "./reference-catalog.ts";
+
+// ── identity of this producer's bytes ──────────────────────────────────────────────────────
+
+/** The prompt version this contract ships. ⛔ A cache axis: v4 bytes and v5 bytes are different
+ *  requests, so a v4 reply can never be served as this run's answer (and vice versa). */
+export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v5";
+
+/** The answer schemas a v5 reply declares. Distinct from the v4 schema strings on purpose: a reply
+ *  that declares v4 in a v5 slot is `answer-contract-mismatch`, not a shape error to be patched. */
+export const COMPACT_UNIT_ANSWER_SCHEMA = "quay-domain-history-task-unit-answer/compact/v1";
+export const COMPACT_SYNTHESIS_ANSWER_SCHEMA = "quay-domain-history-task-synthesis/compact/v1";
+
+/** The codec's OWN version. Separate from the prompt version because a change to how a reply is
+ *  READ is not a change to what is ASKED (Q8's lesson: the two move independently). */
+export const COMPACT_CODEC_VERSION = "quay-domain-history-task-codec/compact/v1";
+
+/** The catalog schema a v5 reply echoes. Stated here so a stored reply names the contract it answered. */
+export const COMPACT_CATALOG_SCHEMA_VERSION = REFERENCE_CATALOG_VERSION;
+
+// ── the frozen material a v5 prompt prints ────────────────────────────────────────────────
+
+interface CompactSectionMaterial {
+  ref: string;
+  heading: string;
+  state: string;
+  chars: number;
+  excerpt: string;
+  excerptTruncated: boolean;
+}
+
+function sectionMaterialOf(catalog: ReferenceCatalog, taskId: string, excerptChars: number): CompactSectionMaterial[] {
+  return catalog.sections
+    .filter((entry) => entry.taskId === taskId)
+    .map((entry) => ({
+      ref: entry.ref,
+      // The frozen heading is PRESERVED AS SOURCE DATA — the model reads it, and never has to write it.
+      heading: entry.heading,
+      state: entry.state,
+      chars: entry.excerpt.length,
+      excerpt: entry.excerpt.length > excerptChars ? entry.excerpt.slice(0, excerptChars) : entry.excerpt,
+      excerptTruncated: entry.excerpt.length > excerptChars,
+    }));
+}
+
+function compactTaskMaterial(catalog: ReferenceCatalog, task: CorpusTask, excerptChars: number): Record<string, unknown> {
+  const taskRef = catalog.tasks.find((entry) => entry.taskId === task.taskId);
+  return {
+    ref: taskRef === undefined ? "" : taskRef.ref,
+    title: task.title,
+    status: task.status,
+    labels: [...task.labels],
+    dependsOn: [...task.dependsOn],
+    goalAc: task.goalAc,
+    shape: task.shape,
+    recordHash: task.recordHash,
+    bodyHash: task.bodyHash,
+    sections: sectionMaterialOf(catalog, task.taskId, excerptChars),
+  };
+}
+
+const COMPACT_RULES = [
+  "Answer with ONE JSON object and nothing else (no prose, no code fence).",
+  "Cite evidence ONLY by the short `ref` tokens printed in the CATALOG. Copy a token as one unit; ⛔ never write a task id, a heading or a hash in an `evidence` array.",
+  "A token has the shape `<t|s|f><tag>-<nn>`: `t…` names a task, `s…` names one frozen section, `f…` names one frozen fact. A token that is not printed in this prompt is refused by name — the runtime never guesses what a mistyped token meant.",
+  "Domain structure belongs in the named fields (theme, member, relation, development, openItem). Do NOT encode structure in a `claims` array or in a free-text claim string.",
+  "A theme's members keep the ORIGINAL label sets they carry in the frozen rows: a many-label member is not reduced to one label.",
+  "Theme similarity alone does NOT merge two subjects: every member must be listed under the theme the reply means, with the labels that put it there.",
+  "A relation between two units needs at least TWO evidence tokens, one citing each side.",
+  "Fields that do not apply are null (never \"\"), and a reading you did not make is null — never 0.",
+  "Echo `catalogDigest` and `corpusDigest` VERBATIM from the header: they bind this answer to the exact material and catalog it was produced from.",
+];
+
+// ── the MAP prompt ────────────────────────────────────────────────────────────────────────
+
+export interface CompactUnitPromptInput {
+  unit: TaskUnit;
+  corpus: TaskCorpus;
+  inputHash: string;
+  /** How much of one frozen excerpt the prompt prints (the codec always hashes the FULL span). */
+  excerptChars?: number;
+  /** The observed fact instruction set, injected so this module does not re-word the smoke test's
+   *  wording; defaults to the shipping unit instructions. */
+  factInstructions?: readonly string[];
+}
+
+/** Build the catalog a unit shard's prompt prints. Exported so the analyzer, the checker and the
+ *  tests all bind the SAME catalog for a given (corpus, shard, run) — a second derivation would make
+ *  「the token the prompt printed」 and 「the token the codec resolves」 two different tables. */
+/** The facts ONE prompt actually printed, resolved back to the corpus's own fact objects. ⛔ This is
+ *  the ONLY place the catalog's fact selection is decided, and it decides it from the PROMPT
+ *  MATERIAL (`promptFacts`) rather than from the corpus — a catalog bound from the corpus would
+ *  offer tokens for facts the family's print limit kept off the page. */
+function printedFacts(corpus: TaskCorpus, material: { families: ReadonlyArray<{ source: string; facts: ReadonlyArray<{ factId: string }> }> } | null): CorpusFact[] {
+  if (material === null || corpus.facts === null) return [];
+  const out: CorpusFact[] = [];
+  for (const family of material.families) {
+    for (const fact of family.facts) {
+      const resolved = corpus.facts.byId.get(`${family.source}:${fact.factId}`);
+      if (resolved !== undefined) out.push(resolved);
+    }
+  }
+  return out;
+}
+
+export function unitCatalogOf(corpus: TaskCorpus, unit: TaskUnit, inputHash: string): ReferenceCatalog {
+  return buildReferenceCatalog({
+    corpus,
+    shardId: unit.shardId,
+    inputHash,
+    taskIds: unit.taskIds,
+    facts: printedFacts(corpus, unitFactMaterial(corpus, unit.taskIds)),
+  });
+}
+
+export function synthesisCatalogOf(corpus: TaskCorpus, inputHash: string): ReferenceCatalog {
+  return buildReferenceCatalog({
+    corpus,
+    shardId: TASK_SYNTHESIS_SHARD_ID,
+    inputHash,
+    taskIds: corpus.tasks.map((task) => task.taskId),
+    facts: printedFacts(corpus, synthesisFactMaterial(corpus)),
+  });
+}
+
+/** The MAP prompt of the v5 contract. ⛔ Pure: same arguments ⇒ same bytes, which is what makes
+ *  `sha256(prompt)` a real shard-cache axis. */
+export function compactUnitPrompt(input: CompactUnitPromptInput): string {
+  const catalog = unitCatalogOf(input.corpus, input.unit, input.inputHash);
+  const excerptChars = input.excerptChars ?? 600;
+  const tasks = input.unit.taskIds
+    .map((taskId) => input.corpus.byId.get(taskId))
+    .filter((task): task is CorpusTask => task !== undefined);
+  const facts = unitFactMaterial(input.corpus, input.unit.taskIds);
+  const header = {
+    prompt: COMPACT_PROMPT_VERSION,
+    pass: "task-units",
+    answerSchema: COMPACT_UNIT_ANSWER_SCHEMA,
+    shardId: input.unit.shardId,
+    unitId: input.unit.unitId,
+    inputHash: input.inputHash,
+    workspaceScope: input.corpus.scope,
+    // SAME derivation as v4 ⇒ the corpus binding does not move when the ANSWER FORMAT does. A reply
+    // produced for this corpus under either contract carries the same `corpusDigest`.
+    corpusDigest: corpusDigestOf(tasks.map(promptTaskOf), true, undefined, facts),
+    catalogDigest: catalog.digest,
+    catalog: catalogIndexOf(catalog),
+    tasks: tasks.map((task) => compactTaskMaterial(catalog, task, excerptChars)),
+    ...(facts ? { facts: printFactsForUnit(input.corpus, input.unit, catalog) } : {}),
+  };
+  const answer = {
+    schema: COMPACT_UNIT_ANSWER_SCHEMA,
+    shardId: input.unit.shardId,
+    unitId: input.unit.unitId,
+    corpusDigest: "<echo the header's corpusDigest verbatim>",
+    catalogDigest: "<echo the header's catalogDigest verbatim>",
+    tasks: [{
+      taskRef: "t<tag>-<nn>",
+      themeKeys: ["<stable key of a theme this task belongs to>"],
+      claimedStatus: "<the status you read, or null>",
+      development: {
+        expectation: "<what the frozen material expects of this task>",
+        interpretation: "<what the material shows about it>",
+        currentBoundary: "<where the record stops>",
+        evidence: ["s<tag>-<nn>"],
+      },
+      openItems: [{
+        kind: "<the source's own kind, e.g. unfinished-task / needs-human-verification / documentation-gap>",
+        question: "<the question this item raises>",
+        reason: "<why it is open, or null>",
+        category: "<a grouping label, or null>",
+        status: "<the source's own status word, or null>",
+        evidence: ["s<tag>-<nn>"],
+      }],
+    }],
+    relations: [{
+      kind: "<the ORIGINAL kind, e.g. depends_on / precedes / complements>",
+      direction: "forward | reverse | bidirectional | undirected",
+      from: "t<tag>-<nn>",
+      to: "t<tag>-<nn>",
+      labels: ["<source labels on the relation, may be empty>"],
+      note: "<what this relation means in your reading>",
+      evidence: ["s<tag>-<nn>", "s<tag>-<nn>"],
+    }],
+  };
+  return [
+    JSON.stringify(header, null, 2),
+    "",
+    "INSTRUCTIONS",
+    `SCOPE: this analysis reads the source family/families printed in the FACT FAMILIES block, plus \`task\`. A family this run did not collect has NO count at all — do not report any family as evaluated, evaluated-zero, or empty.`,
+    ...COMPACT_RULES.map((rule) => `- ${rule}`),
+    ...(input.factInstructions ?? []).map((rule) => `- ${rule}`),
+    "- One `tasks` entry per task printed above — no more, no fewer.",
+    "- Every `relations` entry must name two DIFFERENT task refs from this unit.",
+    "",
+    "ANSWER SHAPE (a description, not a schema; the codec is the authority):",
+    JSON.stringify(answer, null, 2),
+    "",
+  ].join("\n");
+}
+
+/** The facts block a v5 unit prompt prints. ⛔ The SAME selection `unitFactMaterial` made (the
+ *  catalog's own selection uses the same rule), printed with its own token beside each fact so the
+ *  material the model reads and the tokens it may cite are ONE list. The catalog is passed in — a
+ *  second `unitCatalogOf` call would bind a catalog under a different `inputHash` and print tokens
+ *  the decoder would then read as foreign. */
+function printFactsForUnit(corpus: TaskCorpus, unit: TaskUnit, catalog: ReferenceCatalog): unknown {
+  const material = unitFactMaterial(corpus, unit.taskIds);
+  if (material === null) return null;
+  return {
+    ...material,
+    refs: catalog.facts.map((entry) => ({ ref: entry.ref, source: entry.source, factId: entry.factId })),
+  };
+}
+
+// ── the GLOBAL prompt ─────────────────────────────────────────────────────────────────────
+
+export interface CompactSynthesisPromptInput {
+  corpus: TaskCorpus;
+  inputHash: string;
+  units: ReadonlyArray<SynthesisUnitInput>;
+  factInstructions?: readonly string[];
+}
+
+export function compactSynthesisPrompt(input: CompactSynthesisPromptInput): string {
+  const catalog = synthesisCatalogOf(input.corpus, input.inputHash);
+  const tasks = [...input.corpus.tasks].sort((a, b) => (a.taskId < b.taskId ? -1 : a.taskId > b.taskId ? 1 : 0));
+  const units = [...input.units]
+    .slice()
+    .sort((a, b) => (a.unitId < b.unitId ? -1 : a.unitId > b.unitId ? 1 : 0))
+    .map((unit) => ({ unitId: unit.unitId, taskRefs: unit.taskIds.map((taskId) => taskRefFor(catalog, taskId)), answer: unit.answer === null || unit.answer === undefined ? null : unit.answer }));
+  const facts = synthesisFactMaterial(input.corpus);
+  const header = {
+    prompt: COMPACT_PROMPT_VERSION,
+    pass: "task-synthesis",
+    answerSchema: COMPACT_SYNTHESIS_ANSWER_SCHEMA,
+    shardId: TASK_SYNTHESIS_SHARD_ID,
+    inputHash: input.inputHash,
+    workspaceScope: input.corpus.scope,
+    corpusDigest: corpusDigestOf(tasks.map(promptTaskOf), false, input.units, facts),
+    catalogDigest: catalog.digest,
+    catalog: catalogIndexOf(catalog),
+    units,
+    tasks: tasks.map((task) => ({
+      ref: taskRefFor(catalog, task.taskId),
+      taskId: task.taskId,
+      status: task.status,
+      labels: task.labels,
+      dependsOn: task.dependsOn,
+      goalAc: task.goalAc,
+      shape: task.shape,
+      recordHash: task.recordHash,
+      sections: catalog.sections
+        .filter((entry) => entry.taskId === task.taskId)
+        .map((entry) => ({ ref: entry.ref, heading: entry.heading, state: entry.state })),
+    })),
+    ...(facts ? { facts } : {}),
+  };
+  const answer = {
+    schema: COMPACT_SYNTHESIS_ANSWER_SCHEMA,
+    shardId: TASK_SYNTHESIS_SHARD_ID,
+    corpusDigest: "<echo the header's corpusDigest verbatim>",
+    catalogDigest: "<echo the header's catalogDigest verbatim>",
+    themes: [{
+      key: "<stable theme key>",
+      title: "<the theme's name>",
+      summary: "<one or two sentences>",
+      labels: ["<the cluster's labels; each must appear on at least one member>"],
+      members: [{ taskRef: "t<tag>-<nn>", labels: ["<that member's ORIGINAL labels for this theme>"] }],
+      basis: { kind: "label | dependency-edge | none", value: "<a label, or one edge written \"t…->t…\" / \"t…→t…\", or null>" },
+      evidence: ["s<tag>-<nn>"],
+    }],
+    relations: [{
+      kind: "<the ORIGINAL kind>",
+      direction: "forward | reverse | bidirectional | undirected",
+      from: "t<tag>-<nn> | <theme key>",
+      to: "t<tag>-<nn> | <theme key>",
+      labels: ["<source labels on the relation, may be empty>"],
+      note: "<what this relation means in your reading>",
+      evidence: ["s<tag>-<nn>", "s<tag>-<nn>"],
+    }],
+  };
+  return [
+    JSON.stringify(header, null, 2),
+    "",
+    "INSTRUCTIONS",
+    `SCOPE: this analysis reads the source family/families printed in the FACT FAMILIES block, plus \`task\`. A family this run did not collect has NO count at all — do not report any family as evaluated, evaluated-zero, or empty.`,
+    ...COMPACT_RULES.map((rule) => `- ${rule}`),
+    ...(input.factInstructions ?? []).map((rule) => `- ${rule}`),
+    "- This is the GLOBAL pass over the units listed above: a relation whose two endpoints sit in DIFFERENT units is exactly what this pass exists to record.",
+    "- Every relation a unit pass recorded must be carried here UNCHANGED — same kind, direction, from, to, note and evidence tokens. The global pass REDUCES the units; ⛔ it does not rewrite or drop their readings.",
+    "- Each theme names at least one label, and each of its members lists the frozen labels that put it there.",
+    "- If you group a theme by a label or a dependency edge, say so in `basis`; a theme grouped by nothing says `{\"kind\":\"none\",\"value\":null}`.",
+    "- A `dependency-edge` basis names ONE frozen edge, exactly two non-empty task REFS joined by ONE arrow: either ASCII `->` or the Unicode right arrow `→` (e.g. `t7f3a12-01->t7f3a12-02`). Any other spelling is a format error; an edge the frozen corpus does not carry is a false claim.",
+    "",
+    "ANSWER SHAPE (a description, not a schema; the codec is the authority):",
+    JSON.stringify(answer, null, 2),
+    "",
+  ].join("\n");
+}
+
+function taskRefFor(catalog: ReferenceCatalog, taskId: string): string | null {
+  const entry = catalog.tasks.find((candidate) => candidate.taskId === taskId);
+  return entry === undefined ? null : entry.ref;
+}
+
+// ── translation: compact payload → the legacy payload the SHIPPING codec judges ────────────
+
+type Json = Record<string, unknown>;
+
+/** The reply's declaration half, checked ONCE for both front-ends: the contract it names must be
+ *  THIS one. A v4 reply replayed into a v5 slot is `answer-contract-mismatch` — a different reading
+ *  from 「the shape is wrong」, because the reply is internally consistent, just for another request. */
+function checkDeclaration(
+  payload: Json,
+  schema: string,
+  expectedShardId: string,
+  expectedUnitId: string | null,
+  catalog: ReferenceCatalog,
+  subject: string,
+): AnalyzerRefusal | null {
+  if (payload.schema !== schema) {
+    return refuseAnalyzer(
+      "answer-contract-mismatch",
+      expectedShardId,
+      `the reply declares schema ${JSON.stringify(payload.schema)} but shard ${JSON.stringify(expectedShardId)} was asked under ${JSON.stringify(schema)} — a reply produced for another answer contract cannot be replayed as this run's answer`,
+    );
+  }
+  if (payload.shardId !== expectedShardId) {
+    return refuseAnalyzer(
+      "answer-wrong-shard",
+      expectedShardId,
+      `the reply answers shard ${JSON.stringify(payload.shardId)} — a recording for another shard is not this shard's answer`,
+    );
+  }
+  if (expectedUnitId !== null && payload.unitId !== expectedUnitId) {
+    return refuseAnalyzer("answer-wrong-shard", expectedShardId, `the reply names unit ${JSON.stringify(payload.unitId)} but this shard is ${JSON.stringify(expectedUnitId)}`);
+  }
+  if (payload.catalogDigest !== catalog.digest) {
+    return refuseAnalyzer(
+      "answer-catalog-drift",
+      expectedShardId,
+      `the reply echoes catalogDigest ${JSON.stringify(payload.catalogDigest)} but this shard's catalog is ${catalog.digest.slice(0, 12)}… — the reply answers a catalog this run does not hold`,
+    );
+  }
+  void subject;
+  return null;
+}
+
+/** Resolve ONE task token to the task id it binds, or refuse by name. */
+function taskIdOfRef(
+  catalog: ReferenceCatalog,
+  ref: unknown,
+  subject: string,
+  shardId: string,
+): AnalyzerOk<string> | AnalyzerRefusal {
+  const resolved = resolveReference(catalog, ref, { shardId, echoedDigest: null, subject });
+  if (isAnalyzerRefusal(resolved)) return resolved;
+  if (resolved.value.kind !== "task") {
+    return refuseAnalyzer("answer-unknown-ref", subject, `reference ${JSON.stringify(ref)} binds a ${resolved.value.kind}, but a task token (\`t…\`) is required here`);
+  }
+  return { ok: true, value: resolved.value.taskId };
+}
+
+/** Resolve ONE section token into the v4 reference object the shipping codec verifies. The span and
+ *  hash come from the CATALOG, but `verifySectionEntry` re-derives them against the corpus in hand
+ *  first — so a mapping modified after the prompt was printed cannot smuggle a citation through. */
+function legacyRefOfToken(
+  catalog: ReferenceCatalog,
+  corpus: TaskCorpus,
+  ref: unknown,
+  subject: string,
+  shardId: string,
+): AnalyzerOk<{ taskId: string; section: string; excerptHash: string }> | AnalyzerRefusal {
+  const resolved = resolveReference(catalog, ref, { shardId, echoedDigest: null, subject });
+  if (isAnalyzerRefusal(resolved)) return resolved;
+  if (resolved.value.kind !== "section") {
+    return refuseAnalyzer("answer-unknown-ref", subject, `reference ${JSON.stringify(ref)} binds a ${resolved.value.kind}, but an evidence token (\`s…\`) is required here`);
+  }
+  const entry = resolved.value as CatalogSectionEntry;
+  const verified = verifySectionEntry(entry, corpus, subject);
+  if (isAnalyzerRefusal(verified)) return verified;
+  return { ok: true, value: { taskId: entry.taskId, section: entry.heading, excerptHash: entry.excerptHash } };
+}
+
+/** Resolve an evidence ARRAY. ⛔ No repair, no de-duplication, no filtering: the v4 judge decides how
+ *  many references a slot needs and whether they cite distinct sides — this layer only says WHICH
+ *  frozen spans the tokens name. */
+function legacyEvidenceOfTokens(
+  catalog: ReferenceCatalog,
+  corpus: TaskCorpus,
+  value: unknown,
+  subject: string,
+  shardId: string,
+): AnalyzerOk<Array<{ taskId: string; section: string; excerptHash: string }>> | AnalyzerRefusal {
+  if (!Array.isArray(value)) {
+    return refuseAnalyzer("answer-shape-invalid", subject, "evidence must be an array of catalog tokens (e.g. [\"s7f3a12-03\"])");
+  }
+  const out: Array<{ taskId: string; section: string; excerptHash: string }> = [];
+  for (const [index, raw] of value.entries()) {
+    const resolved = legacyRefOfToken(catalog, corpus, raw, `${subject}[${index}]`, shardId);
+    if (isAnalyzerRefusal(resolved)) return resolved;
+    out.push(resolved.value);
+  }
+  return { ok: true, value: out };
+}
+
+function translateDevelopment(
+  catalog: ReferenceCatalog,
+  corpus: TaskCorpus,
+  value: unknown,
+  subject: string,
+  shardId: string,
+): AnalyzerOk<unknown> | AnalyzerRefusal {
+  if (value === undefined || value === null) return { ok: true, value: null };
+  if (!isPlainRecord(value)) return { ok: true, value };
+  // ⛔ The NESTING is the legacy judge's business, not this layer's. A compact reply that put the
+  // evidence one level too high is left as it is, so the SAME `answer-shape-invalid` the v4 codec
+  // produces for that mistake is the verdict — not a second opinion invented here.
+  if (!("evidence" in value)) return { ok: true, value };
+  const evidence = legacyEvidenceOfTokens(catalog, corpus, value.evidence, `${subject}.evidence`, shardId);
+  if (isAnalyzerRefusal(evidence)) return evidence;
+  return { ok: true, value: { ...value, evidence: evidence.value } };
+}
+
+function translateRelation(
+  catalog: ReferenceCatalog,
+  corpus: TaskCorpus,
+  raw: unknown,
+  subject: string,
+  shardId: string,
+): AnalyzerOk<unknown> | AnalyzerRefusal {
+  if (!isPlainRecord(raw)) return { ok: true, value: raw };
+  const out: Json = { ...raw };
+  for (const side of ["from", "to"] as const) {
+    const value = raw[side];
+    if (typeof value !== "string") continue;
+    if (value.trim().startsWith("t")) {
+      const resolved = taskIdOfRef(catalog, value, `${subject}.${side}`, shardId);
+      if (isAnalyzerRefusal(resolved)) return resolved;
+      out[side] = resolved.value;
+    }
+    // A NON-`t` endpoint is left untouched: in the global pass an endpoint may be a THEME KEY the
+    // reply itself minted, and whether that theme exists is the v4 judge's `answer-unknown-endpoint`.
+  }
+  if ("evidence" in raw) {
+    const evidence = legacyEvidenceOfTokens(catalog, corpus, raw.evidence, `${subject}.evidence`, shardId);
+    if (isAnalyzerRefusal(evidence)) return evidence;
+    out.evidence = evidence.value;
+  }
+  return { ok: true, value: out };
+}
+
+function relationArrayOf(
+  catalog: ReferenceCatalog,
+  corpus: TaskCorpus,
+  value: unknown,
+  subject: string,
+  shardId: string,
+): AnalyzerOk<unknown> | AnalyzerRefusal {
+  if (value === undefined || value === null) return { ok: true, value };
+  if (!Array.isArray(value)) return { ok: true, value };
+  const out: unknown[] = [];
+  for (const [index, raw] of value.entries()) {
+    const translated = translateRelation(catalog, corpus, raw, `${subject}[${index}]`, shardId);
+    if (isAnalyzerRefusal(translated)) return translated;
+    out.push(translated.value);
+  }
+  return { ok: true, value: out };
+}
+
+/**
+ * Translate ONE compact MAP payload into the v4 payload the shipping codec judges.
+ *
+ * ⛔ It refuses ONLY on reference resolution. Every other property of the reply — its fields, its
+ * counts, its labels, its relations — passes through untouched so that the verdict is the shipping
+ * decoder's, computed on the SAME material it would have computed on a v4 reply.
+ */
+export function translateCompactUnitPayload(
+  payload: Json,
+  input: { shardId: string; unit: TaskUnit; corpus: TaskCorpus; catalog: ReferenceCatalog },
+): AnalyzerOk<Json> | AnalyzerRefusal {
+  const declaration = checkDeclaration(
+    payload,
+    COMPACT_UNIT_ANSWER_SCHEMA,
+    input.shardId,
+    input.unit.unitId,
+    input.catalog,
+    input.shardId,
+  );
+  if (declaration !== null) return declaration;
+  const out: Json = {
+    schema: TASK_UNIT_ANSWER_SCHEMA,
+    shardId: payload.shardId,
+    unitId: payload.unitId,
+    corpusDigest: payload.corpusDigest,
+  };
+  if (!Array.isArray(payload.tasks)) {
+    // Left to the judge: it names `answer-shape-invalid` for a non-array `tasks` and this layer must
+    // not pre-empt a verdict it does not own.
+    out.tasks = payload.tasks;
+    out.relations = payload.relations;
+    return { ok: true, value: out };
+  }
+  const tasks: unknown[] = [];
+  for (const [index, raw] of payload.tasks.entries()) {
+    const at = `unit.tasks[${index}]`;
+    if (!isPlainRecord(raw)) {
+      tasks.push(raw);
+      continue;
+    }
+    const taskId = taskIdOfRef(input.catalog, raw.taskRef, `${at}.taskRef`, input.shardId);
+    if (isAnalyzerRefusal(taskId)) return taskId;
+    const development = translateDevelopment(input.catalog, input.corpus, raw.development, `${at}.development`, input.shardId);
+    if (isAnalyzerRefusal(development)) return development;
+    let openItems: unknown = raw.openItems;
+    if (Array.isArray(raw.openItems)) {
+      const translatedItems: unknown[] = [];
+      for (const [itemIndex, item] of raw.openItems.entries()) {
+        if (!isPlainRecord(item)) {
+          translatedItems.push(item);
+          continue;
+        }
+        const evidence = "evidence" in item
+          ? legacyEvidenceOfTokens(input.catalog, input.corpus, item.evidence, `${at}.openItems[${itemIndex}].evidence`, input.shardId)
+          : { ok: true as const, value: undefined };
+        if (isAnalyzerRefusal(evidence)) return evidence;
+        translatedItems.push(evidence.value === undefined ? { ...item } : { ...item, evidence: evidence.value });
+      }
+      openItems = translatedItems;
+    }
+    tasks.push({
+      taskId: taskId.value,
+      themeKeys: raw.themeKeys,
+      claimedStatus: raw.claimedStatus,
+      development: development.value,
+      openItems,
+    });
+  }
+  const relations = relationArrayOf(input.catalog, input.corpus, payload.relations, "unit.relations", input.shardId);
+  if (isAnalyzerRefusal(relations)) return relations;
+  out.tasks = tasks;
+  out.relations = relations.value;
+  return { ok: true, value: out };
+}
+
+/** Translate ONE compact GLOBAL payload into the v4 payload the shipping reduce judges. */
+export function translateCompactSynthesisPayload(
+  payload: Json,
+  input: { shardId: string; corpus: TaskCorpus; catalog: ReferenceCatalog },
+): AnalyzerOk<Json> | AnalyzerRefusal {
+  const declaration = checkDeclaration(
+    payload,
+    COMPACT_SYNTHESIS_ANSWER_SCHEMA,
+    input.shardId,
+    null,
+    input.catalog,
+    input.shardId,
+  );
+  if (declaration !== null) return declaration;
+  const out: Json = {
+    schema: TASK_SYNTHESIS_ANSWER_SCHEMA,
+    shardId: payload.shardId,
+    corpusDigest: payload.corpusDigest,
+  };
+  // ⛔ `coverage` is passed through VERBATIM: whether a claimed count is fabricated is the shipping
+  // `answer-fabricated-coverage` check's verdict, computed against the corpus.
+  if ("coverage" in payload) out.coverage = payload.coverage;
+  if (!Array.isArray(payload.themes)) {
+    out.themes = payload.themes;
+    out.relations = payload.relations;
+    return { ok: true, value: out };
+  }
+  const themes: unknown[] = [];
+  for (const [index, raw] of payload.themes.entries()) {
+    const at = `synthesis.themes[${index}]`;
+    if (!isPlainRecord(raw)) {
+      themes.push(raw);
+      continue;
+    }
+    let members: unknown = raw.members;
+    if (Array.isArray(raw.members)) {
+      const built: unknown[] = [];
+      for (const member of raw.members) {
+        if (!isPlainRecord(member) || !("taskRef" in member)) {
+          // Left to the shipping judge: a member with no task id is ITS reading, not ours.
+          built.push(member);
+          continue;
+        }
+        const resolved = taskIdOfRef(input.catalog, member.taskRef, `${at}.members`, input.shardId);
+        if (isAnalyzerRefusal(resolved)) return resolved;
+        const copy: Json = { ...member };
+        delete copy.taskRef;
+        copy.taskId = resolved.value;
+        built.push(copy);
+      }
+      members = built;
+    }
+    // A `dependency-edge` basis names one edge. The SPELLING is judged by the shipping parser (so
+    // `answer-edge-syntax-invalid` stays the shipping reading); only the ENDPOINTS are translated.
+    let basis: unknown = raw.basis;
+    if (isPlainRecord(raw.basis) && raw.basis.kind === "dependency-edge" && typeof raw.basis.value === "string") {
+      const parsed = parseDependencyEdge(raw.basis.value);
+      if (isAnalyzerRefusal(parsed)) return parsed;
+      const from = taskIdOfRef(input.catalog, parsed.value.from, `${at}.basis.value`, input.shardId);
+      if (isAnalyzerRefusal(from)) return from;
+      const to = taskIdOfRef(input.catalog, parsed.value.to, `${at}.basis.value`, input.shardId);
+      if (isAnalyzerRefusal(to)) return to;
+      basis = { ...raw.basis, value: `${from.value}->${to.value}` };
+    }
+    const evidence = "evidence" in raw
+      ? legacyEvidenceOfTokens(input.catalog, input.corpus, raw.evidence, `${at}.evidence`, input.shardId)
+      : { ok: true as const, value: undefined };
+    if (isAnalyzerRefusal(evidence)) return evidence;
+    themes.push({
+      key: raw.key,
+      title: raw.title,
+      summary: raw.summary,
+      labels: raw.labels,
+      members,
+      basis,
+      evidence: evidence.value === undefined ? raw.evidence : evidence.value,
+    });
+  }
+  const relations = relationArrayOf(input.catalog, input.corpus, payload.relations, "synthesis.relations", input.shardId);
+  if (isAnalyzerRefusal(relations)) return relations;
+  out.themes = themes;
+  out.relations = relations.value;
+  return { ok: true, value: out };
+}
+
+// ── the decoders: parse → translate → the SHIPPING judge ──────────────────────────────────
+
+export interface CompactUnitDecodeInput {
+  shardId: string;
+  unit: TaskUnit;
+  corpus: TaskCorpus;
+  catalog: ReferenceCatalog | null | undefined;
+  text: string | null | undefined;
+}
+
+export function decodeCompactUnitAnswer(input: CompactUnitDecodeInput): AnalyzerOk<DecodedUnitAnswer> | AnalyzerRefusal {
+  const parsed = parseReply(input.text);
+  if (isAnalyzerRefusal(parsed)) return parsed;
+  if (input.catalog === null || input.catalog === undefined) {
+    return refuseAnalyzer(
+      "answer-catalog-absent",
+      input.shardId,
+      "no reference catalog was supplied — a compact answer cites tokens, so a decode without the catalog cannot be evaluated (⛔ not 「no citations」)",
+    );
+  }
+  const translated = translateCompactUnitPayload(parsed.value, {
+    shardId: input.shardId,
+    unit: input.unit,
+    corpus: input.corpus,
+    catalog: input.catalog,
+  });
+  if (isAnalyzerRefusal(translated)) return translated;
+  return decodeUnitAnswer({ shardId: input.shardId, unit: input.unit, corpus: input.corpus, text: JSON.stringify(translated.value) });
+}
+
+export interface CompactSynthesisDecodeInput {
+  shardId: string;
+  corpus: TaskCorpus;
+  catalog: ReferenceCatalog | null | undefined;
+  units: ReadonlyArray<SynthesisUnitInput>;
+  text: string | null | undefined;
+}
+
+export function decodeCompactSynthesisAnswer(input: CompactSynthesisDecodeInput): AnalyzerOk<DecodedSynthesisAnswer> | AnalyzerRefusal {
+  const parsed = parseReply(input.text);
+  if (isAnalyzerRefusal(parsed)) return parsed;
+  if (input.catalog === null || input.catalog === undefined) {
+    return refuseAnalyzer(
+      "answer-catalog-absent",
+      input.shardId,
+      "no reference catalog was supplied — a compact answer cites tokens, so a decode without the catalog cannot be evaluated (⛔ not 「no citations」)",
+    );
+  }
+  const translated = translateCompactSynthesisPayload(parsed.value, {
+    shardId: input.shardId,
+    corpus: input.corpus,
+    catalog: input.catalog,
+  });
+  if (isAnalyzerRefusal(translated)) return translated;
+  return decodeSynthesisAnswer({ shardId: input.shardId, corpus: input.corpus, units: input.units, text: JSON.stringify(translated.value) });
+}
+
+// ── semantic equivalence of two reports (⛔ never a hash comparison) ───────────────────────
+
+/**
+ * The canonical SEMANTIC projection of a published DOMAIN report.
+ *
+ * `identity` and `analysis` are deliberately NOT projected: they name WHICH producer answered, and a
+ * v4 producer and a v5 producer are supposed to differ there. What must NOT differ is the meaning —
+ * so the projection carries the five typed collections (taskSemantics / themes / relations /
+ * developments / openItems), the coverage readings, and the mechanical comparison, each with its
+ * items sorted by their own stable id and each evidence span reduced to (locator, span, excerptHash).
+ * A report HASH would answer a different question: two reports can share every reading and differ in
+ * when they were produced.
+ */
+export function domainSemanticsProjection(report: unknown): unknown {
+  const doc = isPlainRecord(report) ? report : {};
+  const collection = (value: unknown, key: string): unknown => {
+    if (!isPlainRecord(value)) return value;
+    const items = Array.isArray(value.items) ? value.items.map((item) => normalizeSemanticItem(item)) : [];
+    items.sort((a, b) => (canonicalJson(a) < canonicalJson(b) ? -1 : canonicalJson(a) > canonicalJson(b) ? 1 : 0));
+    return {
+      state: value.state,
+      reason: value.reason ?? null,
+      omitted: value.omitted ?? null,
+      [key]: items,
+    };
+  };
+  return {
+    taskSemantics: collection(doc.taskSemantics, "items"),
+    themes: collection(doc.themes, "items"),
+    relations: collection(doc.relations, "items"),
+    developments: collection(doc.developments, "items"),
+    openItems: collection(doc.openItems, "items"),
+    coverage: Array.isArray(doc.coverage) ? doc.coverage.map((entry) => normalizeSemanticItem(entry)) : doc.coverage,
+    comparison: normalizeSemanticItem(doc.comparison),
+  };
+}
+
+/** The fields every report item has that are PRODUCER bookkeeping, not meaning. */
+const NON_SEMANTIC_KEYS = new Set(["observedAt", "provenance", "evidenceType", "extractedAt", "analysisId", "reportHash"]);
+
+function normalizeSemanticItem(item: unknown): unknown {
+  if (Array.isArray(item)) return item.map((entry) => normalizeSemanticItem(entry));
+  if (!isPlainRecord(item)) return item;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(item)) {
+    if (NON_SEMANTIC_KEYS.has(key)) continue;
+    if (key === "locator" && isPlainRecord(value)) {
+      // The workspace path a run happened in is not a reading (the v4 codec drops it for the same
+      // reason when it builds a prompt digest).
+      const locator: Record<string, unknown> = {};
+      for (const [locatorKey, locatorValue] of Object.entries(value)) {
+        if (locatorKey === "workspaceScope") continue;
+        locator[locatorKey] = locatorValue;
+      }
+      out.locator = locator;
+      continue;
+    }
+    out[key] = normalizeSemanticItem(value);
+  }
+  return out;
+}
+
+export interface SemanticComparison {
+  equal: boolean;
+  /** The paths whose projected values differ, most-significant first. Empty ⇔ equal. */
+  differences: string[];
+}
+
+function diffPaths(left: unknown, right: unknown, at: string, out: string[]): void {
+  if (out.length >= 24) return;
+  if (left === right) return;
+  const leftJson = canonicalJson(left);
+  const rightJson = canonicalJson(right);
+  if (leftJson === rightJson) return;
+  if (isPlainRecord(left) && isPlainRecord(right)) {
+    const keys = [...new Set([...Object.keys(left), ...Object.keys(right)])].sort();
+    for (const key of keys) diffPaths(left[key], right[key], at === "" ? key : `${at}.${key}`, out);
+    return;
+  }
+  if (Array.isArray(left) && Array.isArray(right)) {
+    if (left.length !== right.length) {
+      out.push(`${at || "<root>"} (length ${left.length} vs ${right.length})`);
+      return;
+    }
+    for (let index = 0; index < left.length; index += 1) diffPaths(left[index], right[index], `${at}[${index}]`, out);
+    return;
+  }
+  out.push(at === "" ? "<root>" : at);
+}
+
+/** Compare two reports' DOMAIN SEMANTICS. ⛔ Not their hashes, not their identity, not their times. */
+export function compareDomainSemantics(left: unknown, right: unknown): SemanticComparison {
+  const differences: string[] = [];
+  diffPaths(domainSemanticsProjection(left), domainSemanticsProjection(right), "", differences);
+  return { equal: differences.length === 0, differences };
+}
+
+export { isAnalyzerRefusal };

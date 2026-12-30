@@ -66,6 +66,7 @@ import {
   corpusDigestOf,
   synthesisFactMaterial,
   unitFactMaterial,
+  type CorpusSection,
   type CorpusTask,
   type SynthesisUnitInput,
   type TaskCorpus,
@@ -211,8 +212,12 @@ function parseWhole(text: string): { state: "ok"; value: unknown } | { state: "e
 
 /** A parse failure split into the readings a caller must be able to tell apart: a CUT-OFF reply, a
  *  reply that carries a valid JSON value which is NOT an object (a list-wrapped answer), a reply that
- *  carries MORE THAN ONE document, and text that is simply not JSON. */
-function parseReply(text: unknown): AnalyzerOk<Record<string, unknown>> | AnalyzerRefusal {
+ *  carries MORE THAN ONE document, and text that is simply not JSON.
+ *
+ *  EXPORTED for the COMPACT protocol (`compact-answer.ts`): 「the bytes are not a JSON object」 must be
+ *  read the SAME way whichever answer contract the reply declares. A second parser beside this one
+ *  would let a truncated compact reply be reported as something other than `answer-truncated`. */
+export function parseReply(text: unknown): AnalyzerOk<Record<string, unknown>> | AnalyzerRefusal {
   if (typeof text !== "string" || text.trim() === "") {
     return refuseAnalyzer("answer-absent", "task-reply", "the reply carries no text — nothing was recorded for this shard");
   }
@@ -327,6 +332,37 @@ function readRef(value: unknown, subject: string, index: number): AnalyzerOk<Ref
   };
 }
 
+/**
+ * Build the typed `EvidenceRef` for ONE verified frozen section. ⛔ EXPORTED so the COMPACT protocol
+ * cites through the SAME builder: a v4 reply (`{taskId, section, excerptHash}`) and a v5 reply
+ * (`"s7f3a12-03"`) that name the same section must decode to BYTE-IDENTICAL spans. Two builders
+ * would make 「the short id reconstructs the exact original span/hash」 a claim about two functions
+ * agreeing, which is exactly the kind of equality that stops being true silently.
+ */
+export function evidenceRefOfSection(
+  corpus: TaskCorpus,
+  taskId: string,
+  section: CorpusSection,
+  selector: string,
+  index: number,
+): EvidenceRef {
+  const frozenHash = section.excerptHash as string;
+  return {
+    evidenceId: `ev:${taskId}:${selector}#${index}`,
+    locator: { workspaceScope: corpus.scope, source: "task", ref: taskId, selector },
+    spans: [
+      {
+        start: typeof section.start === "number" ? section.start : 0,
+        end: typeof section.end === "number" ? section.end : 0,
+        rawHash: frozenHash,
+        excerpt: typeof section.excerpt === "string" ? section.excerpt : "",
+        excerptHash: frozenHash,
+      },
+    ],
+    observedAt: corpus.observedAt,
+  };
+}
+
 function resolveRef(value: unknown, subject: string, index: number, corpus: TaskCorpus): AnalyzerOk<EvidenceRef> | AnalyzerRefusal {
   const read = readRef(value, subject, index);
   if (isAnalyzerRefusal(read)) return read;
@@ -370,23 +406,7 @@ function resolveRef(value: unknown, subject: string, index: number, corpus: Task
       `excerptHash ${JSON.stringify(ref.excerptHash)} is neither the frozen excerpt hash (${frozenHash.slice(0, 12)}…) nor the section's canonical content hash (${String(canonical).slice(0, 12)}…) of ${JSON.stringify(ref.section)} — a cited excerpt must hash the bytes it points at`,
     );
   }
-  return {
-    ok: true,
-    value: {
-      evidenceId: `ev:${ref.taskId}:${ref.section}#${index}`,
-      locator: { workspaceScope: corpus.scope, source: "task", ref: ref.taskId, selector: ref.section },
-      spans: [
-        {
-          start: typeof section.start === "number" ? section.start : 0,
-          end: typeof section.end === "number" ? section.end : 0,
-          rawHash: frozenHash,
-          excerpt: typeof section.excerpt === "string" ? section.excerpt : "",
-          excerptHash: frozenHash,
-        },
-      ],
-      observedAt: corpus.observedAt,
-    },
-  };
+  return { ok: true, value: evidenceRefOfSection(corpus, ref.taskId, section, ref.section, index) };
 }
 
 function resolveEvidenceList(
