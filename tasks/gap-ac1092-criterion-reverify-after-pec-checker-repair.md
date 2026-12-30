@@ -194,6 +194,8 @@ $ git diff --name-only develop...HEAD -- scripts packages plugin | wc -l
 
 - tasks/gap-ac1092-criterion-reverify-after-pec-checker-repair.md
 - .quay/ac1092-verify/criterion.txt
+- .quay/ac1092-verify/instruments_2026-12-30.txt
+- .quay/ac1092-verify/criterion_red_2026-12-29.txt
 
 ## Blocker
 
@@ -335,10 +337,18 @@ ok 14 - target-missing: one stale constant is reported as target-missing (with t
 ```
 $ git status --porcelain -- tasks .quay/ac1092-verify
 ?? .quay/ac1092-verify/
- M tasks/gap-ac1092-criterion-reverify-after-pec-checker-repair.md     ← 本任务自身的 ABI 写入
+
+$ git log -1 --format='%h %s' -- tasks/gap-ac1092-criterion-reverify-after-pec-checker-repair.md
+34cae60f0 tasks: gap-ac1092-criterion-reverify-after-pec-checker-repair task_write by cli:2754121
+
 $ git diff --stat -- scripts packages plugin
 （空输出：0 files changed）
+
+$ git check-ignore -v .quay/ac1092-verify/criterion.txt || echo NOT-IGNORED
+NOT-IGNORED
 ```
+
+`tasks/` 在复验结束时是**干净**的：本任务体的改动已由 Provider ABI 提交（`34cae60f0`），故 `git status --porcelain -- tasks` 无输出；未提交的只有 `.quay/ac1092-verify/` 下的三个证据文件（未被 `.gitignore` 忽略）。原来的这一小节写着 ` M tasks/…`，那行**从未被实测到**（写入前 tasks/ 是干净的、写入后被 ABI 提交掉），属取证不实，本条即其更正。
 
 ### 读数 6 — criterion 前后两读（DoD 第 3 条）
 
