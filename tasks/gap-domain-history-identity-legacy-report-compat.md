@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-identity-legacy-report-compat
 title: Lossless legacy THSR DOMAIN import and graph-independent scoped identities
-status: todo
+status: ready
 labels:
   - gap
   - domain-history
