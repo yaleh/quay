@@ -100,7 +100,10 @@ goal 级 draft 裁定（`goal write <id> --status draft --subject-goal GOAL-927`
 
 ## Evidence
 
-分支持久面：`task/gap-ac1114-exhausted-deadend-files-no-carrier` 上 4 个提交（`ab35e374f` 实现 / `d3e3b5bfc` 停机重观测 + ROUND_UNITS / `ac8ee9189` exists-先于-违反臂 / `79cd3a5e7` merge develop 冲突语义解）。`git diff goal/GOAL-927...HEAD --stat` ⇒ `4 files changed, 662 insertions(+), 11 deletions(-)`（`packages/quay/src/core/goal-store.ts` 的合并改动在 merge 提交里，按 anti-drift 的两行基读法不计入任务自有文件）。
+分支持久面：`task/gap-ac1114-exhausted-deadend-files-no-carrier` 上 4 个提交（`ab35e374f` 实现 / `d3e3b5bfc` 停机重观测 + ROUND_UNITS / `ac8ee9189` exists-先于-违反臂 / `79cd3a5e7` merge develop 冲突语义解）。
+
+**任务自有文件**（anti-drift 的「两行基」读法：`git log --name-only --format= HEAD --not goal/GOAL-927 develop`）⇒ 4 个：`plugin/scripts/goal-driver.ts`、`plugin/scripts/meta-driver.ts`、`plugin/test/goal-gap-filing-dedup-deadend.test.mjs`、`plugin/test/meta-driver-human-call-dedup.test.mjs`；其合并量 = `4 files changed, 662 insertions(+), 11 deletions(-)`。
+⚠️ ⛔ 不要用 `git diff goal/GOAL-927...HEAD --stat` 读这个数：merge develop **之后**它含整段 catch-up（实测 `119 files changed, 31466 insertions(+), 505 deletions(-)`），那 119 个文件属 develop 而非本任务——anti-drift 因此打印 `BASELINE: … goal line behind the landing baseline 'develop' (304 commit(s) behind …)` 并改判「任务自有提交」。（`packages/quay/src/core/goal-store.ts` 的冲突解在 merge 提交里，按同一读法也不计入任务自有文件。）
 
 ### AC1 纯函数六臂
 
@@ -131,7 +134,7 @@ $ cd /data/home/yale/work/quay && node --no-warnings --experimental-strip-types 
 fact.name=goal-ring  fact.state=verified  spawned=0  llm_invoked=false
 phases: criteria=607432ms achievedFailing=513995ms flips=185088ms standingRecheck=111594ms … deadEndCarriers=321ms
 ```
-该轮 fact（`.quay/ac1114-a c3/round.json`，本轮 14 条 `exhausted` 死局的逐条处置；`1 filed / 1 exists / 12 skip-not-violated`）：
+该轮 fact（`.quay/ac1114-ac3/round.json`；本轮 14 条 `exhausted` 死局的逐条处置 = `1 filed / 1 exists / 12 skip-not-violated`）：
 ```
 {"ac":"AC-1072","goal":"GOAL-927","state":"filed",
  "taskId":"gap-meta-call-deadend-ac-1072-goal-927","carrierKind":"task",
@@ -170,7 +173,7 @@ criterion stdout: {"rounds":8,"need":6,"starved":0}   exit=0
 
 ### AC5 幂等（第二轮不重复立案）
 
-第二轮同一条命令（`.quay/ac1114-a c3/round2.json`），`filing_deadend_carriers` 的 AC-1072 条目：
+第二轮同一条命令（`.quay/ac1114-ac3/round2.json`），`filing_deadend_carriers` 的 AC-1072 条目：
 ```
 {"ac":"AC-1072","goal":"GOAL-927","state":"exists",
  "taskId":"gap-meta-call-deadend-ac-1072-goal-927","carrierKind":"task",
