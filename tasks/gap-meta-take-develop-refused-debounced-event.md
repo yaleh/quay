@@ -98,6 +98,19 @@ $ node --test plugin/test/driver-filters.test.mjs                          ⇒ 1
 
 `SEMANTIC_TERMINAL_EVENTS` 仍是 5 个（pin 测试未改），退役名**没有**被加回写侧闭集。
 
+**E8 · 收尾链（与 driver fan-in 同一批入口，逐条读数）**
+
+```
+goal gate AC-1115 --store --dry-run        ⇒ verdict pass / EXIT 0（merge 之后再跑一次，仍绿）
+registry-bare-filename-scan --check        ⇒ PASS … none in dead set (after=15)  EXIT 0
+scripts/test.sh --for-task <task> --allow-thin
+   首跑 EXIT 3 = PREBUILT_DIST_MISSING（worktree 无预构建产物）⇒ 用 fan-in 的同一入口
+   ensurePrebuiltDist（worker-fan-in.ts）产出 dist（{"ok":true,"source":"fresh-build","buildDistMs":683}）后复跑
+   ⇒ GATE_EXIT=0，ℹ tests 32 / pass 32 / fail 0（test-selection-thin：0/2 Touches 解析到测试，已是 --allow-thin 的既定形态）
+worker-driver --verify-run                 ⇒ {"classification":"green","exitCode":0,"mustFix":[]}
+anti-drift-touches-check --merge-target goal/GOAL-927 ⇒ ANTI-DRIFT OK（1 actual file，全部在声明面内）
+```
+
 ## ADR-007 暗轴记录
 
 - L_D import-graph-check: files=876 edges=2910 valueEdges=2648 typeEdges=262 valueSccs=0 typeSccs=0 reverseEdges=0
