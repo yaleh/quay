@@ -15,6 +15,15 @@ import { readLatest } from "./run-store/latest-pointer.ts";
 import type { ContractVersions, TokenReading } from "./run-store/types.ts";
 import { notEvaluatedGoalStates, readGoalCarrier, readGoalStates } from "./report-goal-carrier.ts";
 import type { GoalCarrierStates } from "./report-goal-carrier.ts";
+import { readAnalyzerArtifact } from "./report-run-store.ts";
+import { readAnalyzerLatest } from "./run-store/latest-pointer.ts";
+import { domainSnapshotFrozenSource, readDomainSnapshot } from "./report-service.ts";
+import { validateDomainArtifact, buildDomainFrozenInput } from "../semantic/domain-history/analyzer.ts";
+import {
+  frozenEvidenceSourceOf,
+  type FrozenEvidenceSource,
+} from "../semantic/domain-history/query.ts";
+import type { DomainHistoryReport } from "../semantic/domain-history/contract.ts";
 
 // ── readings: status / show / latest / validate ──────────────────────────────────────────────
 
@@ -302,4 +311,187 @@ export function validateReport(root: string, options: { runId?: string | null; c
     goalStates: readGoalStates(root, id, read.report),
     reason,
   };
+}
+
+// ── THE SNAPSHOT-BOUND DOMAIN READER (GOAL-932 / AC-1107) ──────────────────────────────────
+//
+// A domain report is an IMMUTABLE document; its EVIDENCE is only meaningful against the frozen
+// input it was generated from. This reader is the ONE place that joins the two, and it joins them
+// by CONTENT ADDRESS rather than by trust:
+//
+//   1. the run manifest's `analyzer.frozenInput.inputHash` must equal the report's
+//      `identity.sourceHash` — a report that does not belong to the run it sits under is REFUSED
+//      (`analyser-binding-mismatch`), never served;
+//   2. the approved domain snapshot the manifest names must RE-DERIVE that same address here, from
+//      its own rows (`buildDomainFrozenInput`) — so a snapshot that was swapped, re-frozen from
+//      the current worktree, or hand-edited after the run cannot be handed to an evidence read.
+//
+// ⛔ The live tasks directory is NEVER consulted. That is the whole point: 「来源现在已经改了」 is
+// a freshness fact about the worktree, while the report's evidence is a fact about the FROZEN
+// input, and substituting today's bytes for it would silently rewrite history.
+//
+// Two derived addresses are accepted because TWO adapters can bind one snapshot: the reference
+// adapter folds only the rows (`buildDomainFrozenInput(source)`), the task-only generator folds the
+// frozen FACT families too (`+ factRows`, `task-analyzer.ts`). Both derive from the SAME artifact,
+// so accepting either is not a weakening — the reading says which one matched (`factsFolded`).
+
+export interface DomainReportBinding {
+  /** `bound` is the only state that yields a frozen source. `absent`/`unreadable` name WHY no
+   *  snapshot could be read; `mismatch` means one was read and does NOT re-derive; `unverifiable`
+   *  means the join could not be attempted at all (no manifest/snapshot id). */
+  state: "bound" | "absent" | "unreadable" | "mismatch" | "unverifiable";
+  snapshotId: string | null;
+  reportSourceHash: string | null;
+  manifestInputHash: string | null;
+  recomputedInputHash: string | null;
+  factsFolded: boolean | null;
+  reason: string | null;
+}
+
+export interface BoundDomainReportDocument {
+  command: "report show";
+  schema: "quay-report-domain-binding/v1";
+  kind: string;
+  state: "ok" | "absent" | "not-ready" | "unreadable" | "mismatch";
+  evaluated: boolean;
+  runId: string;
+  report: DomainHistoryReport | null;
+  /** Present ⇔ `binding.state === "bound"`. ⛔ Never a fallback to the live store. */
+  frozen: FrozenEvidenceSource | null;
+  binding: DomainReportBinding;
+  pointer: { runId: string; reportId: string } | null;
+  reason: string | null;
+}
+
+function unbound(
+  state: BoundDomainReportDocument["state"],
+  runId: string,
+  binding: DomainReportBinding,
+  reason: string,
+  extras: { report?: DomainHistoryReport | null; pointer?: BoundDomainReportDocument["pointer"] } = {},
+): BoundDomainReportDocument {
+  return {
+    command: "report show",
+    schema: "quay-report-domain-binding/v1",
+    kind: "domain-history",
+    state,
+    evaluated: false,
+    runId,
+    report: extras.report ?? null,
+    frozen: null,
+    binding,
+    pointer: extras.pointer ?? null,
+    reason,
+  };
+}
+
+/** Read ONE published domain report together with the frozen input it is bound to. */
+export function readBoundDomainReport(
+  root: string,
+  options: { runId?: string | null; kind?: string } = {},
+): BoundDomainReportDocument {
+  const kind = options.kind ?? "domain-history";
+  const pointer = readAnalyzerLatest(root, kind);
+  const id = options.runId ?? (pointer.state === "ok" && pointer.pointer !== null ? pointer.pointer.runId : null);
+  const pointerReading = pointer.state === "ok" && pointer.pointer !== null ? { runId: pointer.pointer.runId, reportId: pointer.pointer.reportId } : null;
+  const emptyBinding: DomainReportBinding = {
+    state: "unverifiable",
+    snapshotId: null,
+    reportSourceHash: null,
+    manifestInputHash: null,
+    recomputedInputHash: null,
+    factsFolded: null,
+    reason: null,
+  };
+  if (id === null) {
+    return unbound("absent", "", { ...emptyBinding, state: "absent", reason: pointer.reason ?? `no ${kind} analysis has been published` }, pointer.reason ?? `no ${kind} analysis has been published`);
+  }
+  const artifact = readAnalyzerArtifact(root, id, validateDomainArtifact);
+  if (artifact.state !== "ok" || artifact.document === null) {
+    const doc = unbound(artifact.state === "absent" ? "absent" : "unreadable", id, { ...emptyBinding, state: artifact.state === "absent" ? "absent" : "unreadable", reason: artifact.reason }, artifact.reason ?? `the ${kind} artifact of run ${id} is ${artifact.state}`, { pointer: pointerReading });
+    return { ...doc, kind };
+  }
+  const report = artifact.document as DomainHistoryReport;
+  const run = readRun(root, id);
+  const base: BoundDomainReportBindingBase = {
+    reportSourceHash: typeof report?.identity?.sourceHash === "string" ? report.identity.sourceHash : null,
+  };
+  if (run.state !== "ok" || !run.run) {
+    return unbound("mismatch", id, { ...emptyBinding, ...base, state: "unverifiable", reason: `run ${id} is ${run.state}: ${run.reason ?? ""} — the report cannot be bound to any frozen input without its manifest` }, `run ${id} is ${run.state}`, { report, pointer: pointerReading });
+  }
+  const snapshotId = typeof run.run.snapshotId === "string" && run.run.snapshotId !== "" ? run.run.snapshotId : null;
+  const manifestInputHash = run.run.analyzer && run.run.analyzer.frozenInput ? (run.run.analyzer.frozenInput.inputHash ?? null) : null;
+  if (snapshotId === null) {
+    return unbound("mismatch", id, { ...emptyBinding, ...base, manifestInputHash, state: "unverifiable", reason: `run ${id} names no frozen snapshot, so its report has no bound input` }, `run ${id} names no frozen snapshot`, { report, pointer: pointerReading });
+  }
+  if (base.reportSourceHash !== null && manifestInputHash !== null && base.reportSourceHash !== manifestInputHash) {
+    return unbound(
+      "mismatch",
+      id,
+      { ...emptyBinding, ...base, snapshotId, manifestInputHash, state: "mismatch", reason: `the report's sourceHash ${base.reportSourceHash.slice(0, 16)}… is not the frozen input ${manifestInputHash.slice(0, 16)}… this run was accepted against` },
+      `report/run binding mismatch: the artifact does not belong to run ${id}`,
+      { report, pointer: pointerReading },
+    );
+  }
+  const approved = readDomainSnapshot(root, snapshotId);
+  if (approved.state !== "ok" || approved.snapshot === null) {
+    return unbound(
+      approved.state === "absent" ? "not-ready" : "unreadable",
+      id,
+      { ...emptyBinding, ...base, snapshotId, manifestInputHash, state: approved.state === "absent" ? "absent" : "unreadable", reason: approved.reason ?? `the approved snapshot ${snapshotId} is ${approved.state}` },
+      `the approved snapshot ${snapshotId} is ${approved.state}`,
+      { report, pointer: pointerReading },
+    );
+  }
+  const source = domainSnapshotFrozenSource(approved.snapshot);
+  const plain = buildDomainFrozenInput(source);
+  const factRows = (approved.snapshot.facts?.families ?? []).map((family) => ({ source: family.source, state: family.state, hash: family.familyDigest, records: family.recordCount }));
+  const folded = factRows.length > 0 ? buildDomainFrozenInput({ ...source, factRows }) : null;
+  const candidates: Array<{ hash: string; factsFolded: boolean }> = [];
+  if (plain.ok) candidates.push({ hash: plain.value.inputHash, factsFolded: false });
+  if (folded !== null && folded.ok) candidates.push({ hash: folded.value.inputHash, factsFolded: true });
+  const match = candidates.find((candidate) => candidate.hash === base.reportSourceHash) ?? null;
+  if (match === null) {
+    return unbound(
+      "mismatch",
+      id,
+      {
+        ...emptyBinding,
+        ...base,
+        snapshotId,
+        manifestInputHash,
+        recomputedInputHash: candidates.length > 0 ? candidates[0].hash : null,
+        factsFolded: candidates.length > 0 ? candidates[0].factsFolded : null,
+        state: "mismatch",
+        reason: `the approved snapshot ${snapshotId} re-derives to ${candidates.map((c) => c.hash.slice(0, 16)).join(" / ") || "(no address)"} but the report's sourceHash is ${String(base.reportSourceHash).slice(0, 16)}… — the frozen input on disk is NOT the one this report was generated from`,
+      },
+      `the frozen input ${snapshotId} does not re-derive the report's own source address`,
+      { report, pointer: pointerReading },
+    );
+  }
+  return {
+    command: "report show",
+    schema: "quay-report-domain-binding/v1",
+    kind,
+    state: "ok",
+    evaluated: true,
+    runId: id,
+    report,
+    frozen: frozenEvidenceSourceOf(approved.snapshot),
+    binding: {
+      state: "bound",
+      snapshotId,
+      reportSourceHash: base.reportSourceHash,
+      manifestInputHash,
+      recomputedInputHash: match.hash,
+      factsFolded: match.factsFolded,
+      reason: null,
+    },
+    pointer: pointerReading,
+    reason: null,
+  };
+}
+
+interface BoundDomainReportBindingBase {
+  reportSourceHash: string | null;
 }

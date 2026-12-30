@@ -182,7 +182,10 @@ Usage:
   quay report validate [--run <runId>] [--json] [--root <path>]
   quay report preview [--warmup-run <id>] [--workspace <name|path>] [--list] [--show]
                       [--revision <id>] [--no-write] [--root <path>] [--json]
-  quay report capabilities [--kind <analysis-kind>] [--json]
+  quay report capabilities [--kind <analysis-kind>] [--json] [--surface]
+  quay report query --kind domain-history --query <query-kind> [--run <runId>] [--filter <k>=<v>]
+                    [--order source|key] [--page-size <n>] [--cursor <token>] [--all] [--json]
+  quay report evidence --kind domain-history --evidence <id> [--run <runId>] [--json]
   quay semantic warmup <plan|start|status|pause|resume|cancel> [--root <path>] [--batch-size <n>] [--max-concurrency <n>] [--transport <claude-code|http-anthropic>] [--json]
   quay semantic warmup projects <plan|start|status|pause|resume|cancel> --manifest <path> [--root <path>] [--json]
 
@@ -1126,7 +1129,31 @@ Usage:
   quay report plan [--json] [--model <namespace>] [--summary] [--rebuild] [--root <path>]
   quay report run [...]      freeze the whole store ONCE and write an immutable report
   quay report status|cancel|show|latest|validate [...]
-  quay report capabilities [--kind <analysis-kind>] [--json]
+  quay report capabilities [--kind <analysis-kind>] [--json] [--surface]
+  quay report query --kind domain-history --query <query-kind> [...]   (typed selection, paged)
+  quay report evidence --kind domain-history --evidence <id> [...]     (FROZEN raw spans)
+
+  \`report query\` / \`report evidence\` are the PUBLIC READ SURFACE of a published domain report.
+  \`--kind\` is MANDATORY on both and is checked BEFORE anything is read, with three DIFFERENT
+  refusals: omitted ⇒ usage (exit 2, \`kind-required\`); not an analysis kind ⇒ \`unknown-kind\`
+  (exit 1); a real kind that publishes no domain collections (\`report-claims\`) ⇒
+  \`query-unsupported-kind\` (exit 1) — ⛔ never an empty page and ⛔ never a silent re-route.
+  The query kinds are task|theme|member|relation|development|open-item|fact|evidence; \`--filter
+  <k>=<v>\` is per-kind (\`report capabilities --surface --json\` lists the accepted keys), \`--order\`
+  is source|key, \`--page-size\` is 1..200 (default 25) and \`--all\` enumerates every page. A page
+  states the EXACT selected count, the returned count, the offset, \`hasMore\` and the next cursor;
+  \`state:"not-evaluated"\` with \`total:null\` is what a collection the report never collected reads
+  (⛔ not \`total:0\`), and \`totalBasis:"lower-bound"\` marks a truncated source.
+  The cursor binds the report's workspace scope / analysis / report hash AND the caller's own
+  normalized query, so a cursor from another scope, run, report or query is refused by name
+  (contract cursor states) and a cursor whose anchor item no longer resolves is \`position-drift\` —
+  ⛔ never a silent restart at page 0.
+  \`report evidence\` returns the FROZEN raw bytes a citation names, re-verified (rawHash,
+  excerptHash) against the approved snapshot the run was accepted against. Changed or deleted live
+  task files cannot affect it (⛔ the worktree is never read); a missing frozen byte, an unsafe
+  locator (path/URL/traversal) or a SUBSTITUTED snapshot is a NAMED nonpass (exit 1), and nothing
+  bound at all is \`not-evaluated\` (exit 3).
+  Reference: docs/references/domain-history-cli.md
 
   \`report capabilities\` is the ZERO-MODEL, ZERO-WRITE capability probe (GOAL-932 / AC-1101): it
   answers 「this quay can do WHAT for each analysis kind, and which parts are still only a

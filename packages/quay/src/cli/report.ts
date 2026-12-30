@@ -64,7 +64,16 @@ import {
   type AnalyzerPlan,
 } from "../semantic/domain-history/analyzer.ts";
 import { resolveExtractionNamespace, type NamespaceResolution } from "../report/report-namespace.ts";
-import { latestReport, showReport, validateReport, type LatestDocument, type ShowDocument, type ValidateDocument } from "../report/report-readings.ts";
+import {
+  latestReport,
+  showReport,
+  validateReport,
+  readBoundDomainReport,
+  type BoundDomainReportDocument,
+  type LatestDocument,
+  type ShowDocument,
+  type ValidateDocument,
+} from "../report/report-readings.ts";
 import {
   buildReportPreview,
   listPreviewRuns,
@@ -79,8 +88,19 @@ import { buildRunStatus, readAnalyzerArtifact, type RunStatusDocument } from "..
 import { latestRunId, listRunIds, readRun } from "../report/run-store/run-manifest.ts";
 import * as LP from "../report/run-store/latest-pointer.ts";
 import { readCancel, requestCancel } from "../report/run-store/cancel-fact.ts";
-import { buildCapabilitiesDocument, renderCapabilitiesText, type CapabilityRefusal } from "../semantic/domain-history/capabilities.ts";
-import { DOMAIN_HISTORY_CAPABILITIES_SCHEMA, type CapabilityDocument } from "../semantic/domain-history/contract.ts";
+import { buildCapabilitiesDocument, describeQuerySurfaceReading, renderCapabilitiesText, renderQuerySurfaceText, type CapabilityRefusal } from "../semantic/domain-history/capabilities.ts";
+import { ANALYSIS_KINDS, DOMAIN_HISTORY_CAPABILITIES_SCHEMA, type CapabilityDocument } from "../semantic/domain-history/contract.ts";
+import {
+  QUERY_KINDS,
+  enumerateDomainQuery,
+  normalizeQuery,
+  readDomainEvidence,
+  runDomainQuery,
+  type DomainQueryPage,
+  type FrozenFault,
+  type QueryItem,
+  type QueryRefusal,
+} from "../semantic/domain-history/query.ts";
 
 export type {
   ReportPlanDocument,
@@ -658,6 +678,209 @@ export async function runReportPreview(flags: Record<string, any>): Promise<Repo
   return { command: "report preview", document: out, stdout: text, error: null, exitCode };
 }
 
+// ── THE PUBLIC QUERY / EVIDENCE SURFACE (GOAL-932 / AC-1107) ───────────────────────────────
+//
+// `report query` and `report evidence` are READ commands over ONE published domain report. The
+// work — selection, paging, cursor identity, frozen-span verification — lives in
+// `semantic/domain-history/query.ts`; the join that binds a report to the frozen input it cites
+// lives in `report-readings.ts#readBoundDomainReport`. This file owns ONLY what a CLI verb owns:
+// flag parsing, the kind selector, exit codes and rendering.
+//
+// ── THE KIND SELECTOR IS CHECKED FIRST, AND NAMED (Plan 1) ──────────────────────────────────
+// Three DIFFERENT refusals, never one:
+//   · `--kind` omitted              → usage (exit 2): the surface has no default to fall back to.
+//   · `--kind <not an analysis kind>` → refusal (exit 1): 「问错了 kind」.
+//   · `--kind report-claims`        → refusal (exit 1): a REAL kind that publishes no domain
+//                                     collections, so there is nothing to query (⛔ not silently
+//                                     re-routed to domain-history, ⛔ not an empty page).
+// All three are decided BEFORE the workspace root is resolved and before any artifact is read.
+
+type KindSelector = { ok: true; kind: string } | { ok: false; exitCode: number; code: string; reason: string };
+
+function domainKindSelector(flags: Record<string, any>, command: string): KindSelector {
+  const raw = str(flags, "kind");
+  if (raw === null) {
+    return { ok: false, exitCode: 2, code: "kind-required", reason: `${command} reads ONE analysis kind; pass --kind ${DOMAIN_HISTORY_KIND} (the default claims report carries no domain collections)` };
+  }
+  if (!(ANALYSIS_KINDS as readonly string[]).includes(raw)) {
+    return { ok: false, exitCode: 1, code: "unknown-kind", reason: `${JSON.stringify(raw)} is not an analysis kind — this surface accepts ${JSON.stringify(ANALYSIS_KINDS)}` };
+  }
+  if (raw !== DOMAIN_HISTORY_KIND) {
+    return { ok: false, exitCode: 1, code: "query-unsupported-kind", reason: `analysis kind ${JSON.stringify(raw)} publishes no domain collections, so it exposes no query/evidence surface; only ${JSON.stringify(DOMAIN_HISTORY_KIND)} does` };
+  }
+  return { ok: true, kind: raw };
+}
+
+type FilterParse = { ok: true; filters: Record<string, string> } | { ok: false; reason: string };
+
+function filtersFromFlags(raw: unknown): FilterParse {
+  if (raw === undefined || raw === null) return { ok: true, filters: {} };
+  const list = Array.isArray(raw) ? raw : [raw];
+  const filters: Record<string, string> = {};
+  for (const entry of list) {
+    if (typeof entry !== "string") return { ok: false, reason: `--filter must be key=value (got ${JSON.stringify(entry)})` };
+    const at = entry.indexOf("=");
+    if (at <= 0) return { ok: false, reason: `--filter must be key=value (got ${JSON.stringify(entry)})` };
+    const key = entry.slice(0, at);
+    const value = entry.slice(at + 1);
+    if (Object.prototype.hasOwnProperty.call(filters, key) && filters[key] !== value) {
+      return { ok: false, reason: `--filter ${key} was given twice with different values — one selection needs one value per key` };
+    }
+    filters[key] = value;
+  }
+  return { ok: true, filters };
+}
+
+/** The frozen-input fault a binding state implies. `null` ⇔ the binding is usable OR the frozen
+ *  artifact is simply not there (`absent`), which is `not-evaluated`, not a contradiction. */
+function frozenFaultOf(bound: BoundDomainReportDocument): FrozenFault | null {
+  if (bound.binding.state === "bound" || bound.binding.state === "absent") return null;
+  const code = bound.binding.state === "mismatch"
+    ? "frozen-source-mismatch"
+    : bound.binding.state === "unreadable"
+      ? "corrupt-frozen-bytes"
+      : "frozen-source-unverifiable";
+  return { code, state: "refused", reason: bound.binding.reason ?? `the frozen source of run ${bound.runId} is ${bound.binding.state}` };
+}
+
+/** The binding block a query/evidence document carries beside its own reading: a reader can always
+ *  tell 「this page was served against the frozen input」 from 「it was served without one」. */
+function bindingBlock(bound: BoundDomainReportDocument): Record<string, unknown> {
+  return {
+    runId: bound.runId || null,
+    state: bound.binding.state,
+    snapshotId: bound.binding.snapshotId,
+    reportSourceHash: bound.binding.reportSourceHash,
+    recomputedInputHash: bound.binding.recomputedInputHash,
+    factsFolded: bound.binding.factsFolded,
+    reason: bound.binding.reason,
+  };
+}
+
+export interface ReportReadOutcome {
+  command: string;
+  document: unknown;
+  stdout: string;
+  error: string | null;
+  exitCode: number;
+}
+
+const QUERY_REFUSAL_EXIT: Record<string, number> = { "page-size-invalid": 2 };
+
+function queryRefusalOutcome(refusal: QueryRefusal, extras: Record<string, unknown>): ReportReadOutcome {
+  const document = { command: "report query", evaluated: false, refusal: refusal.code, reason: refusal.reason, supported: refusal.supported, ...extras };
+  return { command: "report query", document, stdout: "", error: `${refusal.code}: ${refusal.reason}`, exitCode: QUERY_REFUSAL_EXIT[refusal.code] ?? 1 };
+}
+
+/** `quay report query --kind domain-history --query <kind> [...]` — one page (or `--all`). */
+export function reportQueryCommand(flags: Record<string, any>): ReportReadOutcome {
+  const selector = domainKindSelector(flags, "report query");
+  if (!selector.ok) {
+    const failed = selector as { ok: false; exitCode: number; code: string; reason: string };
+    const document = { command: "report query", evaluated: false, refusal: failed.code, kind: str(flags, "kind"), reason: failed.reason };
+    return { command: "report query", document, stdout: "", error: `${failed.code}: ${failed.reason}`, exitCode: failed.exitCode };
+  }
+  const queryKind = str(flags, "query");
+  if (queryKind === null) {
+    const document = { command: "report query", evaluated: false, refusal: "unknown-query-kind", kind: selector.kind, reason: `--query is required; this surface queries ${JSON.stringify(QUERY_KINDS)}`, supported: QUERY_KINDS };
+    return { command: "report query", document, stdout: "", error: `--query is required (${QUERY_KINDS.join("|")})`, exitCode: 2 };
+  }
+  const parsedFilters = filtersFromFlags(flags.filter);
+  if (!parsedFilters.ok) {
+    const failed = parsedFilters as { ok: false; reason: string };
+    const document = { command: "report query", evaluated: false, refusal: "filter-value-invalid", reason: failed.reason };
+    return { command: "report query", document, stdout: "", error: failed.reason, exitCode: 2 };
+  }
+  const normalized = normalizeQuery({
+    kind: queryKind,
+    filters: parsedFilters.filters,
+    order: str(flags, "order"),
+    pageSize: flags["page-size"] === undefined ? undefined : Number(flags["page-size"]),
+  });
+  if (!normalized.ok) {
+    // Cast: this repo's tsconfig is `strict:false`, where a boolean discriminant does not narrow.
+    return queryRefusalOutcome(normalized as QueryRefusal, { kind: selector.kind });
+  }
+  const query = normalized.query;
+  const root = resolvedRoot(flags);
+  const bound = readBoundDomainReport(root, { runId: str(flags, "run"), kind: selector.kind });
+  if (bound.report === null) {
+    const document = {
+      command: "report query",
+      kind: selector.kind,
+      state: bound.state,
+      evaluated: false,
+      runId: bound.runId || null,
+      reason: bound.reason,
+      binding: bindingBlock(bound),
+    };
+    return { command: "report query", document, stdout: "", error: bound.reason, exitCode: bound.state === "absent" ? 3 : 1 };
+  }
+  const frozen = bound.frozen;
+  const all = flags.all === true;
+  if (all) {
+    const enumerated = enumerateDomainQuery({ report: bound.report, query, frozen });
+    if (!enumerated.ok) return queryRefusalOutcome(enumerated as QueryRefusal, { kind: selector.kind, runId: bound.runId });
+    const last = enumerated.pages[enumerated.pages.length - 1];
+    const document = {
+      command: "report query",
+      all: true,
+      kind: query.kind,
+      state: last.state,
+      evaluated: last.evaluated,
+      pages: enumerated.pages.length,
+      total: last.total,
+      returned: enumerated.items.length,
+      totalBasis: last.totalBasis,
+      querySnapshot: last.querySnapshot,
+      report: last.report,
+      coverage: last.coverage,
+      binding: bindingBlock(bound),
+      items: enumerated.items,
+    };
+    const text = `query ${query.kind}: ${enumerated.items.length}/${String(last.total)} item(s) over ${enumerated.pages.length} page(s) (${last.state})\n`;
+    return { command: "report query", document, stdout: text, error: null, exitCode: last.evaluated ? 0 : 3 };
+  }
+  const result = runDomainQuery({ report: bound.report, query, cursor: str(flags, "cursor"), frozen });
+  if (!result.ok) return queryRefusalOutcome(result as QueryRefusal, { kind: selector.kind, runId: bound.runId });
+  const page: DomainQueryPage = result.page;
+  const document = { ...page, binding: bindingBlock(bound) };
+  const text =
+    `query ${page.kind}: ${page.returned} of ${String(page.total)} selected item(s) from offset ${page.offset} (state ${page.state}, basis ${page.totalBasis})\n` +
+    (page.coverage.reason ? `  coverage: ${page.coverage.reason}\n` : "") +
+    (page.hasMore ? `  next cursor: ${page.cursor.next}\n` : "  last page\n");
+  return { command: "report query", document, stdout: text, error: null, exitCode: page.evaluated ? 0 : 3 };
+}
+
+/** `quay report evidence --kind domain-history --evidence <id>` — the frozen raw span read. */
+export function reportEvidenceCommand(flags: Record<string, any>): ReportReadOutcome {
+  const selector = domainKindSelector(flags, "report evidence");
+  if (!selector.ok) {
+    const failed = selector as { ok: false; exitCode: number; code: string; reason: string };
+    const document = { command: "report evidence", evaluated: false, refusal: failed.code, kind: str(flags, "kind"), reason: failed.reason };
+    return { command: "report evidence", document, stdout: "", error: `${failed.code}: ${failed.reason}`, exitCode: failed.exitCode };
+  }
+  const evidenceId = str(flags, "evidence");
+  if (evidenceId === null) {
+    const document = { command: "report evidence", evaluated: false, refusal: "evidence-required", reason: "--evidence <id> is required (the ids are listed by `report query --query evidence`)", kind: selector.kind };
+    return { command: "report evidence", document, stdout: "", error: "--evidence <id> is required", exitCode: 2 };
+  }
+  const root = resolvedRoot(flags);
+  const bound = readBoundDomainReport(root, { runId: str(flags, "run"), kind: selector.kind });
+  if (bound.report === null) {
+    const document = { command: "report evidence", kind: selector.kind, state: bound.state, evaluated: false, evidenceId, runId: bound.runId || null, reason: bound.reason, binding: bindingBlock(bound) };
+    return { command: "report evidence", document, stdout: "", error: bound.reason, exitCode: bound.state === "absent" ? 3 : 1 };
+  }
+  const read = readDomainEvidence({ report: bound.report, evidenceId, frozen: bound.frozen, frozenFault: frozenFaultOf(bound) });
+  const document = { ...read, binding: bindingBlock(bound) };
+  const text =
+    read.state === "verified"
+      ? `evidence ${evidenceId}: verified against frozen ${read.frozen ? read.frozen.ref : "?"} (${read.frozen ? read.frozen.bytes : 0} byte(s), snapshot ${read.frozen ? read.frozen.snapshotId : "?"})\n` +
+        read.spans.map((span) => `  span [${span.start}, ${span.end}) ${span.verified ? "verified" : "UNVERIFIED"}${span.raw !== null ? `\n    raw: ${JSON.stringify(span.raw)}` : ""}\n`).join("")
+      : `${read.state}: ${read.code ?? ""}${read.code ? " — " : ""}${read.reason ?? ""}\n`;
+  return { command: "report evidence", document, stdout: text, error: read.state === "verified" ? null : read.reason, exitCode: read.state === "verified" ? 0 : read.state === "not-evaluated" ? 3 : 1 };
+}
+
 export async function handleReport({ sub, flags }: CliCtx) {
   const wantJson = flags.json === true || flags.format === "json";
   const runFlag = str(flags, "run");
@@ -689,8 +912,19 @@ export async function handleReport({ sub, flags }: CliCtx) {
       return;
     }
     const document = (result as { ok: true; document: CapabilityDocument }).document;
+    // `--surface` prints the PUBLIC QUERY SURFACE declaration (AC-1107). It is derived from the
+    // SAME shipping registries this probe just read, so a kind that cannot be queried cannot be
+    // advertised as queryable — and it is a SEPARATE document because `CapabilityDocument` is a
+    // closed-key schema that a query feature must not be able to widen.
+    if (flags.surface === true) {
+      const surface = describeQuerySurfaceReading({ analyzers: undefined });
+      if (wantJson) writeJson(surface);
+      else process.stdout.write(renderQuerySurfaceText(surface));
+      process.exitCode = 0;
+      return;
+    }
     if (wantJson) writeJson(document);
-    else process.stdout.write(renderCapabilitiesText(document));
+    else process.stdout.write(renderCapabilitiesText(document) + renderQuerySurfaceText(describeQuerySurfaceReading()));
     process.exitCode = 0;
     return;
   }
@@ -835,6 +1069,18 @@ export async function handleReport({ sub, flags }: CliCtx) {
     return;
   }
 
+  // ── `report query` / `report evidence` — THE PUBLIC READ SURFACE (GOAL-932 / AC-1107) ──────
+  // Both answer from ONE immutable domain report joined to the frozen input it cites. Neither
+  // resolves a provider, reads the task store or generates anything.
+  if (sub === "query" || sub === "evidence") {
+    const outcome = sub === "query" ? reportQueryCommand(flags) : reportEvidenceCommand(flags);
+    if (wantJson) writeJson(outcome.document);
+    else if (outcome.stdout !== "") process.stdout.write(outcome.stdout);
+    if (outcome.error !== null && !wantJson) process.stderr.write(`${outcome.command}: ${outcome.error}\n`);
+    process.exitCode = outcome.exitCode;
+    return;
+  }
+
   if (sub === "latest" || sub === "validate") {
     let currentTasks: Awaited<ReturnType<typeof readTaskSnapshot>>["tasks"] | null = null;
     let failure: string | null = null;
@@ -875,10 +1121,23 @@ export async function handleReport({ sub, flags }: CliCtx) {
     // plugin/test/quay-semantic-store-replay.test.mjs) match this exact prefix to prove an unknown
     // sub-verb is named. `capabilities` is documented on its own line below, so adding a verb never
     // rewrites the legacy guarantee.
-    "usage: quay report <plan|run|status|cancel|show|latest|validate|preview> [...]\n" +
-      "  capabilities [--kind <analysis-kind>] [--json]\n" +
+    "usage: quay report <plan|run|status|cancel|show|latest|validate|query|evidence|preview> [...]\n" +
+      "  capabilities [--kind <analysis-kind>] [--json] [--surface]\n" +
       "            zero-model probe of what this quay can do for each analysis kind\n" +
       "            (contract vs implemented); writes nothing, initialises no run\n" +
+      "            --surface prints the PUBLIC QUERY SURFACE document instead (which kind is\n" +
+      "            queryable, which query kinds/filters/orders it accepts)\n" +
+      "  query     --kind domain-history --query <query-kind> [--run <id>] [--filter <key>=<value>]\n" +
+      "            [--order source|key] [--page-size N] [--cursor <token>] [--all] [--json]\n" +
+      "            ONE page of a typed selection out of ONE immutable domain report (or every\n" +
+      "            page with --all). --kind is mandatory: an unknown kind, and a known kind with\n" +
+      "            no domain collections (report-claims), are DIFFERENT named refusals.\n" +
+      "            query kinds: task|theme|member|relation|development|open-item|fact|evidence\n" +
+      "  evidence  --kind domain-history --evidence <id> [--run <id>] [--json]\n" +
+      "            the FROZEN raw span(s) an evidence id cites, re-verified against the approved\n" +
+      "            snapshot bound to the run (rawHash/excerptHash). A missing/corrupt frozen byte,\n" +
+      "            an unsafe locator or a substituted snapshot is a NAMED nonpass (exit 1);\n" +
+      "            nothing bound is not-evaluated (exit 3). ⛔ today's worktree is never read.\n" +
       "  preview   [--warmup-run <id>] [--workspace <name|path>] [--list] [--show] [--revision <id>]\n" +
       "            [--no-write] [--root <ws>] [--provider <id>] [--json]\n" +
       "  plan      [--root <ws>] [--provider <id>] [--model <namespace>] [--summary] [--rebuild] [--json]\n" +

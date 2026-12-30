@@ -32,6 +32,7 @@ import {
   DOMAIN_HISTORY_CAPABILITIES_SCHEMA,
   DOMAIN_HISTORY_CONTRACT_VERSION,
   DOMAIN_HISTORY_PRODUCER_VERSION,
+  DOMAIN_HISTORY_SCHEMA,
   DEFAULT_ANALYSIS_KIND,
   SOURCE_KINDS,
   describeDomainContract,
@@ -39,6 +40,7 @@ import {
   type AnalysisKind,
   type CapabilityDocument,
   type CapabilityKind,
+  type CapabilityOperation,
   type CapabilitySource,
   type SourceKind,
   type SourceState,
@@ -52,6 +54,7 @@ import {
   type FactSourceRegistry,
   type RegistryRefusal,
 } from "./registry.ts";
+import { describeQuerySurface } from "./query.ts";
 
 /** Why the probe could not answer. Both codes are refusals, not readings. */
 export interface CapabilityRefusal {
@@ -82,6 +85,24 @@ function sourceRows(factSources: FactSourceRegistry): CapabilitySource[] {
       ? unregisteredSourceNote(row.source)
       : `registered as ${row.registrationId} with declared state ${row.state}`,
   }));
+}
+
+/** The read-surface operations a kind exposes, derived from the schema it publishes. A kind that
+ *  does not publish the domain report carries NONE of them (⛔ never a green empty advertisement). */
+function querySurfaceOperations(schema: unknown): CapabilityOperation[] {
+  if (schema !== DOMAIN_HISTORY_SCHEMA) return [];
+  return [
+    {
+      operation: "query",
+      state: "implemented",
+      note: "`report query --kind domain-history` pages typed task/theme/member/relation/development/open-item/fact/evidence selections out of ONE immutable report, with a cursor bound to the report's bytes and the caller's normalized query (`semantic/domain-history/query.ts`). ⛔ It reads no store and generates nothing.",
+    },
+    {
+      operation: "evidence",
+      state: "implemented",
+      note: "`report evidence --kind domain-history --evidence <id>` returns the FROZEN raw source spans a report cites, re-verifying rawHash/excerptHash against the approved snapshot bound to the run. A missing/corrupt frozen byte, an unsafe locator or a substituted snapshot is a NAMED nonpass — ⛔ never today's worktree standing in for the frozen source.",
+    },
+  ];
 }
 
 /**
@@ -131,7 +152,13 @@ export function buildCapabilitiesDocument(
       isDefault: kind === DEFAULT_ANALYSIS_KIND,
       state: analyzer.state,
       registrationId: analyzer.registrationId,
-      operations: analyzer.operations.map((operation) => ({ ...operation })),
+      // ── THE READ SURFACE'S OPERATIONS (AC-1107) ────────────────────────────────────────────
+      // A kind that publishes the DOMAIN REPORT schema is queryable by contract: the reader in
+      // `query.ts` reads exactly that document. The two operations are therefore DERIVED from the
+      // registered schema (⛔ never a per-kind retyped list), and they are added HERE — the module
+      // that owns the capability document — rather than into the analyzer registration, because
+      // they are operations of the READ surface, not of the analyzer that writes the artifact.
+      operations: [...analyzer.operations, ...querySurfaceOperations(analyzer.schema)].map((operation) => ({ ...operation })),
       sources: rows.map((row) => ({ ...row })),
     });
   }
@@ -260,5 +287,101 @@ export function renderCapabilitiesText(document: CapabilityDocument): string {
     const sourceSummary = kind.sources.map((s) => `${s.source}=${s.state}`).join(" ");
     lines.push(`  sources: ${sourceSummary}`);
   }
+  return lines.join("\n") + "\n";
+}
+
+// ── THE PUBLIC QUERY / EVIDENCE SURFACE (GOAL-932 / AC-1107) ───────────────────────────────
+//
+// `report query` and `report evidence` are READ surfaces over ONE immutable domain report. They are
+// declared HERE, beside the capability probe, for the same reason every other capability is declared
+// from a registry: a consumer must be able to ask 「这个 kind 有查询面吗」 WITHOUT parsing --help.
+//
+// ⛔ DERIVED, NOT RETYPED. A kind exposes the query surface iff the SHIPPING analyzer registry
+// registers it with the domain report schema — the same schema `validateDomainReport` accepts. The
+// query kinds/filters/commands come from `query.ts#describeQuerySurface`. So a kind that ships no
+// domain artifact cannot be advertised as queryable, and adding a query kind cannot leave this
+// declaration behind (it reads the constant).
+//
+// ⛔ It is NOT folded into `CapabilityDocument`: that document is a CLOSED-verb-key schema
+// (`validateCapabilitiesDocument`), and widening it to carry a second surface would put a
+// capability probe's shape at the mercy of a query feature. The `query`/`evidence` OPERATIONS still
+// appear in `kinds[].operations`, where an operation belongs.
+
+export const QUERY_SURFACE_SCHEMA = "quay-domain-history-query-surface-reading/v1";
+
+export interface QuerySurfaceKind {
+  kind: AnalysisKind;
+  schema: string;
+  /** Query kinds this analysis kind exposes (from `query.ts`, ⛔ never a copy). */
+  queryKinds: string[];
+  commands: string[];
+  operations: string[];
+}
+
+export interface QuerySurfaceReading {
+  schema: typeof QUERY_SURFACE_SCHEMA;
+  /** Always true: this reading is built from registries, with no I/O, so it cannot be 「unknown」. */
+  evaluated: true;
+  kinds: QuerySurfaceKind[];
+  /** Contract kinds that DO NOT expose a query surface, with the reason (a named absence, 硬规则 3). */
+  unsupported: Array<{ kind: AnalysisKind; reason: string }>;
+  orders: readonly string[];
+  defaultPageSize: number;
+  maxPageSize: number;
+  evidenceRefusalCodes: readonly string[];
+  queryRefusalCodes: readonly string[];
+}
+
+/**
+ * Declare the public query/evidence surface, derived from the shipping registries.
+ *
+ * Pure: no I/O, no clock. `analyzers` is injectable so a test can prove the declaration FOLLOWS a
+ * registration instead of trusting a hardcoded table.
+ */
+export function describeQuerySurfaceReading(options: { analyzers?: AnalyzerRegistry; surface?: ReturnType<typeof describeQuerySurface> } = {}): QuerySurfaceReading {
+  const analyzers = options.analyzers ?? shippingAnalyzerRegistry();
+  const surface = options.surface ?? describeQuerySurface();
+  const kinds: QuerySurfaceKind[] = [];
+  const unsupported: Array<{ kind: AnalysisKind; reason: string }> = [];
+  for (const [kind, descriptor] of analyzers.analyzers) {
+    if (descriptor.schema !== DOMAIN_HISTORY_SCHEMA) {
+      unsupported.push({
+        kind,
+        reason: `kind ${JSON.stringify(kind)} publishes ${JSON.stringify(descriptor.schema)}; the public query surface reads a ${JSON.stringify(DOMAIN_HISTORY_SCHEMA)} document and nothing else`,
+      });
+      continue;
+    }
+    kinds.push({
+      kind,
+      schema: descriptor.schema,
+      queryKinds: surface.queryKinds.map((row) => row.kind),
+      commands: surface.commands.map((row) => row.command),
+      // The operations this READ surface contributes to the kind's capability row — read from the
+      // SAME derivation `buildCapabilitiesDocument` uses, so the two documents cannot disagree.
+      operations: querySurfaceOperations(descriptor.schema).map((operation) => operation.operation),
+    });
+  }
+  return {
+    schema: QUERY_SURFACE_SCHEMA,
+    evaluated: true,
+    kinds,
+    unsupported,
+    orders: surface.orders,
+    defaultPageSize: surface.defaultPageSize,
+    maxPageSize: surface.maxPageSize,
+    evidenceRefusalCodes: surface.evidenceRefusalCodes,
+    queryRefusalCodes: surface.queryRefusalCodes,
+  };
+}
+
+/** The text projection of the query surface — rendered from the SAME reading (⛔ no second list). */
+export function renderQuerySurfaceText(reading: QuerySurfaceReading): string {
+  const lines: string[] = [];
+  lines.push(`  public query surface (${reading.schema})`);
+  for (const kind of reading.kinds) {
+    lines.push(`    ${kind.kind}: commands ${kind.commands.join(", ")} · query kinds ${kind.queryKinds.join(", ")}`);
+    lines.push(`      operations ${kind.operations.join(", ")} · orders ${reading.orders.join("|")} · page size ${reading.defaultPageSize}..${reading.maxPageSize}`);
+  }
+  for (const row of reading.unsupported) lines.push(`    ${row.kind}: no query surface — ${row.reason}`);
   return lines.join("\n") + "\n";
 }
