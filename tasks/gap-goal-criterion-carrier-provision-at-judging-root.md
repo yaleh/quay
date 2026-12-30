@@ -81,6 +81,8 @@ $ cd /home/yale/work/quay-worktrees/goal-GOAL-927 && sh -c "<该文本>"
 EXIT=0
 ```
 
+（同一根上复跑于收尾时为 `{"judged":5,"undecidable":0}` EXIT=0 —— store 是活的，in-scope 人口会动；两次数值都 `undecidable===0` 且 `judged>=1`。）
+
 **E2 · AC3 取假臂 → AC2 重新 provision（两次读数都在此）**
 
 ```
@@ -135,18 +137,21 @@ EXIT=0
 
 **E6 · DoD4 —— AC-1110 记录未改**
 
-`git diff $(git merge-base goal/GOAL-927 HEAD)...HEAD -- goals/` **为空**（本任务 3 个提交不碰 `goals/`）。绿来自执行根有载体：E2 的 [2]→[3]→[5] 就是取假 / 复绿对照。
+`git diff $(git merge-base goal/GOAL-927 HEAD)...HEAD -- goals/` **为空**（本任务提交不碰 `goals/`）。绿来自执行根有载体：E2 的 [2]→[3]→[5] 就是取假 / 复绿对照。
 如实记（硬规则 5b 的镜像面）：AC-1110 的记录在**本任务 fork 之后**被上面那条已落地任务在 goal 线上改写（`42948689d`）。develop（生产判据文本的来源）仍是原文，故 E1–E2 按原文读数；两条文本下本机制都成立 —— 原文下它是决定性的（E2），改写后它覆盖 branch-mode 的那一半（E5 的第 2 条）。
 
 **E7 · scoped gate（与 driver fan-in 同一个命令）**
 
 ```
 $ bash scripts/test.sh --for-task gap-goal-criterion-carrier-provision-at-judging-root --allow-thin
-ℹ tests 82   ℹ pass 82   ℹ fail 0
+ℹ tests 397   ℹ pass 397   ℹ fail 0
 EXIT=0
 ```
 
-（首次跑是 exit 3 = `PREBUILT_DIST_MISSING`；按 fan-in 的同一入口 `ensurePrebuiltDist` 产出 dist 后复跑 ⇒ 0。⛔ 不是把红改绿，是把缺产物补齐。）
+两次红都如实记（⛔ 不是把红改绿）：
+1. 首跑 exit 3 = `PREBUILT_DIST_MISSING`（worktree 无预构建产物）⇒ 按 fan-in 的**同一入口** `ensurePrebuiltDist`（`worker-fan-in.ts`）产出 dist 后复跑；
+2. 复跑红在 `capability-catalog` 一族：catalog 的 AC1c 闸要求 `plugin/scripts/` 下每个脚本都声明「它回答什么问题」，新入口未声明 ⇒ `unclassified=1` ⇒ 该族全红。修法 = 在 `plugin/scripts/capability-catalog-declarations.json` 补 6 个字段（QUESTION / CADENCE=按需 / 失效前提 / last-reaffirmed=2026-12-31 / matching=position / 谁按）。catalog 自检：`508 scripts | 508 declared | 0 unclassified | 501 ship`。
+3. 终跑 397/397 绿（首次绿跑 82 个——那一次变更集里还没有 catalog 声明文件，选择器没拉进 catalog 一族）。
 
 ## ADR-007 暗轴记录
 
@@ -159,5 +164,6 @@ EXIT=0
 - `packages/quay/src/goal-preview.ts`
 - `plugin/scripts/goal-driver.ts`
 - `plugin/scripts/goal-criterion-carriers-provision.ts`
+- `plugin/scripts/capability-catalog-declarations.json`
 - `plugin/test/worktree-runtime-carrier-provision.test.mjs`
 - `tasks/gap-goal-criterion-carrier-provision-at-judging-root.md`
