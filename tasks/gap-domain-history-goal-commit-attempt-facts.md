@@ -64,3 +64,11 @@ Initially todo, parent null, strict same-store dependency only. Drivers control 
 ## Premature-completion correction
 
 2026-12-30 — Corrected the existing approved Q4→Q5 execution order through the lifecycle ABI: Q5 ready→todo because its original dependency `gap-domain-history-task-theme-synthesis` is not accepted/done. The coordinator's pre-landing independent generation/semantic counterexamples persist unchanged in the Q4 landed source; original Q4 acceptance remains absent. Q4 integration is not acceptance. Keep the unchanged dependency and await normal promotion only after it is satisfied; this is not a new requirement, task or scope expansion. The ready→todo retreat inserted no banner in this body; none was removed. Preserve the unchecked state established by retreat and all original wording/history/Touches/extra/goal_ac. No implementation rollback, process/config action, worker termination, goal edit or acceptance-pass claim is part of this correction.
+
+## Blocker
+
+**2026-12-30T00:03:27.646Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：task status=todo (not done)
+- run_id：wk-prod-anchor
+- session_id：f9744e5f-a247-464a-bff1-a68f8d1bf359

@@ -3,7 +3,7 @@ id: gap-ac1087-carrier-derivation-version-invalidation
 title: AC-1087：修好的 kill 谓词修不到旧谓词已折进载体的假 kill —— 载体是 resume-only
   且无派生版本，AC-1112（1.2ms 的 capability 拒绝）与 AC-927 的 killCount
   永久留存，谓词落地后判据仍红（须加派生版本失效 + 真台账重折）
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -175,15 +175,3 @@ EXIT=0
 
 - L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 files=840 edges=2787 kernelViolations=0（`plugin/scripts/import-graph-check.ts --root .`，PASS；与 headBaseline 相同，0 新增 import、0 新增/删除模块）
 - L_G 该轴仍暗,理由:archguard 不在本机 PATH（archguard-runner 头注释自陈），本轮不作数值声明
-
-## Blocker
-
-**2026-12-29T23:43:53.308Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=merge-develop: error: Your local changes to the following files would be overwritten by merge:
-  packages/quay/src/cli/report.ts packages/quay/src/report/report-map-reduce.ts packages/quay/src/report/report-run-store.ts packages/quay/src/report/report-service.ts packages/quay/src/report/report-snapshot.ts packages/quay/src/report/run-store/latest-pointer.ts packages/quay/src/report/run-store/layout.ts packages/quay/src/report/run-store/model-shards.ts packages/quay/src/report/run-store/run-manifest.ts packages/quay/src/report/run-store/types.ts packages/quay/src/semantic/carrier-types.ts packages/quay/src/semantic/domain-history/analyzer.ts packages/quay/src/semantic/domain-history/snapshot.ts plugin/test/domain-history-runtime.test.mjs scripts/analysis/domain-history-runtime.mjs tasks/gap-domain-history-shared-report-runtime.md
-<stdin>:1885: new blank line at EOF.
-+
-warning: 1 line adds whitespace errors.
-Merge with strategy ort failed.
-- run_id：wk-prod-anchor
