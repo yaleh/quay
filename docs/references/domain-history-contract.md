@@ -233,9 +233,12 @@ quay report capabilities [--kind <report-claims|domain-history>] [--json]
 * 文档**从注册表派生**（`kinds` 来自分析器注册表、每个来源行来自事实源注册表、`contract` 块来自
   `describeDomainContract()`）—— 本文件与 CLI 都没有第二份「我们支持什么」的清单。`contract` 块
   现在也广告逐项权威词表 `evidenceTypes`（`mechanical|model|proposed`），消费者可以逐字段比对。
-* 合同阶段：发货的事实源注册表**没有任何采集器**，所以每一族都是 `unimported`；
-  `domain-history` 这个 kind 把 `contract-validate` / `capabilities` 声明为 `implemented`，
-  把 `run` / `publish` 声明为 **`unsupported`** —— 「合同可用」 不能被读成 「生成器可用」。
+* 合同阶段：发货的事实源注册表**没有任何采集器**，所以每一族都是 `unimported`。
+  `domain-history` 这个 kind 的**操作清单不在这里手写**：唯一正本是 §14 的生成块（由
+  `node scripts/stamp-domain-history-capabilities-example.mjs --write` 从
+  `buildCapabilitiesDocument()` 投影，`quay report capabilities --json` 读同一份文档）——
+  手写一份枚举就是第二份清单，它已经错过一次（`query` / `evidence`）。
+  「合同可用」 不能被读成 「生成器可用」。
 * `--kind` 是**寻址**不是过滤（文档仍列出全部 kind）；未知 kind ⇒ `unknown-kind`，
   契约内但未注册 ⇒ `unregistered-kind`，两者都是**非零具名拒绝**，⛔ 不是空 `kinds` 的成功文档。
 * 零副作用：不解析 provider、不读 store、不初始化 run、不写 `latest.json`、不 spawn launcher。
@@ -479,6 +482,16 @@ quay report capabilities [--kind <report-claims|domain-history>] [--json]
           "operation": "publish",
           "state": "unsupported",
           "note": "A full domain report cannot be published before it can be generated; the task-only artifact is written by the shared runtime's own publication path."
+        },
+        {
+          "operation": "query",
+          "state": "implemented",
+          "note": "`report query --kind domain-history` pages typed task/theme/member/relation/development/open-item/fact/evidence selections out of ONE immutable report, with a cursor bound to the report's bytes and the caller's normalized query (`semantic/domain-history/query.ts`). ⛔ It reads no store and generates nothing."
+        },
+        {
+          "operation": "evidence",
+          "state": "implemented",
+          "note": "`report evidence --kind domain-history --evidence <id>` returns the FROZEN raw source spans a report cites, re-verifying rawHash/excerptHash against the approved snapshot bound to the run. A missing/corrupt frozen byte, an unsafe locator or a substituted snapshot is a NAMED nonpass — ⛔ never today's worktree standing in for the frozen source."
         }
       ],
       "sources": [
