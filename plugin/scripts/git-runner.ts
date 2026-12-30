@@ -203,3 +203,58 @@ export function enumerateReleaseRefs(
   if (r.status !== 0) return null;
   return nonEmptyLines(r.stdout).sort();
 }
+
+/** The integration line a fan-in lands ON — the branch-model DEFAULT the merge-history probes read
+ *  when their caller names no ref. It lives HERE since finding `merge-record-probe-divergent`
+ *  (.quay/routine-findings.jsonl, routine `semantic-dedup-scan`, runId
+ *  `semantic-dedup-scan-1798631079045`): it was `slot-refill.ts`'s own export, and
+ *  over90-task-gate.ts's executor probe — which asks the same "did this task's work land?" question —
+ *  could not reach it without importing that whole CLI script, so it carried a second model of the
+ *  question instead (the `--all` read). One literal, one probe, two readers.
+ *  ⛔ Never write a second `'develop'` literal at a probe site (hard rule 5b: the same principle must
+ *  not be applied at only one of its sites). A project whose integration line is named differently
+ *  passes its own ref explicitly — that is what the parameter is for. */
+export const INTEGRATION_REF_DEFAULT = 'develop';
+
+/** The ceiling a merge-history read may take — ONE policy, shared by every caller of
+ *  {@link hasMergeIntoIntegrationLine} (both former copies of this probe allowed 5s; a
+ *  `log --merges --grep` over a long integration line is a single commit walk, not a tree scan). */
+const MERGE_RECORD_TIMEOUT_MS = 5_000;
+
+/** DID THIS TASK'S WORK LAND — is there a MERGE commit, reachable from `ref`, whose message names
+ *  `taskId`? The ONE implementation of that question (semantic-dedup-scan finding
+ *  `merge-record-probe-divergent`, runId `semantic-dedup-scan-1798631079045`,
+ *  suggestedAction `merge`). It used to be carried twice, with DIFFERENT git incantations:
+ *    slot-refill.ts        `log <integrationRef> --merges --grep <id>`       — reachability + bare id
+ *    over90-task-gate.ts   `log --all            --merges --grep task/<id>` — existence + branch name
+ *  so the two readers could answer differently about the SAME task. Every worker runs
+ *  `git merge develop` on its task branch BEFORE fan-in, so `Merge branch 'develop' into task/<id>`
+ *  exists on the task branch even when the fan-in never happens: to the `--all` reader that task had
+ *  landed, to the integration-line reader it had not (the stranded-task class measured 2026-09-11 —
+ *  gap-hasfaninmerge-all-refs-strands-exited-not-landed-tasks: 7 ready tasks with an id-matching
+ *  merge, NONE reachable from develop). The mirror disagreement is the adhoc `merge: <id> — …`
+ *  fan-in format, which only the bare-id grep sees.
+ *
+ *  WHY REACHABILITY, NOT EXISTENCE: a merge commit that merely EXISTS somewhere is not a landing;
+ *  the question both readers mean is "is the merge an ANCESTOR of the integration line", and that
+ *  evidence is durable (it survives `git branch -d` after fan-in).
+ *  WHY THE BARE ID: it catches both the canonical `task/<id>` merge and the adhoc `merge: <id>` one.
+ *
+ *  THREE states, this module's rule: `true` = git answered that a naming merge is an ancestor of
+ *  `ref`; `false` = git answered there is none; `null` = git could not be ASKED (no such ref — e.g. a
+ *  project still on the single-branch model — a non-repository dir, or the process never ran). Both
+ *  current callers fold `null ⇒ false`, and in each one's own context that is the CONSERVATIVE
+ *  direction (slot-refill: "not landed ⇒ still dispatchable", which cannot strand work; over90: "no
+ *  positive landed evidence ⇒ the 90m alarm still fires", which cannot silence a stuck task) — the
+ *  folds stay at the call sites, per this module's standing rule. */
+export function hasMergeIntoIntegrationLine(
+  root: string,
+  taskId: string,
+  ref: string = INTEGRATION_REF_DEFAULT
+): boolean | null {
+  const r = git(root, ['log', ref, '--format=%H', '--merges', '--grep', taskId], {
+    timeout: MERGE_RECORD_TIMEOUT_MS,
+  });
+  if (r.status !== 0) return null;
+  return r.stdout.trim().length > 0;
+}

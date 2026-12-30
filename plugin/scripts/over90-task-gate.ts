@@ -8,9 +8,11 @@
 // detectTaskOver90m (the --detect-stop face, retired separately in step2) still uses them. They are
 // the ①类 live helpers moved to a non-inner name so step2 can delete the ②类 session face
 // (--detect-stop / --pane / 落盘) without breaking the supervisor. Two transitive deps —
-// readTaskStatus (the task-file `status` frontmatter read) and hasMergeRecord (the durable merge
-// record probe) — are used ONLY by these helpers, so they moved too (a non-inner file must never
-// import back into an inner-named file).
+// readTaskStatus (the task-file `status` frontmatter read) and the durable merge-record probe — are
+// used ONLY by these helpers, so they moved too (a non-inner file must never import back into an
+// inner-named file). The merge-record probe has since converged onto the shared git leaf
+// (`git-runner.ts#hasMergeIntoIntegrationLine`, semantic-dedup-scan finding
+// `merge-record-probe-divergent`) — this file no longer runs git itself.
 //
 // Pure migration — behavior unchanged, only the home moved. The source task's AC1: consumer imports
 // must point at THIS file, never back at inner-blocked-signal.ts.
@@ -43,10 +45,10 @@
 //
 // This file was originally a pure migration; that is no longer true of `taskStatusAllowsOver90m`.
 
-import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { readFrontmatter } from "./gate-script-base.ts";
 import { isBranchMerged } from "./fast-mode-telemetry.ts";
+import { INTEGRATION_REF_DEFAULT, hasMergeIntoIntegrationLine } from "./git-runner.ts";
 import { TASK_STATUSES } from "./task-status.ts";
 
 /**
@@ -57,44 +59,38 @@ import { TASK_STATUSES } from "./task-status.ts";
 export const TASK_OVER_90M_MS = 90 * 60 * 1000;
 
 /**
- * Whether the task's work has a durable merge record in git history — a merge commit whose message
- * names `task/<taskId>` (e.g. `Merge branch 'task/<taskId>'`). This survives `git branch -d` after
- * fan-in, which `isBranchMerged` alone does NOT (that helper requires the branch ref to still exist).
- * Any git failure → false (never a positive "landed" signal from an unavailable source).
- * @param {string} root
- * @param {string} taskId
- * @returns {boolean}
- */
-export function hasMergeRecord(root, taskId) {
-  const branch = `task/${taskId}`;
-  try {
-    const out = execFileSync("git", ["-C", root, "log", "--all", "--format=%H", "--merges", "--grep", branch], {
-      encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"],
-    });
-    return out.trim().length > 0;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * The over-90m executor probe (gap-telemetry-brackets-vs-subagents-no-slot-visibility, AC8).
  * CONSERVATIVE, fail-closed toward KEEP (fire over-90m): a bracket is closed as "work landed" ONLY
  * on positive evidence of a merge — either the live branch ref merged into HEAD (`isBranchMerged`)
- * or a durable merge record names the branch (`hasMergeRecord`, survives fan-in branch deletion).
+ * or a merge record reachable from the INTEGRATION LINE whose message names the task id (the shared
+ * `git-runner.ts#hasMergeIntoIntegrationLine`; durable, so it survives the fan-in's `git branch -d`).
  * This is deliberately NARROWER than --reconcile's `makeDefaultExecutorGone`: a crash leftover whose
  * worktree is gone but whose branch was never merged is still a legitimate over-90m candidate
  * (abort + needs-human), and `--reconcile` closes it separately. The false-positive class this
  * removes is the one the manager measured — a task whose work ALREADY landed (fan-in merged) but
  * whose `--task-end` was never written, so the stale bracket sat in inProgress and fired a fake
  * over-90m that froze inner for 44+48 minutes.
+ *
+ * ⚠️ ONE PROBE (semantic-dedup-scan finding `merge-record-probe-divergent`, runId
+ * `semantic-dedup-scan-1798631079045`): this arm used to run its OWN git incantation —
+ * `log --all --merges --grep task/<id>` — while slot-refill's fan-in signal ran
+ * `log <integrationRef> --merges --grep <id>` for the same question, so the two could disagree about
+ * one task. `--all` counted the merge every worker makes on its OWN task branch before fan-in
+ * (`Merge branch 'develop' into task/<id>`), i.e. it called a task landed whose work had never
+ * reached the integration line — the same false-positive class (gap-hasfaninmerge-all-refs-strands-
+ * exited-not-landed-tasks) already fixed on the slot-refill side. It now asks the shared probe, on
+ * the SAME integration line, so both readers give one answer. `null` (not a git repo / no such
+ * integration ref) folds to "not gone" HERE: keeping the 90m alarm is the conservative direction.
  * @param {string} root
+ * @param {{integrationRef?: string}} [opts] — the integration line to read; defaults to the branch
+ *   model's shared INTEGRATION_REF_DEFAULT. A project whose integration line is named differently
+ *   passes its own ref instead of the probe inventing a second literal.
  * @returns {(rec: {taskId: string}) => {gone: boolean, reason: string}}
  */
-export function makeOver90ExecutorGone(root) {
+export function makeOver90ExecutorGone(root, { integrationRef = INTEGRATION_REF_DEFAULT } = {}) {
   return (rec) => {
     if (isBranchMerged(root, rec.taskId)) return { gone: true, reason: "branch-merged" };
-    if (hasMergeRecord(root, rec.taskId)) return { gone: true, reason: "merge-record" };
+    if (hasMergeIntoIntegrationLine(root, rec.taskId, integrationRef) === true) return { gone: true, reason: "merge-record" };
     return { gone: false, reason: "no-positive-done-evidence" };
   };
 }

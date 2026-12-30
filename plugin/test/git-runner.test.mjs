@@ -15,6 +15,12 @@
 // `is-ancestor-pair` re-finds any surviving copy on its next pass, so the two named carriers are
 // pinned to reach the shared module AND to declare no `merge-base --is-ancestor` of their own.
 //
+// The `hasMergeIntoIntegrationLine` block at the end covers a LATER convergence of this leaf: the
+// "did this task's work land on the integration line" probe, which two readers
+// (slot-refill's hasFanInMerge and over90-task-gate's makeOver90ExecutorGone) carried with different
+// git incantations until finding `merge-record-probe-divergent` (runId
+// `semantic-dedup-scan-1798631079045`, suggestedAction `merge`).
+//
 // Run: scripts/test.sh plugin/test/git-runner.test.mjs
 
 import { test, after } from "node:test";
@@ -24,7 +30,11 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { ancestry, headExists, showFile } from "../scripts/git-runner.ts";
+import { ancestry, hasMergeIntoIntegrationLine, headExists, showFile } from "../scripts/git-runner.ts";
+// The TWO readers of the one question this probe answers — imported here so the parity test exercises
+// the real consumers, not a re-derivation of them (finding `merge-record-probe-divergent`).
+import { hasFanInMerge } from "../scripts/slot-refill.ts";
+import { makeOver90ExecutorGone } from "../scripts/over90-task-gate.ts";
 // The Core-layer mirror (`packages/quay/src/core/git-runner.ts`) — a DECLARED twin of the plugin
 // runner, for exactly the reason `core/ancestry.ts` is one (Core cannot import the plugin tree).
 import { git as coreGit } from "../../packages/quay/src/core/git-runner.ts";
@@ -493,3 +503,168 @@ test("Core git-runner: a non-repository directory is a non-zero STATUS, never a 
   assert.equal(r.stdout, "");
   assert.notEqual(r.stderr, "", "git's own explanation must survive the runner (the fold is the caller's)");
 });
+
+// ── hasMergeIntoIntegrationLine: the ONE record of "did this task's work land" ───────────────────
+//
+// (finding `merge-record-probe-divergent`, routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1798631079045`, suggestedAction `merge`.) The question "was this task's work
+// merged" had TWO implementations, with different git incantations:
+//   slot-refill.ts        `log <integrationRef> --merges --grep <id>`       — reachability + bare id
+//   over90-task-gate.ts   `log --all            --merges --grep task/<id>`  — existence  + branch name
+// so the two readers could answer differently about the SAME task. The discriminating fixture is the
+// one below: every worker merges `develop` into its own `task/<id>` branch BEFORE fan-in, so
+// `Merge branch 'develop' into task/<id>` exists on the task branch even when the fan-in never lands.
+// To the `--all` read that task had LANDED; to the integration-line read it had not. One of those
+// answers permanently strands a dispatchable task (slot-refill's use) or silences a stuck task's 90m
+// alarm (over90's use) — which is why the two now ask ONE implementation.
+//
+// The retired incantation stays in these tests as the RED-before CONTROL: the fixtures must make it
+// DISAGREE, otherwise the parity assertion below would be vacuous (a probe that answers "false" to
+// everything would also "agree").
+
+/** The RETIRED pre-fix read (`git log --all --merges --grep task/<id>`) — test-control only. */
+function legacyAllRefsRead(dir, id) {
+  const r = spawnSync("git", ["-C", dir, "log", "--all", "--format=%H", "--merges", "--grep", `task/${id}`], {
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  return r.stdout.trim().length > 0;
+}
+
+/** Shape A / shape B fixture. `develop` is the integration line; `task/<id>` carries the worker's own
+ *  pre-fan-in `Merge branch 'develop' into task/<id>` (it names the id, and it is the ONLY commit that
+ *  ever does). Shape B then ff-lands that branch on `develop` and DELETES it — the durable case
+ *  `isBranchMerged` cannot see (it needs the branch ref to exist). HEAD ends on `develop`, so the
+ *  `isBranchMerged` arm never decides the over90 result in either shape.
+ *  `fanInMessage` overrides the landing message (the adhoc `merge: <id> — …` fan-in format), and
+ *  `preFanInMerge: false` drops the worker's own merge so a message-only difference can be observed
+ *  in isolation (nothing in that repo mentions `task/<id>` at all). */
+function makeMergeRecordFixture({ landed, fanInMessage = null, preFanInMerge = true } = {}) {
+  const dir = mkTemp(landed ? "merge-record-landed-" : "merge-record-stranded-");
+  const run = (args) => {
+    const r = spawnSync("git", ["-C", dir, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], {
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    assert.equal(r.status, 0, `git ${args.join(" ")} failed: ${r.stderr}`);
+    return r.stdout;
+  };
+  const id = "gap-merge-record-fixture";
+  run(["init", "-q"]);
+  fs.writeFileSync(path.join(dir, "base.txt"), "base\n");
+  run(["add", "-A"]);
+  run(["commit", "-qm", "base"]);
+  run(["branch", "-M", "develop"]);
+  run(["checkout", "-qb", `task/${id}`]);
+  fs.writeFileSync(path.join(dir, "work.ts"), "// task work\n");
+  run(["add", "-A"]);
+  run(["commit", "-qm", "task work"]);
+  if (preFanInMerge) {
+    run(["checkout", "-q", "develop"]);
+    fs.writeFileSync(path.join(dir, "dev.ts"), "// develop work\n");
+    run(["add", "-A"]);
+    run(["commit", "-qm", "develop work"]);
+    run(["checkout", "-q", `task/${id}`]);
+    run(["merge", "--no-ff", "develop", "-m", `Merge branch 'develop' into task/${id}`]);
+  }
+  run(["checkout", "-q", "develop"]);
+  if (landed) {
+    if (fanInMessage === null) {
+      run(["merge", "--ff-only", `task/${id}`]);
+    } else {
+      run(["merge", "--no-ff", `task/${id}`, "-m", fanInMessage]);
+    }
+    run(["branch", "-D", `task/${id}`]);
+  }
+  return { dir, id, run };
+}
+
+test("hasMergeIntoIntegrationLine: three states — landed ⇒ true, git answered none ⇒ false, could-not-ask ⇒ null", () => {
+  const stranded = makeMergeRecordFixture({ landed: false });
+  const landed = makeMergeRecordFixture({ landed: true });
+  const id = stranded.id;
+  assert.equal(hasMergeIntoIntegrationLine(stranded.dir, id), false,
+    "a task-branch-only pre-fan-in merge is NOT a landing (git answered: no naming merge is an ancestor of develop)");
+  assert.equal(hasMergeIntoIntegrationLine(landed.dir, id), true,
+    "the SAME commit becomes a landing once it is reachable from develop — the assertion above is about reachability, not about the message");
+  assert.equal(hasMergeIntoIntegrationLine(landed.dir, "gap-nonexistent-xyz"), false,
+    "negative control on the SAME fixture: a real `false`, not a broken read answering false to everything");
+  // NOT-ASKED is its own state (hard rule 3b): an absent integration ref is `null`, never `false`.
+  assert.equal(hasMergeIntoIntegrationLine(landed.dir, id, "no-such-integration-line"), null,
+    "an absent ref is NOT-EVALUATED (null), not `false` — the fold belongs to each caller");
+  const nonRepo = mkTemp("merge-record-nonrepo-");
+  assert.equal(hasMergeIntoIntegrationLine(nonRepo, id), null,
+    "a non-repository directory is likewise null: git could not be asked");
+  assert.equal(legacyAllRefsRead(stranded.dir, id), true,
+    "RED-before control: the retired `--all` read calls the same never-landed task LANDED — without this the parity test would be vacuous");
+});
+
+test("hasMergeIntoIntegrationLine: the BARE id catches the adhoc `merge: <id> — …` fan-in that a `task/<id>` branch-name grep misses", () => {
+  const { dir, id } = makeMergeRecordFixture({
+    landed: true,
+    preFanInMerge: false,
+    fanInMessage: "merge: gap-merge-record-fixture — adhoc fan-in",
+  });
+  assert.equal(hasMergeIntoIntegrationLine(dir, id), true, "an adhoc fan-in message naming the bare id is a landing");
+  const branchNameGrep = spawnSync("git", ["-C", dir, "log", "develop", "--format=%H", "--merges", "--grep", `task/${id}`], {
+    encoding: "utf8",
+    timeout: 30_000,
+  }).stdout.trim();
+  assert.equal(branchNameGrep, "",
+    "the branch-name grep alone finds nothing here — this is the OTHER direction of disagreement the single probe closes");
+});
+
+test("MERGE-RECORD PROBE PARITY: both readers of 'did this task's work land' give the SAME answer on the same repo", () => {
+  for (const landed of [false, true]) {
+    const { dir, id } = makeMergeRecordFixture({ landed });
+    const expected = landed;
+    const label = landed ? "landed (ff-merged on develop, branch deleted)" : "never landed (pre-fan-in merge only)";
+    const probe = hasMergeIntoIntegrationLine(dir, id);
+    const slotRefill = hasFanInMerge(dir, id);
+    const over90 = makeOver90ExecutorGone(dir)({ taskId: id });
+    assert.equal(probe, expected, `[${label}] the shared probe answers ${expected}`);
+    assert.equal(slotRefill, expected, `[${label}] slot-refill's fan-in signal agrees with the shared probe`);
+    assert.equal(over90.gone, expected, `[${label}] over90-task-gate's executor-gone probe agrees with the shared probe`);
+    // Shape B must be decided by the DURABLE RECORD arm, not by the still-existing-branch arm: the
+    // fixture deletes task/<id>, so `isBranchMerged` cannot be the reason.
+    assert.equal(over90.reason, landed ? "merge-record" : "no-positive-done-evidence",
+      `[${label}] the over90 verdict comes from the durable merge record (branch is gone in shape B)`);
+    const legacy = legacyAllRefsRead(dir, id);
+    if (!landed) {
+      assert.notEqual(legacy, slotRefill,
+        "RED-before control: on the never-landed shape the retired `--all` read DISAGREES with the live reader — " +
+        "this is the finding's actual defect, and it is what the single probe removes");
+    }
+  }
+});
+
+/** "This module builds its own merge-history argv": the match starts at the ARGV ARRAY's opening
+ *  bracket, which is CODE — so `codeOffences`' non-code mask (comments AND string literals are masked)
+ *  can neither be satisfied nor defeated by a comment mentioning `--merges`. ⚠️ Matching the quoted
+ *  flag alone would be VACUOUS here: the mask marks string-literal contents non-code, so
+ *  `/["']--grep["']/` can never be an offence (measured — it reported 0 on a file that still carried
+ *  the flag, hard rule 4). */
+const MERGE_HISTORY_ARGV_RE = /\[[^\]]*["']--merges["']/g;
+
+test("regression: neither reader re-declares its own merge-history git invocation (finding `merge-record-probe-divergent`)", () => {
+  // ZERO-COUNT CONTROL (hard rule 2, the zero half): the predicate must flag a KNOWN-TRUE sample —
+  // the retired incantation — or a vacuous check would report "no copies" for the real files too.
+  const KNOWN_TRUE = 'execFileSync("git", ["-C", root, "log", "--all", "--format=%H", "--merges", "--grep", branch]);';
+  assert.equal([...KNOWN_TRUE.matchAll(MERGE_HISTORY_ARGV_RE)].length, 1,
+    "the offence predicate must flag the retired `--all --merges` argv (zero-count control)");
+  // …and must NOT flag a comment that merely talks about it (POSITION, hard rule 2).
+  assert.equal([...("// the old read was `log --all --merges --grep task/<id>`\nconst x = 1;").matchAll(MERGE_HISTORY_ARGV_RE)].length, 0,
+    "a comment naming the retired flags is not an offence");
+  for (const name of ["slot-refill.ts", "over90-task-gate.ts"]) {
+    const src = fs.readFileSync(path.join(SCRIPTS_DIR, name), "utf8");
+    assert.match(src, /import \{[^}]*\bhasMergeIntoIntegrationLine\b[^}]*\} from "\.\/git-runner\.ts"/,
+      `${name} must reach the ONE merge-history probe in ./git-runner.ts (a private copy is the finding returning)`);
+    const offenders = codeOffences(src, [MERGE_HISTORY_ARGV_RE]);
+    assert.deepEqual(offenders, [],
+      `${name} still builds its own history query (${JSON.stringify(offenders)}) — ask hasMergeIntoIntegrationLine instead`);
+  }
+  const over90 = fs.readFileSync(path.join(SCRIPTS_DIR, "over90-task-gate.ts"), "utf8");
+  assert.deepEqual(codeOffences(over90, GIT_INVOCATION_RES), [],
+    "over90-task-gate.ts must not run git itself any more (it reads the shared probe)");
+});
+
