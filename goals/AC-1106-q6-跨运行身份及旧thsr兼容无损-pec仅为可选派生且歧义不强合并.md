@@ -1,7 +1,7 @@
 ---
 id: AC-1106
 title: Q6：跨运行身份及旧THSR兼容无损，PEC仅为可选派生且歧义不强合并
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-932
 criterion: node scripts/analysis/domain-history-identity.mjs --check
@@ -14,6 +14,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-30T09:11:20.160Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
