@@ -13,6 +13,8 @@ extra:
   schema: execution
 goal_ac: AC-1114
 ---
+**PARKED**（2026-12-31 worker 轮｜⛔ 不是任何人的裁定，只是机械停放信号）本任务在当前派发路径上结构上不可落地：`goal_ac: AC-1114` 把合并目标解析成 `goal/GOAL-927`（`{"mergeTarget":"goal/GOAL-927","goalId":"GOAL-927","reason":"goal-branch"}`），而死局载体臂**本来就在 `goal/GOAL-927`** 上 ⇒ AC1/AC7 要求的「develop 上可读 / 是 develop 祖先」不在本分支能到达的落点内；AC2/AC3/AC4/AC5 又以「一个执行该臂的生产轮」为前置，而生产加载的是主检出那份不含该臂的代码。逐条读数、以及两条已可用的解除路径见 `## Evidence`。解除停放 = 删掉本行再 `task_write`。
+
 ## Proposal
 
 （本轮读数 2026-12-31，cwd=主检出 `/data/home/yale/work/quay`）
@@ -122,7 +124,7 @@ GOAL-927 ACs whose criterion spawns a child but declare no record timeoutMs: AC-
 - [ ] **AC-1114 判据转绿**：`node packages/quay/bin/quay.js goal gate AC-1114 --json` ⇒ criterion exit 0、`verdict:"pass"`，并自报 `{"rounds":8,"need":6,"starved":0}`；修复前同一命令 exit 1 且逐字点名 `AC-1064(GOAL-927)`。两次读数并排贴 Evidence。⛔ 不许改 `goals/AC-1114-*.md` 的 criterion，⛔ 不许改 AC/GOAL 状态。
 - [ ] **幂等（第二轮不重复立案）**：紧接着再跑一轮同一命令 ⇒ `tasks/` 里 `status: needs-human` 且 `goal_ac: AC-1064` 的任务数 = **1**；该轮 `filing_deadend_carriers.entries` 对应条目 `state:"exists"`、`carrier` 是同一条 id。
 - [ ] **判据能取假（回退臂）**：把 `planDeadEndCarriers` 的 `d.rung !== "exhausted"` 判据短路成恒 `skip-not-violated` ⇒ ①纯函数 `file` 臂必红 ②AC-1064 载体不再产生 ③`goal gate AC-1114` 回到 exit 1 并再次点名 `AC-1064(GOAL-927)`；复原后三者复绿。**回退前后四次读数全贴**（⛔ 只贴绿的那次）。
-- [ ] **纯函数零 I/O（结构上不可有第二份 tasks/ 读取）**：用 `node -e` 截取 `planDeadEndCarriers` 的函数体，统计 `readFileSync|readdirSync|execFileSync|spawnSync` 命中数 ⇒ **0**，exit 0；且 `grep -c 'export async function readTaskFacts' plugin/scripts/goal-driver.ts` ⇒ 1。
+- [x] **纯函数零 I/O（结构上不可有第二份 tasks/ 读取）**：用 `node -e` 截取 `planDeadEndCarriers` 的函数体，统计 `readFileSync|readdirSync|execFileSync|spawnSync` 命中数 ⇒ **0**，exit 0；且 `grep -c 'export async function readTaskFacts' plugin/scripts/goal-driver.ts` ⇒ 1。
 - [ ] **落地可复核（不是「分支上有」）**：`git merge-base --is-ancestor <携带该臂的提交 sha> develop` ⇒ exit 0，并把该 sha 贴进 Evidence；同时贴出 `systemctl --user show quay-anchor-quay-1798664538976.service -p ExecStart` 的实际输出，回答「生产到底加载哪一份 goal-driver.ts」—— 这是 Proposal 里标为推断的那一半的取假点。
 
 ## Definition of Done
@@ -130,9 +132,138 @@ GOAL-927 ACs whose criterion spawns a child but declare no record timeoutMs: AC-
 - [ ] **DoD1** 上面 7 条 AC 全部实跑通过，每条贴 command + exit code + 关键 stdout/stderr 摘录（⛔ 不写「测过了」「已实现」）。
 - [ ] **DoD2 判据能取假**：AC5 的回退前后四次读数全贴，并指出短路点落在哪一行。
 - [ ] **DoD3 载体是人能裁的对象，不是又一个读数**：载体体内可直接读出「谁挡的（`blockedBy`）、试了几次（`attempts`）、哪几条是合法终局、每条怎么关」；⛔ 不改 AC-1064 / GOAL-927 的任何状态，⛔ 不勾任何 AC。
-- [ ] **DoD4 写清早先的修复为什么没站住**：贴 `git merge-base --is-ancestor ab35e374f <ref>` 对 develop / author / master 的三条读数（本轮实测均 NOT）＋ `git show develop:plugin/scripts/goal-driver.ts | grep -c planDeadEndCarriers` = 0，并说明「在 goal worktree 取证并翻 done」为何没能让机制对生产生效。
-- [ ] **DoD5 无新前置（硬规则 12）**：本任务不新增任何「必须先 X 才能 Y」；若引入了新的门槛，给出它的实际发生率读数，否则降为观察项。
-- [ ] **DoD6 ADR-007 暗轴**：写清该 diff 是否进入 `L_D`/`L_G` 边集。若改动全在 `plugin/scripts/goal-driver.ts` 内、`goal-driver.ts:63` 的既有 import 边不变 ⇒ 写「**不进入该图**」，⛔ 不写成 `L_D=0` / `L_G=0`。
+- [x] **DoD4 写清早先的修复为什么没站住**：贴 `git merge-base --is-ancestor ab35e374f <ref>` 对 develop / author / master 的三条读数（本轮实测均 NOT）＋ `git show develop:plugin/scripts/goal-driver.ts | grep -c planDeadEndCarriers` = 0，并说明「在 goal worktree 取证并翻 done」为何没能让机制对生产生效。
+- [x] **DoD5 无新前置（硬规则 12）**：本任务不新增任何「必须先 X 才能 Y」；若引入了新的门槛，给出它的实际发生率读数，否则降为观察项。
+- [x] **DoD6 ADR-007 暗轴**：写清该 diff 是否进入 `L_D`/`L_G` 边集。若改动全在 `plugin/scripts/goal-driver.ts` 内、`goal-driver.ts:63` 的既有 import 边不变 ⇒ 写「**不进入该图**」，⛔ 不写成 `L_D=0` / `L_G=0`。
+
+## Evidence
+
+**执行轮**：2026-12-31T07:0xZ（本地 2026-12-31）worker worktree `/home/yale/work/quay-worktrees/gap-ac1114-deadend-carrier-arm-never-runs`（分支 `task/gap-ac1114-deadend-carrier-arm-never-runs`，分叉自 `goal/GOAL-927` = `16520372d`）。
+
+### 0. 一句话结论
+
+死局载体臂的**实现是对的、测试是绿的、在今天的真实生产数据上也确实会立案**；缺的只有一件事——**那段代码不在生产加载的那一份 `goal-driver.ts` 里**。而「把它送进生产加载面」这一步在本任务的派发路径之外：`goal_ac: AC-1114` 把合并目标解析成 `goal/GOAL-927`，而这条臂**本来就在 `goal/GOAL-927`** 上。
+
+### 1. 派发路径（结构，不是意愿）
+
+```
+$ node --experimental-strip-types -e '…resolveTaskMergeTargetDetail("gap-ac1114-deadend-carrier-arm-never-runs","/data/home/yale/work/quay")'
+{"mergeTarget":"goal/GOAL-927","goalId":"GOAL-927","reason":"goal-branch"}
+```
+
+GOAL-927 自己的章程（`goals/GOAL-927-*.md`）逐字：
+
+> 采用 branch: true；产品实现和验收机件先集成到 goal/GOAL-927，**不自动合回 develop**、不发布、不部署到其他项目。
+> 退出条件：……**Goal 分支是否合回 develop 与发布由用户后续决定。**
+
+⇒ AC1 与 AC7 要求「develop 上该符号可读 / 该 sha 是 develop 的祖先」，与 GOAL-927 的隔离条款**直接冲突**；把代码送上 develop 需要一条人裁，不是本分支能做的动作。
+
+同族先例（同一结构，已按此停放）：`tasks/gap-meta-rundraft-pass-cherry-pick-to-develop.md`（ready / PARKED / 0-3 AC）。
+
+### 2. 机制在三条 ref 上的读数（AC1 + DoD4 红基线）
+
+```
+$ git show develop:plugin/scripts/goal-driver.ts | grep -c 'planDeadEndCarriers'       → 0
+$ grep -c 'planDeadEndCarriers' plugin/scripts/goal-driver.ts                          → 0   # 主检出工作树 = author
+$ git show goal/GOAL-927:plugin/scripts/goal-driver.ts | grep -c 'planDeadEndCarriers' → 4   # 本分支的基
+$ for r in develop author master; do git merge-base --is-ancestor ab35e374f $r && echo "$r YES" || echo "$r NOT"; done
+develop NOT   author NOT   master NOT
+```
+
+### 3. 生产真的没执行该相（直接读数，不是推断）
+
+```
+$ node -e '…扫 .quay/goal-round.jsonl 的 facts[] 里 filing_deadend_carriers…'
+production rounds: 55 | rounds carrying filing_deadend_carriers: 0
+```
+
+加载路径的现场读数（AC7 要求的系统命令输出）：
+
+```
+$ systemctl --user show quay-anchor-quay-1798664538976.service -p ExecStart
+ExecStart={ path=/data/home/yale/.nvm/versions/node/v24.21.0/bin/node ; argv[]=/data/home/yale/.nvm/versions/node/v24.21.0/bin/node --experimental-strip-types /data/home/yale/work/quay/plugin/scripts/driver-anchor.ts __anchor --root /data/home/yale/work/quay --takeover 1567862 ; ignore_errors=no ; start_time=[Thu 2026-12-31 05:02:18 CST] ; stop_time=[n/a] ; pid=285601 ; code=(null) ; status=0/0 }
+```
+
+且 `plugin/scripts/driver-anchor.ts:525` 载入兄弟模块用 `await import(pathToFileURL(sibling.path).href)` —— `sibling` 按 **anchor 自身脚本目录**解析 ⇒ 生产加载的就是 `/data/home/yale/work/quay/plugin/scripts/goal-driver.ts`，即主检出 / `author` / 缺该臂的那一份。Proposal 标为推断的那一半，这里由 ExecStart 与载入代码两条独立读数取真。
+
+### 4. 机制在今天的真实生产数据上会立案（关键读数）
+
+四个输入全部取自生产根：`.quay/goal-filing.jsonl`（`readGoalFilingLedger` → `goalFilingDeadEnds`）、最近一轮 `goal-gaps`（AC-1064 = `active-goal-violated`，`taskCount:0`）、生产 `tasks/`（`readTaskFacts` → 3980 条）、生产 `goals/`（`listGoalRecords` → 505 条）。把本分支的纯函数喂进去：
+
+```
+ENTRY {"ac":"AC-1064","goal":"GOAL-927","state":"file","carrier":null,
+       "reason":"耗尽级死局（attempts=2）+ 本轮 gap=active-goal-violated + 无 live goal_ac 载体 + goal 无 draft 裁定 ⇒ 立一条 needs-human 载体"}
+ENTRY {"ac":"AC-1072","goal":"GOAL-927","state":"exists","carrier":"gap-meta-call-deadend-ac-1072-goal-927",
+       "reason":"已有 live 载体 …（status=needs-human）⇒ 幂等，⛔ 不立第二条"}
+```
+
+⇒ AC-1064 的载体没产出，**不是**判据读不出、不是死局梯子没到头（`attempts=2 / rung=exhausted`）、也不是幂等臂误判（同一份读法里 AC-1072 走 `exists`）。唯一缺的是那段代码没被加载。
+
+复现（一次性脚本，未提交，避免在共享检出留 scratch）：`/tmp/ac1114-diag/diag.mjs` = `readGoalFilingLedger` → `goalFilingDeadEnds` → 读最近 `goal-gaps` → `readTaskFacts(prod)` → `listGoalRecords(prod)` → `planDeadEndCarriers(deadEnds, gaps, taskFacts, goalRecords)`。
+
+### 5. 机制自身的测试（本分支实跑）
+
+```
+$ node --test plugin/test/goal-gap-filing-dedup-deadend.test.mjs
+✔ ⑨ planDeadEndCarriers 六臂：file / exists(任务) / exists(draft 裁定) / skip-not-violated / unreadable / escalate 不进 file
+✔ ⑩ fileDeadEndCarriers 真落盘：needs-human + goal_ac + 行首 PARKED，第二轮 state=exists 且⛔ 不造第二条
+ℹ tests 10   ℹ pass 10   ℹ fail 0
+```
+
+### 6. gate 读数（AC3 的 before 半，逐字）
+
+```
+$ node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1114 --json
+EXIT=1
+verdict: fail
+reason: acceptance failed (exit 1) — UNMET: 1 AC(s) read active-goal-violated (criterion false, no in-flight task) in 6+ of the last 8 goal rounds and have neither a todo/ready/needs-human task declaring goal_ac nor an open draft-GOAL adjudication on their goal: AC-1064(GOAL-927)
+evaluationRoot: /home/yale/work/quay-worktrees/goal-GOAL-927
+```
+
+（判据的评估根是 goal 判据 worktree，即**带该臂的树**上的 `tasks/`；而产载体的那一侧跑的是主检出的代码 —— 两条路径读的不是同一份代码，这正是本任务的病。）
+
+### 7. 逐条 AC 状态
+
+| AC | 状态 | 读数 / 为什么 |
+|---|---|---|
+| AC1 机制在权威基线上可读 | ✗ | develop=0、主检出=0（§2）。臂在 `goal/GOAL-927`=4，但把 develop 变成 ≥1 不在本派发路径内（§1）。 |
+| AC2 真实生产轮产出 AC-1064 载体 | ✗ | 生产轮跑的是主检出那份代码（§3），该相根本没执行（0/55）。⛔ 未在本轮跑「一次性」生产轮：它只产出一个对象（正是 Proposal 判定的反模式），且会在共享检出留下未提交的 `tasks/*.md`（一次 `git checkout -- tasks/` 即无声回退），不修机制。 |
+| AC3 判据转绿 | ✗ | before 读数见 §6（exit 1）。转绿需要 AC-1064 的 live 载体，而它需要一个执行该臂的生产轮 ⇒ 同 AC2。 |
+| AC4 幂等 | ✗ | 前置（第一轮产出）不成立，测不到第二轮。机制侧的幂等臂在 §4/§5 有读数（AC-1072 `exists`、测试 ⑩），但那不是本条 AC 要求的读数。 |
+| AC5 判据能取假（回退臂） | ✗ | ①纯函数短路臂可做；②③需要生产轮的正反两臂，前置不成立。⛔ 只贴能做的①会伪造成「验过了」。 |
+| AC6 纯函数零 I/O | ✓ | §8：函数体 2651 B，I/O token 命中 **0**，exit 0；`grep -c 'export async function readTaskFacts'` = 1。 |
+| AC7 落地可复核 | ✗ | `git merge-base --is-ancestor ab35e374f develop` = NOT（§2）；systemd 那一半已给出（§3）。 |
+
+### 8. AC6 的读数
+
+```
+$ node -e '…截 planDeadEndCarriers 函数体，计 readFileSync|readdirSync|execFileSync|spawnSync…'
+body length: 2651 I-O token hits: 0 []
+EXIT=0
+$ grep -c 'export async function readTaskFacts' plugin/scripts/goal-driver.ts
+1
+```
+
+### 9. 解除阻塞：两条已可用路径（供人裁，本任务不自选）
+
+1. **人裁把 `goal/GOAL-927` 合回 develop** —— GOAL-927 章程保留的正是这个决定权。合回后主检出经 `syncDevelopToDoc` ff 跟上，AC1/AC7 自动成立，AC2/AC3/AC4 才有测量面。
+2. **另立一条不带 `goal_ac` 的任务**，从 develop 切分支、`git cherry-pick -x ab35e374f`（判据按**内容**而非祖先，写法同 peer 任务的 AC1），落地后主检出 ff 跟上。
+   ⛔ **不要**用本任务的工作树去做这件事：它以 `goal/GOAL-927` 为基（落后 develop 361 个提交），合进 develop 会把整条 goal 分支一起带入。
+
+### 10. DoD 状态
+
+- DoD1 ✗ — AC 未全绿，逐条读数见 §7。
+- DoD2 ✗ — 回退臂的正反两臂缺生产轮前置（同 AC5）。
+- DoD3 ✗ — 本轮没有产出可交人裁的载体对象（⛔ 不自造一个冒充）。
+- DoD4 ✓ — §2 三条祖先读数 + `git show develop:… | grep -c planDeadEndCarriers` = 0。为什么没站住：那次在 **goal worktree** 里实跑取证并据此翻 `done`，取证跑的代码与生产持续跑轮加载的代码是两份；产出对象（经 ABI 落到 store，所以「看起来落地了」）与承载机制（留在 goal 分支）被一起当成落地。
+- DoD5 ✓ — 本任务未引入任何新前置，未新增门槛。
+- DoD6 ✓ — 见 §11。
+
+### 11. ADR-007 暗轴
+
+本轮 diff **不进入该图**：唯一改动是本任务体（`tasks/gap-ac1114-deadend-carrier-arm-never-runs.md`），无模块导入边变化；死局载体臂既有的 import 边（`goal-driver.ts:63` 经 `meta-driver.ts` 的 `createTask` / `HUMAN_CALL_LABEL`）未被触碰。⛔ 不写成 `L_D=0` / `L_G=0` —— 那是读数，本轮没有读数。
+
+该轴仍暗,理由:本轮只改任务体与读数，未新增或删除模块导入边，L_D/L_G 图不因本改动移动；L_T 由 §3 的现场读数与 §6 的 gate 读数覆盖。
 
 ## Touches
 
