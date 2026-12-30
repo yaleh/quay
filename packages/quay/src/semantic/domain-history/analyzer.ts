@@ -58,6 +58,10 @@ import {
   type ValidationIssue,
 } from "./contract.ts";
 import { sha256Hex } from "../../kernel/sha256.ts";
+// ⛔ This module imports NOTHING from `snapshot.ts` (it is PRIMITIVES; `snapshot.ts` is DERIVE).
+// `domainSnapshotFrozenSource` — the one function here that had to read a `DomainHistorySnapshot` —
+// lives in `snapshot.ts` instead, so this layer keeps pointing only at `contract.ts`.
+// `packages/quay/test/domain-history-layering.test.mjs` L2 is the executable form of that claim.
 // The ONE plain-object narrowing (kernel leaf). A private copy in this module was caught by
 // `packages/quay/test/kernel-record-narrow.test.mjs` (arm ①b): the leaf is the only home.
 import { isPlainRecord } from "../../kernel/plain-record.ts";
@@ -171,6 +175,10 @@ export type AnalyzerRefusalCode =
   | "answer-fabricated-coverage"
   | "answer-unlabelled-member"
   | "answer-theme-basis-mismatch"
+  // A SYNTAX reading and a FACT reading are different readings (Q8): a basis value the codec cannot
+  // PARSE is not evidence that the corpus lacks the edge. Folding the two made a `A → B` reply report
+  // 「the frozen corpus carries no dependency edge」 — blaming the data for the parser (硬规则 3b).
+  | "answer-edge-syntax-invalid"
   | "answer-duplicate-theme"
   | "answer-empty-synthesis";
 

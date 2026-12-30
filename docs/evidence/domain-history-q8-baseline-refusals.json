@@ -1,0 +1,151 @@
+{
+  "schema": "quay-domain-history-q8-baseline-refusals/v1",
+  "task": "gap-domain-history-q8-offline-readiness",
+  "goalAc": "AC-1107",
+  "preservedAt": "2026-12-30T15:57:36.334Z",
+  "provenance": {
+    "sourceTask": "gap-domain-history-real-project-evaluation",
+    "sourceBranch": "task/gap-domain-history-real-project-evaluation",
+    "sourceHead": "7cc804daf43043c9ab287ab1992613882b865332",
+    "sourceEvidenceFile": "docs/evidence/domain-history-real-evaluation.json",
+    "sourceEvidenceSha256": "441f9d7d6db1433730657e3c9f9906932025dd3df2448456331f7643b2c90b1f",
+    "sourceImplementation": {
+      "sourceDigest": "aa2faf5582552411a32864a6f9f0ad4260ed1365b0b53e690cec7095445d5c63",
+      "sources": [
+        "packages/quay/src/semantic/domain-history/task-prompts.ts",
+        "packages/quay/src/semantic/domain-history/task-codec.ts",
+        "packages/quay/src/semantic/domain-history/task-analyzer.ts",
+        "packages/quay/src/semantic/domain-history/analyzer.ts",
+        "packages/quay/src/semantic/domain-history/snapshot.ts",
+        "packages/quay/src/semantic/domain-history/contract.ts",
+        "packages/quay/src/report/report-service.ts",
+        "packages/quay/src/report/report-model-call.ts"
+      ],
+      "checkerSha256": "9f3700922a448b0a1130b08476b1a108145e395fabf43adb6bf2e6e4bc09b497",
+      "producerSha256": "fe171e961f79635e4a7bd2875e36159ae56dfe0d603211fc0210ff3bc110e3ee",
+      "refusalAttributionSha256": "dffc2e9a1e945033dc159fa89d427111d9dacff3417bd8b9e2515fb102c739c5",
+      "producerId": "analyzer/domain-history-task/v1",
+      "registrationId": "analyzer/domain-history-task-replay/v1",
+      "codecVersion": "quay-domain-history-task-codec/v2",
+      "promptVersion": "quay-domain-history-task-prompt/v3",
+      "snapshotSchema": "quay-domain-history-snapshot/v1",
+      "evaluationBoundary": {
+        "mode": "harness-freeze",
+        "at": "2026-12-30T10:29:37Z",
+        "source": "the commit that introduced the evaluation harness (284096e2b); every cited run starts after it"
+      },
+      "gitHead": "284096e2b827ae514bf9e1495e37917ea208a7f3",
+      "shippingDefaultBudget": {
+        "contextTokens": 60000,
+        "outputReserveTokens": 8000,
+        "callOverheadTokens": 900,
+        "unitOverheadTokens": 0
+      }
+    },
+    "note": "These are the ORIGINAL Q8 receipts, judged against THEIR original implementation binding. They are copied here as immutable history: new implementation hashes are ⛔ not substituted into them, and this task did not run the producer."
+  },
+  "whyPreserved": [
+    "The quay-cohort refusal was the VALIDATOR's defect (a `→` spelling refused as a corpus fact); the other two were genuine model fabrications the product refused correctly.",
+    "The repair's witness re-derives the SAME frozen edge through the shipping codec with both spellings, which is why the old receipt must stay pinned to the old code: re-hashing it would erase the very defect it recorded."
+  ],
+  "refusals": [
+    {
+      "id": "wesep-js",
+      "kind": "refused-real-run",
+      "root": "/home/yale/work/wesep-js",
+      "code": "answer-unlabelled-member",
+      "attribution": {
+        "verdict": "model-error",
+        "assertion": {
+          "kind": "label-claim",
+          "taskId": "gap-ac006-determinism-session-evidence",
+          "label": "gap:goal-ac-evidence-carrier"
+        },
+        "claimHolds": false,
+        "cause": null,
+        "reading": "the frozen row of gap-ac006-determinism-session-evidence carries labels [\"gap\"]; the reduce assigned a label the row does not carry, so this refusal is the product refusing a genuine model fabrication (硬规则 3b)"
+      },
+      "snapshotId": "dh-snap:f3508edec7782369cb82bd3bf672bf36b6049ae9ceda182ba7781d61b90a08dd",
+      "runId": "rep-20261230T103237Z-115e7b",
+      "readings": []
+    },
+    {
+      "id": "plantuml-js",
+      "kind": "refused-real-run",
+      "root": "/home/yale/work/plantuml-js",
+      "code": "answer-missing-ref",
+      "attribution": {
+        "verdict": "model-error",
+        "assertion": {
+          "kind": "section-ref",
+          "taskId": "gap-harness-render-via-public-pipeline",
+          "section": "Proposal"
+        },
+        "claimHolds": false,
+        "cause": null,
+        "reading": "the frozen body of gap-harness-render-via-public-pipeline carries Finding / AC / DoD / Touches and no ## Proposal heading, so this refusal is the product refusing a genuine model fabrication"
+      },
+      "snapshotId": "dh-snap:aac5e6c2e4d46425f742c350d67c88302773cc990fa4065b4e4fb595ab5aa119",
+      "runId": "rep-20261230T103237Z-44f0ee",
+      "readings": []
+    },
+    {
+      "id": "quay-cohort",
+      "kind": "refused-real-run",
+      "root": "/data/home/yale/work/quay",
+      "code": "answer-theme-basis-mismatch",
+      "attribution": {
+        "verdict": "validator-defect",
+        "assertion": {
+          "kind": "dependency-edge",
+          "from": "gap-domain-history-shared-report-runtime",
+          "to": "gap-domain-history-authority-aware-snapshot",
+          "separator": "→",
+          "value": "gap-domain-history-shared-report-runtime → gap-domain-history-authority-aware-snapshot"
+        },
+        "claimHolds": true,
+        "cause": "the frozen row \"gap-domain-history-shared-report-runtime\" DOES carry the edge, and the refused value separates its endpoints with \"→\" — a separator the shipping codec does not parse, so the refusal is a PARSE failure reported as a corpus fact",
+        "reading": "the frozen row gap-domain-history-shared-report-runtime carries dependsOn.value = [\"gap-domain-history-contract-capabilities\", \"gap-domain-history-authority-aware-snapshot\"], i.e. exactly the edge the refusal says the corpus does not carry. The shipping codec splits a dependency-edge basis value on the ASCII `->` only (packages/quay/src/semantic/domain-history/task-codec.ts, the dependency-edge branch), so a value written with `→` never reaches the edge lookup: `to` is undefined and the refusal fires with a message that attributes the failure to the CORPUS. Nothing in the synthesis prompt states an ASCII format (task-prompts.ts: `value: \"<the label or edge you grouped by, or null>\"`), and the prompt itself spells event chains with `→`. The model's assertion was TRUE and the refusal was the VALIDATOR's, not the model's."
+      },
+      "snapshotId": "dh-snap:47f6201ddedc8f3c8e3e14cfdefb3be3d5d40cd7e5adb8c092a871a86e39d72e",
+      "runId": "rep-20261230T103054Z-2dc6c6",
+      "readings": []
+    },
+    {
+      "id": "quay-larger-plan",
+      "kind": "plan-only",
+      "root": "/data/home/yale/work/quay",
+      "code": null,
+      "attribution": null,
+      "snapshotId": "dh-snap:a925d92f0b217602d6babc3f800e53a0aa5f32a72d436e43fbdf6cc01806b4e9",
+      "runId": null,
+      "readings": null
+    }
+  ],
+  "q8Legs": [
+    {
+      "leg": "grounded-codec",
+      "counterexample": "gap-domain-history-shared-report-runtime → gap-domain-history-authority-aware-snapshot refused as 「the frozen corpus carries no dependency edge」",
+      "measuredCause": "task-codec.ts split the basis value on the ASCII `->` only; `to` stayed undefined",
+      "repair": "parseDependencyEdge accepts the declared `->` / `→` spellings and reports malformed values as answer-edge-syntax-invalid (a FORMAT reading) while a valid-but-absent edge stays answer-theme-basis-mismatch (a FACT reading)"
+    },
+    {
+      "leg": "rejected-raw-reply",
+      "counterexample": "a decoder rejection left only `${code}: ${subject}: ${reason}`; the model's bytes were unrecoverable",
+      "measuredCause": "the shard cache stores rawText only for ACCEPTED answers",
+      "repair": "run-store/analyzer-attempts.ts persists every attempt's exact bytes/hash/attempt/execution/producer/refusal before the retry can discard them"
+    },
+    {
+      "leg": "kind-correct-validate",
+      "counterexample": "`report validate --kind domain-history` read the claims carrier and reported the run absent",
+      "measuredCause": "validate routed to validateReport (report.json) for every kind",
+      "repair": "domain-validation.ts validates the domain artifact + frozen source and names unknown-kind / run-kind-mismatch / forged-evidence / frozen-snapshot-absent"
+    },
+    {
+      "leg": "full-facts",
+      "counterexample": "the Q8 producer froze the rows WITHOUT facts, so every family read unimported",
+      "measuredCause": "collectDomainFacts had no caller on the public generation path",
+      "repair": "collection-service.ts collects, freezes and plans in one place; `report plan --kind domain-history` and the producer both go through it"
+    }
+  ]
+}

@@ -45,13 +45,14 @@ import { readCanonicalServedModel } from "../semantic/canonical-namespace.ts";
 import { readTaskSnapshot, buildReportPlanDocument, type ReportPlanDocument } from "../semantic/report-plan.ts";
 import {
   REPORT_LAYOUT,
+  readAuthorityCarrier,
   readFrozenSnapshot,
   type FrozenSnapshot,
 } from "../report/report-snapshot.ts";
 import type { PlannerBudget } from "../report/report-planner.ts";
 import { DEFAULT_MODEL_LIMITS, REPORT_MODEL_ROLE, type ReportModelLimits } from "../report/report-model-call.ts";
 import type { SynthesisPlan } from "../report/run-store/types.ts";
-import { executeReportRun, domainSnapshotProtection, prepareReportRun, resumeReportRun, type ExecuteRunResult } from "../report/report-service.ts";
+import { executeReportRun, defaultAnalyzerAdapters, domainSnapshotProtection, prepareReportRun, resumeReportRun, type ExecuteRunResult } from "../report/report-service.ts";
 import {
   createAnalyzerAdapterRegistry,
   createDomainReplayAnalyzer,
@@ -101,6 +102,9 @@ import {
   type QueryItem,
   type QueryRefusal,
 } from "../semantic/domain-history/query.ts";
+import { prepareDomainGeneration, domainGenerationHandoff, type DomainGenerationResult } from "../semantic/domain-history/collection-service.ts";
+import { DEFAULT_SNAPSHOT_REQUEST } from "../semantic/domain-history/snapshot.ts";
+import { validateDomainRun, type DomainValidateDocument } from "../report/domain-validation.ts";
 
 export type {
   ReportPlanDocument,
@@ -110,6 +114,118 @@ export type {
 } from "../semantic/report-plan.ts";
 export { REPORT_PLAN_SCHEMA, buildReportPlanDocument, readTaskSnapshot } from "../semantic/report-plan.ts";
 export type { RunStatusDocument, LatestDocument, ShowDocument, ValidateDocument };
+
+/** The native store's task directory for the resolved provider — the file surface an authority
+ *  carrier is read from. A provider with no filesystem store has no carrier (`null`), and the freeze
+ *  then records the file-surface predicates as not-applicable instead of pretending they passed. */
+function nativeTasksDir(root: string, cfg: any, providerId: string | null): string | null {
+  const id = providerId ?? "native";
+  if (id !== "native") return null;
+  const entry = cfg && typeof cfg === "object" && cfg.providers && typeof cfg.providers === "object" ? cfg.providers[id] ?? cfg.providers.native ?? null : null;
+  const declared = entry && typeof entry.tasks_dir === "string" && entry.tasks_dir.trim() !== "" ? entry.tasks_dir.trim() : "tasks";
+  return path.isAbsolute(declared) ? declared : path.join(root, declared);
+}
+
+/**
+ * `quay report plan --kind domain-history --out <file>` — THE FACTFUL, ZERO-MODEL GENERATION PLAN.
+ *
+ * It is the public half of `semantic/domain-history/collection-service.ts`: the collectors run, the
+ * snapshot freezes WITH their bundle, and the accepted analyzer plan is derived from that artifact.
+ * The output is the runtime's OWN handoff document `{snapshot, plan}`, which
+ * `quay report run --kind domain-history --domain-handoff <file>` consumes — ⛔ not a second shape.
+ *
+ * ⛔ It launches no model and mints no run: 「计划」 and 「已评估」 stay different readings, which is
+ * what makes a paid evaluation an explicit, separately-authorized step.
+ */
+export async function runDomainReportPlan(
+  flags: Record<string, any>,
+): Promise<{ document: Record<string, unknown> | null; stdout: string; reason: string | null; exitCode: number }> {
+  const out = str(flags, "out");
+  if (out === null) {
+    return {
+      document: null,
+      stdout: "",
+      reason: "report plan --kind domain-history: --out <file> is required (the handoff document is the input `report run --kind domain-history --domain-handoff <file>` consumes)",
+      exitCode: 2,
+    };
+  }
+  const budgetParsed = parseBudgetFlags(flags);
+  if (budgetParsed.error) return { document: null, stdout: "", reason: budgetParsed.error, exitCode: 2 };
+  const rootArg = typeof flags.root === "string" ? flags.root : undefined;
+  const taskOnly = flags["no-facts"] === true;
+  let document: Record<string, unknown> | null = null;
+  let failure: string | null = null;
+  await withProvider(
+    async (client, cfg, provider) => {
+      const root = cfg.workspaceRoot;
+      if (!root) {
+        failure = "report plan: the resolved workspace has no root path";
+        return;
+      }
+      const snapshot = await readTaskSnapshot(client);
+      const tasksDir = nativeTasksDir(root, cfg, provider?.id ?? null);
+      const carrier = tasksDir === null ? null : readAuthorityCarrier(tasksDir, snapshot.tasks.map((task) => String(task.id)));
+      const prepared: DomainGenerationResult = prepareDomainGeneration(defaultAnalyzerAdapters(), {
+        root,
+        provider: provider?.id ?? null,
+        tasks: snapshot.tasks as never,
+        malformed: snapshot.malformed ?? [],
+        carrier,
+        request: { ...DEFAULT_SNAPSHOT_REQUEST },
+        reading: { pages: snapshot.pages, total: snapshot.total ?? snapshot.tasks.length, paged: snapshot.pages > 1 },
+        tasksDir,
+        ...(taskOnly ? { facts: false } : {}),
+        budget: budgetParsed.budget,
+      });
+      if (!prepared.ok) {
+        // `strict:false` tsconfig: a boolean discriminant does not narrow the union (the same cast
+        // every other seam in this repo uses), so the refusal is read through an explicit cast.
+        const refused = prepared as Extract<DomainGenerationResult, { ok: false }>;
+        failure = `report plan: ${refused.stage}: ${refused.code}: ${refused.reason}`;
+        return;
+      }
+      const accepted = prepared as Extract<DomainGenerationResult, { ok: true }>;
+      const handoff = domainGenerationHandoff(accepted);
+      const file = path.resolve(out);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const tmp = `${file}.tmp-${process.pid}`;
+      fs.writeFileSync(tmp, `${JSON.stringify(handoff, null, 2)}\n`, "utf8");
+      fs.renameSync(tmp, file);
+      document = {
+        command: "report plan",
+        schema: "quay-report-domain-plan/v1",
+        evaluated: true,
+        kind: DOMAIN_HISTORY_KIND,
+        modelCalls: 0,
+        handoff: file,
+        snapshotId: prepared.snapshot.snapshotId,
+        manifestHash: prepared.snapshot.manifestHash,
+        tasks: prepared.snapshot.tasks.length,
+        selection: prepared.snapshot.manifest.selection,
+        // The five non-task families the collectors actually read, with their OWN states/counts.
+        // ⛔ An `unimported`/`absent` state is reported as such, never as 「0 records」.
+        factFamilies: prepared.factFamilies,
+        factsMode: prepared.facts === null ? "task-only" : "factful",
+        factsHash: prepared.facts?.factsHash ?? null,
+        plan: {
+          fingerprint: prepared.plan.fingerprint,
+          shards: prepared.plan.shards.length,
+          shardIds: prepared.plan.shards.map((shard) => shard.shardId),
+          estimatedTokens: prepared.plan.estimatedTokens,
+          budget: prepared.plan.budget,
+        },
+        inputHash: prepared.frozenInput.inputHash,
+        reason: null,
+      };
+    },
+    { providerId: flags.provider, root: rootArg },
+  );
+  if (!document) {
+    return { document: null, stdout: "", reason: failure ?? "report plan: could not read the task store from this workspace", exitCode: 1 };
+  }
+  const doc = document as Record<string, unknown>;
+  return { document: doc, stdout: `${JSON.stringify(doc, null, 2)}\n`, reason: null, exitCode: 0 };
+}
 
 /** `quay report plan` body — the capture-callable form (returns instead of writing to streams). */
 export async function runReportPlan(
@@ -930,6 +1046,24 @@ export async function handleReport({ sub, flags }: CliCtx) {
   }
 
   if (sub === "plan") {
+    // ── THE KIND FLAG ON `plan` (leg 4) ──────────────────────────────────────────────────────
+    // An omitted `--kind` is the legacy zero-model claims plan (unchanged). A NAMED kind this
+    // process has no planner for is a NAMED refusal — ⛔ never silently the claims plan, because
+    // 「问错了 kind」 and 「按 claims 规划」 would otherwise be the same document.
+    const planKind = str(flags, "kind");
+    if (planKind !== null && planKind !== LEGACY_CLAIMS_KIND && planKind !== DOMAIN_HISTORY_KIND) {
+      emitRunResult({
+        document: null,
+        stdout: "",
+        reason: `report plan: no plan surface is registered for analysis kind ${JSON.stringify(planKind)}`,
+        exitCode: 2,
+      });
+      return;
+    }
+    if (planKind === DOMAIN_HISTORY_KIND) {
+      emitRunResult(await runDomainReportPlan(flags));
+      return;
+    }
     emitRunResult(await runReportPlan(flags));
     return;
   }
@@ -1082,6 +1216,32 @@ export async function handleReport({ sub, flags }: CliCtx) {
   }
 
   if (sub === "latest" || sub === "validate") {
+    // ── `report validate --kind <analysis-kind>` (leg 3) ─────────────────────────────────────
+    // A NAMED kind routes to the KIND'S OWN validator. The legacy branch below (omitted kind, or
+    // the claims kind) is byte-for-byte unchanged — that is the compatibility arm.
+    // ⛔ It does NOT read the live task store: a domain artifact is judged against the FROZEN input
+    //    it was generated from, never against what the worktree says today (freshness of the live
+    //    store is a different question with a different reader).
+    const validateKind = str(flags, "kind");
+    if (sub === "validate" && validateKind !== null && validateKind !== LEGACY_CLAIMS_KIND) {
+      const root = resolvedRoot(flags);
+      const doc: DomainValidateDocument = validateDomainRun(root, { runId: runFlag, kind: validateKind });
+      if (wantJson) writeJson(doc);
+      else {
+        process.stdout.write(`validate ${doc.kind} ${doc.runId || "(latest)"}: ${doc.evaluated ? "evaluated" : "not-evaluated"}${doc.nonpass ? ` nonpass=${doc.nonpass}` : ""}\n`);
+        process.stdout.write(`  artifact=${doc.artifact.state} binding=${doc.binding.state} evidence=${doc.evidence.verified}/${doc.evidence.checked}\n`);
+        if (doc.reason) process.stdout.write(`  reason: ${doc.reason}\n`);
+      }
+      // 0 evaluated · 1 named nonpass · 2 unknown kind (usage) · 3 nothing published to validate.
+      process.exitCode = doc.evaluated
+        ? 0
+        : doc.nonpass === "unknown-kind"
+          ? 2
+          : doc.state === "absent" || doc.state === "not-ready"
+            ? 3
+            : 1;
+      return;
+    }
     let currentTasks: Awaited<ReturnType<typeof readTaskSnapshot>>["tasks"] | null = null;
     let failure: string | null = null;
     const rootArg = typeof flags.root === "string" ? flags.root : undefined;
@@ -1141,6 +1301,9 @@ export async function handleReport({ sub, flags }: CliCtx) {
       "  preview   [--warmup-run <id>] [--workspace <name|path>] [--list] [--show] [--revision <id>]\n" +
       "            [--no-write] [--root <ws>] [--provider <id>] [--json]\n" +
       "  plan      [--root <ws>] [--provider <id>] [--model <namespace>] [--summary] [--rebuild] [--json]\n" +
+      "            [--kind <analysis-kind>] [--out <file>] [--no-facts]   (--kind domain-history: the\n" +
+      "            ZERO-MODEL factful generation plan written as the handoff `run` consumes; --no-facts\n" +
+      "            is the explicit task-only mode)\n" +
       "  run       [--root <ws>] [--provider <id>] [--model <ns>] [--prompt-schema <id>] [--kind <analysis-kind>]\n" +
       "            [--context-tokens N] [--output-reserve-tokens N] [--detach] [--json]\n" +
       "            [--no-model-synthesis] [--model-timeout-ms N] [--model-max-wall-ms N]\n" +
@@ -1160,7 +1323,9 @@ export async function handleReport({ sub, flags }: CliCtx) {
       "  show      [--root <ws>] [--run <runId>] [--kind <analysis-kind>] [--json]\n" +
       "            --kind reads a KIND-ISOLATED analyzer artifact (default: the claims report)\n" +
       "  latest    [--root <ws>] [--provider <id>] [--json]\n" +
-      "  validate  [--root <ws>] [--run <runId>] [--provider <id>] [--json]\n",
+      "  validate  [--root <ws>] [--run <runId>] [--provider <id>] [--json] [--kind <analysis-kind>]\n" +
+      "            (--kind domain-history validates the DOMAIN artifact against its FROZEN input and\n" +
+      "            names its nonpasses; an omitted --kind keeps the legacy claims reading unchanged)\n",
   );
   process.exitCode = 2;
 }

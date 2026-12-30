@@ -75,14 +75,18 @@ const DOMAIN_DIR_REL = "packages/quay/src/semantic/domain-history";
  *   base       contract.ts ...................................... (the type surface; floor 0)
  *   primitives registry / identity / analyzer / facts ........... (only base below them)
  *   derive     snapshot / query / legacy-import ................. (built ON the primitives)
- *   surface    capabilities / task-prompts ...................... (readings assembled from derive)
+ *   surface    capabilities / task-prompts / collection-service ... (readings assembled from derive)
  *   task       task-codec / task-analyzer ....................... (the separable sub-domain, a strict sink)
+ *
+ * `collection-service.ts` (task gap-domain-history-q8-offline-readiness) is the ONE factful generation
+ * service. It imports `facts` (primitives), `snapshot` (derive) and `analyzer` (primitives) and is
+ * imported by nobody inside the directory (`report/` calls it), so `surface` is its measured rank.
  */
 export const LAYERS = {
   base: ["contract.ts"],
   primitives: ["registry.ts", "identity.ts", "analyzer.ts", "facts.ts"],
   derive: ["snapshot.ts", "query.ts", "legacy-import.ts"],
-  surface: ["capabilities.ts", "task-prompts.ts"],
+  surface: ["capabilities.ts", "task-prompts.ts", "collection-service.ts"],
   task: ["task-codec.ts", "task-analyzer.ts"],
 };
 

@@ -1,0 +1,73 @@
+{
+  "schema": "quay-domain-history-q8-refusal-cases/v1",
+  "task": "gap-domain-history-q8-offline-readiness",
+  "goalAc": "AC-1107",
+  "provenance": {
+    "baseline": "docs/evidence/domain-history-q8-baseline-refusals.json",
+    "sourceTask": "gap-domain-history-real-project-evaluation",
+    "sourceBranch": "task/gap-domain-history-real-project-evaluation",
+    "sourceHead": "7cc804daf43043c9ab287ab1992613882b865332",
+    "note": "Historical REJECTED RAW BYTES from the Q8 real evaluation were never persisted (the shipping shard cache keeps rawText only for ACCEPTED answers), so no byte-exact replay of those refusals exists and none is invented here. Each case is DIAGNOSTIC-DERIVED: it re-expresses the assertion the shipping validator itself quoted in its refusal, against the SAME frozen edge read from this checkout's own task files, and declares the reading it must produce."
+  },
+  "frozenEdge": {
+    "from": "gap-domain-history-shared-report-runtime",
+    "to": "gap-domain-history-authority-aware-snapshot",
+    "source": "the task files themselves (frontmatter depends_on), ⛔ never a hand-written claim"
+  },
+  "cases": [
+    {
+      "id": "q8-unicode-edge",
+      "value": "gap-domain-history-shared-report-runtime → gap-domain-history-authority-aware-snapshot",
+      "expected": "accepted",
+      "diagnosticDerivation": "the exact spelling the Q8 reduce wrote and the shipping codec refused; the frozen row carries the edge, so the CORRECT reading is acceptance"
+    },
+    {
+      "id": "q8-ascii-edge",
+      "value": "gap-domain-history-shared-report-runtime->gap-domain-history-authority-aware-snapshot",
+      "expected": "accepted",
+      "diagnosticDerivation": "the same edge in the other declared spelling — the positive control that showed the defect was the ARROW, not the corpus"
+    },
+    {
+      "id": "q8-spaced-edge",
+      "value": "gap-domain-history-shared-report-runtime  ->  gap-domain-history-authority-aware-snapshot",
+      "expected": "accepted",
+      "diagnosticDerivation": "whitespace around the arrow is a declared spelling, not a different value"
+    },
+    {
+      "id": "q8-multi-endpoint",
+      "value": "gap-domain-history-shared-report-runtime -> gap-domain-history-authority-aware-snapshot -> gap-domain-history-authority-aware-snapshot",
+      "expected": "answer-edge-syntax-invalid",
+      "diagnosticDerivation": "a chain is not ONE edge; the pre-fix `split('->')` accepted the first two endpoints and silently ignored the third"
+    },
+    {
+      "id": "q8-half-edge",
+      "value": "gap-domain-history-shared-report-runtime->",
+      "expected": "answer-edge-syntax-invalid",
+      "diagnosticDerivation": "one empty endpoint is a format failure, never a missing corpus edge"
+    },
+    {
+      "id": "q8-no-arrow",
+      "value": "gap-domain-history-shared-report-runtime",
+      "expected": "answer-edge-syntax-invalid",
+      "diagnosticDerivation": "a bare id states no edge at all"
+    },
+    {
+      "id": "q8-undeclared-arrow",
+      "value": "gap-domain-history-shared-report-runtime ⇒ gap-domain-history-authority-aware-snapshot",
+      "expected": "answer-edge-syntax-invalid",
+      "diagnosticDerivation": "the declared set is closed (`->` and `→`); an undeclared spelling is a parse reading"
+    },
+    {
+      "id": "q8-reversed-edge",
+      "value": "gap-domain-history-authority-aware-snapshot->gap-domain-history-shared-report-runtime",
+      "expected": "answer-theme-basis-mismatch",
+      "diagnosticDerivation": "a syntactically valid edge with the endpoints reversed; the frozen row declares the dependency in ONE direction only, so this is the FACT reading (⛔ never the format one)"
+    },
+    {
+      "id": "q8-absent-task",
+      "value": "gap-domain-history-shared-report-runtime->gap-domain-history-not-a-real-task",
+      "expected": "answer-theme-basis-mismatch",
+      "diagnosticDerivation": "both endpoints parse; the corpus does not carry the edge"
+    }
+  ]
+}
