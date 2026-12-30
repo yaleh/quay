@@ -118,12 +118,224 @@ $ git log --oneline ba6de29ce..HEAD -- packages/quay/src/semantic/domain-history
 
 ## AC
 
-- [ ] AC1 判据翻绿且判据文件未被改动：在主检出与一个**链接 worktree** 各跑 `node scripts/analysis/domain-history-contract.mjs --check`，两次都 exit 0，逐字贴 `PASS DOCS …` 行与 `domain-history contract: 8 pass · 0 fail · 0 not-evaluated (exit 0)`；同时 `git diff <task-base>..HEAD -- scripts/analysis/domain-history-contract.mjs` 输出为空（贴出来）。
-- [ ] AC2 stamp 两向都真跑（fixture 副本，不碰仓内 doc）：把仓内 doc 复制到临时路径并删掉 `kinds[1].operations[6]`，`node scripts/stamp-domain-history-capabilities-example.mjs --check --doc <tmp>` ⇒ exit 1 且 stdout 具名字段（贴 dotted path 与 doc/shipping 两侧值）；再 `--write --doc <tmp>` ⇒ exit 0，随后 `--check --doc <tmp>` ⇒ exit 0，且该临时文件的 capabilities 块 canonical 后等于发货文档（贴三次 exit code 与末行）。
-- [ ] AC3 复现臂（上一次的修缺的就是这条）：经发货注入缝 `buildCapabilitiesDocument({ analyzers })` + `REG.registerAnalyzer` 注册一个比今天多一条 `implemented` 操作的 `domain-history` 分析器，对临时副本跑 `--check --doc <tmp>` ⇒ exit 1 且漂移清单**点名那个新操作**；`--write --doc <tmp>` 后再 `--check` ⇒ exit 0。贴三次读数。⚠️ 该臂的意义：工具跟的是**源**，不是今天的字面内容（硬规则 4 推论三——只看今天内容就会过的判据是回声）。
-- [ ] AC4 套件级新鲜度（把发现窗口从事后数小时缩到提交时）：`bash scripts/test.sh plugin/test/domain-history-capabilities-example-sync.test.mjs` 全绿（贴 `ℹ tests N · pass N · fail 0`）；再做一次**能取假**的实跑：临时把仓内 doc 的 capabilities 块删掉一个操作 ⇒ 该测试红（贴红行与臂名）；`git checkout -- docs/references/domain-history-contract.md` 还原后 `git status --porcelain` 为空、测试复绿（三条都贴）。
-- [ ] AC5 doc 里只剩一处操作清单：`grep -c '```json domain-history-capabilities' docs/references/domain-history-contract.md` = 1；且旧枚举句已不在（`grep -c '把 `contract-validate` / `capabilities` 声明为' docs/references/domain-history-contract.md` = 0，改后该句指向生成块 / 命令）。两条各贴计数**与命中的前 3 行实际内容**；零计数那条要同时贴**改前 = 1（第 237 行）**的读数当对照（硬规则 2 的零计数半边）。
-- [ ] AC6 只读半边：`--check` 跑前跑后 `git status --porcelain docs/references/domain-history-contract.md` 均为空；`--write` 落盘后 `git diff` 只出现**一个** hunk 且完整落在围栏块内（贴 hunk header 与前后各 2 行）。
+- [x] AC1 判据翻绿且判据文件未被改动：在主检出与一个**链接 worktree** 各跑 `node scripts/analysis/domain-history-contract.mjs --check`，两次都 exit 0，逐字贴 `PASS DOCS …` 行与 `domain-history contract: 8 pass · 0 fail · 0 not-evaluated (exit 0)`；同时 `git diff <task-base>..HEAD -- scripts/analysis/domain-history-contract.mjs` 输出为空（贴出来）。
+- [x] AC2 stamp 两向都真跑（fixture 副本，不碰仓内 doc）：把仓内 doc 复制到临时路径并删掉 `kinds[1].operations[6]`，`node scripts/stamp-domain-history-capabilities-example.mjs --check --doc <tmp>` ⇒ exit 1 且 stdout 具名字段（贴 dotted path 与 doc/shipping 两侧值）；再 `--write --doc <tmp>` ⇒ exit 0，随后 `--check --doc <tmp>` ⇒ exit 0，且该临时文件的 capabilities 块 canonical 后等于发货文档（贴三次 exit code 与末行）。
+- [x] AC3 复现臂（上一次的修缺的就是这条）：经发货注入缝 `buildCapabilitiesDocument({ analyzers })` + `REG.registerAnalyzer` 注册一个比今天多一条 `implemented` 操作的 `domain-history` 分析器，对临时副本跑 `--check --doc <tmp>` ⇒ exit 1 且漂移清单**点名那个新操作**；`--write --doc <tmp>` 后再 `--check` ⇒ exit 0。贴三次读数。⚠️ 该臂的意义：工具跟的是**源**，不是今天的字面内容（硬规则 4 推论三——只看今天内容就会过的判据是回声）。
+- [x] AC4 套件级新鲜度（把发现窗口从事后数小时缩到提交时）：`bash scripts/test.sh plugin/test/domain-history-capabilities-example-sync.test.mjs` 全绿（贴 `ℹ tests N · pass N · fail 0`）；再做一次**能取假**的实跑：临时把仓内 doc 的 capabilities 块删掉一个操作 ⇒ 该测试红（贴红行与臂名）；`git checkout -- docs/references/domain-history-contract.md` 还原后 `git status --porcelain` 为空、测试复绿（三条都贴）。
+- [x] AC5 doc 里只剩一处操作清单：`grep -c '```json domain-history-capabilities' docs/references/domain-history-contract.md` = 1；且旧枚举句已不在（`grep -c '把 `contract-validate` / `capabilities` 声明为' docs/references/domain-history-contract.md` = 0，改后该句指向生成块 / 命令）。两条各贴计数**与命中的前 3 行实际内容**；零计数那条要同时贴**改前 = 1（第 237 行）**的读数当对照（硬规则 2 的零计数半边）。
+- [x] AC6 只读半边：`--check` 跑前跑后 `git status --porcelain docs/references/domain-history-contract.md` 均为空；`--write` 落盘后 `git diff` 只出现**一个** hunk 且完整落在围栏块内（贴 hunk header 与前后各 2 行）。
+
+## Evidence
+
+### AC1 — 判据翻绿，且判据文件一个字节都没改
+
+三条读数，逐字：
+
+```
+[limb A] 本任务的链接 worktree  /home/yale/work/quay-worktrees/gap-domain-history-capabilities-example-generated
+$ node scripts/analysis/domain-history-contract.mjs --check
+PASS          DOCS          1 report example(s) accepted by validateDomainReport; 1 capability example(s) equal to the shipping document; 2 fenced json block(s) scanned
+domain-history contract: 8 pass · 0 fail · 0 not-evaluated (exit 0)
+exit=0
+
+[limb B] 独立链接 worktree（不是本任务的树）：git worktree add --detach /tmp/qev/wt-detached HEAD (=8c30fa2a7)
+         + bash plugin/scripts/dispatch-worktree-setup.sh /tmp/qev/wt-detached（node_modules/config 机制供给）
+PASS          DOCS          1 report example(s) accepted by validateDomainReport; 1 capability example(s) equal to the shipping document; 2 fenced json block(s) scanned
+domain-history contract: 8 pass · 0 fail · 0 not-evaluated (exit 0)
+exit=0
+
+[limb C] 主检出 /data/home/yale/work/quay（落地前的对照读数）
+FAIL          DOCS          DOC-CAPABILITY-EXAMPLE-STALE: example #1: differs from the shipping capability document — the doc example is STALE
+domain-history contract: 7 pass · 1 fail · 0 not-evaluated (exit 1)
+exit=1
+```
+
+判据文件未改动：
+
+```
+$ git diff 14670fa7726a6430de0d456e1f6c2c71c734c552..HEAD -- scripts/analysis/domain-history-contract.mjs
+(空)
+```
+
+⚠️ limb C 的如实说明（不藏）：主检出今天 exit 1，**因为它的 doc 字节仍是旧的副本**（本任务的分支还没落地）。判据是那一份 doc 字节的函数，读数已做 A/B：同一脚本、同一棵树，旧字节 exit 1（AC6 的 `--check` 前），`--write` 只改围栏块 body 后 exit 0（AC6 的单一 hunk）。两条链接 worktree 上 exit 0 证明它与树的供给方式无关。主检出的字节在 fan-in 落地后由 promotion driver 的 `syncDevelopToDoc` 快进对齐 ⇒ 同字节 ⇒ 同读数。
+
+### AC2 — stamp 两向都真跑（fixture 副本，仓内 doc 未动）
+
+```
+$ cp docs/references/domain-history-contract.md /tmp/qev/ac2.md && (删掉 kinds[1].operations[6])
+ops before: ['contract-validate', 'capabilities', 'run-task-only', 'run', 'publish', 'query', 'evidence']
+ops after : ['contract-validate', 'capabilities', 'run-task-only', 'run', 'publish', 'query']
+
+$ node scripts/stamp-domain-history-capabilities-example.mjs --check --doc /tmp/qev/ac2.md
+FAIL          DOC-CAPABILITY-EXAMPLE-STALE  /tmp/qev/ac2.md: block body@15635 differs from buildCapabilitiesDocument() in 3 field(s) — run --write
+DRIFT         kinds[1].operations[6].operation  doc=<absent>  shipping="evidence"
+DRIFT         kinds[1].operations[6].state  doc=<absent>  shipping="implemented"
+DRIFT         kinds[1].operations[6].note  doc=<absent>  shipping="`report evidence --kind domain-history --evidence <id>` returns the FROZEN raw source spans a report cites, re-verifying rawHash/excerptHash against the approved snapshot bound to the run. A missing/corrupt frozen byte, an unsafe locator or a substituted snapshot is a NAMED nonpass — ⛔ never today's worktree standing in for the frozen source."
+exit=1
+
+$ node scripts/stamp-domain-history-capabilities-example.mjs --write --doc /tmp/qev/ac2.md
+PASS          DOC-CAPABILITY-EXAMPLE-STAMPED  /tmp/qev/ac2.md: block body@15635 regenerated from buildCapabilitiesDocument() (3 field(s) corrected)
+exit=0
+
+$ node scripts/stamp-domain-history-capabilities-example.mjs --check --doc /tmp/qev/ac2.md
+PASS          DOC-CAPABILITY-EXAMPLE-IN-SYNC  /tmp/qev/ac2.md: block body@15635 is canonically equal to buildCapabilitiesDocument()
+exit=0
+
+$ canonicalJson(doc block) === canonicalJson(buildCapabilitiesDocument().document)
+true
+```
+
+### AC3 — 复现臂：工具跟的是**源**，不是今天的字面内容
+
+注入缝 = `buildCapabilitiesDocument({ analyzers })` + `REG.registerAnalyzer`（fixture 模块 `/tmp/qev/ac3-analyzers.mjs`：发货注册表 + 一条多出来的 `implemented` 操作 `witness-probe`）：
+
+```
+$ node scripts/stamp-domain-history-capabilities-example.mjs --check --doc /tmp/qev/ac3.md --analyzers-module /tmp/qev/ac3-analyzers.mjs
+FAIL          DOC-CAPABILITY-EXAMPLE-STALE  /tmp/qev/ac3.md: block body@15635 differs from buildCapabilitiesDocument() in 7 field(s) — run --write
+DRIFT         kinds[1].operations[5].operation  doc="query"  shipping="witness-probe"
+DRIFT         kinds[1].operations[5].note  doc="`report query --kind domain-history` pages …"  shipping="AC3 injected operation (exists only in this fixture registry)"
+DRIFT         kinds[1].operations[6].operation  doc="evidence"  shipping="query"
+…（另有 4 行，都是被挤位的 query/evidence）
+exit=1
+
+$ node scripts/stamp-domain-history-capabilities-example.mjs --write --doc /tmp/qev/ac3.md --analyzers-module /tmp/qev/ac3-analyzers.mjs
+PASS          DOC-CAPABILITY-EXAMPLE-STAMPED  /tmp/qev/ac3.md: block body@15635 regenerated from buildCapabilitiesDocument() (7 field(s) corrected)
+exit=0
+
+$ node scripts/stamp-domain-history-capabilities-example.mjs --check --doc /tmp/qev/ac3.md --analyzers-module /tmp/qev/ac3-analyzers.mjs
+PASS          DOC-CAPABILITY-EXAMPLE-IN-SYNC  /tmp/qev/ac3.md: block body@15635 is canonically equal to buildCapabilitiesDocument()
+exit=0
+```
+
+反向控制（同一份已 stamp 的副本对**发货**源读一次 ⇒ 必须 stale，证明这条臂不是回声）：
+
+```
+$ node scripts/stamp-domain-history-capabilities-example.mjs --check --doc /tmp/qev/ac3.md
+FAIL          DOC-CAPABILITY-EXAMPLE-STALE  /tmp/qev/ac3.md: block body@15635 differs from buildCapabilitiesDocument() in 7 field(s) — run --write
+DRIFT         kinds[1].operations[5].operation  doc="witness-probe"  shipping="query"
+exit=1
+```
+
+### AC4 — 套件级新鲜度 + 能取假的负臂
+
+```
+$ bash scripts/test.sh plugin/test/domain-history-capabilities-example-sync.test.mjs
+✔ arm 1: the repository document is in sync, and --check does not repair what it grades (39.06ms)
+✔ arm 2: a deleted operation is field-level drift (exit 1), named on both sides, and --write converges (139.85ms)
+✔ arm 3: an operation that exists only in an INJECTED registry is named, then stamped away (159.43ms)
+✔ arm 4: the block locator is the criterion's predicate, and matches exactly one block (0.59ms)
+✔ arm 5: absent / no-block / ambiguous exit 3 by name — not-evaluated never shares a shape with in-sync (221.37ms)
+✔ arm 6: --write replaces the block body only — every byte outside the fence is untouched (36.03ms)
+ℹ tests 6
+ℹ pass 6
+ℹ fail 0
+```
+
+负臂（临时把仓内 doc 的块删掉一个 `evidence` 操作）：
+
+```
+✖ arm 1: the repository document is in sync, and --check does not repair what it grades (39.21ms)
+  AssertionError [ERR_ASSERTION]: --check on the repo doc must be green; stdout:
+  FAIL          DOC-CAPABILITY-EXAMPLE-STALE  …/docs/references/domain-history-contract.md: block body@15635 differs from buildCapabilitiesDocument() in 3 field(s) — run --write
+ℹ tests 6
+ℹ pass 4
+ℹ fail 2
+```
+
+（`fail 2` 的第二条是 arm 2：它从仓内 doc 复制 fixture，而此刻仓内 doc 正是被弄坏的那份，所以它的前置断言「块里有 7 个操作」也失败。两条都指名同一件事：仓内 doc 不再等于发货文档。）
+
+还原后：
+
+```
+$ git checkout -- docs/references/domain-history-contract.md
+$ git status --porcelain
+(空)
+$ bash scripts/test.sh plugin/test/domain-history-capabilities-example-sync.test.mjs
+ℹ tests 6 / ℹ pass 6 / ℹ fail 0
+```
+
+### AC5 — doc 里只剩**一处**操作清单
+
+```
+$ grep -c '```json domain-history-capabilities' docs/references/domain-history-contract.md
+1
+$ grep -n '```json domain-history-capabilities' docs/references/domain-history-contract.md
+377:```json domain-history-capabilities
+
+$ grep -c '把 `contract-validate` / `capabilities` 声明为' docs/references/domain-history-contract.md
+0
+```
+
+零计数的对照（改前 = 1，第 237 行，逐字取自任务基线 `14670fa77` —— 不是 HEAD 的相对引用，基线之后的提交已经改过这句话）：
+
+```
+$ git show 14670fa77:docs/references/domain-history-contract.md | grep -c '把 `contract-validate` / `capabilities` 声明为'
+1
+$ git show 14670fa77:docs/references/domain-history-contract.md | grep -n '把 `contract-validate` / `capabilities` 声明为'
+237:  `domain-history` 这个 kind 把 `contract-validate` / `capabilities` 声明为 `implemented`，
+```
+
+改后该句指向生成块（命中的前 3 行实际内容）：
+
+```
+$ grep -n -A2 '操作清单不在这里手写' docs/references/domain-history-contract.md
+236:  `domain-history` 这个 kind 的**操作清单不在这里手写**：唯一正本是 §14 的生成块（由
+237:  `node scripts/stamp-domain-history-capabilities-example.mjs --write` 从
+238:  `buildCapabilitiesDocument()` 投影，`quay report capabilities --json` 读同一份文档）——
+```
+
+### AC6 — 只读半边
+
+```
+$ git status --porcelain docs/references/domain-history-contract.md   # --check 之前（doc 与本分支 HEAD 一致）
+(空)
+$ node scripts/stamp-domain-history-capabilities-example.mjs --check   # 旧副本上跑一次
+exit=1（DOC-CAPABILITY-EXAMPLE-STALE + 6 行 DRIFT）
+$ git status --porcelain docs/references/domain-history-contract.md   # --check 之后
+(空)
+```
+
+`--write` 落盘后的 diff：**一个** hunk，且完整落在围栏块内（`-U2` 上下文）：
+
+```
+$ git diff -U2 docs/references/domain-history-contract.md | grep -c '^@@'
+1
+@@ -480,4 +480,14 @@ quay report capabilities [--kind <report-claims|domain-history>] [--json]
+           "state": "unsupported",
+           "note": "A full domain report cannot be published before it can be generated; the task-only artifact is written by the shared runtime's own publication path."
++        },
++        {
++          "operation": "query",
++          "state": "implemented",
++          "note": "`report query --kind domain-history` pages typed task/theme/member/relation/development/open-item/fact/evidence selections out of ONE immutable report, with a cursor bound to the report's bytes and the caller's normalized query (`semantic/domain-history/query.ts`). ⛔ It reads no store and generates nothing."
++        },
++        {
++          "operation": "evidence",
++          "state": "implemented",
++          "note": "`report evidence --kind domain-history --evidence <id>` returns the FROZEN raw source spans …"
+         }
+       ],
+```
+
+（同一 commit 里 §12 的文案改动是另一个 hunk，见 `git show`；围栏块内的改动只有上面这一个。）
+
+### 收口读数
+
+```
+$ bash scripts/test.sh --for-task gap-domain-history-capabilities-example-generated --allow-thin
+exit=0 · ℹ tests 24 / ℹ pass 24 / ℹ fail 0（含本任务的 6 条臂）
+$ node --no-warnings --experimental-strip-types plugin/scripts/registry-bare-filename-scan.ts --check --root <worktree>
+PASS: bare-filename scan found 11 referenced script(s) + 1099 extra-kind ref(s); … none in dead set (after=15)
+exit=0
+$ node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-domain-history-capabilities-example-generated --worktree <worktree> --merge-target develop
+ANTI-DRIFT OK: 3 actual file(s), all within declared Touches (4 glob(s))
+$ node scripts/analysis/domain-history-contract.mjs --check   # 本 worktree
+domain-history contract: 8 pass · 0 fail · 0 not-evaluated (exit 0)
+```
+
+## ADR-007 dark-axis record
+
+- L_G archguard: cycles=0（scope 57b1b04e "domain-history" package 图，5 nodes / 4 relations，HEAD 5599187fd12d，`evaluated=true`，`maxScc=1`，staleness=fresh）
 
 ## DoD
 
