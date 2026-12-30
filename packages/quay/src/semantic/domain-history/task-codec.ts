@@ -63,6 +63,8 @@ import {
   TASK_UNIT_ANSWER_SCHEMA,
   promptTaskOf,
   corpusDigestOf,
+  synthesisFactMaterial,
+  unitFactMaterial,
   type CorpusTask,
   type SynthesisUnitInput,
   type TaskCorpus,
@@ -534,7 +536,7 @@ export function decodeUnitAnswer(input: UnitDecodeInput): AnalyzerOk<DecodedUnit
   const expectedTasks = input.unit.taskIds
     .map((taskId) => input.corpus.byId.get(taskId))
     .filter((task): task is CorpusTask => task !== undefined);
-  const expectedDigest = corpusDigestOf(expectedTasks.map(promptTaskOf), true);
+  const expectedDigest = corpusDigestOf(expectedTasks.map(promptTaskOf), true, undefined, unitFactMaterial(input.corpus, input.unit.taskIds));
   if (payload.corpusDigest !== expectedDigest) {
     return refuseAnalyzer(
       "answer-corpus-drift",
@@ -639,31 +641,49 @@ function coverageClaimProblem(payload: Record<string, unknown>, corpus: TaskCorp
         if (!(SOURCE_KINDS as readonly string[]).includes(entry.source)) {
           return refuseAnalyzer("answer-fabricated-coverage", `${key}.source`, `${JSON.stringify(entry.source)} is not a contract source family`);
         }
-        if (entry.source !== "task") {
+        // ── WHAT THIS RUN ACTUALLY COLLECTED (AC-1105) ──────────────────────────────────
+        // The evidence is the CORPUS, not a constant: a family is reportable exactly when the
+        // frozen facts carry it, and then its state and EXACT count must match. A family this run
+        // did not collect has no count at all, so 「未采集」 can never be claimed as 「采集了零条」.
+        const family = entry.source === "task"
+          ? null
+          : (corpus.facts?.families.find((candidate) => candidate.source === entry.source) ?? null);
+        if (entry.source !== "task" && family === null) {
           return refuseAnalyzer(
             "answer-fabricated-coverage",
             `${key}.${entry.source}`,
-            `the reply reports a reading for the ${JSON.stringify(entry.source)} family, which this task-only analysis did NOT collect — an uncollected family has no count and may not be reported as evaluated (⛔ especially not as evaluated-zero)`,
+            `the reply reports a reading for the ${JSON.stringify(entry.source)} family, which this analysis did NOT collect — an uncollected family has no count and may not be reported as evaluated (⛔ especially not as evaluated-zero)`,
           );
         }
-        if (entry.state !== undefined) {
-          const expected = corpus.tasks.length === 0 ? "evaluated-zero" : "evaluated-nonzero";
-          if (entry.state !== expected) {
-            return refuseAnalyzer("answer-fabricated-coverage", `${key}.task.state`, `the task family was read as ${expected} (${corpus.tasks.length} task(s)); the reply claims ${JSON.stringify(entry.state)}`);
-          }
+        const expectedState = family === null
+          ? (corpus.tasks.length === 0 ? "evaluated-zero" : "evaluated-nonzero")
+          : family.state;
+        const expectedCount = family === null ? corpus.tasks.length : family.recordCount;
+        if (entry.state !== undefined && expectedCount !== null && entry.state !== expectedState) {
+          return refuseAnalyzer("answer-fabricated-coverage", `${key}.${entry.source}.state`, `the ${entry.source} family reads ${expectedState}${expectedCount === null ? "" : ` (${expectedCount} record(s))`}; the reply claims ${JSON.stringify(entry.state)}`);
         }
-        if (entry.recordCount !== undefined && entry.recordCount !== corpus.tasks.length) {
-          return refuseAnalyzer("answer-fabricated-coverage", `${key}.task.recordCount`, `the frozen task family holds ${corpus.tasks.length} record(s); the reply claims ${JSON.stringify(entry.recordCount)}`);
+        if (entry.recordCount !== undefined && entry.recordCount !== expectedCount) {
+          return refuseAnalyzer("answer-fabricated-coverage", `${key}.${entry.source}.recordCount`, `the frozen ${entry.source} family holds ${JSON.stringify(expectedCount)} record(s); the reply claims ${JSON.stringify(entry.recordCount)}`);
         }
         continue;
       }
       if (isPlainRecord(entry)) {
         const named = Object.keys(entry).filter((source) => (SOURCE_KINDS as readonly string[]).includes(source));
         if (named.length > 0) {
+          const uncollected = named.filter((source) => source !== "task" && !(corpus.facts?.families.some((family) => family.source === source) ?? false));
+          if (uncollected.length > 0) {
+            return refuseAnalyzer(
+              "answer-fabricated-coverage",
+              `${key}`,
+              `the reply claims coverage for ${JSON.stringify(uncollected)}, which this analysis did not collect — an uncollected family may not appear as a reading`,
+            );
+          }
+          // A collected family named INSIDE an object entry is a reading claim this codec cannot
+          // check against a count: refuse it by name rather than let an unchecked count through.
           return refuseAnalyzer(
             "answer-fabricated-coverage",
             `${key}`,
-            `the reply claims coverage for ${JSON.stringify(named)} — this analysis collects the \`task\` family only, so no other family may appear as a reading`,
+            `the reply nests a coverage claim for ${JSON.stringify(named)} inside an object entry — a collected family must be claimed as its own {source, state, recordCount} entry so its count can be checked`,
           );
         }
       }
@@ -722,7 +742,7 @@ export function checkSynthesisPayload(input: SynthesisCheckInput): AnalyzerOk<De
   // THE BINDING COVERS THE REDUCE'S WHOLE INPUT: the digested corpus AND the map readings the
   // global prompt printed beside it. A synthesis recorded against other unit readings (a different
   // relation note, a different citation) is `answer-corpus-drift`, ⛔ never 「this run's answer」.
-  const expectedDigest = corpusDigestOf(input.corpus.tasks.map(promptTaskOf), false, input.units);
+  const expectedDigest = corpusDigestOf(input.corpus.tasks.map(promptTaskOf), false, input.units, synthesisFactMaterial(input.corpus));
   if (payload.corpusDigest !== expectedDigest) {
     return refuseAnalyzer(
       "answer-corpus-drift",

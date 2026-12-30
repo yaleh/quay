@@ -76,6 +76,8 @@ import {
   type SectionState,
   type SelectionMode,
   type SourceCoverage,
+  type SourceKind,
+  type SourceState,
   type SubjectRef,
   type TemporalReading,
   type ValidationIssue,
@@ -102,6 +104,11 @@ import { sha256Hex } from "../../kernel/sha256.ts";
 // report layer imports THIS slice (report → semantic/domain-history), so a type edge back into
 // `report/` closes a directory cycle (guard: `packages/quay/test/directory-cycle.test.mjs`).
 import type { AuthorityCarrier, CarrierTaskFields } from "../carrier-types.ts";
+// The FIVE fact families (AC-1105). The snapshot carries the frozen bundle and folds its content
+// address into the manifest hash — ⛔ the collectors are NOT imported here: `facts.ts` imports
+// nothing from this module, so the two artifacts stay one-directional (a cycle would let the freeze
+// depend on a re-read of the live carriers it is supposed to freeze).
+import { factCoverageRows, verifyDomainFacts, type DomainFactsBundle } from "./facts.ts";
 
 // ── identity of the artifacts ────────────────────────────────────────────────────────────────
 
@@ -280,6 +287,15 @@ export interface SnapshotAuthorityBlock {
   locatorSurface: "evaluated" | "not-applicable";
 }
 
+/** The facts block of a manifest — the ADDRESS of the frozen fact bundle this snapshot carries.
+ *  Absent ⇔ the freeze was given no facts bundle (the pre-AC-1105 shape, byte-identical: its
+ *  manifest hash input does not gain a key, so every historical snapshot id still re-derives). */
+export interface SnapshotFactsBlock {
+  schema: string;
+  factsHash: string;
+  families: Array<{ source: SourceKind; state: SourceState; recordCount: number | null; omitted: number | null; digest: string }>;
+}
+
 export interface DomainSnapshotManifest {
   schema: typeof DOMAIN_HISTORY_MANIFEST_SCHEMA;
   workspaceScope: string;
@@ -305,6 +321,8 @@ export interface DomainSnapshotManifest {
   };
   /** Every source family's coverage; only `task` is evaluated by this collector. */
   sources: SourceCoverage[];
+  /** The frozen fact bundle's address (absent ⇔ no facts were collected). */
+  facts?: SnapshotFactsBlock;
   /** The DISPLAY block: a presentation preference and the facts about it. ⛔ Outside the content
    *  address (`manifestHashInput` excludes it) — a display preference that moved the address would
    *  make 「窗口换了」 and 「输入变了」 the same reading. */
@@ -339,6 +357,10 @@ export interface DomainHistorySnapshot {
   snapshotId: string;
   manifestHash: string;
   manifest: DomainSnapshotManifest;
+  /** The FROZEN fact bundle this snapshot was frozen with (AC-1105). Absent ⇔ no facts were
+   *  collected — the task-only interim shape, unchanged. A consumer reads facts from HERE, ⛔ never
+   *  from a live carrier: a bundle that could be re-read is not frozen. */
+  facts?: DomainFactsBundle;
   tasks: DomainSnapshotTask[];
   /** When the freeze ran. Metadata, ⛔ outside the content address. */
   frozenAt: string;
@@ -358,7 +380,10 @@ export type SnapshotRefusalCode =
   | "selection-root-excluded"
   | "closure-unprovable"
   | "ref-mode-without-ref"
-  | "locator-refused";
+  | "locator-refused"
+  // A supplied FACT bundle that does not re-derive (AC-1105): a tampered/duplicated family, a
+  // count that disagrees with its items, or a raw span whose hash moved.
+  | "facts-invalid";
 
 export interface SnapshotRefusal {
   ok: false;
@@ -699,6 +724,9 @@ export interface FreezeInput {
   /** The native store's task directory, when this provider has one (enables the file-surface
    *  locator predicates). */
   tasksDir?: string | null;
+  /** The FROZEN fact bundle (`facts.ts#collectDomainFacts`) this snapshot carries. Omitted ⇒ the
+   *  five non-task families read exactly as they did before AC-1105 (`unimported`, no count). */
+  facts?: DomainFactsBundle | null;
   now?: () => Date;
 }
 
@@ -799,7 +827,19 @@ export function freezeDomainHistorySnapshot(input: FreezeInput): FreezeResult {
 
   // ── coverage + manifest ─────────────────────────────────────────────────────────────────
   const malformed = Array.isArray(input.malformed) ? [...input.malformed] : [];
-  const sources = buildSnapshotSources({ tasks: frozenTasks, malformed, request, observedThrough });
+  // ── the frozen FACTS (AC-1105) ──────────────────────────────────────────────────────────────
+  // Verified, not trusted: a tampered/duplicated family is a NAMED refusal (⛔ never a snapshot
+  // that carries facts no one re-derived).
+  const facts = input.facts ?? null;
+  if (facts !== null) {
+    const factsVerdict = verifyDomainFacts(facts);
+    if (factsVerdict.state !== "ok") {
+      return refuse("facts-invalid", `the supplied fact bundle does not re-derive (${factsVerdict.issues.slice(0, 3).map((issue) => `${issue.code}@${issue.path}`).join(", ")}) — a bundle whose families, counts or bytes changed is not a frozen source`, {
+        issues: factsVerdict.issues.slice(0, 10),
+      });
+    }
+  }
+  const sources = buildSnapshotSources({ tasks: frozenTasks, malformed, request, observedThrough, facts });
   const providerRead = providerReadBlock(input.reading, rows.length);
   if (providerRead.enumeration === "incomplete") diagnostics.push(...providerRead.diagnostics.filter((d) => d.startsWith("provider-read:enumeration")));
   const carrierIncomplete = carrier !== null && carrier.state === "not-evaluated";
@@ -853,6 +893,21 @@ export function freezeDomainHistorySnapshot(input: FreezeInput): FreezeResult {
     authority: authorityBlock,
     providerRead,
     sources,
+    ...(facts
+      ? {
+          facts: {
+            schema: facts.schema,
+            factsHash: facts.factsHash,
+            families: facts.families.map((family) => ({
+              source: family.source,
+              state: family.state,
+              recordCount: family.recordCount,
+              omitted: family.omitted,
+              digest: family.familyDigest,
+            })),
+          },
+        }
+      : {}),
     tasks: manifestTasks,
     danglingDependencies: resolved.danglingDependencies,
     malformed,
@@ -875,6 +930,7 @@ export function freezeDomainHistorySnapshot(input: FreezeInput): FreezeResult {
     snapshotId: computeSnapshotId({ manifestHash, tasks: frozenTasks }),
     manifestHash,
     manifest,
+    ...(facts ? { facts } : {}),
     tasks: frozenTasks,
     frozenAt: observedThrough,
     planFingerprint: null,
@@ -1261,6 +1317,20 @@ export function manifestHashInput(manifest: DomainSnapshotManifest): Record<stri
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
     },
     authority: manifest.authority,
+    // The fact bundle's address is part of the content address ⇔ a bundle was frozen. ⛔ Absent is
+    // OMITTED (not `null`): a legacy snapshot's manifest hash input stays byte-identical, so its
+    // snapshot id still re-derives.
+    ...(manifest.facts
+      ? {
+          facts: {
+            schema: manifest.facts.schema,
+            factsHash: manifest.facts.factsHash,
+            families: [...manifest.facts.families]
+              .sort((a, b) => (a.source < b.source ? -1 : a.source > b.source ? 1 : 0))
+              .map((family) => ({ ...family })),
+          },
+        }
+      : {}),
     sources: manifest.sources.map((cov) => ({
       source: cov.source,
       state: cov.state,
@@ -1301,6 +1371,7 @@ function buildSnapshotSources(input: {
   malformed: readonly { file: string; error: string }[];
   request: SnapshotRequest;
   observedThrough: string;
+  facts?: DomainFactsBundle | null;
 }): SourceCoverage[] {
   // MEASURED, not declared: the coverage table describes what this read produced. A provider with
   // no filesystem surface reports `collector`, not `worktree`/`ref`.
@@ -1336,6 +1407,15 @@ function buildSnapshotSources(input: {
           observedThrough: input.observedThrough,
           diagnostics: [],
         };
+  if (input.facts) {
+    const coverage = [taskCoverage, ...factCoverageRows(input.facts)];
+    const familyIssues: ValidationIssue[] = [];
+    coverage.forEach((entry, index) => validateSourceCoverage(entry, `coverage[${index}]`, familyIssues));
+    if (familyIssues.length > 0) {
+      taskCoverage.diagnostics.push(`coverage-self-check-failed: ${familyIssues.map((i) => `${i.code}@${i.path}`).join(",")}`);
+    }
+    return coverage;
+  }
   const familyCoverage: SourceCoverage[] = describeFactSources(shippingFactSourceRegistry())
     .filter((row) => row.source !== "task")
     .map((row) => ({
@@ -1557,8 +1637,8 @@ export interface SnapshotVerification {
   snapshot: DomainHistorySnapshot | null;
 }
 
-const SNAPSHOT_KEYS = ["schema", "contractVersion", "producerVersion", "snapshotId", "manifestHash", "manifest", "tasks", "frozenAt", "planFingerprint", "planBinding", "evaluated", "reason"] as const;
-const MANIFEST_KEYS = ["schema", "workspaceScope", "provider", "selection", "authority", "providerRead", "sources", "tasks", "danglingDependencies", "malformed", "display", "diagnostics", "complete", "observedThrough"] as const;
+const SNAPSHOT_KEYS = ["schema", "contractVersion", "producerVersion", "snapshotId", "manifestHash", "manifest", "tasks", "frozenAt", "planFingerprint", "planBinding", "evaluated", "reason", "facts"] as const;
+const MANIFEST_KEYS = ["schema", "workspaceScope", "provider", "selection", "authority", "providerRead", "sources", "facts", "tasks", "danglingDependencies", "malformed", "display", "diagnostics", "complete", "observedThrough"] as const;
 const TASK_KEYS = ["taskId", "title", "status", "labels", "dependsOn", "goalAc", "body", "shape", "shapeState", "absentSlots", "unmappedHeadings", "sections", "diagnostics", "recordHash"] as const;
 const FIELD_KEYS = ["value", "authority", "carrier", "state", "hash", "refVsWorktree"] as const;
 const SECTION_KEYS = ["slot", "occurrence", "heading", "canonicalHeading", "state", "order", "contentHash", "nonWhitespaceChars", "canonicalContent", "headingSpan", "contentSpan"] as const;
@@ -1619,6 +1699,50 @@ export function verifyDomainHistorySnapshot(input: unknown, options: { plan?: Re
       message: `the manifest hashes to ${recomputedManifestHash}, the document names ${JSON.stringify(doc.manifestHash)} — the selection, an authority or a frozen field was changed after the freeze`,
     });
   }
+  // ── the frozen FACTS, re-derived ─────────────────────────────────────────────────────────
+  // The bundle is re-verified through the collector's OWN verifier, its address is compared with
+  // the manifest's block, its scope/selection with the manifest's, and every family's state/count
+  // with the coverage row that claims to describe it. A carried bundle nobody re-derived would be
+  // exactly the 「facts in an unused manifest」 this cohort exists to prevent.
+  const factsBlock = typedManifest.facts;
+  const carriedFacts = doc.facts;
+  if (factsBlock !== undefined) {
+    if (carriedFacts === undefined || carriedFacts === null) {
+      issues.push({ code: "facts-block-without-bundle", path: "facts", message: "manifest.facts names a frozen bundle but the document carries none — the coverage rows would cite facts no reader can re-derive" });
+    } else {
+      const factsVerdict = verifyDomainFacts(carriedFacts);
+      for (const issue of factsVerdict.issues) issues.push({ code: issue.code, path: `facts.${issue.path}`, message: issue.message });
+      const bundle = carriedFacts as DomainFactsBundle;
+      if (bundle.factsHash !== factsBlock.factsHash) {
+        issues.push({ code: "facts-hash-mismatch", path: "manifest.facts.factsHash", message: `the carried bundle hashes to ${String(bundle.factsHash)}, the manifest names ${JSON.stringify(factsBlock.factsHash)}` });
+      }
+      if (bundle.workspaceScope !== typedManifest.workspaceScope) {
+        issues.push({ code: "facts-scope-mismatch", path: "facts.workspaceScope", message: `the bundle was collected under ${JSON.stringify(bundle.workspaceScope)}, this snapshot's scope is ${JSON.stringify(typedManifest.workspaceScope)}` });
+      }
+      const selected = canonicalJson([...bundle.selectedTaskIds].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+      const resolved = canonicalJson(sortIds(Array.isArray(typedManifest.selection?.resolvedIds) ? typedManifest.selection.resolvedIds : []));
+      if (selected !== resolved) {
+        issues.push({ code: "facts-selection-mismatch", path: "facts.selectedTaskIds", message: "the fact bundle was collected over a DIFFERENT task selection than this snapshot froze — its task links would cite rows this corpus does not carry" });
+      }
+      const sourceRows = Array.isArray(typedManifest.sources) ? (typedManifest.sources as unknown as Array<Record<string, unknown>>) : [];
+      for (const family of bundle.families) {
+        const row = sourceRows.find((candidate) => candidate.source === family.source);
+        if (!row) {
+          issues.push({ code: "facts-coverage-missing", path: "manifest.sources", message: `the manifest carries no coverage row for the ${family.source} family the bundle collected` });
+          continue;
+        }
+        if (row.state !== family.state) {
+          issues.push({ code: "facts-coverage-mismatch", path: `manifest.sources.${family.source}.state`, message: `the bundle reads ${family.state}, the coverage row reads ${JSON.stringify(row.state)}` });
+        }
+        if (row.recordCount !== family.recordCount) {
+          issues.push({ code: "facts-coverage-mismatch", path: `manifest.sources.${family.source}.recordCount`, message: `the bundle read ${JSON.stringify(family.recordCount)} record(s), the coverage row publishes ${JSON.stringify(row.recordCount)}` });
+        }
+      }
+    }
+  } else if (carriedFacts !== undefined) {
+    issues.push({ code: "facts-bundle-without-block", path: "facts", message: "the document carries a fact bundle but the manifest's content address does not cover it — a bundle outside the address could be swapped without changing the snapshot" });
+  }
+
   const display = manifest.display as Record<string, unknown> | undefined;
   const displayWindow = display && typeof display === "object" ? (display.window as Record<string, unknown> | null) : undefined;
   if (display === undefined || typeof display !== "object") {

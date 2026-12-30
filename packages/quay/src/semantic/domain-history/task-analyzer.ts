@@ -102,10 +102,12 @@ import {
   type DomainHistorySnapshot,
   type DomainSnapshotTask,
 } from "./snapshot.ts";
+import type { AttemptFact, CommitFact, DomainFact, DomainFactsBundle, EventFact, GoalFact } from "./facts.ts";
 import {
   TASK_PROMPT_VERSION,
   TASK_SYNTHESIS_SHARD_ID,
   buildTaskCorpus,
+  factSummaryOf,
   planTaskUnits,
   taskSynthesisPrompt,
   taskUnitPrompt,
@@ -134,7 +136,7 @@ export const TASK_DOMAIN_ANALYZER_KIND = "domain-history" as const;
 export const TASK_DOMAIN_ANALYZER_REGISTRATION_ID = "analyzer/domain-history-task-replay/v1";
 /** The producer id carried on every `proposed` item this adapter emits. */
 export const TASK_DOMAIN_PRODUCER_ID = "analyzer/domain-history-task/v1";
-export const TASK_DOMAIN_CODEC_VERSION = "quay-domain-history-task-codec/v1";
+export const TASK_DOMAIN_CODEC_VERSION = "quay-domain-history-task-codec/v2";
 export const TASK_DOMAIN_PROMPT_VERSION = TASK_PROMPT_VERSION;
 
 /** Every family this analysis does NOT read. The list is the boundary, not a to-do: each one is a
@@ -350,7 +352,15 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
           `the handed-over source is snapshot ${JSON.stringify(snapshotId)} / manifest ${JSON.stringify(manifestHash)}; this analyzer was constructed from ${JSON.stringify(approved.snapshotId)} / ${JSON.stringify(approved.manifestHash)} — the prompt material must be the APPROVED artifact, ⛔ never a projection of it`,
         );
       }
-      return buildDomainFrozenInput(source);
+      // The frozen FACT families travel as input rows, so a family removed from the model-input
+      // path changes the accepted plan's address (AC-1105's negative control).
+      const factRows = (approved.facts?.families ?? []).map((family) => ({
+        source: family.source,
+        state: family.state,
+        hash: family.familyDigest,
+        records: family.recordCount,
+      }));
+      return buildDomainFrozenInput({ ...source, factRows });
     },
     plan: (input: AnalyzerFrozenInput, budgetOverride?: Partial<AnalyzerPlannerBudget>) => {
       const budget: AnalyzerPlannerBudget = { ...DOMAIN_PLANNER_BUDGET, ...(budgetOverride ?? {}) };
@@ -555,6 +565,16 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
 
       const comparison = buildMechanicalComparison(semanticsItems, taskAnswerById, corpus);
 
+      // ── THE FROZEN FACTS AS FIRST-CLASS ITEMS (AC-1105) ────────────────────────────────────
+      // A fact enters the report where a reader can CITE it, not only into the manifest: every
+      // relation/open item below carries an evidence reference whose locator names the fact's own
+      // id and whose span re-derives the fact's raw bytes. ⛔ These are MECHANICAL items — a commit
+      // is not an acceptance, an attempt's exit is not a task's done, and a goal's own status is
+      // not the task's status; each is stated with its OWN source family.
+      const factItems = factMechanicalItems(approved.facts ?? null, corpus.scope, corpus.observedAt);
+      for (const relation of factItems.relations) relations.push(relation);
+      for (const item of factItems.openItems) openItems.push(item);
+
       const body: Record<string, unknown> = {
         schema: DOMAIN_HISTORY_SCHEMA,
         contractVersion: DOMAIN_HISTORY_CONTRACT_VERSION,
@@ -563,9 +583,9 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
         coverage: taskOnlyCoverage(approved.manifest.sources, corpus),
         taskSemantics: collectionOf(semanticsItems),
         themes: collectionOf(themes),
-        relations: collectionOf(relations),
+        relations: collectionOfCapped(relations, factItems.relationTotal),
         developments: collectionOf(developments),
-        openItems: collectionOf(openItems),
+        openItems: collectionOfCapped(openItems, factItems.openItemTotal),
         comparison,
       };
       return { ok: true, value: body };
@@ -625,6 +645,188 @@ function collectionOf<T>(items: T[]): DomainCollection<T> {
   return { state: items.length === 0 ? "evaluated-zero" : "evaluated-nonzero", reason: null, items, omitted: null };
 }
 
+/** The fact-derived items are CAPPED, and the cap is STATED: a collection that had to drop items
+ *  reads `truncated` with `omitted > 0` (the contract's own partial state), ⛔ never an
+ *  `evaluated-nonzero` whose item list quietly became the whole reading. */
+function collectionOfCapped<T>(items: T[], available: number): DomainCollection<T> {
+  if (available <= items.length) return collectionOf(items);
+  return {
+    state: "truncated",
+    reason: `${available - items.length} fact-derived item(s) beyond the cap of ${MECHANICAL_FACT_CAP} are counted as omitted — a capped list is not a complete reading`,
+    items,
+    omitted: available - items.length,
+  };
+}
+
+// ── the frozen facts → mechanical report items ───────────────────────────────────────────
+
+/** How many fact-derived items ONE collection may carry. A REAL bound with a stated consequence:
+ *  the excess is `omitted` on the collection (see `collectionOfCapped`). */
+export const MECHANICAL_FACT_CAP = 60;
+
+/** ONE frozen fact as an evidence reference. The locator names the fact's own SAFE id and the span
+ *  is the fact's frozen `raw` bytes, so `rawHash` re-derives from the excerpt and a reader can check
+ *  the citation without trusting this module. */
+function factEvidence(fact: DomainFact, scope: string, observedAt: TemporalReading): EvidenceRef {
+  return {
+    evidenceId: `ev:${fact.source}:${fact.factId}`,
+    locator: { workspaceScope: scope, source: fact.source as SourceKind, ref: fact.factId, selector: null },
+    spans: [{ start: 0, end: fact.raw.length, rawHash: fact.rawHash, excerpt: fact.raw, excerptHash: fact.rawHash }],
+    observedAt,
+  };
+}
+
+function factSubject(fact: DomainFact): SubjectRef {
+  return { localId: `${fact.source}:${fact.factId}`, state: "resolved", subjectId: `${fact.source}:${fact.factId}`, label: factSummaryOf(fact) };
+}
+
+function mechanicalProvenance(source: SourceKind) {
+  return { evidenceType: "mechanical" as const, producerId: null, sourceKind: source, rawReplyHash: null };
+}
+
+/** Project the frozen facts into the report's mechanical items. Deterministic (id-ordered) and
+ *  driven ONLY by the frozen bundle, so a run's fact items never depend on a reply. Each item names
+ *  its OWN source family and states, in its own words, that the fact is not an acceptance. */
+function factMechanicalItems(facts: DomainFactsBundle | null, scope: string, observedAt: TemporalReading): {
+  relations: DomainRelation[];
+  openItems: DomainOpenItem[];
+  relationTotal: number;
+  openItemTotal: number;
+} {
+  const relationsAll: DomainRelation[] = [];
+  const openAll: DomainOpenItem[] = [];
+  if (facts === null) return { relations: [], openItems: [], relationTotal: 0, openItemTotal: 0 };
+  const factsById = new Map<string, DomainFact>();
+  for (const family of facts.families) for (const item of family.items) factsById.set(`${family.source}:${item.factId}`, item);
+
+  for (const family of facts.families) {
+    if (family.state !== "evaluated-zero" && family.state !== "evaluated-nonzero" && family.state !== "truncated") continue;
+    for (const item of family.items) {
+      if (item.source === "goal") {
+        const goal = item as GoalFact;
+        for (const link of goal.taskLinks) {
+          relationsAll.push({
+            relationId: `rel:fact:goal:${goal.factId}:${link.taskId}`,
+            kind: "goal-ac-link",
+            direction: "forward",
+            from: factSubject(goal),
+            to: taskSubject(link.taskId),
+            labels: [],
+            note: `the task row's own goal_ac field names ${goal.factId} (basis ${link.basis}); a RECORDED LINK, ⛔ not evidence that the criterion passed`,
+            evidenceType: "mechanical",
+            provenance: mechanicalProvenance("goal"),
+            evidence: [factEvidence(goal, scope, observedAt)],
+          });
+        }
+        if ((goal.status ?? "").toLowerCase() !== "achieved") {
+          openAll.push({
+            openItemId: `open:fact:goal:${goal.factId}`,
+            subject: factSubject(goal),
+            kind: goal.recordKind === "criterion" ? "unachieved-criterion" : "unachieved-goal",
+            question: `${goal.factId} reads status=${JSON.stringify(goal.status)}; its OWN state is not achieved, whatever its tasks read.`,
+            reason: goal.status,
+            category: "mechanical",
+            status: "open",
+            openedAt: observedAt,
+            closedAt: null,
+            observedThrough: facts.observedThrough,
+            evidenceType: "mechanical",
+            provenance: mechanicalProvenance("goal"),
+            evidence: [factEvidence(goal, scope, observedAt)],
+          });
+        }
+      } else if (item.source === "commit") {
+        const commit = item as CommitFact;
+        for (const link of commit.links) {
+          if (link.targetKind !== "task") continue;
+          relationsAll.push({
+            relationId: `rel:fact:commit:${commit.sha}:${link.targetId}`,
+            kind: "commit-references-task",
+            direction: "forward",
+            from: factSubject(commit),
+            to: taskSubject(link.targetId),
+            labels: [],
+            note: `the commit message matches ${link.targetId} by ${link.basis} (${JSON.stringify(link.matchedText)}); a message mention is ⛔ NOT a verified implementation commit`,
+            evidenceType: "mechanical",
+            provenance: mechanicalProvenance("commit"),
+            evidence: [factEvidence(commit, scope, observedAt)],
+          });
+        }
+      } else if (item.source === "event") {
+        const event = item as EventFact;
+        if (event.carrier === "task-status-events") {
+          // A LIFECYCLE TRANSITION is a recorded fact about a status write — ⛔ not an open problem
+          // (a task that moved todo→ready is not 「something went wrong」) and ⛔ not an acceptance.
+          // It is reported as the relation it is: this event's own bytes are the evidence.
+          for (const taskId of event.association.taskIds) {
+            relationsAll.push({
+              relationId: `rel:fact:event:${event.eventId}:${taskId}`,
+              kind: "task-lifecycle-transition",
+              direction: "forward",
+              from: factSubject(event),
+              to: taskSubject(taskId),
+              labels: [],
+              note: `the lifecycle carrier records ${event.from ?? "unknown"}→${event.to ?? "unknown"} (kind ${event.kind ?? "unknown"}) at ${event.at ?? "an unstated instant"} source=${event.recordSource}${event.inferred ? " (INFERRED from the status line a commit carries)" : ""}; ⛔ a recorded transition is NOT an acceptance and does not make the task done`,
+              evidenceType: "mechanical",
+              provenance: mechanicalProvenance("event"),
+              evidence: [factEvidence(event, scope, observedAt)],
+            });
+          }
+          continue;
+        }
+        if ((event.verdict ?? "").toLowerCase() !== "pass") {
+          openAll.push({
+            openItemId: `open:fact:event:${event.eventId}`,
+            subject: factSubject(event),
+            kind: "gate-event-not-pass",
+            question: `gate ${event.gate} on ${event.association.targetId} (association ${event.association.basis}) recorded verdict=${JSON.stringify(event.verdict)} at ${event.at ?? "an unstated instant"}.`,
+            reason: event.reason,
+            category: "mechanical",
+            status: "open",
+            openedAt: event.at === null ? observedAt : { basis: "event", precision: "second", at: event.at, interval: null },
+            closedAt: null,
+            observedThrough: facts.observedThrough,
+            evidenceType: "mechanical",
+            provenance: mechanicalProvenance("event"),
+            evidence: [factEvidence(event, scope, observedAt)],
+          });
+        }
+      } else if (item.source === "attempt") {
+        const attempt = item as AttemptFact;
+        const processOk = (attempt.process.finalState ?? "") === "completed";
+        const fanInOk = (attempt.fanIn.outcome ?? "") === "landed";
+        if (!processOk || !fanInOk) {
+          const sessionRef = attempt.sessionRefId === null ? null : factsById.get(`session-ref:${attempt.sessionRefId}`) ?? null;
+          openAll.push({
+            openItemId: `open:fact:attempt:${attempt.attemptId}`,
+            subject: factSubject(attempt),
+            kind: "worker-attempt-not-landed",
+            question: `attempt ${attempt.attemptId} on ${attempt.taskId ?? "an unnamed task"} reads process=${JSON.stringify(attempt.process.finalState)} and fanIn=${JSON.stringify(attempt.fanIn.outcome)} — a PROCESS reading, ⛔ not a task status and not an acceptance.`,
+            reason: attempt.process.failureReason ?? attempt.fanIn.reason,
+            category: "mechanical",
+            status: "open",
+            openedAt: attempt.observedAt,
+            closedAt: null,
+            observedThrough: attempt.observedThrough ?? facts.observedThrough,
+            evidenceType: "mechanical",
+            provenance: mechanicalProvenance("attempt"),
+            evidence: [factEvidence(attempt, scope, observedAt), ...(sessionRef ? [factEvidence(sessionRef, scope, observedAt)] : [])],
+          });
+        }
+      }
+      // A `session-ref` item is cited WHERE IT BELONGS (attached to its attempt above) and never
+      // becomes an item of its own: it carries no content to report.
+    }
+  }
+  relationsAll.sort((a, b) => a.relationId.localeCompare(b.relationId));
+  openAll.sort((a, b) => a.openItemId.localeCompare(b.openItemId));
+  return {
+    relations: relationsAll.slice(0, MECHANICAL_FACT_CAP),
+    openItems: openAll.slice(0, MECHANICAL_FACT_CAP),
+    relationTotal: relationsAll.length,
+    openItemTotal: openAll.length,
+  };
+}
 function relationSortKey(relation: RawRelation): string {
   return [relation.kind, relation.fromRef, relation.toRef, relation.direction].join("\u0000");
 }
@@ -720,8 +922,8 @@ export function taskOnlyCoverage(sources: readonly SourceCoverage[], corpus: Tas
     diagnostics: [
       ...(Array.isArray(entry.diagnostics) ? entry.diagnostics : []),
       entry.source === "task"
-        ? `${TASK_ONLY_SCOPE.scope}: ${TASK_DOMAIN_PRODUCER_ID} read ${corpus.tasks.length} frozen task(s); this is a TASK-ONLY reading (⛔ not full-goal evidence)`
-        : `${TASK_ONLY_SCOPE.scope}: ${TASK_DOMAIN_PRODUCER_ID} does not collect ${entry.source}; 「未采集」 is NOT \`evaluated-zero\` and ⛔ must not be counted as full-goal evidence`,
+        ? `${corpus.facts ? "facts-interim" : TASK_ONLY_SCOPE.scope}: ${TASK_DOMAIN_PRODUCER_ID} read ${corpus.tasks.length} frozen task(s)${corpus.facts ? ` plus ${corpus.facts.families.length} collected fact family/families (${corpus.facts.families.map((family) => `${family.source}=${family.state}`).join(", ")})` : ""}; ⛔ this is a RECORD-based reading and not full-goal acceptance evidence`
+        : `${corpus.facts?.families.some((family) => family.source === entry.source) ? "facts-interim" : TASK_ONLY_SCOPE.scope}: ${TASK_DOMAIN_PRODUCER_ID} ${corpus.facts?.families.some((family) => family.source === entry.source) ? "collected" : "does not collect"} ${entry.source} (state ${entry.state}${entry.recordCount === null ? ", no count" : `, ${entry.recordCount} record(s)`}); a fact family's reading is NEVER evidence that acceptance passed`,
     ],
   }));
 }
