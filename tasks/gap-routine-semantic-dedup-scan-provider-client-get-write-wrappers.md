@@ -74,11 +74,3 @@ extract
 ## ADR-007 dark-axis record
 - L_G archguard: cycles=0（scope ee29f331 = `packages/quay/src`，granularity=package，evaluated=true，maxScc=1）
 - L_D archguard: duplicate-groups=7（minStatements=3/minTokens=30，scope ee29f331，scannedFunctions=4508），其中**含 provider-client.ts 的组=0**；本文件内联 throw 副本 9→1
-
-## Blocker
-
-**2026-12-30T12:03:44.784Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：task status=ready (not done)
-- run_id：wk-prod-anchor
-- session_id：6974679c-54ad-46fa-a528-ea070958aa8b
