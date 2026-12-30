@@ -2,7 +2,7 @@
 id: gap-meta-writedebouncedrefusalroundterminal
 title: Count the debounced take-develop refusal round-terminal in syncHealth so
   a refused doc→develop round cannot read as 'never refused'
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
