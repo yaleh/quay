@@ -916,3 +916,63 @@ test("10 FACT-TOKENS: the catalog binds exactly the facts the prompt printed, an
   const withoutFacts = CA.unitCatalogOf(corpus, unit, "facts-run");
   assert.notEqual(withoutFacts.tag, catalog.tag, "the fact bundle did not move the catalog tag");
 });
+
+// ══ 11. PLAN-INVARIANCE ═════════════════════════════════════════════════════════════════════
+test("11 PLAN-INVARIANCE: a smaller unit size changes neither the corpus selection nor the global pass", () => {
+  const workspace = makeWorkspace("plan");
+  const snapshot = freezeBound(workspace);
+  const corpus = corpusOf(snapshot);
+  const frozen = adapterOf(snapshot, {}).buildFrozenInput(S.domainSnapshotFrozenSource(snapshot));
+  assert.equal(frozen.ok, true, `the approved input did not freeze: ${describe(frozen)}`);
+
+  const planAt = (batchSize) => {
+    const adapter = adapterOf(snapshot, { batchSize, answerProtocol: "compact" });
+    const planned = adapter.plan(frozen.value, BUDGET);
+    assert.equal(planned.ok, true, `the ${batchSize}-task plan did not build: ${describe(planned)}`);
+    return planned.value;
+  };
+
+  const coarse = planAt(4);
+  const fine = planAt(1);
+  assert.ok(fine.shards.length > coarse.shards.length, "the finer unit size did not produce more shards");
+
+  // (a) the SAME corpus selection: read each plan's UNIT MEMBERSHIP back off its own shard ids and
+  // check that both plans partition exactly the frozen tasks — no task dropped, none duplicated.
+  const allTaskIds = corpus.tasks.map((task) => task.taskId).sort();
+  const membershipOf = (plan, batchSize) => {
+    const units = TP.planTaskUnits(allTaskIds, batchSize);
+    const covered = [];
+    for (const shard of plan.shards) {
+      const unitId = TP.unitIdOfShard(shard.shardId);
+      if (unitId === null) continue;
+      const unit = units.find((candidate) => candidate.unitId === unitId);
+      assert.ok(unit, `the ${batchSize}-task plan carries shard ${shard.shardId}, which its own unit plan does not contain`);
+      covered.push(...unit.taskIds);
+    }
+    return covered.sort();
+  };
+  assert.deepEqual(membershipOf(coarse, 4), allTaskIds, "the coarse plan does not partition exactly the frozen corpus");
+  assert.deepEqual(membershipOf(fine, 1), allTaskIds, "the fine plan does not partition exactly the frozen corpus");
+
+  for (const plan of [coarse, fine]) {
+    // (b) the GLOBAL relation pass survives every unit size
+    assert.ok(plan.shards.some((shard) => shard.shardId === TP.TASK_SYNTHESIS_SHARD_ID), `a plan dropped the global pass (${plan.shards.map((shard) => shard.shardId).join(", ")})`);
+    // (c) the requests obey the accepted envelope and carry an EXPLICIT identity
+    for (const shard of plan.shards) {
+      assert.equal(typeof shard.promptHash, "string");
+      assert.equal(shard.inputHash, frozen.value.inputHash);
+      assert.ok(shard.estimatedInputTokens > 0 || shard.shardId === TP.TASK_SYNTHESIS_SHARD_ID, `${shard.shardId} carries no input estimate`);
+      assert.ok(shard.estimatedInputTokens <= BUDGET.contextTokens, `${shard.shardId} exceeds the accepted context envelope`);
+      assert.ok(shard.estimatedOutputTokens <= BUDGET.outputReserveTokens, `${shard.shardId} exceeds the accepted output reservation`);
+    }
+  }
+
+  // The compact prompt fits the same envelope as the legacy one for every unit of the finer plan
+  // (the protocol changes what the model must EMIT, not what the run is allowed to send).
+  for (const unit of unitsOf(corpus)) {
+    const compact = CA.compactUnitPrompt({ unit, corpus, inputHash: frozen.value.inputHash });
+    const legacy = TP.taskUnitPrompt({ unit, corpus, inputHash: frozen.value.inputHash });
+    assert.ok(compact.length > 0 && legacy.length > 0);
+    assert.ok(compact.length <= legacy.length * 2, "the compact prompt is more than twice the legacy prompt — it is not a simplification");
+  }
+});
