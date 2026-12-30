@@ -101,3 +101,11 @@ Re-run recipe once one holds: `node scripts/analysis/domain-history-real-evaluat
 ## Filing boundary
 
 Initially todo, parent null, strict same-store dependency. Filing does not execute a model. The user approved this later evaluation stage; the assigned executor must still honor existing configured execution protections and preserve all unavailable evidence as unfinished.
+
+## Blocker
+
+**2026-12-30T12:04:55.865Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 1/7，剩余未勾 6）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：91bb88a5-e87a-49a7-8691-b0de6e2e4416
