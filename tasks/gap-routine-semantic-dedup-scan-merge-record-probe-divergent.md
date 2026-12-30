@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-merge-record-probe-divergent
 title: "semantic-dedup-scan: two probes answer 'was this task's work merged'
   with different git incantations (fixed integration ref + --grep taskId vs
   --all + --grep task/branch), so they "
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
