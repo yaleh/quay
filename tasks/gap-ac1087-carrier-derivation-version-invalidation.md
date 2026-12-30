@@ -3,7 +3,7 @@ id: gap-ac1087-carrier-derivation-version-invalidation
 title: AC-1087：修好的 kill 谓词修不到旧谓词已折进载体的假 kill —— 载体是 resume-only
   且无派生版本，AC-1112（1.2ms 的 capability 拒绝）与 AC-927 的 killCount
   永久留存，谓词落地后判据仍红（须加派生版本失效 + 真台账重折）
-status: ready
+status: done
 labels:
   - gap
   - defect
