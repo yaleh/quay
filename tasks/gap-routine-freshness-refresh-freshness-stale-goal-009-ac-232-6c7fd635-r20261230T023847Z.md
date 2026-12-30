@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-232-6c7fd635-r2026
 title: "freshness-refresh: AC-232's newest evidence is 2026-12-23T15:52:59Z
   (carrier line 559), margin 17 against a 0.0936 fraction, and it shares
   coldstart-face's single run with AC-203/2"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
