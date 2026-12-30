@@ -41,6 +41,7 @@ import { readModelShard, writeModelShard } from "./run-store/model-shards.ts";
 import type { ModelCallRecord, ModelShardRecord, TokenReading } from "./run-store/types.ts";
 import type { AnalyzerCall, AnalyzerShardAnswer, AnalyzerShardRequest } from "../semantic/domain-history/analyzer.ts";
 import { resolvePluginScriptExec } from "../core/plugin-root.ts";
+import { answerProducerProblem, type AnalyzerModelBinding } from "./analyzer-execution-binding.ts";
 import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE } from "../core/profile-roles.ts";
 
 /** The host script (plugin layer) this adapter spawns — plugin-root-relative, the form
@@ -738,6 +739,12 @@ export interface AnalyzerModelCallOptions {
   spawn?: SpawnFn | null;
   cancelCheck?: (() => boolean) | null;
   now?: () => Date;
+  /** THE PRODUCER THIS RUN WAS ACCEPTED UNDER (task
+   *  gap-domain-history-production-execution-binding). The host reports the launcher it built and the
+   *  `--model` it asked for; an answer that came from a DIFFERENT producer is refused by name
+   *  (`PRODUCER_DRIFT`) instead of being carried back as this run's reading — ⛔ B's answer is never
+   *  stored under A's key. Omitted ⇔ no acceptance to compare against (never read as agreement). */
+  expectedBinding?: AnalyzerModelBinding | null;
 }
 
 /** So a host that crashed mid-write still tells the operator WHAT it said on stderr. */
@@ -868,6 +875,26 @@ export function createAnalyzerModelCall(options: AnalyzerModelCallOptions): Anal
         servedModel: answer.servedModel ?? null,
         terminal: "NO_ANSWER_TEXT",
         reason: "the host reported ok without an answer text",
+      };
+    }
+    // ── WHO ACTUALLY ANSWERED (task gap-domain-history-production-execution-binding) ─────────
+    // The host reports the launcher it built and the `--model` alias it asked for. If those disagree
+    // with the producer this run was ACCEPTED under, the bytes belong to another producer: the
+    // attempt is a NAMED failure (so nothing is decoded, cached or published under the accepted
+    // identity). ⛔ A host that reports neither is 「not evaluated」 — never read as agreement.
+    const producerProblem = answerProducerProblem(options.expectedBinding ?? null, {
+      launcher: typeof answer.launcher === "string" ? answer.launcher : null,
+      declaredModel: typeof answer.declaredModel === "string" ? answer.declaredModel : null,
+    });
+    if (producerProblem !== null) {
+      return {
+        text: null,
+        attempts: 1,
+        invocations: 1,
+        reused: false,
+        servedModel: answer.servedModel ?? null,
+        terminal: producerProblem.code,
+        reason: producerProblem.reason,
       };
     }
     return {

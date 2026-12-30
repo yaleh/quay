@@ -45,10 +45,13 @@ import {
   refuseAnalyzer,
   shippingAnalyzerAdapters,
   estimatePromptTokens,
+  analyzerRequestEnvelope,
+  requestEnvelopeProblem,
   validatePlannerBudget,
   type AnalyzerAdapter,
   type AnalyzerAdapterRegistry,
   type AnalyzerCall,
+  type AnalyzerFactoryRunOptions,
   type AnalyzerFrozenInput,
   type AnalyzerFrozenSource,
   type AnalyzerPlan,
@@ -81,6 +84,17 @@ import {
   type TokenReading,
 } from "./run-store/types.ts";
 import { createAnalyzerModelCall, createReportModelCall, DEFAULT_MODEL_LIMITS, resolveReportModelHostArgv } from "./report-model-call.ts";
+import {
+  analyzerModelIdentity,
+  bindingDriftProblem,
+  bindingIsCacheable,
+  isUnresolvedModelIdentity,
+  persistedModelBinding,
+  probeModelBinding,
+  type AnalyzerModelBinding,
+  type ModelBindingProbeRunner,
+  type PersistedModelBinding,
+} from "./analyzer-execution-binding.ts";
 import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE, reportJobProvenance, reportTransportFor, SERVED_MODEL_NOT_READ } from "../core/profile-roles.ts";
 import { resolveExtractionNamespace } from "./report-namespace.ts";
 import type { ExtractionNamespace, NamespaceResolution } from "./report-namespace.ts";
@@ -120,6 +134,70 @@ export interface PrepareRunOptions {
    *  the legacy claims path and NOTHING else: a domain run is therefore only reachable when a caller
    *  registers its own (recorded-answer) adapter — 「不是发货能力」 is the point. */
   analyzerAdapters?: AnalyzerAdapterRegistry;
+  /** THE PRODUCER this run's shards are answered by (task
+   *  gap-domain-history-production-execution-binding). Omitted ⇒ the runtime resolves it from the
+   *  workspace's own carrier through the host that will make the calls (`probeModelBinding`), and
+   *  records the result on the manifest. Supplying one is the caller SAYING what the producer is —
+   *  ⛔ it is not a way to skip the resolution, because execution re-resolves and refuses a
+   *  disagreement. */
+  modelBinding?: AnalyzerModelBinding | null;
+  /** Test seam: the binding probe's process runner. Omitted ⇒ a real `spawnSync` of the host. */
+  modelBindingProbe?: ModelBindingProbeRunner | null;
+  /** Test seam: the host argv this run's calls will use (the SAME one the probe must ask, or the
+   *  probe would bind one host and the run launch another). Omitted ⇒ the production resolution. */
+  hostArgv?: string[] | null;
+}
+
+/**
+ * THE PRODUCER BINDING A RUN IS PREPARED OR EXECUTED UNDER.
+ *
+ * `null` ⇔ no producer is asked for: a replay adapter names the replay, and a deterministic
+ * synthesis asks for no call at all — neither has a launcher identity to bind. A MODEL run asks the
+ * host what it would launch (role → argv → digest) so the shard cache's model axis is the producer
+ * that will really answer, ⛔ never a shared `model:unstated` under which every configuration's
+ * answers are interchangeable.
+ */
+function resolveRunModelBinding(args: {
+  root: string;
+  plan: SynthesisPlan | null | undefined;
+  explicit?: AnalyzerModelBinding | null;
+  probe?: ModelBindingProbeRunner | null;
+  /** The host argv THIS caller will execute with (a test pins it); omitted ⇒ the production
+   *  resolution. The probe must ask the SAME host the call will use, or it would bind one producer
+   *  and launch another. */
+  hostArgv?: string[] | null;
+}): AnalyzerModelBinding | null {
+  if (args.explicit !== undefined && args.explicit !== null) return args.explicit;
+  const plan = args.plan ?? DETERMINISTIC_SYNTHESIS;
+  if (plan.source !== "model") return null;
+  const host = args.hostArgv === undefined
+    ? resolveReportModelHostArgv()
+    : args.hostArgv === null
+      ? { argv: null, reason: "the report model host is not available (explicit null)" }
+      : { argv: args.hostArgv, reason: null };
+  return probeModelBinding({
+    root: args.root,
+    role: plan.role ?? REPORT_SYNTHESIZER_ROLE,
+    hostArgv: host.argv,
+    hostUnavailableReason: host.reason,
+    ...(args.probe === undefined ? {} : { run: args.probe }),
+  });
+}
+
+/** MAY THIS RUN READ OR WRITE THE ANALYZER SHARD CACHE? A replay names its recording (cacheable); a
+ *  model run may only when its producer identity is a resolved one — either the runtime's binding or
+ *  an identity the adapter itself declares that is not the NAMED unresolved reading. */
+function runIsCacheable(adapter: AnalyzerAdapter, binding: AnalyzerModelBinding | null): boolean {
+  if (adapter.transport.mode === "replay") return true;
+  if (bindingIsCacheable(binding)) return true;
+  return binding === null && !isUnresolvedModelIdentity(adapter.modelIdentity());
+}
+
+/** The factory options a resolved binding contributes (⛔ omitted entirely when there is none, so a
+ *  replay adapter's own identity is never overwritten by a producer it did not use). */
+function bindingFactoryOptions(binding: AnalyzerModelBinding | null): { modelIdentity: string } | null {
+  if (binding === null) return null;
+  return { modelIdentity: analyzerModelIdentity(binding) };
 }
 
 /** The merge-target the acceptance was made against (the snapshot's own authority reading). */
@@ -238,10 +316,11 @@ export function resolveAnalyzerAdapterFor(
   registry: AnalyzerAdapterRegistry,
   kind: string | null | undefined,
   source?: AnalyzerFrozenSource | null,
+  runOptions?: AnalyzerFactoryRunOptions | null,
 ): { ok: true; adapter: AnalyzerAdapter | null } | AnalyzerRefusal {
   const requested = kind ?? LEGACY_CLAIMS_KIND;
   if (requested === LEGACY_CLAIMS_KIND) return { ok: true, adapter: null };
-  const dispatched = resolveAnalyzerAdapter(registry, requested, source ?? null);
+  const dispatched = resolveAnalyzerAdapter(registry, requested, source ?? null, runOptions ?? null);
   if (isAnalyzerRefusal(dispatched)) {
     // A contract kind with no executable adapter is 「本运行时没有可执行的适配器」 — named, and
     // distinct from a typo (which `resolveAnalyzerAdapter` already reports as `unknown-kind`), from
@@ -542,10 +621,16 @@ export function prepareReportRun(options: PrepareRunOptions): PreparedRun {
   const handoffSnapshot = options.domainHandoff !== undefined && options.domainHandoff !== null
     ? ((options.domainHandoff as { snapshot?: unknown }).snapshot ?? null)
     : null;
+  // ── WHO WILL ANSWER THIS RUN'S SHARDS (task gap-domain-history-production-execution-binding) ──
+  // Resolved BEFORE the adapter is built, because the producer identity is an axis of the shard
+  // cache: it must be part of the ACCEPTED plan, ⛔ not discovered after the first answer. A model run
+  // asks the host that will make the calls; a replay/deterministic run asks nobody (no producer).
+  const modelBinding = resolveRunModelBinding({ root: options.root, plan: options.synthesis, explicit: options.modelBinding, probe: options.modelBindingProbe, hostArgv: options.hostArgv });
   const resolved = resolveAnalyzerAdapterFor(
     options.analyzerAdapters ?? defaultAnalyzerAdapters(),
     options.analyzerKind,
     handoffFrozenSourceFor(handoffSnapshot),
+    bindingFactoryOptions(modelBinding),
   );
   if (isAnalyzerRefusal(resolved)) throw new AnalyzerRefusalError(resolved);
   const adapter = resolved.adapter;
@@ -557,6 +642,18 @@ export function prepareReportRun(options: PrepareRunOptions): PreparedRun {
     ));
   }
   const analyzer = initialAnalyzerState(options.analyzerKind ?? LEGACY_CLAIMS_KIND, adapter);
+  // A REPLAY names its recording and is cacheable: the recording IS the producer, and its identity is
+  // a real reading. A MODEL run may read/write the cache ONLY when its producer was resolved.
+  const cacheable = adapter !== null && runIsCacheable(adapter, modelBinding);
+  analyzer.modelBinding = persistedModelBinding(modelBinding);
+  analyzer.cacheability = adapter === null
+    ? null
+    : {
+        cacheable,
+        reason: cacheable
+          ? null
+          : `${analyzer.modelBinding?.code ?? "binding-not-supplied"}: the producer of this run was not resolved, so its shard identity would be shared by every unresolved producer — the cache is NOT read or written (a hit could be another producer's answer, and a write would poison that shared slot)`,
+      };
   let snapshot: FrozenSnapshot | null = null;
   let domainSnapshot: DomainHistorySnapshot | null = null;
   if (adapter !== null && options.domainHandoff !== undefined) {
@@ -565,7 +662,7 @@ export function prepareReportRun(options: PrepareRunOptions): PreparedRun {
     analyzer.frozenInput = { inputHash: handoff.frozen.inputHash, observedThrough: handoff.frozen.observedThrough, rows: handoff.frozen.rows, source: "domain-snapshot", manifestHash: handoff.snapshot.manifestHash };
     analyzer.plan = { fingerprint: handoff.plan.fingerprint, budget: handoff.plan.budget, estimatedTokens: handoff.plan.estimatedTokens, shards: handoff.plan.shards };
     analyzer.accepted = handoff.accepted;
-    analyzer.cacheIdentity = analyzerCacheIdentity(adapter, handoff.plan.fingerprint);
+    analyzer.cacheIdentity = analyzerCacheIdentityFor(adapter, handoff.plan.fingerprint, modelBinding);
   } else {
     // IN MEMORY FIRST: a freeze that cannot be followed by an accepted plan must leave no file.
     snapshot = freezeTaskReading(
@@ -594,7 +691,7 @@ export function prepareReportRun(options: PrepareRunOptions): PreparedRun {
         reference: null,
         protection: null,
       };
-      analyzer.cacheIdentity = analyzerCacheIdentity(adapter, planned.value.fingerprint);
+      analyzer.cacheIdentity = analyzerCacheIdentityFor(adapter, planned.value.fingerprint, modelBinding);
     }
   }
   // ── PERSIST (nothing below can refuse) ────────────────────────────────────────────────────
@@ -626,6 +723,26 @@ export function analyzerCacheIdentity(adapter: AnalyzerAdapter, planFingerprint:
     model: adapter.modelIdentity(),
     planFingerprint,
   };
+}
+
+/**
+ * THE model axis a run is actually keyed under: the PRODUCER THE RUNTIME RESOLVED, when it resolved
+ * one for a model transport (task gap-domain-history-production-execution-binding).
+ *
+ * An adapter's own `modelIdentity()` is a self-declaration — the factory-built generator has none of
+ * its own (that is why it used to read `model:unstated`), and a directly-registered adapter may
+ * declare a literal that says nothing about the launcher the runtime will spawn. The runtime's
+ * binding is read from the workspace's own carrier through the host that will make the call, so it
+ * is the honest axis. A replay keeps its own identity: its recording IS its producer.
+ */
+export function analyzerCacheIdentityFor(
+  adapter: AnalyzerAdapter,
+  planFingerprint: string,
+  binding: AnalyzerModelBinding | null | undefined,
+): AnalyzerRunState["cacheIdentity"] {
+  const base = analyzerCacheIdentity(adapter, planFingerprint);
+  if (base === null || adapter.transport.mode !== "model" || !binding) return base;
+  return { ...base, model: analyzerModelIdentity(binding) };
 }
 
 export interface ExecuteRunOptions {
@@ -664,6 +781,14 @@ export interface ExecuteRunOptions {
    *  ⛔ a replay adapter is never silently invented from the manifest (an answer the caller did not
    *  record would be a fabricated reading). */
   analyzerAdapters?: AnalyzerAdapterRegistry;
+  /** THE PRODUCER this execution expects (task gap-domain-history-production-execution-binding).
+   *  Omitted ⇒ the runtime resolves it from the workspace's own carrier. When the persisted
+   *  acceptance named a producer and this execution resolves a DIFFERENT one, the run is refused by
+   *  name (`producer-drift`) BEFORE any caller is built — ⛔ an answer from B is never stored under
+   *  A's key. */
+  modelBinding?: AnalyzerModelBinding | null;
+  /** Test seam: the binding probe's process runner. Omitted ⇒ a real `spawnSync` of the host. */
+  modelBindingProbe?: ModelBindingProbeRunner | null;
 }
 
 export type ReportModelSpawn = NonNullable<Parameters<typeof createReportModelCall>[0]["spawn"]>;
@@ -1479,7 +1604,7 @@ const RETRYABLE_ANALYZER_TERMINALS = new Set(["THREW", "SCHEMA_INVALID", "PAYLOA
 /** Terminals a second attempt cannot change: the host was never found, it refused the ARGV it was
  *  given, or the role/profile could not be resolved. Re-sending the identical argv would reproduce
  *  the identical rejection while adding a 「failed attempt」 that never cost a model call. */
-const NON_RETRYABLE_ANALYZER_TERMINALS = new Set(["HOST_UNAVAILABLE", "HOST_REJECTED", "LAUNCHER_UNAVAILABLE"]);
+const NON_RETRYABLE_ANALYZER_TERMINALS = new Set(["HOST_UNAVAILABLE", "HOST_REJECTED", "LAUNCHER_UNAVAILABLE", "PRODUCER_DRIFT"]);
 
 async function answerAnalyzerShard(args: {
   adapter: AnalyzerAdapter;
@@ -1663,8 +1788,26 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
   }
   // ── THIS PROCESS MUST HAVE THE EXECUTABLE ADAPTER ─────────────────────────────────────────
   const frozenSource: AnalyzerFrozenSource = snapshot !== null ? snapshot : domainSnapshotFrozenSource(domainSnapshot!);
+  // ── WHO WOULD ANSWER THIS RUN'S SHARDS *NOW* (task gap-domain-history-production-execution-binding)
+  // The acceptance names a producer (the persisted binding). This execution resolves the producer the
+  // workspace would REALLY launch — the same host resolution the call itself uses — and compares the
+  // two BEFORE any caller is built. A configuration that changed between acceptance and execution
+  // therefore cannot answer under the accepted identity (⛔ B's answers are never stored under A's
+  // key). The ACCEPTED identity stays authoritative for the cache keys: this execution re-derives
+  // the producer, ⛔ it does not mint a new acceptance.
+  const observedBinding = resolveRunModelBinding({
+    root,
+    plan: run.synthesis ?? DETERMINISTIC_SYNTHESIS,
+    explicit: options.modelBinding,
+    probe: options.modelBindingProbe,
+    hostArgv: options.hostArgv,
+  });
+  const acceptedIdentity = state.cacheIdentity && typeof state.cacheIdentity.model === "string" ? state.cacheIdentity.model : null;
+  const bindingRunOptions = observedBinding !== null
+    ? { modelIdentity: acceptedIdentity ?? analyzerModelIdentity(observedBinding) }
+    : acceptedIdentity === null ? null : { modelIdentity: acceptedIdentity };
   // ── THIS PROCESS MUST HAVE THE EXECUTABLE ADAPTER, BOUND TO THIS RUN'S SOURCE ─────────────
-  const resolved = resolveAnalyzerAdapterFor(options.analyzerAdapters ?? defaultAnalyzerAdapters(), state.kind, frozenSource);
+  const resolved = resolveAnalyzerAdapterFor(options.analyzerAdapters ?? defaultAnalyzerAdapters(), state.kind, frozenSource, bindingRunOptions);
   if (isAnalyzerRefusal(resolved) || resolved.adapter === null) {
     const refusal = isAnalyzerRefusal(resolved) ? resolved : { code: "unimplemented-kind", subject: state.kind, reason: "no executable adapter was resolved in this process" };
     return finalise(root, run, "failed", { now, error: `${refusal.code}: ${refusal.subject}: ${refusal.reason}`, report: null, cancelled: false, usage: run.usage, startedAll });
@@ -1674,6 +1817,63 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
     return finalise(root, run, "failed", {
       now,
       error: `analyzer-identity-drift: this run was accepted for ${state.kind} as ${state.registrationId} (schema ${state.schema}), but this process's registered adapter is ${adapter.registrationId} (schema ${adapter.schema}) — a codec may not be swapped under an accepted plan`,
+      report: null,
+      cancelled: false,
+      usage: run.usage,
+      startedAll,
+    });
+  }
+  // ── THE PERSISTED BINDING MUST ADDRESS THE PERSISTED CACHE IDENTITY ───────────────────────
+  // Two carriers say the same thing (the binding and the cache identity's model axis). If a
+  // manifest is edited so they disagree — or so a run that could NOT resolve a producer claims to be
+  // cacheable — the acceptance is corrupt and may not be executed: ⛔ a forged/constant binding is a
+  // NAMED nonpass, never a run that reuses whatever happens to sit in that slot.
+  if (state.modelBinding) {
+    const bindingIdentity = analyzerModelIdentity(state.modelBinding);
+    if (acceptedIdentity !== null && acceptedIdentity !== bindingIdentity) {
+      run.analyzer = {
+        ...state,
+        refusal: {
+          code: "model-binding-inconsistent",
+          reason: `the persisted binding addresses ${JSON.stringify(bindingIdentity)} but the cache identity's model axis reads ${JSON.stringify(acceptedIdentity)} — one producer, two readings, so nothing may be reused under either`,
+        },
+      };
+      return finalise(root, run, "failed", {
+        now,
+        error: `model-binding-inconsistent: model-binding: ${run.analyzer.refusal.reason}`,
+        report: null,
+        cancelled: false,
+        usage: run.usage,
+        startedAll,
+      });
+    }
+    if (state.modelBinding.cacheable === true && isUnresolvedModelIdentity(bindingIdentity)) {
+      run.analyzer = {
+        ...state,
+        refusal: {
+          code: "model-binding-inconsistent",
+          reason: `the manifest marks this run cacheable but its binding is the NAMED unresolved identity ${JSON.stringify(bindingIdentity)} — an unresolved producer may not read or write the shared slot`,
+        },
+      };
+      return finalise(root, run, "failed", {
+        now,
+        error: `model-binding-inconsistent: model-binding: ${run.analyzer.refusal.reason}`,
+        report: null,
+        cancelled: false,
+        usage: run.usage,
+        startedAll,
+      });
+    }
+  }
+  // ── THE PRODUCER DRIFT REFUSAL ────────────────────────────────────────────────────────────
+  // Only when the acceptance NAMED a producer (a manifest written before this reading existed
+  // carries none, and 「nothing was recorded」 is not 「they agree」 — 硬规则 6).
+  const drift = bindingDriftProblem(state.modelBinding ?? null, observedBinding);
+  if (drift !== null) {
+    run.analyzer = { ...state, refusal: { code: drift.code, reason: drift.reason } };
+    return finalise(root, run, "failed", {
+      now,
+      error: `${drift.code}: ${drift.subject}: ${drift.reason}`,
       report: null,
       cancelled: false,
       usage: run.usage,
@@ -1691,6 +1891,13 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
   // this execution's counters, and the new/reused split is never relabeled as fresh invocations.
   const priorInvocations = context.resuming ? Math.max(0, Math.trunc(state.shards?.invocations ?? 0)) : 0;
   const priorAttempts = context.resuming ? Math.max(0, Math.trunc(state.shards?.attempts ?? 0)) : 0;
+  // ── MAY THIS EXECUTION USE THE SHARD CACHE AT ALL? ───────────────────────────────────────
+  // The ACCEPTANCE's own reading wins (it was minted with the identity the keys address); a legacy
+  // manifest that carried none falls back to what this execution resolved. A replay always may: its
+  // recording IS its producer.
+  const cacheable = state.cacheability
+    ? state.cacheability.cacheable === true
+    : runIsCacheable(adapter, observedBinding);
 
   // ── WHICH FRESHLY-READ INPUT, AND THE SHARED CALLER PORT (cases A + B) ───────────────────
   // The source is the artifact the run ACCEPTED (`accepted.source`), never a guess: the Q2 snapshot
@@ -1772,6 +1979,10 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
         ...(options.spawn !== undefined ? { spawn: options.spawn } : {}),
         cancelCheck: () => { checkCancel(); return false; },
         now,
+        // The producer the run was ACCEPTED under: the host's report of the launcher/model it really
+        // used is compared against it, so an answer from a different configuration is refused by
+        // name (PRODUCER_DRIFT) rather than carried back as this run's reading.
+        expectedBinding: state.modelBinding ?? persistedModelBinding(observedBinding),
       });
     }
     if (port === null) throw new Error("caller-absent: this adapter carries no async caller and the execution supplied none — a shard is never answered out of the adapter's own state");
@@ -1807,7 +2018,15 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
         manifestHash: snapshot !== null ? null : (domainSnapshot?.manifestHash ?? null),
       },
       plan: { fingerprint: planned.fingerprint, budget: planned.budget, estimatedTokens: planned.estimatedTokens, shards: planned.shards },
-      cacheIdentity: analyzerCacheIdentity(adapter, planned.fingerprint),
+      cacheIdentity: analyzerCacheIdentityFor(adapter, planned.fingerprint, observedBinding ?? state.modelBinding ?? null),
+      // The ACCEPTANCE's own producer reading is kept (it is what the cache keys were minted
+      // under); a legacy manifest that carried none is filled from THIS execution's resolution so a
+      // later reader is not left with 「nothing was recorded」 for a run that did record it.
+      modelBinding: state.modelBinding ?? persistedModelBinding(observedBinding),
+      cacheability: state.cacheability ?? {
+        cacheable,
+        reason: cacheable ? null : `${observedBinding?.code ?? "binding-not-supplied"}: no producer was resolved for this run, so its shard identity would be shared — the cache is not used`,
+      },
       // `replayed`/`reused` describe THIS execution (an interrupted run's already-answered shards
       // come back as `reused`, ⛔ never as replays), while `attempts`/`invocations` are WHOLE-RUN
       // readings and therefore start from the interrupted execution's counts.
@@ -1847,7 +2066,7 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
     checkCancel();
     const mapAttempt = begin("map");
     context.checkpoint("map");
-    const identityBase = state.cacheIdentity ?? analyzerCacheIdentity(adapter, planned.fingerprint);
+    const identityBase = state.cacheIdentity ?? analyzerCacheIdentityFor(adapter, planned.fingerprint, observedBinding);
     const answers = new Map<string, unknown>();
     let replayed = 0;
     let reused = 0;
@@ -1872,8 +2091,27 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
       // map answer reuse a stale reduce shard, which is exactly the MAP→reduce dependency S2 asks
       // for, silently broken.
       const request = adapter.requestFor(shard as unknown as AnalyzerShard, frozen.value, { answers });
+      // ── THE APPROVED ENVELOPE, ON THE REQUEST THAT IS ACTUALLY SENT ──────────────────────
+      // `plan()` measured this shard against a prompt built with NO answers (the null-answer
+      // template). Now the answers exist and the request carries them, so the request — not the
+      // plan — is what must fit the ACCEPTED `contextTokens`. Measured defect this closes: the
+      // global shard was planned at 3380 input tokens, asked at 8973, and its 3812-token output
+      // reservation made the real request 12785 inside an accepted 11436 — dispatched anyway, and
+      // the report published. ⛔ A refusal BEFORE the caller is invoked, never a truncation and
+      // never a silent re-plan; the shards already answered keep their bytes and their usage.
+      const envelopeProblem = requestEnvelopeProblem(analyzerRequestEnvelope(planned.budget, request));
+      if (envelopeProblem !== null) {
+        run.analyzer = { ...run.analyzer!, refusal: { code: envelopeProblem.code, reason: envelopeProblem.reason } };
+        throw new Error(`${envelopeProblem.code}: ${envelopeProblem.subject}: ${envelopeProblem.reason}`);
+      }
       const key = analyzerShardCacheKey(identity, { shardId: shard.shardId, promptHash: sha256Hex(request.prompt) });
-      const cached = readAnalyzerShard(root, identity, key);
+      // ── AN UNRESOLVED PRODUCER MAY NOT TOUCH THE SHARD CACHE (task ...execution-binding) ──
+      // Its model axis would be the same string for every other unresolved producer, so a hit could
+      // be another producer's answer and a write would poison that shared slot. The run says so on
+      // the manifest (`analyzer.cacheability`) instead of silently reusing or overwriting.
+      const cached = cacheable
+        ? readAnalyzerShard(root, identity, key)
+        : { state: "absent" as const, record: null, reason: null };
       if (cached.state === "unreadable") {
         // ⛔ Never a silent miss: a corrupt cache entry must stay visible instead of being
         // overwritten by the next answer (that would erase the evidence of the corruption).
@@ -1927,7 +2165,9 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
         invocations = invocationsBeforeShard + outcome.invocations;
         if (outcome.actualTokens === null) usage.unavailable = true;
         else usage.tokens = (usage.tokens ?? 0) + outcome.actualTokens;
-        writeAnalyzerShard(root, {
+        // ⛔ The write half of the cacheability rule: an unresolved producer's answer may not be
+        // stored in the slot every unresolved producer shares (see `analyzer.cacheability`).
+        if (cacheable) writeAnalyzerShard(root, {
           schema: ANALYZER_SHARD_SCHEMA,
           key,
           identity,

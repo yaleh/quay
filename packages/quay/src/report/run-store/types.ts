@@ -17,6 +17,61 @@
 
 import type { ReportRunProvenance } from "../../core/profile-roles.ts";
 
+// ── THE PRODUCER-BINDING VOCABULARY LIVES HERE, NOT IN `report/analyzer-execution-binding.ts` ──
+//
+// `PersistedModelBinding` is a CARRIER type (it is what a manifest writes under `modelBinding`), so
+// it belongs in this vocabulary file — and the placement is load-bearing: `analyzer-execution-binding.ts`
+// lives one level UP (`report/`), and it imports `./run-store/*`. Declaring the persisted type
+// up there and importing it back down here closed a `report` ⇄ `report/run-store` directory cycle
+// (caught by `packages/quay/test/directory-cycle.test.mjs`, the AC-916 standing guard). The edge may
+// only point report → run-store: this file stays a leaf, the behaviour (probing, identity, drift)
+// stays in `analyzer-execution-binding.ts`, which re-exports these names unchanged.
+export const ANALYZER_MODEL_BINDING_SCHEMA = "quay-analyzer-model-binding/v1";
+
+/** The closed set of readings. `bound` ⇔ a launcher + its argv were RESOLVED; anything else is a
+ *  named non-reading, never an empty identity (硬规则 3b). */
+export type AnalyzerModelBindingState = "bound" | "unresolved";
+
+/** WHY a binding could not be evaluated. A closed vocabulary so a reader can tell 「the host is not
+ *  installed」 from 「the carrier does not declare this role」 without parsing prose. */
+export type AnalyzerModelBindingCode =
+  | "binding-not-supplied"
+  | "host-unavailable"
+  | "host-unreadable"
+  | "launcher-unavailable"
+  | "argv-unusable"
+  | "binding-invalid";
+
+export interface AnalyzerModelBinding {
+  schema: typeof ANALYZER_MODEL_BINDING_SCHEMA;
+  state: AnalyzerModelBindingState;
+  /** The profile ROLE the launcher was resolved through (`report-synthesizer` in production). */
+  role: string;
+  /** The resolved launcher executable = the argv's own `argv[0]`. `null` ⇔ nothing was resolved. */
+  launcher: string | null;
+  /** The `--model` ALIAS the resolved argv declares. `null` ⇔ the argv declares none — ⛔ not
+   *  「an unknown model」, and never a substituted value. */
+  model: string | null;
+  /** sha256 over `{schema, role, argv}` — the reproducible address of the WHOLE resolved argv.
+   *  `null` ⇔ no argv was resolved. */
+  digest: string | null;
+  /** The machine reading of a non-`bound` state (`null` ⇔ bound). */
+  code: AnalyzerModelBindingCode | null;
+  /** Why it is not bound — the host's own words when it had any (a role the carrier does not
+   *  declare, a launcher shape with no `-p`, a host that printed nothing). */
+  reason: string | null;
+}
+
+/** The summary a run persists (⛔ the full argv never enters a carrier: the digest addresses it, so
+ *  only the three non-secret fields are written). It IS an `AnalyzerModelBinding` plus the readings
+ *  a later execution needs to re-check it. */
+export interface PersistedModelBinding extends AnalyzerModelBinding {
+  /** `analyzerModelIdentity(binding)` — the string the shard cache's model axis carries. */
+  identity: string;
+  /** `bindingIsCacheable(binding)`: may this run read/write the analyzer shard cache? */
+  cacheable: boolean;
+}
+
 export const REPORT_RUN_SCHEMA = "quay-report-run/v1";
 
 export type RunPhase = "queued" | "running" | "succeeded" | "failed" | "cancelled";
@@ -324,6 +379,17 @@ export interface AnalyzerRunState {
   frozenInput: AnalyzerFrozenInputState | null;
   plan: AnalyzerPlanState | null;
   cacheIdentity: AnalyzerCacheIdentityState | null;
+  /** WHICH PRODUCER the cache identity's model axis is bound to (task
+   *  gap-domain-history-production-execution-binding): the role, the resolved launcher, the
+   *  `--model` alias and the argv digest — ⛔ never a credential, and never the full argv.
+   *  ABSENT ⇔ a manifest written before this reading existed (硬规则 6: nothing back-fills it),
+   *  which is also why an old run's cache identity is never re-read as "verified". */
+  modelBinding?: PersistedModelBinding | null;
+  /** WHETHER this run may read OR write the analyzer shard cache. An UNRESOLVED producer binding
+   *  (no launcher/model could be resolved) makes a run non-cacheable: its identity would otherwise
+   *  be shared by every other unresolved producer, so a hit would be 「another producer's answer」
+   *  and a write would poison that shared slot. ABSENT ⇔ predates the reading (⛔ not `cacheable`). */
+  cacheability?: { cacheable: boolean; reason: string | null } | null;
   shards: AnalyzerShardReading | null;
   /** The immutable artifact this run installed (kind-isolated; ⛔ never the legacy claims report). */
   publication: { file: string; reportId: string; reportHash: string } | null;

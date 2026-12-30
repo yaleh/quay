@@ -115,6 +115,12 @@ export type AnalyzerRefusalCode =
   | "duplicate-registration"
   | "input-unreadable"
   | "plan-unbuildable"
+  // ── THE APPROVED ENVELOPE, CHECKED ON THE REQUEST THAT IS ACTUALLY SENT ────────────────────
+  // A plan's `estimatedInputTokens` for a shard whose prompt DEPENDS on answers not yet written is
+  // an estimate over a NULL-answer template. When the answers arrive the real request can exceed
+  // the accepted `contextTokens` — the boundary where 「a budget was accepted」 stopped being
+  // 「a budget was executed」. This code is that reading, BEFORE the caller is invoked.
+  | "request-envelope-exceeded"
   | "answer-absent"
   | "answer-invalid"
   | "caller-absent"
@@ -364,7 +370,22 @@ export interface AnalyzerAdapterRegistry {
 export interface AnalyzerAdapterFactory {
   kind: AnalysisKind;
   registrationId: string;
-  create(source: AnalyzerFrozenSource): AnalyzerOk<AnalyzerAdapter> | AnalyzerRefusal;
+  create(source: AnalyzerFrozenSource, options?: AnalyzerFactoryRunOptions): AnalyzerOk<AnalyzerAdapter> | AnalyzerRefusal;
+}
+
+/**
+ * WHAT THE RUNTIME KNOWS ABOUT THIS RUN'S PRODUCER, handed to a PER-RUN factory.
+ *
+ * A factory-built generator carries no caller of its own: the runtime supplies the configured role's
+ * launcher, so the factory cannot name its producer from anything it holds. Without this, every
+ * production run declared the same `model:unstated` cache identity and a CHANGED model/launcher
+ * reused the previous producer's shards (independently reproduced). The runtime resolves the real
+ * binding once (role → launcher argv → digest) and passes it here, so the identity the shard cache
+ * keys on is the producer the run will really use. Omitted/`null` ⇔ no binding could be resolved:
+ * the adapter must then say so BY NAME and must not share an identity with another producer.
+ */
+export interface AnalyzerFactoryRunOptions {
+  modelIdentity?: string | null;
 }
 
 export function createAnalyzerAdapterRegistry(): AnalyzerAdapterRegistry {
@@ -460,6 +481,7 @@ export function resolveAnalyzerAdapter(
   registry: AnalyzerAdapterRegistry,
   kind: unknown,
   source?: AnalyzerFrozenSource | null,
+  runOptions?: AnalyzerFactoryRunOptions | null,
 ): AnalyzerOk<AnalyzerAdapter> | AnalyzerRefusal {
   const direct = registry.adapters.get(kind as AnalysisKind);
   if (direct) return dispatchAnalyzerAdapter(registry, kind);
@@ -477,7 +499,7 @@ export function resolveAnalyzerAdapter(
       `${factory.registrationId} is registered and binds its corpus to the run's APPROVED artifact — a resolution that names no frozen source cannot build it (⛔既是「已登记」又「无法凭空构造」)`,
     );
   }
-  return factory.create(source);
+  return factory.create(source, runOptions ?? undefined);
 }
 
 /** Address one analyzer by kind. The three refusals stay distinguishable: a typo (`unknown-kind`),
@@ -569,6 +591,56 @@ export function validatePlannerBudget(budget: AnalyzerPlannerBudget): AnalyzerRe
 /** The per-shard capacity a plan may use: the WHOLE context window (reserve included). */
 export function plannerCapacityTokens(budget: AnalyzerPlannerBudget): number {
   return budget.contextTokens;
+}
+
+// ── THE APPROVED ENVELOPE OF THE REQUEST THAT IS ACTUALLY SENT ──────────────────────────────
+//
+// `plan()` can only estimate a shard whose prompt DEPENDS on answers that do not exist yet. The
+// domain synthesis prompt is exactly that shape: at plan time every unit answer is `null`, and at
+// execution time the real prompt carries them. Measured on the ordinary fixture (no mutation): the
+// global shard was PLANNED at 3380 input tokens and ASKED at 8973, so with its 3812-token output
+// reservation the real request needed 12785 tokens inside an ACCEPTED `contextTokens=11436` — over
+// by 1349, dispatched anyway, and the run published. That is the defect: the accepted envelope
+// reached the plan and stopped there.
+//
+// The check therefore reads the REQUEST, not the plan: its own text (the estimator this seam already
+// publishes) plus the output reservation it will ask its caller for. `contextTokens` is the whole
+// per-shard window and the reserve lives INSIDE it (`validatePlannerBudget` / `plannerCapacityTokens`
+// — the report planner's own documented semantics), so the sum is compared to `contextTokens`
+// directly. ⛔ `callOverheadTokens`/`unitOverheadTokens` are the CLAIMS planner's per-unit overhead;
+// this seam's plans never reserve them, and folding an estimator the seam does not use into the
+// comparison would refuse budgets that were accepted against the seam's own arithmetic.
+export interface AnalyzerRequestEnvelope {
+  shardId: string;
+  /** The ACTUAL request text's estimate (`estimatePromptTokens` — an estimate, ⛔ never a measured
+   *  provider token count). */
+  inputTokens: number;
+  /** The output reservation the request asks its caller for (`request.maxOutputTokens`). */
+  outputReservationTokens: number;
+  totalTokens: number;
+  /** The ACCEPTED per-shard window this request must fit inside. */
+  contextTokens: number;
+  fits: boolean;
+}
+
+export function analyzerRequestEnvelope(budget: AnalyzerPlannerBudget, request: { shardId: string; prompt: string; maxOutputTokens: number }): AnalyzerRequestEnvelope {
+  const inputTokens = estimatePromptTokens(typeof request.prompt === "string" ? request.prompt : "");
+  const outputReservationTokens = Number.isFinite(request.maxOutputTokens) ? Math.max(0, Math.trunc(request.maxOutputTokens)) : 0;
+  const totalTokens = inputTokens + outputReservationTokens;
+  const contextTokens = plannerCapacityTokens(budget);
+  return { shardId: request.shardId, inputTokens, outputReservationTokens, totalTokens, contextTokens, fits: totalTokens <= contextTokens };
+}
+
+/** `null` ⇔ the request fits the accepted envelope. ⛔ A refusal, never a truncation: shrinking the
+ *  prompt would silently drop the material a synthesis is supposed to reduce, and shrinking the
+ *  output reservation would ask the caller for less than the answer needs. */
+export function requestEnvelopeProblem(envelope: AnalyzerRequestEnvelope): AnalyzerRefusal | null {
+  if (envelope.fits) return null;
+  return refuseAnalyzer(
+    "request-envelope-exceeded",
+    envelope.shardId,
+    `the ACTUAL request for shard ${JSON.stringify(envelope.shardId)} needs ${envelope.totalTokens} token(s) (input estimate ${envelope.inputTokens} + output reservation ${envelope.outputReservationTokens}, estimator ceil(chars/4)) but the ACCEPTED budget allows ${envelope.contextTokens} — this is the late-bound request, not the plan-time null-answer template; it is refused by NAME before any caller is invoked (⛔ never truncated, never silently re-planned)`,
+  );
 }
 
 export function fingerprintPlan(inputHash: string, budget: AnalyzerPlannerBudget, shards: ReadonlyArray<AnalyzerShard>): string {

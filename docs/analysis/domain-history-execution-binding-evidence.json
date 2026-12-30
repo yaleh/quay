@@ -1,0 +1,384 @@
+{
+  "schema": "quay-domain-history-execution-binding-evidence/v1",
+  "task": "gap-domain-history-production-execution-binding",
+  "goalAc": "AC-1103",
+  "capturedAt": "2026-12-30T06:22:49.517Z",
+  "revisions": {
+    "head": "ba979388546aa084a1d57e797acbadec5571ed38",
+    "develop": "2042a3b64578cb38b29419946ea28602c1e27ae4",
+    "worktree": "/data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding"
+  },
+  "sources": [
+    {
+      "file": "packages/quay/src/report/analyzer-execution-binding.ts",
+      "sha256": "49c1f66660a8621d0d6c201258a949142cbfdd8f76cf59011816d230fbfc4191",
+      "gitBlob": "3bebe937195d4784c1dfdb44499ba97cf29ab2b6"
+    },
+    {
+      "file": "packages/quay/src/report/report-service.ts",
+      "sha256": "1573f9e0ea43427d7394b37cee8751463eeea01dc8088e6c2b408d4cbf8087e0",
+      "gitBlob": "e841131d018c50ca4e726a6bb2922dc1ee90c6ea"
+    },
+    {
+      "file": "packages/quay/src/report/report-model-call.ts",
+      "sha256": "a0f4ec791e46ac55d08e068d939ef813868ae9f8966dde3eda6aec4da983acc7",
+      "gitBlob": "e4c2bb8391f1ab065a47272c8b6f003ca214c2d0"
+    },
+    {
+      "file": "packages/quay/src/report/run-store/types.ts",
+      "sha256": "04e33a997db5e9f7f666eb70f15780ccce29a381c947a91532927d299923e7cf",
+      "gitBlob": "8beb45b0ced05bcf567c14368fd66deb3f4b0367"
+    },
+    {
+      "file": "packages/quay/src/semantic/domain-history/analyzer.ts",
+      "sha256": "31bc7d5c3dac8e24e5abf8cb01f0ed57689ebf998dd4e6c35b316d57c218e932",
+      "gitBlob": "3a8fec8076a6342787bff8cdec17435fea317f56"
+    },
+    {
+      "file": "packages/quay/src/semantic/domain-history/task-analyzer.ts",
+      "sha256": "457cd4b4ce5e7430ac90fac1450a38261837e28b3bf7d1f626d63a3def773cb8",
+      "gitBlob": "d4aeb92bbc2ac5fe9a4c360a65cf0b661fdb573b"
+    },
+    {
+      "file": "plugin/scripts/report-model-host.ts",
+      "sha256": "584277ee8134389bca8ab6a68174397a3e1600b21d1ac806c56930b7b718b61d",
+      "gitBlob": "5193a0ab61275d32f49c20ca5b529fe0a5b09e2a"
+    },
+    {
+      "file": "plugin/test/domain-history-execution-binding.test.mjs",
+      "sha256": "eb7bc00ef1f24029607bc8aa3939736e3c0ed6afba23c12cc66b30acf5843cca",
+      "gitBlob": "885066de6f8bc3eb272c3c1fb082d81c6844e40e"
+    },
+    {
+      "file": "scripts/analysis/domain-history-execution-binding.mjs",
+      "sha256": "4c076dc0f1c0abdb1966a8196a41ed97ba99181da825131530056b4900a039ef",
+      "gitBlob": "e7296d3459f884fa2d85305dfb076a94e603ee0f"
+    }
+  ],
+  "fixture": {
+    "file": "plugin/test/fixtures/domain-history-task-replay.json",
+    "sha256": "576e00035703047d377e5452819ba9fabc5d5f740da13472b531051cb1a8ab8a",
+    "mutation": "none"
+  },
+  "commands": {
+    "bash scripts/test.sh plugin/test/domain-history-execution-binding.test.mjs": {
+      "exit": 0,
+      "tests": 11,
+      "pass": 11,
+      "fail": 0
+    },
+    "bash scripts/test.sh --for-task gap-domain-history-production-execution-binding --allow-thin": {
+      "exit": 0,
+      "tests": 140,
+      "pass": 140,
+      "fail": 0,
+      "note": "the driver's fan-in gate, plus the scoped static checks"
+    },
+    "worker-driver.ts --verify-run": {
+      "exit": 0,
+      "classification": "green",
+      "mustFix": 0,
+      "wallMs": 155208
+    },
+    "node scripts/analysis/domain-history-execution-binding.mjs --check": {
+      "exit": 0,
+      "verdict": "pass",
+      "passed": 12,
+      "failed": 0,
+      "notEvaluated": 0
+    },
+    "node scripts/analysis/domain-history-runtime.mjs --check": {
+      "exit": 0,
+      "passed": 23,
+      "failed": 0
+    },
+    "node scripts/analysis/domain-history-task-analysis.mjs --check": {
+      "exit": 0,
+      "passed": 17,
+      "failed": 0
+    },
+    "--inject-control-failure forged-binding": {
+      "exit": 1,
+      "failedArms": [
+        "CONTROL-FORGED-BINDING"
+      ]
+    },
+    "--inject-control-failure constant-identity": {
+      "exit": 1,
+      "failedArms": [
+        "CONTROL-CONSTANT-IDENTITY"
+      ]
+    },
+    "--inject-control-failure over-envelope": {
+      "exit": 1,
+      "failedArms": [
+        "ENVELOPE-LOW"
+      ]
+    },
+    "realModelCalls": 0
+  },
+  "producerAxis": {
+    "resolvedOfflineArgv": [
+      "/tmp/eb-probe-VsZKDq/offline-launcher-a.mjs",
+      "--settings",
+      "/tmp/eb-probe-VsZKDq/.claude/launch.settings.json",
+      "--model",
+      "offline-fixture",
+      "-n",
+      "probe-synth",
+      "--tools",
+      "",
+      "--disable-slash-commands",
+      "--no-session-persistence",
+      "--strict-mcp-config",
+      "--max-turns",
+      "2",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "-p"
+    ],
+    "argvReading": "the resolved argv the host would spawn for the configured role, reconstructed from the offline launcher's OWN `process.argv.slice(2)` (flags) + its executable path; `--max-turns` is present at call time and excluded from the identity digest as a per-call control",
+    "launcherExecutable": "/tmp/eb-probe-VsZKDq/offline-launcher-a.mjs",
+    "safety": "the launcher is an exclusive generated offline node script; the criterion verifies the resolved argv[0] is that script BEFORE the run, and every call it records is a fixture reply",
+    "readings": [
+      {
+        "runId": "rep-20261230T062152Z-4cbb31",
+        "phase": "succeeded",
+        "inputHash": "151fbe089ece5fffd37f3545fffa4393852ae92385117323435589ef76a8295d",
+        "planFingerprint": "ef872cf06cb31b34625f9e1d1657a2df46c6a87df206b983822b57465edba796",
+        "identity": "model:report-synthesizer:16ca4a935064b404",
+        "binding": {
+          "state": "bound",
+          "role": "report-synthesizer",
+          "launcher": "/tmp/eb-probe-VsZKDq/offline-launcher.mjs",
+          "model": "offline-fixture",
+          "digest": "16ca4a935064b4047af1b655663e8a34a2350580701a92e3a48ad959013e473f",
+          "cacheable": true
+        },
+        "cacheability": {
+          "cacheable": true,
+          "reason": null
+        },
+        "shards": {
+          "planned": 3,
+          "replayed": 0,
+          "reused": 0,
+          "attempts": 3,
+          "invocations": 3
+        },
+        "launcherInvocations": 3
+      },
+      {
+        "runId": "rep-20261230T062202Z-a72e9e",
+        "phase": "succeeded",
+        "inputHash": "151fbe089ece5fffd37f3545fffa4393852ae92385117323435589ef76a8295d",
+        "planFingerprint": "ef872cf06cb31b34625f9e1d1657a2df46c6a87df206b983822b57465edba796",
+        "identity": "model:report-synthesizer:16ca4a935064b404",
+        "binding": {
+          "state": "bound",
+          "role": "report-synthesizer",
+          "launcher": "/tmp/eb-probe-VsZKDq/offline-launcher.mjs",
+          "model": "offline-fixture",
+          "digest": "16ca4a935064b4047af1b655663e8a34a2350580701a92e3a48ad959013e473f",
+          "cacheable": true
+        },
+        "cacheability": {
+          "cacheable": true,
+          "reason": null
+        },
+        "shards": {
+          "planned": 3,
+          "replayed": 0,
+          "reused": 3,
+          "attempts": 0,
+          "invocations": 0
+        },
+        "launcherInvocations": 0
+      },
+      {
+        "runId": "rep-20261230T062212Z-27488a",
+        "phase": "succeeded",
+        "inputHash": "151fbe089ece5fffd37f3545fffa4393852ae92385117323435589ef76a8295d",
+        "planFingerprint": "ef872cf06cb31b34625f9e1d1657a2df46c6a87df206b983822b57465edba796",
+        "identity": "model:report-synthesizer:329e14db2a1f313c",
+        "binding": {
+          "state": "bound",
+          "role": "report-synthesizer",
+          "launcher": "/tmp/eb-probe-VsZKDq/offline-launcher.mjs",
+          "model": "offline-fixture-b",
+          "digest": "329e14db2a1f313c78d7c0e431ab54321566d44027e0173a4a45149cccb74dc1",
+          "cacheable": true
+        },
+        "cacheability": {
+          "cacheable": true,
+          "reason": null
+        },
+        "shards": {
+          "planned": 3,
+          "replayed": 0,
+          "reused": 0,
+          "attempts": 3,
+          "invocations": 3
+        },
+        "launcherInvocations": 3
+      },
+      {
+        "runId": "rep-20261230T062222Z-505d31",
+        "phase": "succeeded",
+        "inputHash": "151fbe089ece5fffd37f3545fffa4393852ae92385117323435589ef76a8295d",
+        "planFingerprint": "ef872cf06cb31b34625f9e1d1657a2df46c6a87df206b983822b57465edba796",
+        "identity": "model:report-synthesizer:8eca2725f1f3e723",
+        "binding": {
+          "state": "bound",
+          "role": "report-synthesizer",
+          "launcher": "/tmp/eb-probe-VsZKDq/offline-launcher-b.mjs",
+          "model": "offline-fixture-b",
+          "digest": "8eca2725f1f3e723d4d4528808cb7ad4981271537e9ecebc2b3861c54d7cdb22",
+          "cacheable": true
+        },
+        "cacheability": {
+          "cacheable": true,
+          "reason": null
+        },
+        "shards": {
+          "planned": 3,
+          "replayed": 0,
+          "reused": 0,
+          "attempts": 3,
+          "invocations": 3
+        },
+        "launcherInvocations": 3
+      }
+    ],
+    "corpusAxisUnchanged": true,
+    "distinctProducerIdentities": 3
+  },
+  "envelopeAxis": {
+    "low": {
+      "arm": "ENVELOPE-LOW",
+      "state": "pass",
+      "detail": "the ACTUAL expanded request for \"task:synthesis\" needed 8973+3812=12785 token(s) inside an accepted 11436 (the plan's own null-answer estimate was 3380+3812=7192, so it PASSED the plan-time check) — refused BY NAME before the producer was invoked (2 unit launches only), unit bytes + ledger usage + 2 shard(s) preserved, no artifact, no pointer move",
+      "lowBudget": {
+        "contextTokens": 11436,
+        "outputReserveTokens": 11436,
+        "callOverheadTokens": 900,
+        "unitOverheadTokens": 0
+      },
+      "actualNeed": 12785,
+      "refusals": "request-envelope-exceeded: task:synthesis: the ACTUAL request for shard \"task:synthesis\" needs 12785 token(s) (input estimate 8973 + output reservation 3812, estimator ceil(chars/4)) but the ACCEPTED budget allows 11436 — this is the late-b"
+    },
+    "high": {
+      "arm": "ENVELOPE-HIGH",
+      "state": "pass",
+      "detail": "raising ONLY contextTokens to the measured need (12785) succeeds: 3 shards launched, artifact published, kind-isolated pointer moved"
+    }
+  },
+  "checkerArms": [
+    {
+      "arm": "IMPORT",
+      "state": "pass",
+      "detail": "the shipping seam exposes the producer binding, the request envelope and the two runtime entries; identities discriminate (\"model:report-synthesizer:3290f0d446a7c182\" vs \"model:unresolved:host-unavailable\")"
+    },
+    {
+      "arm": "BINDING-RESOLVE",
+      "state": "pass",
+      "detail": "producer resolved from the workspace's own carrier: \"/tmp/quay-eb-resolve-a-V8aa2u/offline-launcher-a.mjs\" model \"offline-fixture\" → model:report-synthesizer:13165d2d36e96410; reproducible, and a changed model (model:report-synthesizer:fed50565f306ccdc) / launcher (model:report-synthesizer:995f757445ae6101) each re-key it; an undeclared role is \"model:unresolved:launcher-unavailable\" (ROLE_UNDECLARED: role \"report-synthesizer\" (job \"report-map-reduce\") could not be resolved…)",
+      "identity": "model:report-synthesizer:13165d2d36e96410",
+      "modelIdentity": "model:report-synthesizer:fed50565f306ccdc",
+      "launcherIdentity": "model:report-synthesizer:995f757445ae6101"
+    },
+    {
+      "arm": "PRODUCTION-RUNS",
+      "state": "pass",
+      "detail": "the REAL CLI ran four times over ONE approved artifact and ONE accepted plan with an exclusive offline launcher (offline-launcher-a.mjs): first=3 invocations, unchanged=3 REUSED/0 invocations, changed-model=3 invocations under a NEW identity, changed-launcher=3 invocations under a NEW identity; snapshot/inputHash/planFingerprint/codec/prompt axes byte-identical throughout ([\"model:report-synthesizer:4ee697d6ac78c252\",\"model:report-synthesizer:c1ecaed46e6bdfa4\",\"model:report-synthesizer:1ed2e65409c29935\"])",
+      "identities": [
+        "model:report-synthesizer:4ee697d6ac78c252",
+        "model:report-synthesizer:c1ecaed46e6bdfa4",
+        "model:report-synthesizer:1ed2e65409c29935"
+      ],
+      "launcherInvocations": [
+        3,
+        3,
+        6,
+        9
+      ]
+    },
+    {
+      "arm": "PERSISTED-CARRIER",
+      "state": "pass",
+      "detail": "9 shard(s) on disk each carry one of the 3 accepted producer identities and re-read under their own key; the persisted digest re-derives from the launcher's RECORDED argv (4ee697d6ac78c252…), so the carrier addresses the process that really ran"
+    },
+    {
+      "arm": "UNKNOWN-PRODUCER",
+      "state": "pass",
+      "detail": "a carrier that declares no report-synthesizer role yields \"model:unresolved:launcher-unavailable\" with cacheable=false: the run still executes through its caller (3 shards) but writes NO shard, so two unresolved producers can never share a slot (\"9649680b9319\"…)"
+    },
+    {
+      "arm": "LEGACY-READ",
+      "state": "pass",
+      "detail": "a manifest written before these readings existed still reads (state ok) and its absences stay absences — ⛔ nothing is back-filled into 「this old run was verified」"
+    },
+    {
+      "arm": "SECRETS",
+      "state": "pass",
+      "detail": "a marker planted in the profile (auth + a comment) and in launch.settings.json appears in NO run/shard/report carrier; the binding persists launcher \"/tmp/quay-eb-secrets-YUETN5/offline-launcher-a.mjs\" + model \"offline-fixture\" + a digest (46f526d35c10…), ⛔ never the argv or the settings body"
+    },
+    {
+      "arm": "ENVELOPE-LOW",
+      "state": "pass",
+      "detail": "the ACTUAL expanded request for \"task:synthesis\" needed 8973+3812=12785 token(s) inside an accepted 11436 (the plan's own null-answer estimate was 3380+3812=7192, so it PASSED the plan-time check) — refused BY NAME before the producer was invoked (2 unit launches only), unit bytes + ledger usage + 2 shard(s) preserved, no artifact, no pointer move",
+      "lowBudget": {
+        "contextTokens": 11436,
+        "outputReserveTokens": 11436,
+        "callOverheadTokens": 900,
+        "unitOverheadTokens": 0
+      },
+      "actualNeed": 12785,
+      "refusals": "request-envelope-exceeded: task:synthesis: the ACTUAL request for shard \"task:synthesis\" needs 12785 token(s) (input estimate 8973 + output reservation 3812, estimator ceil(chars/4)) but the ACCEPTED budget allows 11436 — this is the late-b"
+    },
+    {
+      "arm": "ENVELOPE-HIGH",
+      "state": "pass",
+      "detail": "raising ONLY contextTokens to the measured need (12785) succeeds: 3 shards launched, artifact published, kind-isolated pointer moved"
+    },
+    {
+      "arm": "CONTROL-FORGED-BINDING",
+      "state": "pass",
+      "detail": "a manifest edited so the binding addresses one producer and the cache identity another is refused by name (model-binding-inconsistent: model-binding: the persisted binding addresses \"model:report-synthesizer:bfb918c679a05c51\" b…); no shard is written"
+    },
+    {
+      "arm": "CONTROL-CONSTANT-IDENTITY",
+      "state": "pass",
+      "detail": "two carriers that differ ONLY in model resolve to \"model:report-synthesizer:7d5a3e8ca4f3c5a2\" and \"model:report-synthesizer:39418c9d19207944\" — distinct, reproducible, ⛔ no shared literal identity"
+    },
+    {
+      "arm": "CONTROL-SIBLINGS",
+      "state": "pass",
+      "detail": "the two pre-existing domain criteria still exit 0 with their own controls: domain-history-runtime.mjs: exit 0 — domain-history runtime: 23 pass · 0 fail · 0 not-evaluated (exit 0); domain-history-task-analysis.mjs: exit 0 — 17 passed, 0 failed, 0 not-evaluated"
+    }
+  ],
+  "rawRunCapture": "FIRST {\n  \"exit\": 0,\n  \"stderr\": \"quay-native mcp: serving tasks from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/tasks, ADRs from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/adr, meta from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/meta\\n\",\n  \"phase\": \"succeeded\",\n  \"error\": null,\n  \"identity\": \"model:report-synthesizer:16ca4a935064b404\",\n  \"binding\": {\n    \"schema\": \"quay-analyzer-model-binding/v1\",\n    \"state\": \"bound\",\n    \"role\": \"report-synthesizer\",\n    \"launcher\": \"/tmp/eb-probe-VsZKDq/offline-launcher.mjs\",\n    \"model\": \"offline-fixture\",\n    \"digest\": \"16ca4a935064b4047af1b655663e8a34a2350580701a92e3a48ad959013e473f\",\n    \"code\": null,\n    \"reason\": null,\n    \"identity\": \"model:report-synthesizer:16ca4a935064b404\",\n    \"cacheable\": true\n  },\n  \"cacheability\": {\n    \"cacheable\": true,\n    \"reason\": null\n  },\n  \"shards\": {\n    \"planned\": 3,\n    \"replayed\": 0,\n    \"reused\": 0,\n    \"attempts\": 3,\n    \"invocations\": 3\n  },\n  \"modelCalls\": 3,\n  \"launcherCalls\": 3\n}\nSECOND {\n  \"exit\": 0,\n  \"stderr\": \"quay-native mcp: serving tasks from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/tasks, ADRs from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/adr, meta from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/meta\\n\",\n  \"phase\": \"succeeded\",\n  \"error\": null,\n  \"identity\": \"model:report-synthesizer:16ca4a935064b404\",\n  \"binding\": {\n    \"schema\": \"quay-analyzer-model-binding/v1\",\n    \"state\": \"bound\",\n    \"role\": \"report-synthesizer\",\n    \"launcher\": \"/tmp/eb-probe-VsZKDq/offline-launcher.mjs\",\n    \"model\": \"offline-fixture\",\n    \"digest\": \"16ca4a935064b4047af1b655663e8a34a2350580701a92e3a48ad959013e473f\",\n    \"code\": null,\n    \"reason\": null,\n    \"identity\": \"model:report-synthesizer:16ca4a935064b404\",\n    \"cacheable\": true\n  },\n  \"cacheability\": {\n    \"cacheable\": true,\n    \"reason\": null\n  },\n  \"shards\": {\n    \"planned\": 3,\n    \"replayed\": 0,\n    \"reused\": 3,\n    \"attempts\": 0,\n    \"invocations\": 0\n  },\n  \"modelCalls\": 0,\n  \"launcherCalls\": 3\n}\nCHANGED-MODEL {\n  \"exit\": 0,\n  \"stderr\": \"quay-native mcp: serving tasks from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/tasks, ADRs from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/adr, meta from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/meta\\n\",\n  \"phase\": \"succeeded\",\n  \"error\": null,\n  \"identity\": \"model:report-synthesizer:329e14db2a1f313c\",\n  \"binding\": {\n    \"schema\": \"quay-analyzer-model-binding/v1\",\n    \"state\": \"bound\",\n    \"role\": \"report-synthesizer\",\n    \"launcher\": \"/tmp/eb-probe-VsZKDq/offline-launcher.mjs\",\n    \"model\": \"offline-fixture-b\",\n    \"digest\": \"329e14db2a1f313c78d7c0e431ab54321566d44027e0173a4a45149cccb74dc1\",\n    \"code\": null,\n    \"reason\": null,\n    \"identity\": \"model:report-synthesizer:329e14db2a1f313c\",\n    \"cacheable\": true\n  },\n  \"cacheability\": {\n    \"cacheable\": true,\n    \"reason\": null\n  },\n  \"shards\": {\n    \"planned\": 3,\n    \"replayed\": 0,\n    \"reused\": 0,\n    \"attempts\": 3,\n    \"invocations\": 3\n  },\n  \"modelCalls\": 3,\n  \"launcherCalls\": 6\n}\nCHANGED-LAUNCHER {\n  \"exit\": 0,\n  \"stderr\": \"quay-native mcp: serving tasks from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/tasks, ADRs from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/adr, meta from /data/home/yale/work/quay-worktrees/gap-domain-history-production-execution-binding/meta\\n\",\n  \"phase\": \"succeeded\",\n  \"error\": null,\n  \"identity\": \"model:report-synthesizer:8eca2725f1f3e723\",\n  \"binding\": {\n    \"schema\": \"quay-analyzer-model-binding/v1\",\n    \"state\": \"bound\",\n    \"role\": \"report-synthesizer\",\n    \"launcher\": \"/tmp/eb-probe-VsZKDq/offline-launcher-b.mjs\",\n    \"model\": \"offline-fixture-b\",\n    \"digest\": \"8eca2725f1f3e723d4d4528808cb7ad4981271537e9ecebc2b3861c54d7cdb22\",\n    \"code\": null,\n    \"reason\": null,\n    \"identity\": \"model:report-synthesizer:8eca2725f1f3e723\",\n    \"cacheable\": true\n  },\n  \"cacheability\": {\n    \"cacheable\": true,\n    \"reason\": null\n  },\n  \"shards\": {\n    \"planned\": 3,\n    \"replayed\": 0,\n    \"reused\": 0,\n    \"attempts\": 3,\n    \"invocations\": 3\n  },\n  \"modelCalls\": 3,\n  \"launcherCalls\": 9\n}\nROOT /tmp/eb-probe-VsZKDq\n",
+  "refresh": {
+    "at": "2026-12-30T07:03:17.211Z",
+    "sourceRehashHead": "ba979388546aa084a1d57e797acbadec5571ed38",
+    "develop": "2042a3b64578cb38b29419946ea28602c1e27ae4",
+    "reason": "type-placement fix only, no behavioural delta: the producer-binding vocabulary (schema constant, state/code unions, AnalyzerModelBinding, PersistedModelBinding) moved from report/analyzer-execution-binding.ts down into the leaf report/run-store/types.ts and is re-exported unchanged. The move exists because the old placement closed the directory SCC {report, report/run-store} (run-store/types.ts → ../analyzer-execution-binding.ts while report/*.ts → ./run-store/*), which the AC-916 standing guard reported as a NEW cycle and the fan-in suite refused. Every source sha256/gitBlob above was re-taken at sourceRehashHead.",
+    "behaviouralAxes": "producerAxis / envelopeAxis / rawRunCapture below are the ORIGINAL live capture (capturedAt, head 16212cba00c09a8d7a6954cfe6aaf9cd8d0fe2f9) and were NOT re-taken. Their literal argv paths, run ids and digests are run-specific by construction. The criterion was re-run at sourceRehashHead and reproduced every reading: 3 distinct producer identities over ONE unchanged corpus/plan axis (reused 3, invocations 3/0/3/3), the envelope 3380 planned → 8973 asked → 12785 total inside an accepted 11436 with its named request-envelope-exceeded refusal, and the 12785 positive control that publishes; 12/12 arms pass, 0 not-evaluated.",
+    "commandsRemeasured": [
+      "the test file run (11/11)",
+      "the --for-task scoped gate (140/140)",
+      "worker-driver --verify-run (green, 0 must-fix, 155208 ms)",
+      "the criterion (12/12)",
+      "the two siblings (23/0 and 17/0)",
+      "the three injected controls (each exit 1, exactly its own arm red)"
+    ],
+    "readingsAtThisHead": {
+      "directoryCycles": 0,
+      "importGraph": "valueSccs=0 typeSccs=0 reverseEdges=0",
+      "runStoreToReportEdges": 0,
+      "reportToRunStoreEdges": 23,
+      "semanticToReportEdges": 0
+    }
+  }
+}
