@@ -2,7 +2,7 @@
 id: gap-ac1114-exhausted-deadend-files-no-carrier
 title: AC-1114：立案梯子走到 `exhausted`/`ask-human` 后没有交给人任何对象 —— AC-1072 在 goal-gaps
   里 active-goal-violated 8/8 轮、taskCount 0、meta handler `absent`
-status: todo
+status: ready
 labels:
   - gap
   - defect
