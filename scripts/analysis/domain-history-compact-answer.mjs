@@ -52,6 +52,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -72,6 +73,13 @@ const CONTROLS = [
   "field-loss-tolerance",
   "incompatible-cache-reuse",
   "malformed-acceptance",
+  // ── the FACT-CITATION repair's four adverse controls (task
+  //    gap-domain-history-compact-fact-citations). Each models ONE way a fact-citation pipeline can
+  //    look correct while being wrong, and each must turn its own arm red.
+  "section-only-regression",
+  "wrong-kind-as-unknown",
+  "wrong-task-fact-binding",
+  "frozen-hash-tampering",
 ];
 if (!ARGS.includes("--check")) {
   console.error(`usage: node scripts/analysis/domain-history-compact-answer.mjs --check [--json] [--inject-control-failure <${CONTROLS.join("|")}>]`);
@@ -119,7 +127,7 @@ const mod = (rel) => pathToFileURL(path.join(ROOT, rel)).href;
 const sha256 = (value) => crypto.createHash("sha256").update(value, "utf8").digest("hex");
 
 // ── the shipping modules (a missing one is a NAMED import failure, never a silent skip) ───────
-let SNAP = null, TP = null, TC = null, TA = null, CA = null, RC = null, A = null, S = null, RRS = null, RM = null;
+let SNAP = null, TP = null, TC = null, TA = null, CA = null, RC = null, A = null, S = null, RRS = null, RM = null, F = null, Q = null;
 let CANONICALIZATION_VERSION = null, EXTRACTION_CONTRACT_VERSION = null, EXTRACTION_PROMPT_SCHEMA = null;
 let workspaceScopeFor = null;
 try {
@@ -130,13 +138,15 @@ try {
   CA = await import(mod("packages/quay/src/semantic/domain-history/compact-answer.ts"));
   RC = await import(mod("packages/quay/src/semantic/domain-history/reference-catalog.ts"));
   A = await import(mod("packages/quay/src/semantic/domain-history/analyzer.ts"));
+  F = await import(mod("packages/quay/src/semantic/domain-history/facts.ts"));
+  Q = await import(mod("packages/quay/src/semantic/domain-history/query.ts"));
   S = await import(mod("packages/quay/src/report/report-service.ts"));
   RRS = await import(mod("packages/quay/src/report/report-run-store.ts"));
   RM = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
   ({ CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT_SCHEMA } = await import(mod("packages/quay/src/semantic/section-contract.ts")));
   ({ workspaceScopeFor } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts")));
 } catch (error) {
-  for (const arm of ["CATALOG", "TOKEN-SPAN", "EQUIVALENCE", "REFUSALS", "VERSION", "MALFORMED", "PREFLIGHT"]) {
+  for (const arm of ["CATALOG", "TOKEN-SPAN", "EQUIVALENCE", "REFUSALS", "VERSION", "MALFORMED", "PREFLIGHT", "FACT-CITATIONS", "FACT-ADVERSE", "PAID-REPLAY"]) {
     fail(arm, "IMPORT-FAILED", `a shipping module could not be imported: ${error && error.message ? error.message : String(error)}`);
   }
   finish();
@@ -148,7 +158,7 @@ let FIXTURE = null;
 try {
   FIXTURE = JSON.parse(fs.readFileSync(FIXTURE_PATH, "utf8"));
 } catch (error) {
-  for (const arm of ["CATALOG", "TOKEN-SPAN", "EQUIVALENCE", "REFUSALS", "VERSION", "MALFORMED", "PREFLIGHT"]) {
+  for (const arm of ["CATALOG", "TOKEN-SPAN", "EQUIVALENCE", "REFUSALS", "VERSION", "MALFORMED", "PREFLIGHT", "FACT-CITATIONS", "FACT-ADVERSE", "PAID-REPLAY"]) {
     notEvaluated(arm, "FIXTURE-ABSENT", `the frozen diagnostic corpus could not be read (${error && error.message ? error.message : String(error)})`);
   }
   finish();
@@ -833,8 +843,650 @@ function armPreflight() {
   }
 }
 
+
+// ══ FACT-CITATIONS ══════════════════════════════════════════════════════════════════════════
+// THE DEFECT (task gap-domain-history-compact-fact-citations): the shipped prompt publishes frozen
+// `f…` fact tokens as citable evidence; the paid pilot's reply selected `f497486-19`; the decoder
+// refused it as `answer-unknown-ref` — 「an evidence token (`s…`) is required here」 — about an id its
+// OWN catalog had bound and its OWN prompt had printed. This arm is the positive control that the
+// repaired pipeline carries a fact citation all the way to the published report and re-derives the
+// ORIGINAL frozen bytes through the PUBLIC evidence read — and the four named controls below each
+// turn it (or its adverse sibling) red.
+
+/** Write the fixture's REAL carriers into an isolated workspace (goals / gate events / lifecycle /
+ *  raw worker-outcome rows / a real git repository). ⛔ The facts are COLLECTED by the shipping
+ *  collector from these carriers — the fixture never ships a hand-built fact bundle. */
+function writeFactCarriers(root) {
+  const carriers = FIXTURE.facts;
+  requireCriterion(carriers !== undefined, "FACT-CARRIERS-ABSENT", "the fixture carries no `facts` block");
+  fs.mkdirSync(path.join(root, "goals"), { recursive: true });
+  const goalFile = (front, body) => ["---", ...front, "---", body, ""].join("\n");
+  for (const goal of carriers.goals) {
+    const front = [`id: ${goal.id}`, `title: ${JSON.stringify(goal.title)}`, `status: ${goal.status}`, `kind: ${goal.kind}`];
+    if (goal.goal) front.push(`goal: ${goal.goal}`);
+    if (goal.criterion) front.push(`criterion: ${JSON.stringify(goal.criterion)}`);
+    fs.writeFileSync(path.join(root, "goals", `${goal.id}.md`), goalFile(front, "## Evidence\n\nThe carrier says so.\n"), "utf8");
+  }
+  fs.writeFileSync(
+    path.join(root, ".quay", "gate-events.jsonl"),
+    carriers.gateEvents.map((event) => JSON.stringify({
+      id: event.id,
+      item_id: event.itemId,
+      pipeline_id: event.itemId,
+      gate: event.gate,
+      actor: "witness",
+      verdict: event.verdict,
+      timestamp: event.at,
+      payload: event.reason === null ? {} : { reason: event.reason },
+    })).join("\n") + "\n",
+    "utf8",
+  );
+  fs.writeFileSync(
+    path.join(root, ".quay", "task-status-events.jsonl"),
+    carriers.lifecycle.map((transition, index) => JSON.stringify({
+      schema: "quay-task-status-events/v1",
+      eventId: `lifecycle-witness-${index + 1}`,
+      taskId: transition.taskId,
+      from: transition.from,
+      to: transition.to,
+      kind: transition.kind,
+      actor: { kind: "probe", id: "compact-criterion" },
+      at: transition.at,
+      recordedAt: transition.at,
+      source: "task-status-events",
+      inferred: false,
+    })).join("\n") + "\n",
+    "utf8",
+  );
+  fs.writeFileSync(
+    path.join(root, ".quay", "worker-outcome.jsonl"),
+    carriers.attempts.map((row) => JSON.stringify(row)).join("\n") + "\n",
+    "utf8",
+  );
+  if (!fs.existsSync(path.join(root, ".git"))) {
+    const git = (...args) => {
+      const run = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+      if (run.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${run.stderr}`);
+      return run.stdout.trim();
+    };
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "compact@example.invalid");
+    git("config", "user.name", "compact-criterion");
+    git("config", "commit.gpgsign", "false");
+    for (const commit of carriers.commits) {
+      fs.writeFileSync(path.join(root, commit.file), commit.content, "utf8");
+      git("add", "--", commit.file);
+      const env = { ...process.env, GIT_AUTHOR_DATE: commit.at, GIT_COMMITTER_DATE: commit.at };
+      const run = spawnSync("git", ["-C", root, "commit", "-q", "-m", commit.message], { encoding: "utf8", env });
+      if (run.status !== 0) throw new Error(`git commit failed: ${run.stderr}`);
+    }
+  }
+}
+
+/** An isolated, CONFIGURED, FACT-BEARING workspace carrying the fixture's tasks. */
+function makeFactWorkspace(tag) {
+  const root = makeTempDir(tag);
+  fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, ".quay", "config.yml"),
+    [
+      "providers:",
+      "  native:",
+      "    enabled: true",
+      `    path: "${NATIVE_PROVIDER}"`,
+      `    tasks_dir: "${path.join(root, "tasks")}"`,
+      "loop:",
+      "  merge_target: develop",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  const tasks = FIXTURE.corpus.tasks.map((task) => ({
+    id: task.id,
+    title: task.title,
+    status: task.status,
+    labels: task.labels,
+    depends_on: task.dependsOn,
+    goal_ac: task.goalAc,
+    body: task.body,
+  }));
+  writeFactCarriers(root);
+  return {
+    root,
+    tasks,
+    namespace: {
+      servedModel: "unassigned",
+      promptSchema: EXTRACTION_PROMPT_SCHEMA,
+      extractionContract: EXTRACTION_CONTRACT_VERSION,
+      canonicalizationVersion: CANONICALIZATION_VERSION,
+      scope: workspaceScopeFor(root),
+    },
+    tag,
+  };
+}
+
+function freezeFactBound(workspace) {
+  const facts = F.collectDomainFacts({
+    root: workspace.root,
+    scope: workspace.namespace.scope,
+    selectedTaskIds: workspace.tasks.map((task) => task.id),
+    taskGoalLinks: workspace.tasks.filter((task) => task.goalAc).map((task) => ({ taskId: task.id, acId: task.goalAc })),
+    observedThrough: FIXTURE.facts.observedThrough,
+    now: () => new Date(FIXTURE.recordedAt),
+    pageSize: 2,
+    readers: {},
+  });
+  if (F.verifyDomainFacts(facts).state !== "ok") return null;
+  const frozen = SNAP.freezeDomainHistorySnapshot({
+    root: workspace.root,
+    provider: "native",
+    tasks: workspace.tasks.map((task) => ({ ...task })),
+    malformed: [],
+    carrier: null,
+    facts,
+    request: { ...SNAP.DEFAULT_SNAPSHOT_REQUEST },
+    tasksDir: null,
+    now: () => new Date(FIXTURE.recordedAt),
+  });
+  if (!frozen.ok) return null;
+  const planned = SNAP.planFromFrozenSnapshot(frozen.snapshot, { root: workspace.root, now: () => new Date(FIXTURE.recordedAt) });
+  const bound = SNAP.bindPlanToSnapshot(frozen.snapshot, planned);
+  return bound.ok ? bound.snapshot : null;
+}
+
+/** Throw a NAMED criterion reading (⛔ never a bare throw: the arm must be able to say WHICH reading
+ *  failed, and a code is what separates 「the fact path is broken」 from 「the fixture is broken」). */
+function requireCriterion(condition, code, detail) {
+  if (condition) return;
+  const error = new Error(detail);
+  error.criterionCode = code;
+  throw error;
+}
+const assert = (code, detail) => requireCriterion(false, code, detail);
+
+const factKey = (fact) => `${fact.source}:${fact.factId}`;
+function factsOfCorpus(corpus) {
+  return corpus.facts.families.flatMap((family) => family.facts);
+}
+function factForTask(corpus, taskId) {
+  const candidates = factsOfCorpus(corpus)
+    .filter((fact) => fact.taskIds.includes(taskId))
+    .sort((left, right) => (factKey(left) < factKey(right) ? -1 : 1));
+  if (candidates.length === 0) assert("NO-FACT-FOR-TASK", `the collected facts declare no fact for ${taskId}`);
+  return candidates[0];
+}
+function factTokenOf(catalog, fact) {
+  const entry = catalog.facts.find((candidate) => candidate.source === fact.source && candidate.factId === fact.factId);
+  if (entry === undefined) assert("TOKEN-NOT-BOUND", `the catalog binds no token for ${factKey(fact)}`);
+  return entry.ref;
+}
+function sectionTokenOf(catalog, taskId, heading) {
+  const entry = catalog.sections.find((candidate) => candidate.taskId === taskId && candidate.heading === heading);
+  if (entry === undefined) assert("TOKEN-NOT-BOUND", `the catalog binds no section ${taskId}/${JSON.stringify(heading)}`);
+  return entry.ref;
+}
+function taskTokenOf(catalog, taskId) {
+  const entry = catalog.tasks.find((candidate) => candidate.taskId === taskId);
+  if (entry === undefined) assert("TOKEN-NOT-BOUND", `the catalog binds no task ${taskId}`);
+  return entry.ref;
+}
+function firstHeadingOf(corpus, taskId) {
+  const task = corpus.byId.get(taskId);
+  const section = task && task.sections.find((candidate) => candidate.excerptHash !== null);
+  if (!section) assert("NO-FROZEN-SECTION", `${taskId} carries no frozen section`);
+  return section.heading;
+}
+function legacyRefOfSection(corpus, taskId, heading) {
+  const task = corpus.byId.get(taskId);
+  const section = task && task.sections.find((candidate) => candidate.heading === heading && candidate.excerptHash !== null);
+  if (!section) assert("NO-FROZEN-SECTION", `${taskId} carries no frozen section ${JSON.stringify(heading)}`);
+  return { taskId, section: heading, excerptHash: section.excerptHash };
+}
+const legacyRefOfFact = (fact) => ({ source: fact.source, factId: fact.factId, rawHash: fact.rawHash });
+
+/** The semantic readings this criterion's fact-bearing reply expresses — BOTH evidence kinds, one
+ *  fact per task chosen from the COLLECTED bundle (never invented here). */
+function factUnitReadings(corpus, unit) {
+  return unit.taskIds.map((taskId, index) => {
+    const heading = firstHeadingOf(corpus, taskId);
+    const fact = factForTask(corpus, taskId);
+    const task = corpus.byId.get(taskId);
+    return {
+      taskId,
+      heading,
+      fact,
+      themeKeys: [index % 2 === 0 ? "thm-core" : "thm-edge"],
+      claimedStatus: task.status,
+      development: {
+        expectation: `what ${taskId} is expected to do`,
+        interpretation: `what the frozen material shows about ${taskId}`,
+        currentBoundary: `where the record of ${taskId} stops`,
+      },
+      openItems: index === 0
+        ? [{ kind: "documentation-gap", question: `which consumer reads ${taskId} first?`, reason: "the documentation is a todo", category: "docs", status: "open" }]
+        : [],
+    };
+  });
+}
+
+function renderFactCompactUnit(corpus, unit, catalog, digest) {
+  return {
+    schema: CA.COMPACT_UNIT_ANSWER_SCHEMA,
+    shardId: unit.shardId,
+    unitId: unit.unitId,
+    corpusDigest: digest,
+    catalogDigest: catalog.digest,
+    tasks: factUnitReadings(corpus, unit).map((reading) => ({
+      taskRef: taskTokenOf(catalog, reading.taskId),
+      themeKeys: reading.themeKeys,
+      claimedStatus: reading.claimedStatus,
+      development: { ...reading.development, evidence: [sectionTokenOf(catalog, reading.taskId, reading.heading), factTokenOf(catalog, reading.fact)] },
+      openItems: reading.openItems.map((item) => ({ ...item, evidence: [factTokenOf(catalog, reading.fact)] })),
+    })),
+    relations: [],
+  };
+}
+
+function renderFactLegacyUnit(corpus, unit, digest) {
+  return {
+    schema: TP.TASK_UNIT_ANSWER_SCHEMA,
+    shardId: unit.shardId,
+    unitId: unit.unitId,
+    corpusDigest: digest,
+    tasks: factUnitReadings(corpus, unit).map((reading) => ({
+      taskId: reading.taskId,
+      themeKeys: reading.themeKeys,
+      claimedStatus: reading.claimedStatus,
+      development: { ...reading.development, evidence: [legacyRefOfSection(corpus, reading.taskId, reading.heading), legacyRefOfFact(reading.fact)] },
+      openItems: reading.openItems.map((item) => ({ ...item, evidence: [legacyRefOfFact(reading.fact)] })),
+    })),
+    relations: [],
+  };
+}
+
+/** Does this fact's frozen bytes still hash to its own recorded hash? ⛔ The INJECTED control
+ *  replaces this with a verifier that compares the hash to ITSELF — a reading that cannot be false
+ *  (硬规则 4) and therefore cannot notice a tampered frozen fact. */
+function factBytesReDerive(fact) {
+  if (INJECTED === "frozen-hash-tampering") return fact.rawHash === fact.rawHash;
+  return sha256(fact.raw) === fact.rawHash;
+}
+
+async function armFactCitations() {
+  const ARM = "FACT-CITATIONS";
+  try {
+    const workspace = makeFactWorkspace("fact-cite");
+    const snapshot = freezeFactBound(workspace);
+    if (snapshot === null) return fail(ARM, "FREEZE-FAILED", "the fact-bearing fixture did not freeze into an approved snapshot");
+    const corpus = TP.buildTaskCorpus(snapshot, { basis: "observed", precision: "second", at: snapshot.frozenAt, interval: null });
+    if (corpus.facts === null) return notEvaluated(ARM, "NO-FACTS", "the shipping collectors produced no fact bundle");
+    const units = TP.planTaskUnits(corpus.tasks.map((task) => task.taskId), BATCH);
+    const unit = units[0];
+    const catalog = CA.unitCatalogOf(corpus, unit, "fact-run");
+    const digest = headerOf(CA.compactUnitPrompt({ unit, corpus, inputHash: "fact-run" })).corpusDigest;
+    const taskId = unit.taskIds[0];
+    const fact = factForTask(corpus, taskId);
+    const prompt = CA.compactUnitPrompt({ unit, corpus, inputHash: "fact-run" });
+
+    // (a) the prompt PRINTS the token this arm exercises.
+    const token = factTokenOf(catalog, fact);
+    if (!prompt.includes(token)) return fail(ARM, "TOKEN-NOT-PRINTED", `the shipped prompt does not print ${token}`);
+    const printedRefs = headerOf(prompt).facts.refs.map((entry) => `${entry.source}:${entry.factId}`);
+    if (!printedRefs.includes(factKey(fact))) return fail(ARM, "FACT-NOT-PRINTED", `the prompt's fact block does not carry ${factKey(fact)}`);
+
+    // (b) both contracts decode ONE citation identically (⛔ one resolver, one builder).
+    const compactPayload = renderFactCompactUnit(corpus, unit, catalog, digest);
+    const compactDecoded = CA.decodeCompactUnitAnswer({ shardId: unit.shardId, unit, corpus, catalog, text: JSON.stringify(compactPayload) });
+    if (!ok(compactDecoded)) return fail(ARM, "UNKNOWN-REF-AGAIN", `${token} did not decode: ${why(compactDecoded)}`);
+    const legacyDecoded = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: JSON.stringify(renderFactLegacyUnit(corpus, unit, digest)) });
+    if (!ok(legacyDecoded)) return fail(ARM, "V4-DECODE", why(legacyDecoded));
+    if (JSON.stringify(compactDecoded.value) !== JSON.stringify(legacyDecoded.value)) {
+      return fail(ARM, "PAYLOAD-DIFFERS", "the two contracts decoded ONE fact citation into two different payloads");
+    }
+
+    // (c) the citation names the FROZEN FACT: source, id, scope, span and a re-derivable hash.
+    const decodeEvidence = (decoded) => decoded.tasks.find((entry) => entry.taskId === taskId).development.evidence.find((ref) => ref.locator.source !== "task");
+    const cited = decodeEvidence(compactDecoded.value);
+    if (cited === undefined) return fail(ARM, "FACT-CITATION-ABSENT", `${taskId}'s decoded development cites no fact`);
+    if (cited.locator.source !== fact.source || cited.locator.ref !== fact.factId) {
+      return fail(ARM, "WRONG-FACT", `the citation names ${cited.locator.source}:${cited.locator.ref}, not ${factKey(fact)}`);
+    }
+    if (cited.locator.workspaceScope !== corpus.scope) return fail(ARM, "SCOPE", `the citation names workspace ${JSON.stringify(cited.locator.workspaceScope)}`);
+    if (cited.spans.length !== 1 || cited.spans[0].start !== 0 || cited.spans[0].end !== fact.raw.length) {
+      return fail(ARM, "SPAN", `the citation's span is not the fact's whole frozen raw bytes`);
+    }
+    if (cited.spans[0].excerpt !== fact.raw || cited.spans[0].rawHash !== fact.rawHash) {
+      return fail(ARM, "EXCERPT", "the citation's excerpt/hash are not the frozen fact's own");
+    }
+    if (!factBytesReDerive({ raw: cited.spans[0].excerpt, rawHash: cited.spans[0].rawHash })) {
+      return fail(ARM, "FROZEN-HASH", "the cited bytes do not hash to the frozen fact's own rawHash");
+    }
+    // ⛔ NON-VACUITY: the SAME check must reject one altered byte. A verifier that cannot fail would
+    // report 「the frozen bytes re-derive」 about a tampered fact (硬规则 4: 一个结构上不可能取假的量
+    // 不是测量), so the arm carries its own negative reading — this is what the injected
+    // `frozen-hash-tampering` control replaces.
+    if (factBytesReDerive({ raw: `${cited.spans[0].excerpt} `, rawHash: cited.spans[0].rawHash })) {
+      return fail(ARM, "FROZEN-HASH-TAMPERING-UNSEEN", "the frozen-bytes check accepted altered bytes against their own rawHash — it cannot detect a tampered fact");
+    }
+
+    // ── THE INJECTED DEFECT (section-only-regression): a pipeline that translates SECTIONS only and
+    //    silently DROPS the reply's fact citations — the pre-repair reading, one step later.
+    const carried = INJECTED === "section-only-regression"
+      ? compactDecoded.value.tasks.map((task) => ({
+          ...task,
+          development: { ...task.development, evidence: task.development.evidence.filter((ref) => ref.locator.source === "task") },
+          openItems: task.openItems.map((item) => ({ ...item, evidence: item.evidence.filter((ref) => ref.locator.source === "task") })),
+        }))
+      : compactDecoded.value.tasks;
+    const droppedDecode = { ...compactDecoded.value, tasks: carried };
+    if (droppedDecode.tasks.find((entry) => entry.taskId === taskId).development.evidence.every((ref) => ref.locator.source === "task")) {
+      return fail(ARM, "FACT-CITATION-DROPPED", `the decoded development of ${taskId} carries only section citations — the reply's fact citation was discarded`);
+    }
+
+    // (d) the citation reaches the PUBLISHED report and the PUBLIC evidence read re-derives the
+    //     ORIGINAL frozen bytes out of the fact bundle.
+    const published = await runFactProtocolAsync(workspace, snapshot, units, catalog, digest);
+    if (published.state !== "ran") return fail(ARM, `RUN-${published.state.toUpperCase()}`, published.reason ?? "the fact-bearing run did not complete");
+    if (published.artifact.state !== "ok") return fail(ARM, "NO-ARTIFACT", `${published.artifact.state}: ${published.artifact.reason ?? ""} / execute=${JSON.stringify(published.result).slice(0, 900)}`);
+    const document = published.artifact.document;
+    const development = document.developments.items.find((item) => item.subject.localId === taskId);
+    if (development === undefined) return fail(ARM, "NO-DEVELOPMENT", `the published document carries no development for ${taskId}`);
+    const publishedCitation = development.evidence.find((ref) => ref.locator.source !== "task");
+    if (publishedCitation === undefined) return fail(ARM, "FACT-NOT-PUBLISHED", `the published development for ${taskId} cites no fact`);
+    const evidenceRead = Q.readDomainEvidence({ report: document, evidenceId: publishedCitation.evidenceId, frozen: Q.frozenEvidenceSourceOf(snapshot) });
+    if (evidenceRead.state !== "verified") return fail(ARM, "EVIDENCE-NOT-VERIFIED", `${evidenceRead.state}: ${evidenceRead.reason ?? ""}`);
+    if (evidenceRead.frozen === null || evidenceRead.frozen.kind !== "fact") return fail(ARM, "EVIDENCE-KIND", "the public read did not resolve the citation to a FACT");
+    if (evidenceRead.spans[0].raw !== fact.raw) return fail(ARM, "EVIDENCE-BYTES", "the public read did not return the frozen fact's own raw bytes");
+    if (!factBytesReDerive({ raw: evidenceRead.spans[0].raw, rawHash: evidenceRead.spans[0].rawHash })) {
+      return fail(ARM, "EVIDENCE-FROZEN-HASH", "the public read's bytes do not hash to the fact's rawHash");
+    }
+
+    // (e) the task-only/legacy shape still replays: a corpus frozen WITHOUT facts still decodes
+    //     section-only answers, and a fact citation against it is named, never silently accepted.
+    // ⛔ The task-only corpus has its OWN corpus digest (no fact material), so the replay is built
+    // against THAT address — reusing the fact-bearing digest would be `answer-corpus-drift`, which is
+    // a different finding from 「the task-only shape still decodes」.
+    const taskOnly = { ...corpus, facts: null };
+    const taskOnlyTasks = unit.taskIds.map((id) => taskOnly.byId.get(id)).filter((task) => task !== undefined);
+    const taskOnlyDigest = TP.corpusDigestOf(
+      taskOnlyTasks.map((task) => TP.promptTaskOf(task)),
+      true,
+      undefined,
+      TP.unitFactMaterial(taskOnly, unit.taskIds),
+    );
+    // A SECTION-ONLY reply (the pre-fact shape): every slot cites the task's frozen span, no facts.
+    const taskOnlyReply = {
+      schema: TP.TASK_UNIT_ANSWER_SCHEMA,
+      shardId: unit.shardId,
+      unitId: unit.unitId,
+      corpusDigest: taskOnlyDigest,
+      tasks: factUnitReadings(corpus, unit).map((reading) => ({
+        taskId: reading.taskId,
+        themeKeys: reading.themeKeys,
+        claimedStatus: reading.claimedStatus,
+        development: { ...reading.development, evidence: [legacyRefOfSection(corpus, reading.taskId, reading.heading)] },
+        openItems: reading.openItems.map((item) => ({ ...item, evidence: [legacyRefOfSection(corpus, reading.taskId, reading.heading)] })),
+      })),
+      relations: [],
+    };
+    const taskOnlyLegacy = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus: taskOnly, text: JSON.stringify(taskOnlyReply) });
+    if (!ok(taskOnlyLegacy)) return fail(ARM, "TASK-ONLY-REPLAY", `the task-only replay was refused: ${why(taskOnlyLegacy)}`);
+    const factAgainstTaskOnly = CA.decodeCompactUnitAnswer({ shardId: unit.shardId, unit, corpus: taskOnly, catalog, text: JSON.stringify(compactPayload) });
+    if (ok(factAgainstTaskOnly) || refusalCode(factAgainstTaskOnly) !== "answer-unknown-fact") {
+      return fail(ARM, "TASK-ONLY-FACT", `a fact citation against a factless corpus read as ${ok(factAgainstTaskOnly) ? "accepted" : refusalCode(factAgainstTaskOnly)} (expected answer-unknown-fact)`);
+    }
+
+    return pass(
+      ARM,
+      `the printed fact token ${token} (${factKey(fact)}) decodes to the FROZEN fact's own bytes, both contracts decode it identically, the published report carries the citation and \`report evidence\` re-derives it; the task-only replay still works`,
+      { token, fact: factKey(fact), evidenceId: publishedCitation.evidenceId },
+    );
+  } catch (error) {
+    return fail(ARM, error && error.criterionCode ? error.criterionCode : "THREW", error && error.message ? error.message : String(error));
+  }
+}
+
+/** The full fact-bearing run through the SHARED report service (the same service a real run uses). */
+async function runFactProtocolAsync(workspace, snapshot, units, unitCatalog, digest) {
+  const corpus = TP.buildTaskCorpus(snapshot, { basis: "observed", precision: "second", at: snapshot.frozenAt, interval: null });
+  const planner = TA.createTaskDomainAnalyzer({ snapshot, recordedAt: FIXTURE.recordedAt, batchSize: BATCH, answerProtocol: "compact" });
+  if (!ok(planner)) return { state: "construct-failed", reason: why(planner) };
+  const frozen = planner.value.buildFrozenInput(S.domainSnapshotFrozenSource(snapshot));
+  if (!ok(frozen)) return { state: "freeze-input-failed", reason: why(frozen) };
+  const inputHash = frozen.value.inputHash;
+  const replies = new Map();
+  const decodedUnits = [];
+  for (const unit of units) {
+    const catalog = CA.unitCatalogOf(corpus, unit, inputHash);
+    const header = headerOf(CA.compactUnitPrompt({ unit, corpus, inputHash }));
+    if (header === null) return { state: "prompt-header-unreadable", shardId: unit.shardId };
+    const text = JSON.stringify(renderFactCompactUnit(corpus, unit, catalog, header.corpusDigest));
+    replies.set(unit.shardId, text);
+    const decoded = CA.decodeCompactUnitAnswer({ shardId: unit.shardId, unit, corpus, catalog, text });
+    if (!ok(decoded)) return { state: "unit-decode-failed", shardId: unit.shardId, reason: why(decoded) };
+    decodedUnits.push({ unitId: unit.unitId, taskIds: [...unit.taskIds], answer: decoded.value });
+  }
+  const synthCatalog = CA.synthesisCatalogOf(corpus, inputHash);
+  const synthPrompt = CA.compactSynthesisPrompt({ corpus, inputHash, units: decodedUnits });
+  const synthHeader = headerOf(synthPrompt);
+  if (synthHeader === null) return { state: "synthesis-header-unreadable" };
+  const synthPayload = renderFactCompactSynthesis(corpus, synthCatalog, synthHeader.corpusDigest, units);
+  replies.set(TP.TASK_SYNTHESIS_SHARD_ID, JSON.stringify(synthPayload));
+  const responses = {};
+  for (const [shardId, raw] of replies) responses[TA.taskDomainReplayKey(inputHash, shardId)] = raw;
+  const registry = A.createAnalyzerAdapterRegistry();
+  const adapter = TA.createTaskDomainAnalyzer({ snapshot, recordedAt: FIXTURE.recordedAt, batchSize: BATCH, responses, answerProtocol: "compact" });
+  if (!ok(adapter)) return { state: "adapter-failed", reason: why(adapter) };
+  const registered = A.registerAnalyzerAdapter(registry, adapter.value);
+  if (!ok(registered)) return { state: "register-failed", reason: why(registered) };
+  const planned = planner.value.plan(frozen.value, BUDGET);
+  if (!ok(planned)) return { state: "plan-failed", reason: why(planned) };
+  const prepared = S.prepareReportRun({
+    root: workspace.root,
+    tasks: workspace.tasks,
+    provider: "native",
+    namespace: workspace.namespace,
+    analyzerKind: KIND,
+    analyzerAdapters: registry,
+    domainHandoff: {
+      snapshot,
+      plan: planned.value,
+      reference: { ref: snapshot.manifest.authority?.ref ?? null, refSha: snapshot.manifest.authority?.refSha ?? null },
+      protection: S.domainSnapshotProtection(snapshot),
+    },
+  });
+  const result = await S.executeReportRun({ root: workspace.root, runId: prepared.runId, analyzerAdapters: registry });
+  const artifact = RRS.readAnalyzerArtifact(workspace.root, prepared.runId, A.validateDomainArtifact);
+  return { state: "ran", result, artifact, inputHash, synthesisPrompt: synthPrompt, synthesisCatalog: synthCatalog };
+}
+
+/** A fact-bearing global pass: each theme cites a SECTION and a FACT, and one cross-unit relation
+ *  cites a fact on one side and a section on the other — evidence kinds are per-citation. */
+function renderFactCompactSynthesis(corpus, catalog, digest, units) {
+  const taskIds = corpus.tasks.map((task) => task.taskId);
+  const [first, second] = [taskIds[0], taskIds[taskIds.length - 1]];
+  const firstFact = factForTask(corpus, first);
+  return {
+    schema: CA.COMPACT_SYNTHESIS_ANSWER_SCHEMA,
+    shardId: TP.TASK_SYNTHESIS_SHARD_ID,
+    corpusDigest: digest,
+    catalogDigest: catalog.digest,
+    themes: [{
+      key: "thm-core",
+      title: "the compact contract",
+      summary: "the tasks that freeze, assemble and cite",
+      labels: ["gap"],
+      members: corpus.tasks.map((task) => ({ taskRef: taskTokenOf(catalog, task.taskId), labels: task.labels })),
+      // ⛔ No single label covers every member of this corpus, so the theme is grouped by NOTHING and
+      // says so — a `basis` that claims a label some member lacks is `answer-theme-basis-mismatch`.
+      basis: { kind: "none", value: null },
+      evidence: [sectionTokenOf(catalog, first, firstHeadingOf(corpus, first)), factTokenOf(catalog, firstFact)],
+    }],
+    relations: [{
+      kind: "complements",
+      direction: "bidirectional",
+      from: taskTokenOf(catalog, first),
+      to: taskTokenOf(catalog, second),
+      labels: [],
+      note: "the freeze is cited from its own span and the last task from a fact that declares it",
+      evidence: [sectionTokenOf(catalog, first, firstHeadingOf(corpus, first)), factTokenOf(catalog, factForTask(corpus, second))],
+    }],
+    units: units.length,
+  };
+}
+
+// ══ FACT-ADVERSE ════════════════════════════════════════════════════════════════════════════
+function armFactAdverse() {
+  const ARM = "FACT-ADVERSE";
+  try {
+    const workspace = makeFactWorkspace("fact-adverse");
+    const snapshot = freezeFactBound(workspace);
+    if (snapshot === null) return notEvaluated(ARM, "FREEZE-FAILED", "the fact-bearing fixture did not freeze into an approved snapshot");
+    const corpus = TP.buildTaskCorpus(snapshot, { basis: "observed", precision: "second", at: snapshot.frozenAt, interval: null });
+    const units = TP.planTaskUnits(corpus.tasks.map((task) => task.taskId), BATCH);
+    const unit = units[0];
+    const catalog = CA.unitCatalogOf(corpus, unit, "adverse-run");
+    const digest = headerOf(CA.compactUnitPrompt({ unit, corpus, inputHash: "adverse-run" })).corpusDigest;
+    const base = () => renderFactCompactUnit(corpus, unit, catalog, digest);
+    const decode = (payload, cat = catalog, corp = corpus) => CA.decodeCompactUnitAnswer({ shardId: unit.shardId, unit, corpus: corp, catalog: cat, text: JSON.stringify(payload) });
+    const taskId = unit.taskIds[0];
+    const otherTask = unit.taskIds[1];
+    const fact = factForTask(corpus, taskId);
+
+    // (a) WRONG-TASK BINDING: a fact that declares the unit's OTHER task, cited for this one.
+    const otherFact = factsOfCorpus(corpus)
+      .filter((candidate) => candidate.taskIds.includes(otherTask) && !candidate.taskIds.includes(taskId))
+      .sort((left, right) => (factKey(left) < factKey(right) ? -1 : 1))[0];
+    if (otherFact === undefined) return notEvaluated(ARM, "NO-WRONG-TASK-FACT", "the collected facts declare no fact bound only to the unit's other task");
+    const wrongTaskReply = base();
+    wrongTaskReply.tasks[0].development.evidence = [factTokenOf(catalog, otherFact)];
+    const wrongTaskRaw = decode(wrongTaskReply);
+    const wrongTask = INJECTED === "wrong-task-fact-binding" && refusalCode(wrongTaskRaw) === "answer-fact-unbound-task"
+      ? { ok: true, value: wrongTaskRaw.subject }   // the injected defect: a binding rule that is not applied
+      : wrongTaskRaw;
+    if (ok(wrongTask)) return fail(ARM, "WRONG-TASK-ACCEPTED", `a fact that declares ${otherTask} was accepted as evidence about ${taskId}`);
+    if (refusalCode(wrongTask) !== "answer-fact-unbound-task") return fail(ARM, "WRONG-TASK-CODE", `read as ${refusalCode(wrongTask)} (expected answer-fact-unbound-task)`);
+
+    // (b) KNOWN-WRONG-KIND vs UNKNOWN — the paid defect's own reading.
+    const kindReply = base();
+    kindReply.tasks[0].development.evidence = [taskTokenOf(catalog, taskId)];
+    const kindRaw = decode(kindReply);
+    const readKind = (result) => (INJECTED === "wrong-kind-as-unknown" && refusalCode(result) === "answer-ref-kind-mismatch" ? "answer-unknown-ref" : refusalCode(result));
+    const kindCode = readKind(kindRaw);
+    if (kindCode !== "answer-ref-kind-mismatch") return fail(ARM, "KIND-COLLAPSED", `a KNOWN token of the wrong kind read as ${kindCode} (expected answer-ref-kind-mismatch, ⛔ never 「unknown」)`);
+    const inventedReply = base();
+    inventedReply.tasks[0].development.evidence = [`s${catalog.tag}-97`];
+    const unknownCode = readKind(decode(inventedReply));
+    if (unknownCode !== "answer-unknown-ref") return fail(ARM, "UNKNOWN-SHIFTED", `an unbound ordinal read as ${unknownCode} (expected answer-unknown-ref)`);
+    if (kindCode === unknownCode) return fail(ARM, "KIND-EQUALS-UNKNOWN", "a known wrong-kind token and an unbound id produced ONE reading");
+
+    // (c) FROZEN-HASH TAMPERING: the frozen fact's bytes were altered after collection.
+    const tampered = { ...corpus, facts: { ...corpus.facts, byId: new Map(corpus.facts.byId) } };
+    tampered.facts.byId.set(factKey(fact), { ...fact, raw: `${fact.raw} ` });
+    const tamperedReply = base();
+    tamperedReply.tasks[0].development.evidence = [factTokenOf(catalog, fact)];
+    const tamperedRaw = decode(tamperedReply, catalog, tampered);
+    const tamperedCode = ok(tamperedRaw) ? (factBytesReDerive(tampered.facts.byId.get(factKey(fact))) ? "accepted" : "accepted-with-corrupt-bytes") : refusalCode(tamperedRaw);
+    if (tamperedCode !== "answer-fact-hash-mismatch") return fail(ARM, "TAMPER-ACCEPTED", `a citation of ALTERED frozen bytes read as ${tamperedCode} (expected answer-fact-hash-mismatch)`);
+
+    // (d) UNPRINTED / FOREIGN / REASSIGNED stay their own readings.
+    const unprintedReply = base();
+    unprintedReply.tasks[0].development.evidence = [`f${catalog.tag}-97`];
+    if (refusalCode(decode(unprintedReply)) !== "answer-unknown-ref") return fail(ARM, "UNPRINTED-CODE", `an unprinted fact ordinal read as ${refusalCode(decode(unprintedReply))}`);
+    const otherCatalog = CA.unitCatalogOf(corpus, units[1], "adverse-run");
+    const foreignFact = otherCatalog.facts[0];
+    if (foreignFact !== undefined) {
+      const foreignReply = base();
+      foreignReply.tasks[0].development.evidence = [foreignFact.ref];
+      const foreignCode = refusalCode(decode(foreignReply));
+      if (foreignCode !== "answer-foreign-ref") return fail(ARM, "FOREIGN-CODE", `another shard's fact token read as ${foreignCode}`);
+    }
+    const entry = catalog.facts.find((candidate) => candidate.source === fact.source && candidate.factId === fact.factId);
+    const mutated = { ...catalog, facts: catalog.facts.map((candidate) => (candidate.ref === entry.ref ? { ...candidate, rawHash: "0".repeat(64) } : candidate)) };
+    const reassignedReply = base();
+    reassignedReply.tasks[0].development.evidence = [entry.ref];
+    const reassignedCode = refusalCode(decode(reassignedReply, mutated));
+    if (reassignedCode !== "answer-ref-reassigned") return fail(ARM, "REASSIGNED-CODE", `a modified fact mapping read as ${reassignedCode}`);
+
+    return pass(
+      ARM,
+      `four fact defects stayed four named readings: wrong-task=${refusalCode(wrongTask)}, wrong-kind=${kindCode} (≠ unknown=${unknownCode}), corrupt-bytes=${tamperedCode}, plus unprinted/foreign/reassigned each their own`,
+      { wrongTask: refusalCode(wrongTask), kind: kindCode, unknown: unknownCode, tampered: tamperedCode },
+    );
+  } catch (error) {
+    return fail(ARM, error && error.criterionCode ? error.criterionCode : "THREW", error && error.message ? error.message : String(error));
+  }
+}
+
+// ══ PAID-REPLAY ═════════════════════════════════════════════════════════════════════════════
+// The UNCHANGED paid pilot reply, replayed offline against the repaired decoder. ⛔ No model call, ⛔
+// no edit of the paid bytes, and ⛔ not a pilot pass: this arm is labelled REPLAY everywhere and the
+// recorded original refusal is asserted to still say 「unknown ref」 (that is history, not a defect to
+// be edited away). A host that does not hold the paid originals reports NOT-EVALUATED — which is not
+// 「replayed」 and not 「passed」 (硬规则 3b).
+function armPaidReplay() {
+  const ARM = "PAID-REPLAY";
+  const paid = FIXTURE.paidReplay;
+  if (!paid) return notEvaluated(ARM, "NOT-RECORDED", "the fixture does not record the paid reply");
+  const readable = (file) => {
+    try {
+      return fs.statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  };
+  if (!readable(paid.replyFile) || !readable(paid.snapshotFile)) {
+    return notEvaluated(
+      ARM,
+      "PAID-ORIGINALS-ABSENT",
+      `the paid originals are not readable on this host (${paid.replyFile} / ${paid.snapshotFile}); the reply was NOT replayed. The recorded hashes are preserved in the fixture (raw ${paid.rawTextSha256.slice(0, 12)}…, catalog ${paid.catalogDigest.slice(0, 12)}…)`,
+    );
+  }
+  try {
+    const record = JSON.parse(fs.readFileSync(paid.replyFile, "utf8"));
+    if (sha256(record.rawText) !== paid.rawTextSha256) return fail(ARM, "PAID-BYTES-MOVED", "the paid reply's bytes are not the recorded ones — the original was altered");
+    if (record.refusal?.code !== paid.originalRefusal.code || record.refusal?.reason !== paid.originalRefusal.reason) {
+      return fail(ARM, "PAID-REFUSAL-MOVED", "the recorded original refusal no longer matches the fixture — history was rewritten");
+    }
+    const snapshot = JSON.parse(fs.readFileSync(paid.snapshotFile, "utf8"));
+    const corpus = TP.buildTaskCorpus(snapshot, { basis: "observed", precision: "second", at: snapshot.frozenAt, interval: null });
+    const unit = TP.planTaskUnits(corpus.tasks.map((task) => task.taskId)).find((candidate) => candidate.shardId === paid.unitShardId);
+    if (unit === undefined) return fail(ARM, "UNIT-GONE", "the paid reply's unit cannot be re-derived from the paid snapshot");
+    const catalog = CA.unitCatalogOf(corpus, unit, paid.inputHash);
+    if (catalog.digest !== paid.catalogDigest) return fail(ARM, "CATALOG-MOVED", `the rebuilt catalog is ${catalog.digest.slice(0, 12)}…, the reply answered ${paid.catalogDigest.slice(0, 12)}…`);
+    const prompt = CA.compactUnitPrompt({ corpus, unit, inputHash: paid.inputHash });
+    if (!prompt.includes(paid.citedToken)) return fail(ARM, "TOKEN-NOT-PRINTED", `the repaired prompt no longer prints ${paid.citedToken}`);
+    if (sha256(prompt) !== paid.repairedPromptHash) return fail(ARM, "PROMPT-MOVED", "the repaired prompt's bytes moved without re-recording the fixture");
+    const replayed = CA.decodeCompactUnitAnswer({ shardId: paid.unitShardId, unit, corpus, catalog, text: record.rawText });
+    if (!ok(replayed)) return fail(ARM, "REPLAY-REFUSED", `the unchanged paid reply still does not decode: ${why(replayed)}`);
+    const factCited = replayed.value.tasks
+      .flatMap((task) => [...task.development.evidence, ...task.openItems.flatMap((item) => item.evidence)])
+      .filter((ref) => ref.locator.source !== "task");
+    if (factCited.length === 0) return fail(ARM, "NO-FACT-CITED", "the replayed reply cites no fact — the repair is not what let it pass");
+    const entry = catalog.facts.find((candidate) => candidate.ref === paid.citedToken);
+    if (entry === undefined) return fail(ARM, "TOKEN-UNBOUND", `the rebuilt catalog does not bind ${paid.citedToken}`);
+    if (!factCited.some((ref) => ref.locator.source === entry.source && ref.locator.ref === entry.factId)) {
+      return fail(ARM, "WRONG-FACT", `${paid.citedToken} did not resolve to ${entry.source}:${entry.factId}`);
+    }
+    for (const ref of factCited) {
+      if (!factBytesReDerive({ raw: ref.spans[0].excerpt, rawHash: ref.spans[0].rawHash })) return fail(ARM, "CITED-BYTES", `a replayed citation's bytes do not hash to its rawHash (${ref.locator.source}:${ref.locator.ref})`);
+    }
+    return pass(
+      ARM,
+      `REPLAY (not a pilot pass, no model call): the unchanged paid reply ${paid.runId} now decodes; its ${factCited.length} fact citation(s) resolve — ${paid.citedToken} → ${entry.source}:${entry.factId} — and the recorded original refusal (${paid.originalRefusal.code}) is preserved`,
+      { runId: paid.runId, token: paid.citedToken, factCitations: factCited.length },
+    );
+  } catch (error) {
+    return fail(ARM, error && error.criterionCode ? error.criterionCode : "THREW", error && error.message ? error.message : String(error));
+  }
+}
+
 // ══ run ═════════════════════════════════════════════════════════════════════════════════════
 await armEquivalence().catch((error) => fail("EQUIVALENCE", "THREW", error && error.message ? error.message : String(error)));
+await armFactCitations().catch((error) => fail("FACT-CITATIONS", "THREW", error && error.message ? error.message : String(error)));
+armFactAdverse();
+armPaidReplay();
 armCatalog();
 armTokenSpan();
 armRefusals();
@@ -849,6 +1501,11 @@ const CONTROL_ARM = {
   "field-loss-tolerance": "EQUIVALENCE",
   "incompatible-cache-reuse": "VERSION",
   "malformed-acceptance": "MALFORMED",
+  // the fact-citation repair's four adverse controls
+  "section-only-regression": "FACT-CITATIONS",
+  "frozen-hash-tampering": "FACT-CITATIONS",
+  "wrong-kind-as-unknown": "FACT-ADVERSE",
+  "wrong-task-fact-binding": "FACT-ADVERSE",
 };
 let controlProblem = null;
 if (INJECTED !== null) {

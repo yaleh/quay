@@ -1,6 +1,6 @@
 # The domain-history answer contract — the v5 short-reference protocol
 
-Status: **shipped** (`quay-domain-history-task-prompt/v5`, `…-task-codec/compact/v1`,
+Status: **shipped** (`quay-domain-history-task-prompt/v6`, `…-task-codec/compact/v2`,
 `quay-domain-history-reference-catalog/v1`).
 Criterion: `node scripts/analysis/domain-history-compact-answer.mjs --check`.
 Witness: `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs`.
@@ -93,6 +93,7 @@ them into one "bad reference" would hide three ( epistemological rule 3/3b ).
 |---|---|---|
 | `answer-foreign-ref` | the token's tag is not this catalog's | the reply answers **another shard, run or workspace** |
 | `answer-unknown-ref` | tag matches, ordinal was never bound | the id was **invented** (or mistyped) |
+| `answer-ref-kind-mismatch` | the token resolves, but its KIND is not one this slot accepts | a **known** token in the wrong slot (`t…` as evidence, `f…` as an endpoint) — ⛔ never 「unknown」 |
 | `answer-ref-reassigned` | the token resolves, but its object no longer re-derives from the corpus | the **mapping was modified** after the prompt was printed |
 | `answer-catalog-drift` | the echoed `catalogDigest` is not this catalog's | the reply answers an **incompatible catalog** |
 
@@ -102,6 +103,50 @@ Plus two that are not about a token:
 |---|---|
 | `answer-contract-mismatch` | the reply declares the **other** answer contract (a v4 reply in a v5 slot, or the reverse) |
 | `answer-catalog-absent` | the decode was handed **no** catalog at all — it says so instead of resolving nothing and passing |
+
+**Why a kind mismatch is not 「unknown」.** The paid pilot's reply cited `f497486-19` — a token the
+prompt had printed and the catalog had bound — and the decoder answered `answer-unknown-ref`, 「an
+evidence token (`s…`) is required here」. That sentence says the runtime does not know the id, which was
+false: it had handed the model that id one message earlier. A known-wrong-kind token and an unbound id
+are two defects with two repairs (re-slot the citation vs. re-check the catalog/prompt), so they carry
+two codes.
+
+---
+
+## 4b. Fact citations (the second admissible evidence kind)
+
+The catalog freezes facts as well as sections (`f<tag>-<nn>`), the prompt prints them beside their
+material, and an `evidence` array therefore accepts **both** kinds. A fact reference is an object:
+
+```json
+{"source": "commit", "factId": "7956176abb3aa85ef7b19c8e2ee00af1f927395f",
+ "rawHash": "…"}
+```
+
+* **Which kind goes where**: `t…` only in a task slot (`taskRef`, a relation endpoint, a theme
+  member, an edge endpoint); `s…` and `f…` in any `evidence` array. This is stated in the prompt's own
+  rules, so the answer shape and the decoding rule cannot disagree.
+* **Identity is `(source, factId)`**, plus the workspace scope: two families may use one id space, and
+  a fact from another workspace is `answer-cross-scope-ref`.
+* **The bytes are re-derived, never trusted**: `rawHash` must equal the frozen fact's own hash *and*
+  `sha256(frozen raw)`, and `report evidence <evidenceId>` returns the frozen bytes through the public
+  surface (`locator.source ≠ "task"` resolves out of the fact bundle).
+* **One builder for one fact**: `fact-evidence.ts#evidenceRefOfFact` is the SAME function the
+  mechanical fact items use, so a model-cited fact and a mechanically projected fact are one citation
+  (`ev:<source>:<factId>`), not two addresses for one object.
+* **Association is declared, not implied**: a fact supports a statement about a task only if its OWN
+  frozen record names that task (`taskIds` — a task row's `goal_ac`, a commit's message link, an
+  event's association). A fact printed for another task is `answer-fact-unbound-task`; being printed
+  in the catalog is not an association.
+* **A relation's two sides are two CITATIONS**: the floor is distinct citations, and a citation covers
+  an endpoint through its declared association. One fact that names both endpoints is still ONE
+  citation — it cannot satisfy a two-sided relation on its own.
+
+| code | when | what it means |
+|---|---|---|
+| `answer-unknown-fact` | the corpus holds no such `(source, factId)` — or holds no facts at all | the citation names a fact this frozen corpus never collected |
+| `answer-fact-hash-mismatch` | `rawHash` is absent, or the frozen bytes no longer hash to it | the cited bytes are not the frozen bytes |
+| `answer-fact-unbound-task` | the fact's declared association does not name the statement's task | a fact about another task |
 
 ---
 
@@ -135,10 +180,10 @@ they were produced.
 
 ## 6. Version axes
 
-| axis | v4 | v5 |
+| axis | v4 | v5 (fact-citation repair) |
 |---|---|---|
-| prompt | `quay-domain-history-task-prompt/v4` | `quay-domain-history-task-prompt/v5` |
-| codec | `quay-domain-history-task-codec/v2` | `quay-domain-history-task-codec/compact/v1` |
+| prompt | `quay-domain-history-task-prompt/v4` | `quay-domain-history-task-prompt/v6` |
+| codec | `quay-domain-history-task-codec/v2` | `quay-domain-history-task-codec/compact/v2` |
 | unit answer schema | `…task-unit-answer/v1` | `…task-unit-answer/compact/v1` |
 | synthesis schema | `…task-synthesis/v1` | `…task-synthesis/compact/v1` |
 | catalog | — | `quay-domain-history-reference-catalog/v1` |
@@ -148,6 +193,12 @@ they were produced.
   readings of one corpus.
 * Every axis that changes is a **cache axis**. The prompt bytes differ, so `sha256(prompt)` differs,
   so a v4 shard can never be served to a v5 request. Each front-end refuses the other's reply by name.
+* The fact-citation repair moved the **prompt** axis (`v5 → v6`, the rules now say which kind belongs
+  in which slot) and the **codec** axis (`compact/v1 → compact/v2`, the decoder reads `f…` citations and
+  separates a known-wrong-kind token from an unbound id). The **catalog** axis did not move: the
+  catalog already bound fact entries, and a token still means the same object — so a reply recorded
+  against the same corpus still echoes the same `catalogDigest` and can be REPLAYED (labelled a
+  replay, ⛔ never a new pilot pass).
 * **Historical artifacts are untouched.** Old reports and raw replies stay readable and replay under
   the contract they declared; cache invalidation deletes history. That is why `answerProtocol`
   defaults to `"legacy"` — every stored artifact in this workspace declared it — and why new

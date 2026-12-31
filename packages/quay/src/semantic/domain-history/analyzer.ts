@@ -191,6 +191,20 @@ export type AnalyzerRefusalCode =
   | "answer-foreign-ref"
   | "answer-ref-reassigned"
   | "answer-catalog-drift"
+  // The FOURTH kind-of-reference reading (task gap-domain-history-compact-fact-citations): a token
+  // that RESOLVES and whose KIND is not one this slot accepts. `answer-unknown-ref` used to answer
+  // this, which said 「unknown」 about an id the runtime itself had printed — the paid pilot's
+  // `f497486-19` was refused that way although the catalog bound it and the prompt printed it.
+  | "answer-ref-kind-mismatch"
+  // ── FACT CITATIONS (task gap-domain-history-compact-fact-citations; AC-1104) ─────────────────
+  // A fact is a second admissible evidence KIND, and it fails in ways a section cannot. Each code
+  // below is a DIFFERENT repair: a fact the corpus never collected (identity is source+factId, so
+  // 「unbound」 and 「no facts at all」 stay apart), a citation of bytes the frozen hash does not
+  // re-derive, and a fact whose OWN declared task association does not cover the statement it is
+  // attached to. Collapsing them into 「bad fact」 would hide three of them (硬规则 3/3b).
+  | "answer-unknown-fact"
+  | "answer-fact-hash-mismatch"
+  | "answer-fact-unbound-task"
   // The OTHER half of 3b: a decode that was handed NO catalog cannot judge a token at all. It says
   // so by name instead of resolving nothing and passing.
   | "answer-catalog-absent"

@@ -60,6 +60,14 @@ import { sha256Hex } from "../../kernel/sha256.ts";
 import { isPlainRecord } from "../../kernel/plain-record.ts";
 import { isAnalyzerRefusal, refuseAnalyzer, type AnalyzerOk, type AnalyzerRefusal } from "./analyzer.ts";
 import {
+  evidenceRefOfFact,
+  evidenceRefTaskIds,
+  hasMixedReferenceKinds,
+  isFactReferenceObject,
+  readFactReference,
+  resolveFactReference,
+} from "./fact-evidence.ts";
+import {
   TASK_SYNTHESIS_ANSWER_SCHEMA,
   TASK_UNIT_ANSWER_SCHEMA,
   promptTaskOf,
@@ -312,7 +320,13 @@ interface RefInput {
 
 function readRef(value: unknown, subject: string, index: number): AnalyzerOk<RefInput> | AnalyzerRefusal {
   const at = `${subject}.evidence[${index}]`;
-  if (!isPlainRecord(value)) return refuseAnalyzer("answer-shape-invalid", at, "an evidence reference must be an object {taskId, section, excerptHash}");
+  if (!isPlainRecord(value)) {
+    return refuseAnalyzer(
+      "answer-shape-invalid",
+      at,
+      "an evidence reference must be an object — either a frozen section {taskId, section, excerptHash} or a frozen fact {source, factId, rawHash}",
+    );
+  }
   const taskId = requiredString(value.taskId, at, "taskId");
   if (isAnalyzerRefusal(taskId)) return taskId;
   const section = requiredString(value.section, at, "section (the heading as the frozen body writes it)");
@@ -364,10 +378,28 @@ export function evidenceRefOfSection(
 }
 
 function resolveRef(value: unknown, subject: string, index: number, corpus: TaskCorpus): AnalyzerOk<EvidenceRef> | AnalyzerRefusal {
+  const at = `${subject}.evidence[${index}]`;
+  // ── TWO ADMISSIBLE EVIDENCE KINDS, ONE RESOLVER (task gap-domain-history-compact-fact-citations)
+  // A fact reference is discriminated BY POSITION (see `fact-evidence.ts`), never by resemblance. A
+  // reference that carries BOTH sides is refused instead of having one side silently preferred — a
+  // citation of two uncertain things is a citation of nothing.
+  if (hasMixedReferenceKinds(value)) {
+    return refuseAnalyzer(
+      "answer-shape-invalid",
+      at,
+      "an evidence reference carries BOTH a section citation ({taskId, section, excerptHash}) and a fact citation ({source, factId, rawHash}) — one reference cites ONE frozen object",
+    );
+  }
+  if (isFactReferenceObject(value)) {
+    const read = readFactReference(value, at);
+    if (isAnalyzerRefusal(read)) return read;
+    const resolved = resolveFactReference(corpus, read.value, at);
+    if (isAnalyzerRefusal(resolved)) return resolved;
+    return { ok: true, value: evidenceRefOfFact(resolved.value, { scope: corpus.scope, observedAt: corpus.observedAt }) };
+  }
   const read = readRef(value, subject, index);
   if (isAnalyzerRefusal(read)) return read;
   const ref = read.value;
-  const at = `${subject}.evidence[${index}]`;
   if (ref.workspaceScope !== null && ref.workspaceScope !== corpus.scope) {
     return refuseAnalyzer(
       "answer-cross-scope-ref",
@@ -409,14 +441,29 @@ function resolveRef(value: unknown, subject: string, index: number, corpus: Task
   return { ok: true, value: evidenceRefOfSection(corpus, ref.taskId, section, ref.section, index) };
 }
 
+/**
+ * Resolve an evidence ARRAY.
+ *
+ * `requiredTaskId` is the task a TASK-SPECIFIC statement belongs to (a development, an open item), or
+ * `null` where the slot is not about one task (a theme, a relation). It exists because a FACT carries
+ * its own declared task association and a section carries its owner: citing a fact about ANOTHER task
+ * in `development` of this one would be a citation of the wrong bytes, and the array length would not
+ * notice. ⛔ Section citations keep the v4 semantics exactly (any frozen section resolves) — the rule
+ * is applied only where the frozen material itself declares an association.
+ */
 function resolveEvidenceList(
   value: unknown,
   subject: string,
   corpus: TaskCorpus,
   min: number,
+  requiredTaskId: string | null = null,
 ): AnalyzerOk<EvidenceRef[]> | AnalyzerRefusal {
   if (!Array.isArray(value)) {
-    return refuseAnalyzer("answer-shape-invalid", `${subject}.evidence`, "evidence must be an array of {taskId, section, excerptHash} references");
+    return refuseAnalyzer(
+      "answer-shape-invalid",
+      `${subject}.evidence`,
+      "evidence must be an array of references — a frozen section {taskId, section, excerptHash} or a frozen fact {source, factId, rawHash}",
+    );
   }
   if (value.length < min) {
     return refuseAnalyzer(
@@ -429,6 +476,16 @@ function resolveEvidenceList(
   for (const [index, raw] of value.entries()) {
     const resolved = resolveRef(raw, subject, index, corpus);
     if (isAnalyzerRefusal(resolved)) return resolved;
+    if (requiredTaskId !== null && resolved.value.locator.source !== "task") {
+      const declared = evidenceRefTaskIds(resolved.value, corpus);
+      if (!declared.has(requiredTaskId)) {
+        return refuseAnalyzer(
+          "answer-fact-unbound-task",
+          `${subject}.evidence[${index}]`,
+          `the reference cites ${resolved.value.locator.source}:${resolved.value.locator.ref}, whose OWN declared task association is ${JSON.stringify([...declared])} — it does not name ${JSON.stringify(requiredTaskId)}, so it cannot support a claim about that task (⛔ being printed in the catalog is not an association)`,
+        );
+      }
+    }
     out.push(resolved.value);
   }
   return { ok: true, value: out };
@@ -501,30 +558,39 @@ function relationList(
         return refuseAnalyzer("answer-multi-evidence-missing", at, `a cross-unit relation needs at least ${min} evidence references (got ${evidence.value.length})`);
       }
       // ⛔ COUNT IS NOT COVERAGE (S1): two copies of the SAME side's citation are not evidence that
-      // two units' material was joined, so the floor is `min` DISTINCT cited tasks — AND every TASK
+      // two units' material was joined, so the floor is `min` DISTINCT CITATIONS — and every TASK
       // endpoint of the relation must actually be cited. A THEME endpoint is the one exception: a
       // theme is a cluster with no locator of its own, so it is cited THROUGH the material the reply
       // names (⛔ requiring one of its own members would reject every theme endpoint, which is not
       // preservation either).
-      const cited = evidence.value.map((ref) => ref.locator.ref);
-      const distinct = new Set(cited);
+      //
+      // A CITATION's address is (source, ref) — for a section that is its task, exactly as before;
+      // for a fact it is the fact, so repeating one fact is repeating one citation. And a citation
+      // covers a side through its DECLARED task association (`evidenceRefTaskIds`): a fact names the
+      // tasks its own frozen record links, and a fact that names BOTH endpoints is still ONE citation
+      // (it cannot satisfy a two-citation floor by itself — a multi-task fact plus nothing else is
+      // `answer-multi-evidence-missing`, never a joined relation).
+      const addresses = evidence.value.map((ref) => `${ref.locator.source}\u0000${ref.locator.ref}`);
+      const distinct = new Set(addresses);
       if (distinct.size < min) {
         return refuseAnalyzer(
           "answer-multi-evidence-missing",
           at,
-          `the relation ${JSON.stringify(from.value)}->${JSON.stringify(to.value)} cites ${evidence.value.length} reference(s) but only ${distinct.size} DISTINCT task(s) (${JSON.stringify([...distinct])}) — repeating one side's citation is not a second side`,
+          `the relation ${JSON.stringify(from.value)}->${JSON.stringify(to.value)} cites ${evidence.value.length} reference(s) but only ${distinct.size} DISTINCT citation(s) (${JSON.stringify([...distinct].map((entry) => entry.replace("\u0000", ":")))}) — repeating one side's citation is not a second side`,
         );
       }
+      const citedTasks = new Set<string>();
+      for (const ref of evidence.value) for (const taskId of evidenceRefTaskIds(ref, corpus)) citedTasks.add(taskId);
       const fromSide = options.sideTaskIds(from.value);
       const toSide = options.sideTaskIds(to.value);
-      const fromCited = fromSide === null ? null : cited.some((taskId) => fromSide.has(taskId));
-      const toCited = toSide === null ? null : cited.some((taskId) => toSide.has(taskId));
+      const fromCited = fromSide === null ? null : [...fromSide].some((taskId) => citedTasks.has(taskId));
+      const toCited = toSide === null ? null : [...toSide].some((taskId) => citedTasks.has(taskId));
       if (fromCited === false || toCited === false) {
         const missing = [fromCited === false ? `from ${JSON.stringify(from.value)}` : null, toCited === false ? `to ${JSON.stringify(to.value)}` : null].filter(Boolean).join(" and ");
         return refuseAnalyzer(
           "answer-multi-evidence-missing",
           at,
-          `the relation ${JSON.stringify(from.value)}->${JSON.stringify(to.value)} cites ${evidence.value.length} reference(s) but NONE from ${missing} — each TASK endpoint of a spanning relation must be cited`,
+          `the relation ${JSON.stringify(from.value)}->${JSON.stringify(to.value)} cites ${evidence.value.length} reference(s) but NONE from ${missing} — each TASK endpoint of a spanning relation must be cited, and a citation covers an endpoint only through its OWN declared task association (a fact about another task does not)`,
         );
       }
     }
@@ -592,7 +658,7 @@ export function decodeUnitAnswer(input: UnitDecodeInput): AnalyzerOk<DecodedUnit
       if (isAnalyzerRefusal(interpretation)) return interpretation;
       const boundary = requiredString(raw.development.currentBoundary, `${at}.development`, "currentBoundary");
       if (isAnalyzerRefusal(boundary)) return boundary;
-      const evidence = resolveEvidenceList(raw.development.evidence, `${at}.development`, input.corpus, 1);
+      const evidence = resolveEvidenceList(raw.development.evidence, `${at}.development`, input.corpus, 1, taskId.value);
       if (isAnalyzerRefusal(evidence)) return evidence;
       development = { expectation: expectation.value, interpretation: interpretation.value, currentBoundary: boundary.value, evidence: evidence.value };
     }
@@ -612,7 +678,7 @@ export function decodeUnitAnswer(input: UnitDecodeInput): AnalyzerOk<DecodedUnit
         if (isAnalyzerRefusal(category)) return category;
         const status = optionalString(item.status, itemAt, "status");
         if (isAnalyzerRefusal(status)) return status;
-        const evidence = resolveEvidenceList(item.evidence, itemAt, input.corpus, 1);
+        const evidence = resolveEvidenceList(item.evidence, itemAt, input.corpus, 1, taskId.value);
         if (isAnalyzerRefusal(evidence)) return evidence;
         openItems.push({ kind: kind.value, question: question.value, reason: reason.value, category: category.value, status: status.value, evidence: evidence.value });
       }

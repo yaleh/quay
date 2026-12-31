@@ -60,12 +60,15 @@ const CHECKER = path.join(REPO_ROOT, "scripts", "analysis", "domain-history-comp
 const FIXTURE_PATH = path.join(REPO_ROOT, "plugin", "test", "fixtures", "domain-history-compact-answer.json");
 
 const SNAP = await import(mod("packages/quay/src/semantic/domain-history/snapshot.ts"));
+const F = await import(mod("packages/quay/src/semantic/domain-history/facts.ts"));
+const TSE = await import(mod("packages/quay/src/domain/task-status-events.ts"));
 const TP = await import(mod("packages/quay/src/semantic/domain-history/task-prompts.ts"));
 const TC = await import(mod("packages/quay/src/semantic/domain-history/task-codec.ts"));
 const TA = await import(mod("packages/quay/src/semantic/domain-history/task-analyzer.ts"));
 const CA = await import(mod("packages/quay/src/semantic/domain-history/compact-answer.ts"));
 const RC = await import(mod("packages/quay/src/semantic/domain-history/reference-catalog.ts"));
 const A = await import(mod("packages/quay/src/semantic/domain-history/analyzer.ts"));
+const Q = await import(mod("packages/quay/src/semantic/domain-history/query.ts"));
 const S = await import(mod("packages/quay/src/report/report-service.ts"));
 const RRS = await import(mod("packages/quay/src/report/report-run-store.ts"));
 const LP = await import(mod("packages/quay/src/report/run-store/latest-pointer.ts"));
@@ -80,6 +83,86 @@ const FIXTURE = JSON.parse(fs.readFileSync(FIXTURE_PATH, "utf8"));
 const BUDGET = { contextTokens: 120_000, outputReserveTokens: 16_000, callOverheadTokens: 900, unitOverheadTokens: 0 };
 
 // ── the isolated workspace + the approved artifact ────────────────────────────────────────────
+
+/** Write the fixture's REAL carriers into this workspace. ⛔ Nothing here is a hand-built fact
+ *  bundle: `collectDomainFacts` reads these files with the shipping collectors, so every fact id,
+ *  its `rawHash` and its OWN declared task association are produced by production code. The fixture
+ *  only says what the CARRIERS contain (goals, gate events, a lifecycle transition, raw
+ *  worker-outcome rows, and commits in a real git repository). */
+function writeFactCarriers(root) {
+  const carriers = FIXTURE.facts;
+  fs.mkdirSync(path.join(root, "goals"), { recursive: true });
+  const goalFile = (front, body) => ["---", ...front, "---", body, ""].join("\n");
+  for (const goal of carriers.goals) {
+    const front = [`id: ${goal.id}`, `title: ${JSON.stringify(goal.title)}`, `status: ${goal.status}`, `kind: ${goal.kind}`];
+    if (goal.goal) front.push(`goal: ${goal.goal}`);
+    if (goal.criterion) front.push(`criterion: ${JSON.stringify(goal.criterion)}`);
+    fs.writeFileSync(path.join(root, "goals", `${goal.id}.md`), goalFile(front, "## Evidence\n\nThe carrier says so.\n"), "utf8");
+  }
+  fs.writeFileSync(
+    path.join(root, ".quay", "gate-events.jsonl"),
+    carriers.gateEvents.map((event) => JSON.stringify({
+      id: event.id,
+      item_id: event.itemId,
+      pipeline_id: event.itemId,
+      gate: event.gate,
+      actor: "witness",
+      verdict: event.verdict,
+      timestamp: event.at,
+      payload: event.reason === null ? {} : { reason: event.reason },
+    })).join("\n") + "\n",
+    "utf8",
+  );
+  for (const transition of carriers.lifecycle) {
+    const appended = TSE.appendTaskStatusEvent(root, {
+      taskId: transition.taskId,
+      from: transition.from,
+      to: transition.to,
+      kind: transition.kind,
+      actor: { kind: "probe", id: "compact-witness" },
+      at: transition.at,
+      recordedAt: transition.at,
+    });
+    assert.equal(appended.ok, true, `the lifecycle carrier refused ${JSON.stringify(transition)}: ${JSON.stringify(appended)}`);
+  }
+  fs.writeFileSync(
+    path.join(root, ".quay", "worker-outcome.jsonl"),
+    carriers.attempts.map((row) => JSON.stringify(row)).join("\n") + "\n",
+    "utf8",
+  );
+  // ── a REAL git repository: the commit facts come from `git log`, and the message links are the
+  //    collector's own match bases (an explicit `tasks/<id>.md` path, never a hand-written taskIds).
+  const git = (...args) => {
+    const run = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+    assert.equal(run.status, 0, `git ${args.join(" ")} failed: ${run.stderr}`);
+    return run.stdout.trim();
+  };
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "compact@example.invalid");
+  git("config", "user.name", "compact-witness");
+  git("config", "commit.gpgsign", "false");
+  for (const commit of carriers.commits) {
+    fs.writeFileSync(path.join(root, commit.file), commit.content, "utf8");
+    git("add", "--", commit.file);
+    const env = { ...process.env, GIT_AUTHOR_DATE: commit.at, GIT_COMMITTER_DATE: commit.at };
+    const run = spawnSync("git", ["-C", root, "commit", "-q", "-m", commit.message], { encoding: "utf8", env });
+    assert.equal(run.status, 0, `git commit failed: ${run.stderr}`);
+  }
+}
+
+/** Collect this workspace's facts with the SHIPPING collector over the SELECTED fixture tasks. */
+function collectFacts(root, tasks) {
+  return F.collectDomainFacts({
+    root,
+    scope: workspaceScopeFor(root),
+    selectedTaskIds: tasks.map((task) => task.id),
+    taskGoalLinks: tasks.filter((task) => task.goalAc).map((task) => ({ taskId: task.id, acId: task.goalAc })),
+    observedThrough: FIXTURE.facts.observedThrough,
+    now: () => new Date(FIXTURE.recordedAt),
+    pageSize: 2,
+    readers: {},
+  });
+}
 
 function makeWorkspace(tag) {
   const root = makeTmpDir(`compact-${tag}`);
@@ -108,6 +191,7 @@ function makeWorkspace(tag) {
     goal_ac: task.goalAc,
     body: task.body,
   }));
+  writeFactCarriers(root);
   const namespace = {
     servedModel: "unassigned",
     promptSchema: EXTRACTION_PROMPT_SCHEMA,
@@ -119,12 +203,15 @@ function makeWorkspace(tag) {
 }
 
 function freezeBound(workspace) {
+  const facts = collectFacts(workspace.root, workspace.tasks);
+  assert.equal(F.verifyDomainFacts(facts).state, "ok", `the collected fact bundle does not re-derive: ${JSON.stringify(F.verifyDomainFacts(facts).issues?.slice(0, 3))}`);
   const frozen = SNAP.freezeDomainHistorySnapshot({
     root: workspace.root,
     provider: "native",
     tasks: workspace.tasks.map((task) => ({ ...task })),
     malformed: [],
     carrier: null,
+    facts,
     request: { ...SNAP.DEFAULT_SNAPSHOT_REQUEST },
     tasksDir: null,
     now: () => new Date(FIXTURE.recordedAt),
@@ -199,7 +286,9 @@ const SEMANTICS = {
       to: "compact-alpha",
       labels: [],
       note: "assembly waits for the freeze",
-      evidence: [["compact-beta", "Proposal"], ["compact-alpha", "Proposal"]],
+      // ONE SIDE, ONE KIND: the freeze is cited by a frozen span, the assembly by a frozen fact that
+      // declares it. A relation's evidence is a set of CITATIONS, not a count of section refs.
+      evidence: [["compact-beta", "Proposal"], { source: "goal", factId: "AC-1104" }],
     },
     {
       kind: "complements",
@@ -218,6 +307,9 @@ function unitSemantics(corpus, unit) {
     const task = corpus.byId.get(taskId);
     assert.ok(task, `the corpus does not carry ${taskId}`);
     const heading = task.sections.find((section) => section.excerptHash !== null).heading;
+    // ⛔ BOTH evidence kinds in ONE reading: a frozen SECTION and a frozen FACT that DECLARES this
+    // task. A protocol that can only carry one of them drops half the material the prompt printed.
+    const fact = factFor(corpus, taskId);
     return {
       taskId,
       themeKeys: [index % 2 === 0 ? "thm-compact-core" : "thm-compact-edge"],
@@ -226,7 +318,7 @@ function unitSemantics(corpus, unit) {
         expectation: `what ${taskId} is expected to do`,
         interpretation: `what the frozen material shows about ${taskId}`,
         currentBoundary: `where the record of ${taskId} stops`,
-        evidence: [[taskId, heading]],
+        evidence: [[taskId, heading], { source: fact.source, factId: fact.factId }],
       },
       openItems: index === 0
         ? [{
@@ -235,7 +327,7 @@ function unitSemantics(corpus, unit) {
             reason: "the documentation is a todo",
             category: "docs",
             status: "open",
-            evidence: [[taskId, heading]],
+            evidence: [[taskId, heading], { source: fact.source, factId: fact.factId }],
           }]
         : [],
     };
@@ -266,16 +358,52 @@ function sectionOf(corpus, taskId, heading) {
   return section;
 }
 
-function refOf(corpus, [taskId, heading]) {
-  const section = sectionOf(corpus, taskId, heading);
-  return { taskId, section: heading, excerptHash: section.excerptHash };
+function refOf(corpus, entry) {
+  if (Array.isArray(entry)) {
+    const section = sectionOf(corpus, entry[0], entry[1]);
+    return { taskId: entry[0], section: entry[1], excerptHash: section.excerptHash };
+  }
+  // A FACT citation: identity is (source, factId), and the hash comes from the FROZEN FACT — never
+  // from the test's own idea of what the bytes are.
+  const fact = factOf(corpus, entry.source, entry.factId);
+  return { source: entry.source, factId: entry.factId, rawHash: fact.rawHash };
 }
 
-function tokenOf(catalog, [taskId, heading]) {
-  const entry = catalog.sections.find((candidate) => candidate.taskId === taskId && candidate.heading === heading);
-  assert.ok(entry, `the catalog binds no section ${taskId}/${JSON.stringify(heading)}`);
-  return entry.ref;
+function tokenOf(catalog, entry) {
+  if (Array.isArray(entry)) {
+    const found = catalog.sections.find((candidate) => candidate.taskId === entry[0] && candidate.heading === entry[1]);
+    assert.ok(found, `the catalog binds no section ${entry[0]}/${JSON.stringify(entry[1])}`);
+    return found.ref;
+  }
+  const found = catalog.facts.find((candidate) => candidate.source === entry.source && candidate.factId === entry.factId);
+  assert.ok(found, `the catalog binds no fact ${entry.source}:${entry.factId}`);
+  return found.ref;
 }
+
+// ── the frozen facts of a corpus (all read from the COLLECTOR's own bundle) ──────────────────
+
+function factOf(corpus, source, factId) {
+  assert.ok(corpus.facts !== null, "the corpus carries no fact bundle");
+  const fact = corpus.facts.byId.get(`${source}:${factId}`);
+  assert.ok(fact, `the corpus carries no fact ${source}:${factId}`);
+  return fact;
+}
+
+function factsOf(corpus) {
+  assert.ok(corpus.facts !== null, "the corpus carries no fact bundle");
+  return corpus.facts.families.flatMap((family) => family.facts);
+}
+
+/** A fact whose OWN declared association names `taskId` — the only thing that may support a
+ *  statement about that task. Sorted so the choice is deterministic across runs. */
+function factFor(corpus, taskId) {
+  const candidates = factsOf(corpus)
+    .filter((fact) => fact.taskIds.includes(taskId))
+    .sort((left, right) => `${left.source}:${left.factId}` < `${right.source}:${right.factId}` ? -1 : 1);
+  assert.ok(candidates.length > 0, `no collected fact declares ${taskId} (the fixture carriers must produce one)`);
+  return candidates[0];
+}
+
 
 function taskToken(catalog, taskId) {
   const entry = catalog.tasks.find((candidate) => candidate.taskId === taskId);
@@ -847,9 +975,39 @@ test("9 CHECKER-EXITS-0/1: the criterion passes, and every injected control turn
   });
 
   const green = run(["--check"]);
-  assert.equal(green.status, 0, `the criterion did not exit 0:\n${green.stdout}\n${green.stderr}`);
+  const paid = FIXTURE.paidReplay;
+  const paidReadable = (file) => {
+    try {
+      return fs.statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  };
+  const paidPresent = paidReadable(paid.snapshotFile) && paidReadable(paid.replyFile);
+  if (paidPresent) {
+    assert.equal(green.status, 0, `the criterion did not exit 0:\n${green.stdout}\n${green.stderr}`);
+  } else {
+    // ⛔ NOT-EVALUATED is its own outcome (硬规则 3b): the paid originals are not on this host, so the
+    // replay arm says so instead of rendering 「replayed」 — and every OTHER arm must still be green.
+    assert.equal(green.status, 3, `with the paid originals absent the criterion must report NOT-EVALUATED, not a silent pass:\n${green.stdout}\n${green.stderr}`);
+    const report = JSON.parse(run(["--check", "--json"]).stdout);
+    const notEvaluated = report.arms.filter((arm) => arm.state === "not-evaluated").map((arm) => arm.arm);
+    assert.deepEqual(notEvaluated, ["PAID-REPLAY"], `an arm other than PAID-REPLAY was not-evaluated: ${JSON.stringify(notEvaluated)}`);
+    assert.equal(report.failed, 0, `the criterion failed an arm while reporting the paid replay as absent: ${JSON.stringify(report.arms.filter((arm) => arm.state === "fail"))}`);
+  }
 
-  for (const control of ["catalog-drift-acceptance", "foreign-token-acceptance", "field-loss-tolerance", "incompatible-cache-reuse", "malformed-acceptance"]) {
+  for (const control of [
+    "catalog-drift-acceptance",
+    "foreign-token-acceptance",
+    "field-loss-tolerance",
+    "incompatible-cache-reuse",
+    "malformed-acceptance",
+    // the fact-citation repair's four adverse controls
+    "section-only-regression",
+    "wrong-kind-as-unknown",
+    "wrong-task-fact-binding",
+    "frozen-hash-tampering",
+  ]) {
     const red = run(["--check", "--inject-control-failure", control]);
     assert.equal(red.status, 1, `the injected control ${control} did NOT turn the criterion red (exit ${red.status})\n${red.stdout}\n${red.stderr}`);
   }
@@ -975,4 +1133,334 @@ test("11 PLAN-INVARIANCE: a smaller unit size changes neither the corpus selecti
     assert.ok(compact.length > 0 && legacy.length > 0);
     assert.ok(compact.length <= legacy.length * 2, "the compact prompt is more than twice the legacy prompt — it is not a simplification");
   }
+});
+
+// ══ 12. FACT-CITATIONS-UNIT ═════════════════════════════════════════════════════════════════
+// THE DEFECT (task gap-domain-history-compact-fact-citations): the prompt published frozen `f…` fact
+// tokens as citable, the paid pilot's reply selected one (`f497486-19`), and the decoder refused it as
+// `answer-unknown-ref` — 「an evidence token (`s…`) is required here」 — about an id its OWN catalog had
+// bound and its OWN prompt had printed. These arms make the fact-bearing path a measurement.
+test("12 FACT-CITATIONS-UNIT: a printed `f…` token resolves to the FROZEN fact, and the public evidence read re-derives it", async () => {
+  const workspace = makeWorkspace("fact-unit");
+  const run = await runProtocol(workspace, "compact");
+  assert.equal(run.artifact.state, "ok", `the compact run published no artifact (${run.artifact.state}: ${run.artifact.reason ?? ""})`);
+  const corpus = run.corpus;
+  assert.ok(corpus.facts !== null, "the frozen corpus carries no fact bundle — this arm would measure nothing");
+  const unit = run.units[0];
+  const catalog = CA.unitCatalogOf(corpus, unit, run.inputHash);
+
+  // (a) the SHIPPED prompt prints the token this arm exercises (⛔ not a token the test invented).
+  const taskId = unit.taskIds[0];
+  const fact = factFor(corpus, taskId);
+  const token = tokenOf(catalog, { source: fact.source, factId: fact.factId });
+  const printedTokens = headerOf(run.prompts.units[0]).facts.refs.map((entry) => `${entry.source}:${entry.factId}`);
+  assert.ok(printedTokens.includes(`${fact.source}:${fact.factId}`), `the unit prompt did not print ${fact.source}:${fact.factId} (printed ${JSON.stringify(printedTokens)})`);
+  assert.ok(run.prompts.units[0].includes(token), `the shipped prompt bytes do not carry ${token}`);
+
+  // (b) both contracts read ONE citation the same way: the compact token and the v4 fact object
+  //     decode to BYTE-IDENTICAL payloads (⛔ one resolver, one builder).
+  const compactPrompt = headerOf(run.prompts.units[0]);
+  const compactPayload = renderCompactUnit(corpus, unit, catalog, compactPrompt.corpusDigest);
+  const legacyPayload = renderLegacyUnit(corpus, unit, compactPrompt.corpusDigest);
+  const compactDecoded = CA.decodeCompactUnitAnswer({ shardId: unit.shardId, unit, corpus, catalog, text: JSON.stringify(compactPayload) });
+  const legacyDecoded = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: JSON.stringify(legacyPayload) });
+  assert.equal(isOk(compactDecoded), true, `the fact-bearing compact reply did not decode: ${describe(compactDecoded)}`);
+  assert.equal(isOk(legacyDecoded), true, `the fact-bearing v4 reply did not decode: ${describe(legacyDecoded)}`);
+  assert.deepEqual(compactDecoded.value, legacyDecoded.value, "the two contracts decoded ONE fact citation into two different payloads");
+
+  // (c) the citation names the FROZEN FACT's own identity, bytes and scope — never a task section.
+  const cited = compactDecoded.value.tasks.find((entry) => entry.taskId === taskId).development.evidence
+    .find((entry) => entry.locator.source !== "task");
+  assert.ok(cited, `the decoded development cites no fact for ${taskId}`);
+  assert.equal(cited.locator.source, fact.source);
+  assert.equal(cited.locator.ref, fact.factId);
+  assert.equal(cited.locator.selector, null);
+  assert.equal(cited.locator.workspaceScope, corpus.scope);
+  assert.equal(cited.spans.length, 1);
+  assert.equal(cited.spans[0].start, 0);
+  assert.equal(cited.spans[0].end, fact.raw.length);
+  assert.equal(cited.spans[0].rawHash, fact.rawHash);
+  assert.equal(cited.spans[0].excerpt, fact.raw);
+  assert.equal(crypto.createHash("sha256").update(cited.spans[0].excerpt, "utf8").digest("hex"), cited.spans[0].rawHash, "the cited bytes do not hash to the claimed rawHash");
+  // The SAME builder the mechanical fact items use (one fact ⇒ one citation address).
+  assert.equal(cited.evidenceId, `ev:${fact.source}:${fact.factId}`);
+
+  // (d) the PUBLISHED report carries it, the contract's own validator accepts it, and the public
+  //     evidence read re-derives the ORIGINAL frozen bytes through the fact bundle.
+  const document = run.artifact.document;
+  const development = document.developments.items.find((item) => item.subject.localId === taskId);
+  assert.ok(development, `the published document carries no development for ${taskId}`);
+  const published = development.evidence.find((ref) => ref.locator.source !== "task");
+  assert.ok(published, "the published development carries no fact evidence");
+  assert.deepEqual(published, cited, "the published citation is not the decoded citation");
+  const read = Q.readDomainEvidence({ report: document, evidenceId: published.evidenceId, frozen: Q.frozenEvidenceSourceOf(run.snapshot) });
+  assert.equal(read.state, "verified", `the public evidence read did not verify a fact citation: ${JSON.stringify(read).slice(0, 600)}`);
+  assert.equal(read.locator.ref, fact.factId);
+  assert.equal(read.frozen.kind, "fact");
+  assert.equal(read.spans[0].raw, fact.raw, "the public evidence read did not return the frozen fact's OWN bytes");
+  assert.equal(read.spans[0].verified, true);
+
+  // and the TASK-ONLY shape is untouched: a corpus frozen without facts still decodes section-only
+  // replies, and a fact citation against it says 「no facts were collected」 by name.
+  const taskOnly = { ...corpus, facts: null };
+  const taskOnlyDecoded = CA.decodeCompactUnitAnswer({ shardId: unit.shardId, unit, corpus: taskOnly, catalog, text: JSON.stringify(compactPayload) });
+  assert.equal(isOk(taskOnlyDecoded), false, "a fact citation was accepted against a corpus that carries NO facts");
+  assert.equal(taskOnlyDecoded.code, "answer-unknown-fact", `expected answer-unknown-fact, got ${describe(taskOnlyDecoded)}`);
+});
+
+// ══ 13. FACT-CITATION-ADVERSE ═══════════════════════════════════════════════════════════════
+test("13 FACT-CITATION-ADVERSE: wrong-task / foreign / unprinted / corrupt / reassigned facts and wrong-kind tokens each name themselves", () => {
+  const workspace = makeWorkspace("fact-adverse");
+  const corpus = corpusOf(freezeBound(workspace));
+  const units = unitsOf(corpus);
+  const unit = units[0];
+  const catalog = CA.unitCatalogOf(corpus, unit, "adverse-run");
+  const digest = headerOf(CA.compactUnitPrompt({ unit, corpus, inputHash: "adverse-run" })).corpusDigest;
+  const base = () => renderCompactUnit(corpus, unit, catalog, digest);
+  const decode = (payload, cat = catalog) => CA.decodeCompactUnitAnswer({ shardId: unit.shardId, unit, corpus, catalog: cat, text: JSON.stringify(payload) });
+  const alphaTask = unit.taskIds[0];
+
+  // (a) WRONG-TASK BINDING: a fact whose own declared association names the unit's OTHER task, cited
+  //     for this one. ⛔ Its token IS in this unit's catalog (the prompt printed it) — being printed
+  //     is not an association, and that is exactly the rule being measured.
+  const otherTask = unit.taskIds[1];
+  const otherTaskFact = factsOf(corpus)
+    .filter((fact) => fact.taskIds.includes(otherTask) && !fact.taskIds.includes(alphaTask))
+    .sort((left, right) => (`${left.source}:${left.factId}` < `${right.source}:${right.factId}` ? -1 : 1))[0];
+  assert.ok(otherTaskFact, `the fixture collected no fact declaring ${otherTask} alone`);
+  const wrongTask = base();
+  wrongTask.tasks[0].development.evidence = [tokenOf(catalog, { source: otherTaskFact.source, factId: otherTaskFact.factId })];
+  const wrongTaskResult = decode(wrongTask);
+  assert.equal(wrongTaskResult.code, "answer-fact-unbound-task", `expected answer-fact-unbound-task, got ${describe(wrongTaskResult)}`);
+  assert.ok(wrongTaskResult.reason.includes(alphaTask), "the refusal does not name the task the fact fails to support");
+
+  // (b) UNPRINTED / UNBOUND FACT: a fact id this corpus never collected, with this catalog's tag.
+  const unprinted = base();
+  unprinted.tasks[0].development.evidence = [`f${catalog.tag}-97`];
+  const unprintedResult = decode(unprinted);
+  assert.equal(unprintedResult.code, "answer-unknown-ref", `expected answer-unknown-ref for an unprinted ordinal, got ${describe(unprintedResult)}`);
+
+  // (c) FOREIGN: a fact token from ANOTHER shard's catalog.
+  const otherCatalog = CA.unitCatalogOf(corpus, units[1], "adverse-run");
+  const foreignFact = otherCatalog.facts[0];
+  assert.ok(foreignFact, "the second unit's catalog bound no fact");
+  const foreign = base();
+  foreign.tasks[0].development.evidence = [foreignFact.ref];
+  const foreignResult = decode(foreign);
+  assert.equal(foreignResult.code, "answer-foreign-ref", `expected answer-foreign-ref, got ${describe(foreignResult)}`);
+
+  // (d) CORRUPT: the frozen fact's bytes were altered after it was collected — the citation's hash no
+  //     longer re-derives from what the corpus holds (`answer-fact-hash-mismatch`).
+  const corrupted = { ...corpus, facts: { ...corpus.facts, byId: new Map(corpus.facts.byId) } };
+  const target = factFor(corpus, alphaTask);
+  corrupted.facts.byId.set(`${target.source}:${target.factId}`, { ...target, raw: `${target.raw} ` });
+  const corruptedReply = base();
+  corruptedReply.tasks[0].development.evidence = [tokenOf(catalog, { source: target.source, factId: target.factId })];
+  const corruptedResult = CA.decodeCompactUnitAnswer({ shardId: unit.shardId, unit, corpus: corrupted, catalog, text: JSON.stringify(corruptedReply) });
+  assert.equal(corruptedResult.code, "answer-fact-hash-mismatch", `expected answer-fact-hash-mismatch, got ${describe(corruptedResult)}`);
+  // …and a v4 reply carrying a WRONG hash for the same fact is refused the same way.
+  const wrongHash = renderLegacyUnit(corpus, unit, digest);
+  wrongHash.tasks[0].development.evidence = [{ source: target.source, factId: target.factId, rawHash: "f".repeat(64) }];
+  const wrongHashResult = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: JSON.stringify(wrongHash) });
+  assert.equal(wrongHashResult.code, "answer-fact-hash-mismatch", `expected answer-fact-hash-mismatch, got ${describe(wrongHashResult)}`);
+
+  // (e) REASSIGNED: the catalog's fact mapping was modified after the prompt printed it.
+  const reassignedTarget = catalog.facts.find((entry) => entry.factId === target.factId && entry.source === target.source);
+  const mutated = { ...catalog, facts: catalog.facts.map((entry) => (entry.ref === reassignedTarget.ref ? { ...entry, rawHash: "0".repeat(64) } : entry)) };
+  const reassignedReply = base();
+  reassignedReply.tasks[0].development.evidence = [reassignedTarget.ref];
+  const reassignedResult = decode(reassignedReply, mutated);
+  assert.equal(reassignedResult.code, "answer-ref-reassigned", `expected answer-ref-reassigned, got ${describe(reassignedResult)}`);
+
+  // (f) CROSS-SCOPE: a fact cited from another workspace.
+  const crossScope = renderLegacyUnit(corpus, unit, digest);
+  crossScope.tasks[0].development.evidence = [{ source: target.source, factId: target.factId, rawHash: target.rawHash, workspaceScope: "ws://another" }];
+  const crossScopeResult = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: JSON.stringify(crossScope) });
+  assert.equal(crossScopeResult.code, "answer-cross-scope-ref", `expected answer-cross-scope-ref, got ${describe(crossScopeResult)}`);
+
+  // (g) KNOWN-WRONG-KIND vs UNKNOWN — the paid defect's own reading. A `t…` token (this catalog's own,
+  //     printed) in an evidence slot is a KIND MISMATCH; an ordinal that was never bound is UNKNOWN.
+  //     ⛔ The two must not collapse, and the mismatch must not be reported as 「unknown」.
+  const taskInEvidence = base();
+  taskInEvidence.tasks[0].development.evidence = [taskToken(catalog, alphaTask)];
+  const kindMismatch = decode(taskInEvidence);
+  assert.equal(kindMismatch.code, "answer-ref-kind-mismatch", `expected answer-ref-kind-mismatch, got ${describe(kindMismatch)}`);
+  const factAsEndpoint = base();
+  factAsEndpoint.relations = [{
+    kind: "precedes",
+    direction: "forward",
+    from: tokenOf(catalog, { source: target.source, factId: target.factId }),
+    to: taskToken(catalog, unit.taskIds[1]),
+    labels: [],
+    note: "a fact is not an endpoint",
+    evidence: [tokenOf(catalog, { source: target.source, factId: target.factId })],
+  }];
+  const factEndpointResult = decode(factAsEndpoint);
+  assert.equal(factEndpointResult.code, "answer-ref-kind-mismatch", `expected answer-ref-kind-mismatch for a fact endpoint, got ${describe(factEndpointResult)}`);
+  const invented = base();
+  invented.tasks[0].development.evidence = [`s${catalog.tag}-97`];
+  const inventedResult = decode(invented);
+  assert.equal(inventedResult.code, "answer-unknown-ref", `expected answer-unknown-ref, got ${describe(inventedResult)}`);
+  assert.notEqual(kindMismatch.code, inventedResult.code, "a KNOWN wrong-kind token and an UNBOUND id collapsed into one reading");
+
+  // (h) a reference that carries BOTH citations is refused rather than resolved by picking a side.
+  const mixed = renderLegacyUnit(corpus, unit, digest);
+  mixed.tasks[0].development.evidence = [{
+    taskId: alphaTask,
+    section: sectionOf(corpus, alphaTask, "Proposal") && "Proposal",
+    excerptHash: sectionOf(corpus, alphaTask, "Proposal").excerptHash,
+    source: target.source,
+    factId: target.factId,
+    rawHash: target.rawHash,
+  }];
+  const mixedResult = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: JSON.stringify(mixed) });
+  assert.equal(mixedResult.code, "answer-shape-invalid", `expected answer-shape-invalid for a two-kind reference, got ${describe(mixedResult)}`);
+
+  // SIX distinct codes for six distinct defects.
+  const codes = [wrongTaskResult.code, unprintedResult.code, foreignResult.code, corruptedResult.code, reassignedResult.code, crossScopeResult.code, kindMismatch.code];
+  assert.equal(new Set(codes).size, codes.length, `two fact defects shared one code: ${JSON.stringify(codes)}`);
+});
+
+// ══ 14. FACT-SYNTHESIS + RELATION SIDES ═════════════════════════════════════════════════════
+test("14 FACT-SYNTHESIS: the global pass cites facts, and a relation's two sides cannot be satisfied by one citation", () => {
+  const workspace = makeWorkspace("fact-synth");
+  const snapshot = freezeBound(workspace);
+  const corpus = corpusOf(snapshot);
+  const units = unitsOf(corpus);
+  const synthCatalog = CA.synthesisCatalogOf(corpus, "synth-run");
+  const synthPrompt = CA.compactSynthesisPrompt({ corpus, inputHash: "synth-run", units: units.map((unit) => ({ unitId: unit.unitId, taskIds: [...unit.taskIds], answer: null })) });
+  const digest = headerOf(synthPrompt).corpusDigest;
+  // the synthesis prompt prints the fact material AND its tokens
+  const printed = headerOf(synthPrompt).facts.families.flatMap((family) => family.facts.map((fact) => `${family.source}:${fact.factId}`));
+  assert.ok(printed.length > 0, "the synthesis prompt printed no fact material");
+
+  // The ONE fact that declares several tasks (a commit whose message names two task files): it is
+  // what makes 「one citation covering both sides」 a real case rather than a constructed one.
+  const multi = factsOf(corpus).filter((fact) => fact.taskIds.length >= 2).sort((left, right) => (left.taskIds.length > right.taskIds.length ? -1 : 1))[0];
+  assert.ok(multi, "the fixture collected no multi-task fact");
+  const [first, second] = multi.taskIds;
+  const multiToken = tokenOf(synthCatalog, { source: multi.source, factId: multi.factId });
+  assert.ok(synthPrompt.includes(multiToken), `the synthesis prompt did not print ${multiToken}`);
+
+  const payload = renderCompactSynthesis(corpus, synthCatalog, digest, units);
+  // ── the fact-bearing positive control: one theme cites a section, one relation cites a fact
+  payload.themes[0].evidence = [tokenOf(synthCatalog, [first, "Proposal"]), multiToken];
+  const accepted = CA.decodeCompactSynthesisAnswer({ shardId: TP.TASK_SYNTHESIS_SHARD_ID, corpus, catalog: synthCatalog, units: units.map((unit) => ({ unitId: unit.unitId, taskIds: [...unit.taskIds], answer: null })), text: JSON.stringify(payload) });
+  assert.equal(isOk(accepted), true, `the fact-bearing synthesis reply did not decode: ${describe(accepted)}`);
+  const citedFacts = accepted.value.themes[0].evidence.filter((ref) => ref.locator.source !== "task");
+  assert.equal(citedFacts.length, 1);
+  assert.equal(citedFacts[0].locator.ref, multi.factId);
+  assert.equal(citedFacts[0].spans[0].rawHash, multi.rawHash);
+
+  // ── ONE multi-task fact alone is ONE citation: it covers both declared tasks but cannot BE two
+  //    sides of a spanning relation (the floor is distinct CITATIONS, not distinct tasks-in-a-fact).
+  const oneFact = JSON.parse(JSON.stringify(payload));
+  oneFact.relations = [{
+    kind: "complements",
+    direction: "bidirectional",
+    from: taskToken(synthCatalog, first),
+    to: taskToken(synthCatalog, second),
+    labels: [],
+    note: "both tasks are named by one commit",
+    evidence: [multiToken],
+  }];
+  const oneFactResult = CA.decodeCompactSynthesisAnswer({ shardId: TP.TASK_SYNTHESIS_SHARD_ID, corpus, catalog: synthCatalog, units: units.map((unit) => ({ unitId: unit.unitId, taskIds: [...unit.taskIds], answer: null })), text: JSON.stringify(oneFact) });
+  assert.equal(isOk(oneFactResult), false, "a relation was joined by ONE citation of a multi-task fact");
+  assert.equal(oneFactResult.code, "answer-multi-evidence-missing", `expected answer-multi-evidence-missing, got ${describe(oneFactResult)}`);
+
+  // ── …and a second DISTINCT citation makes it a real two-sided relation.
+  const twoSides = JSON.parse(JSON.stringify(payload));
+  twoSides.relations = [{
+    kind: "complements",
+    direction: "bidirectional",
+    from: taskToken(synthCatalog, first),
+    to: taskToken(synthCatalog, second),
+    labels: [],
+    note: "the commit names both tasks, and the second side is cited again from its own span",
+    evidence: [multiToken, tokenOf(synthCatalog, [second, "Proposal"])],
+  }];
+  const twoSidesResult = CA.decodeCompactSynthesisAnswer({ shardId: TP.TASK_SYNTHESIS_SHARD_ID, corpus, catalog: synthCatalog, units: units.map((unit) => ({ unitId: unit.unitId, taskIds: [...unit.taskIds], answer: null })), text: JSON.stringify(twoSides) });
+  assert.equal(isOk(twoSidesResult), true, `a relation with two distinct citations did not decode: ${describe(twoSidesResult)}`);
+
+  // ── a relation whose SECOND citation does not name the requested side is refused by name — and ⛔
+  //    not for its count: there ARE two distinct citations, but only one side is covered.
+  const unrelatedTask = corpus.tasks.map((task) => task.taskId).find((taskId) => !multi.taskIds.includes(taskId));
+  assert.ok(unrelatedTask, "the fixture has no task outside the multi-task fact");
+  const unrelatedFact = factFor(corpus, unrelatedTask);
+  const wrongSide = JSON.parse(JSON.stringify(payload));
+  wrongSide.relations = [{
+    kind: "complements",
+    direction: "bidirectional",
+    from: taskToken(synthCatalog, first),
+    to: taskToken(synthCatalog, second),
+    labels: [],
+    note: "the first side is cited twice and the second side is not cited at all",
+    evidence: [tokenOf(synthCatalog, [first, "Proposal"]), tokenOf(synthCatalog, { source: unrelatedFact.source, factId: unrelatedFact.factId })],
+  }];
+  const wrongSideResult = CA.decodeCompactSynthesisAnswer({ shardId: TP.TASK_SYNTHESIS_SHARD_ID, corpus, catalog: synthCatalog, units: units.map((unit) => ({ unitId: unit.unitId, taskIds: [...unit.taskIds], answer: null })), text: JSON.stringify(wrongSide) });
+  assert.equal(isOk(wrongSideResult), false, "a relation missing one side's citation was accepted");
+  assert.equal(wrongSideResult.code, "answer-multi-evidence-missing", `expected answer-multi-evidence-missing, got ${describe(wrongSideResult)}`);
+});
+
+// ══ 15. PAID-REPLAY ═════════════════════════════════════════════════════════════════════════
+// The UNCHANGED paid pilot reply. ⛔ Not regenerated, not edited, no model call: an offline REPLAY of
+// the original bytes against the repaired decoder — and ⛔ not a pilot pass either way.
+test("15 PAID-REPLAY: the unchanged paid reply now decodes, and the recorded original refusal stays recorded", () => {
+  const paid = FIXTURE.paidReplay;
+  assert.equal(paid.rawTextSha256, "e53c3e91c112d8713f291a2a1bc354d174850e73d8a2d328f7d8308825a1e947", "the fixture no longer records the paid reply's own hash");
+  assert.equal(paid.originalRefusal.code, "answer-unknown-ref", "the fixture no longer records the ORIGINAL refusal");
+  assert.equal(paid.citedToken, "f497486-19");
+  // The refusal this task repairs said a KNOWN fact token was an unknown evidence token. That exact
+  // sentence must remain recorded (the paid run is history, ⛔ not a defect to edit away).
+  assert.match(paid.originalRefusal.reason, /binds a fact, but an evidence token \(`s…`\) is required here/);
+
+  const readable = (file) => {
+    try {
+      return fs.statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  };
+  if (!readable(paid.snapshotFile) || !readable(paid.replyFile)) {
+    // NOT-EVALUATED (硬规则 3b): the paid originals are not on this host, so the replay did not run.
+    // ⛔ It is NOT reported as 「replayed successfully」 and it is NOT a failure of the repair.
+    assert.equal(paid.required, false, "the fixture says the paid replay is required, but its files are absent");
+    return;
+  }
+  const record = JSON.parse(fs.readFileSync(paid.replyFile, "utf8"));
+  const rawText = record.rawText;
+  assert.equal(crypto.createHash("sha256").update(rawText, "utf8").digest("hex"), paid.rawTextSha256, "the paid reply's bytes MOVED — the original was altered");
+  assert.equal(record.rawHash, paid.rawTextSha256);
+  assert.equal(record.runId, paid.runId);
+  assert.deepEqual(record.refusal, { code: paid.originalRefusal.code, subject: paid.originalRefusal.subject, reason: paid.originalRefusal.reason }, "the recorded refusal was altered");
+
+  const snapshot = JSON.parse(fs.readFileSync(paid.snapshotFile, "utf8"));
+  const corpus = TP.buildTaskCorpus(snapshot, { basis: "observed", precision: "second", at: snapshot.frozenAt, interval: null });
+  const unit = TP.planTaskUnits(corpus.tasks.map((task) => task.taskId)).find((candidate) => candidate.shardId === paid.unitShardId);
+  assert.ok(unit, "the paid reply's unit could not be re-derived from the paid snapshot");
+  const catalog = CA.unitCatalogOf(corpus, unit, paid.inputHash);
+  assert.equal(catalog.digest, paid.catalogDigest, "the catalog digest moved — the replay is not against the catalog the reply answered");
+  const prompt = CA.compactUnitPrompt({ corpus, unit, inputHash: paid.inputHash });
+  assert.ok(prompt.includes(paid.citedToken), "the repaired prompt no longer prints the token the paid reply cited");
+  assert.equal(crypto.createHash("sha256").update(prompt, "utf8").digest("hex"), paid.repairedPromptHash, "the repaired prompt bytes moved (re-record the intent, do not edit the paid reply)");
+
+  const replayed = CA.decodeCompactUnitAnswer({ shardId: paid.unitShardId, unit, corpus, catalog, text: rawText });
+  assert.equal(isOk(replayed), true, `the unchanged paid reply still does not decode: ${describe(replayed)}`);
+  const factCited = replayed.value.tasks
+    .flatMap((task) => [...task.development.evidence, ...task.openItems.flatMap((item) => item.evidence)])
+    .filter((ref) => ref.locator.source !== "task");
+  assert.ok(factCited.length > 0, "the paid reply decoded but cites no fact — the repair is not what made it pass");
+  // …and the citation the paid reply actually made is the fact the CATALOG bound for that token
+  // (⛔ the test does not assume which family/ordinal the paid token named: the catalog says).
+  const paidEntry = catalog.facts.find((entry) => entry.ref === paid.citedToken);
+  assert.ok(paidEntry, `the repaired catalog does not bind the paid reply's token ${paid.citedToken}`);
+  assert.ok(
+    factCited.some((ref) => ref.locator.source === paidEntry.source && ref.locator.ref === paidEntry.factId),
+    `the paid reply's fact citation ${paid.citedToken} did not resolve to ${paidEntry.source}:${paidEntry.factId} (got ${JSON.stringify(factCited.map((ref) => `${ref.locator.source}:${ref.locator.ref}`))})`,
+  );
+  for (const ref of factCited) {
+    assert.equal(crypto.createHash("sha256").update(ref.spans[0].excerpt, "utf8").digest("hex"), ref.spans[0].rawHash, "a paid citation's bytes do not hash to its rawHash");
+  }
+  // A REPLAY is not a model invocation.
+  assert.equal(replayed.value.tasks.length > 0, true);
 });

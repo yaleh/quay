@@ -11,7 +11,11 @@
         "id": "compact-alpha",
         "title": "freeze the corpus once and keep per-field authority",
         "status": "done",
-        "labels": ["gap", "domain-history", "compact"],
+        "labels": [
+          "gap",
+          "domain-history",
+          "compact"
+        ],
         "dependsOn": [],
         "goalAc": "AC-1104",
         "body": "## Proposal\ncompact-alpha freezes one corpus and states which authority each field carries, so a later reader never has to re-derive authority from prose.\n\n## Plan\nThe freeze is one pass over the approved artifact; a second freeze of unchanged content is a different DOCUMENT.\n\n## RHF 边界\ncompact-alpha stops at the corpus boundary: it does not read the store, and it does not publish a report.\n\n## Acceptance Criteria\n- [x] the corpus is frozen once and its authority is stated per field.\n\n## Definition of Done\n- [x] the frozen artifact re-derives from its own bytes.\n"
@@ -20,8 +24,14 @@
         "id": "compact-beta",
         "title": "assemble the report from the frozen readings only",
         "status": "done",
-        "labels": ["gap", "domain-history", "report"],
-        "dependsOn": ["compact-alpha"],
+        "labels": [
+          "gap",
+          "domain-history",
+          "report"
+        ],
+        "dependsOn": [
+          "compact-alpha"
+        ],
         "goalAc": "AC-1104",
         "body": "## Proposal\ncompact-beta assembles the published document from the frozen readings and from nothing else, so a later edit to the store cannot change a published report.\n\n## Plan\nAssembly is a deterministic reduce over the validated shard answers.\n\n## Rhf 边界\ncompact-beta stops at the report boundary: it publishes, and it never re-collects.\n\n## Acceptance Criteria\n- [x] the document is assembled only from validated shard answers.\n\n## Definition of Done\n- [x] a published report is unchanged by a later store edit.\n"
       },
@@ -29,8 +39,14 @@
         "id": "compact-gamma",
         "title": "carry the frozen fact families into the artifact",
         "status": "ready",
-        "labels": ["gap", "facts", "compact"],
-        "dependsOn": ["compact-beta"],
+        "labels": [
+          "gap",
+          "facts",
+          "compact"
+        ],
+        "dependsOn": [
+          "compact-beta"
+        ],
         "goalAc": "AC-1104",
         "body": "## Proposal\ncompact-gamma carries every collected fact family into the frozen artifact with its own state and exact record count.\n\n## Plan\nThe facts bundle is frozen with the corpus, so a report and its facts are one object.\n\n## Acceptance Criteria\n- [ ] every collected family is present with its exact count.\n\n## Definition of Done\n- [ ] an uncollected family has no count at all.\n"
       },
@@ -38,11 +54,163 @@
         "id": "compact-delta",
         "title": "document the answer contract for consumers",
         "status": "todo",
-        "labels": ["docs", "compact"],
-        "dependsOn": ["compact-alpha"],
+        "labels": [
+          "docs",
+          "compact"
+        ],
+        "dependsOn": [
+          "compact-alpha"
+        ],
         "goalAc": "AC-1104",
         "body": "## Proposal\ncompact-delta writes down the answer contract so a consumer can tell what a citation is and what it is not.\n\n## Plan\nThe document names the short-token protocol and the four reference refusals.\n\n## Acceptance Criteria\n- [ ] the document names the protocol and the four refusals.\n\n## Definition of Done\n- [ ] a reader can decide from the document alone whether a citation is well formed.\n"
       }
     ]
+  },
+  "facts": {
+    "note": "REAL COLLECTOR-BACKED carriers: every entry below is written to an isolated temp workspace and READ BY THE SHIPPING COLLECTORS (goals/, .quay/gate-events.jsonl, .quay/task-status-events.jsonl, .quay/worker-outcome.jsonl and a real git repository) — ⛔ nothing here is a hand-built fact bundle. The corpus facts of a run are whatever `collectDomainFacts` reads from these carriers, so a fact id, its rawHash and its OWN declared task association are produced by the same code a production run uses.",
+    "observedThrough": "2026-12-30T23:59:00.000Z",
+    "goals": [
+      {
+        "id": "GOAL-932",
+        "title": "cite the frozen facts end to end",
+        "status": "active",
+        "kind": "goal"
+      },
+      {
+        "id": "AC-1104",
+        "title": "the compact answer contract cites facts as well as spans",
+        "status": "active",
+        "kind": "criterion",
+        "goal": "GOAL-932",
+        "criterion": "node scripts/analysis/domain-history-compact-answer.mjs --check"
+      }
+    ],
+    "gateEvents": [
+      {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "itemId": "compact-alpha",
+        "gate": "acceptance",
+        "verdict": "pass",
+        "at": "2026-12-30T09:00:00.000Z",
+        "reason": null
+      },
+      {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "itemId": "compact-beta",
+        "gate": "acceptance",
+        "verdict": "fail",
+        "at": "2026-12-30T09:30:00.000Z",
+        "reason": "the frozen heading was retyped"
+      }
+    ],
+    "lifecycle": [
+      {
+        "taskId": "compact-gamma",
+        "from": "todo",
+        "to": "ready",
+        "kind": "promote",
+        "at": "2026-12-30T10:00:00.000Z"
+      }
+    ],
+    "attempts": [
+      {
+        "ts": "2026-12-30T10:21:00.000Z",
+        "task": "compact-gamma",
+        "selector_reason": "the facts boundary is unread",
+        "exit_code": 1,
+        "signal": null,
+        "wall_clock_ms": 600000,
+        "final_state": "exited-not-landed",
+        "failure_reason": "the scoped gate was red",
+        "started_at": "2026-12-30T10:10:00.000Z",
+        "ended_at": "2026-12-30T10:20:00.000Z",
+        "worker_pid": 4242,
+        "run_id": "wk-compact-1",
+        "in_flight_count": 1,
+        "timed_out": false,
+        "session_id": "cccccccc-3333-4333-8333-cccccccccccc",
+        "mechanical_fan_in": {
+          "outcome": "red",
+          "step": "scoped-gate",
+          "reason": "scoped gate red",
+          "landedSha": null
+        },
+        "dispatched_at": "2026-12-30T10:10:00.000Z",
+        "worker_exited_at": "2026-12-30T10:20:00.000Z",
+        "fanin_ended_at": "2026-12-30T10:21:00.000Z",
+        "lock_acquired_at": "2026-12-30T10:20:30.000Z",
+        "suite_started_at": null,
+        "suite_ended_at": null
+      },
+      {
+        "ts": "2026-12-30T10:41:00.000Z",
+        "task": "compact-delta",
+        "selector_reason": "the contract document",
+        "exit_code": 0,
+        "signal": null,
+        "wall_clock_ms": 600000,
+        "final_state": "completed",
+        "failure_reason": null,
+        "started_at": "2026-12-30T10:30:00.000Z",
+        "ended_at": "2026-12-30T10:40:00.000Z",
+        "worker_pid": 4343,
+        "run_id": "wk-compact-1",
+        "in_flight_count": 1,
+        "timed_out": false,
+        "session_id": "dddddddd-4444-4444-8444-dddddddddddd",
+        "mechanical_fan_in": {
+          "outcome": "landed",
+          "step": null,
+          "reason": null,
+          "landedSha": "abc1234"
+        },
+        "dispatched_at": "2026-12-30T10:30:00.000Z",
+        "worker_exited_at": "2026-12-30T10:40:00.000Z",
+        "fanin_ended_at": "2026-12-30T10:41:00.000Z",
+        "lock_acquired_at": "2026-12-30T10:40:30.000Z",
+        "suite_started_at": "2026-12-30T10:40:30.000Z",
+        "suite_ended_at": "2026-12-30T10:40:50.000Z"
+      }
+    ],
+    "commits": [
+      {
+        "file": "alpha.txt",
+        "content": "alpha\n",
+        "at": "2026-12-30T08:00:00.000Z",
+        "message": "docs: describe the freeze for tasks/compact-alpha.md"
+      },
+      {
+        "file": "edge.txt",
+        "content": "edge\n",
+        "at": "2026-12-30T08:10:00.000Z",
+        "message": "docs: name the facts boundary of tasks/compact-beta.md and tasks/compact-gamma.md",
+        "note": "ONE commit that names TWO task files — the multi-task fact. The two tasks sit in DIFFERENT units, which is what makes 「one citation for both sides」 a real adversarial case (a single citation is one citation, whatever its declared association)."
+      }
+    ],
+    "attemptsNote": "RAW CARRIER ROWS (`.quay/worker-outcome.jsonl`, one JSON object per line) — written verbatim, parsed by the shipping `parseWorkerOutcomeRecordLine`, so the attempt fact ids/rawHash come from the collector and not from this file."
+  },
+  "paidReplay": {
+    "note": "The PAID pilot reply this task repairs. ⛔ Not regenerated, not edited, and not a pilot pass: the offline replay below is labelled a REPLAY wherever it is reported. The files are the original project's own recorded bytes; `required:false` means a machine that does not hold them reports the replay arm NOT-EVALUATED rather than pretending it ran (硬规则 3b).",
+    "required": false,
+    "runId": "rep-20261230T234925Z-84fc45",
+    "campaign": "plantuml-js",
+    "root": "/home/yale/work/plantuml-js",
+    "evidenceDoc": "/data/home/yale/work/quay-worktrees/gap-domain-history-compact-answer-pilot/docs/evidence/domain-history-compact-pilot.json",
+    "snapshotFile": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/snapshot.json",
+    "replyFile": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261230T234925Z-84fc45/analyzer-attempts/task_units_u000-7ce1947e031a--e2-a1.json",
+    "shardId": "task:units:u000-7ce1947e031a",
+    "inputHash": "3768faec23f09ac42d195e2cad4806dc656b497ea98c47edd27b4c488bda77ab",
+    "rawTextSha256": "e53c3e91c112d8713f291a2a1bc354d174850e73d8a2d328f7d8308825a1e947",
+    "rawChars": 5380,
+    "repairedPromptHash": "3e71fba9afa807ae96f22ffdbfc7052895a24d6874a886e31661e1e7a7440628",
+    "originalPromptHash": "cb61d723b3f428a180c2428582f4f80ebf548b945b85b70174a5e55de125624c",
+    "catalogDigest": "0a86222e2d43c827018c3c9ef2da41386a3dc6bb27c28c4558243c3d6e29324e",
+    "citedToken": "f497486-19",
+    "originalRefusal": {
+      "code": "answer-unknown-ref",
+      "subject": "unit.tasks[0].development.evidence[3]",
+      "reason": "reference \"f497486-19\" binds a fact, but an evidence token (`s…`) is required here"
+    },
+    "unitShardId": "task:units:u000-7ce1947e031a"
   }
 }
