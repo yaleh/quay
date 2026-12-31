@@ -523,6 +523,36 @@ test("4b2 ARM FORM at the AC's own budget: retries:1 pays exactly two asks", asy
   assert.match(String(result.error), /answer-malformed-json/, `the failure is not the shard's own code: ${result.error}`);
 });
 
+// ══ 4b3. ARM SHAPE-INVALID: A FIELD OF THE WRONG SHAPE GETS THE NOTE, NOT A BLIND RE-ASK ════════
+
+test("4b3 ARM SHAPE-INVALID: a mistyped field is REPAIRED with the note, ⛔ not blindly re-asked", async () => {
+  const ws = makeWorkspace("shape-invalid");
+  const snapshot = freezeBound(ws);
+  const plan = acceptedPlanOf(adapterOf(snapshot), snapshot);
+  const prepared = prepareRun(ws, snapshot, plan, 1);
+  const synthesisShardId = TP.TASK_SYNTHESIS_SHARD_ID;
+
+  const call = callerFor({
+    mutate: ({ header }) => {
+      if (header.pass !== "task-synthesis") return null;
+      // PROSE where the contract declares an array of citations — the exact defect measured on
+      // wesep's `u009` (28,542 tokens, twice, byte-identical, both refused `answer-shape-invalid`).
+      const reply = synthesisReply(header);
+      reply.themes[0].evidence = "the witness section supports this cluster";
+      return JSON.stringify(reply);
+    },
+  });
+  const result = await execute(ws, prepared, snapshot, call.call);
+
+  const here = shardCalls(call.calls, synthesisShardId);
+  assert.equal(here.length, 2, `retries:1 must buy exactly two asks, found ${here.length}`);
+  assert.notEqual(here[1].prompt, here[0].prompt, "the second ask must be the REPAIR (it carries a note), ⛔ never a byte-identical re-ask");
+  assert.match(notePartOf(here[1].prompt), /answer-shape-invalid/, "the note does not name the refusal it answers");
+  const ledger = result.run.modelCalls.filter((record) => record.callId === synthesisShardId);
+  assert.deepEqual(ledger.map((record) => record.terminal), ["answer-shape-invalid", "answer-shape-invalid"]);
+  assert.equal(ledger[1].repair?.refusal?.code, "answer-shape-invalid", "the repaired attempt carries no lineage");
+});
+
 // ══ 4c. ARM FIDELITY: A DRIFTED RELATION IS REPAIRED FROM THE UNIT'S OWN PRINTED ANSWER ═════════
 
 /** The relation ONE unit records, in the compact wire shape (`from`/`to` = task tokens, `evidence`
@@ -620,9 +650,9 @@ test("4c ARM FIDELITY: a drifted relation is repaired — attempt 2 copies the u
   assert.equal(result.run.phase, "succeeded", `the repaired run did not publish: ${result.error ?? ""}`);
 });
 
-// ══ 5. THE TABLE: EXACTLY EIGHT REPAIRABLE CODES, EACH WITH ITS OWN NOTE KIND, ELSE FAIL CLOSED ══
+// ══ 5. THE TABLE: EXACTLY NINE REPAIRABLE CODES, EACH WITH ITS OWN NOTE KIND, ELSE FAIL CLOSED ══
 
-test("5 the refusal families are ONE table: eight repairable codes, each with a note kind", () => {
+test("5 the refusal families are ONE table: nine repairable codes, each with a note kind", () => {
   const expected = [
     "answer-unknown-ref",
     "answer-foreign-ref",
@@ -630,6 +660,10 @@ test("5 the refusal families are ONE table: eight repairable codes, each with a 
     "answer-fact-unbound-task",
     "answer-malformed-json",
     "answer-not-an-object",
+    // task gap-domain-history-form-refusals-get-the-repair-note: a FIELD of the wrong shape is the
+    // same class as bytes of the wrong shape — the declared shape is what the note states, and a
+    // naked blind re-ask reproduced wesep's `u009` answer byte for byte (28,542 tokens, twice).
+    "answer-shape-invalid",
     "answer-relation-drift",
     "answer-omitted-relation",
   ].sort();
