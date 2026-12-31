@@ -64,6 +64,8 @@ import { codeOnlyText, lineOf } from "../scripts/source-text-lib.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = path.resolve(__dirname, "..", "scripts");
+/** The repo root — the Core-side arm of the `parseCli` family lives under `packages/`, not `plugin/`. */
+const REPO_ROOT = path.resolve(__dirname, "..", "..");
 
 /** The canonical owner of the parser — the ONE file allowed to implement it. */
 const BASE = "gate-script-base.ts";
@@ -134,6 +136,15 @@ const PRELUDE_CALL = /\bparseProbeArgs\s*\(/;
 const SHARED_IMPORT = /from\s*["']\.\/gate-script-base\.ts["']/;
 /** A module-level parser declaration — `function parseArgs(...)` or `const parseArgs = (...)`. */
 const PARSER_DECLARATION = /^(?:export\s+)?(?:function|const|let|var)\s+parseArgs\b/m;
+/** The SAME predicate for the `parseCli` family (finding `parsecli-nine-divergent`): the nine
+ *  carriers that hand-rolled a CLI scanner under that name. Kept as its own literal so a rename in
+ *  one family cannot silently widen the other. */
+const PARSE_CLI_DECLARATION = /^(?:export\s+)?(?:function|const|let|var)\s+parseCli\b/m;
+/** The Core-side delegation arm: `parseFlags` (whose ONE definition is the zero-import kernel leaf
+ *  `kernel/argv-flags.ts`, re-exported by `cli/flags.ts`) is the ONE argv parser of the layer BELOW
+ *  the plugin, which a `packages/**` module must use instead of reaching into the plugin's
+ *  (`packages/** → plugin/**` edges are ratcheted at zero by import-graph-check.ts). */
+const CORE_PARSER_CALL = /\bparseFlags\s*\(/;
 
 function readCarrier(name) {
   return fs.readFileSync(path.join(SCRIPTS, name), "utf8");
@@ -152,7 +163,13 @@ function reads(source) {
  *  deliberately generous — a false NEGATIVE here would hide a hand-rolled loop, so the window errs
  *  wide rather than narrow. */
 function declarationBody(source) {
-  const m = PARSER_DECLARATION.exec(source);
+  return declarationBodyOf(source, "parseArgs");
+}
+
+/** `declarationBody` for ANY module-level declaration name — the `parseCli` family below needs the
+ *  same window without adding a second implementation of it. */
+function declarationBodyOf(source, name) {
+  const m = new RegExp(`^(?:export\\s+)?(?:function|const|let|var)\\s+${name}\\b`, "m").exec(source);
   if (!m) return null;
   const start = m.index;
   const rest = source.slice(start);
@@ -599,6 +616,131 @@ test("routine-round CLI: a private `--no-run` flag spec reds — the skeleton is
 }`;
   assert.equal(ROUTINE_CLI_PRIVATE_SPEC.test(preExtraction), true, "the private spec predicate must MATCH the removed shape");
   assert.equal(ROUTINE_CLI_DELEGATED.test(preExtraction), false, "the removed shape must read as NOT delegating");
+});
+
+// ── the `parseCli` family: nine flag scanners, ONE shared parser per layer ─────────────────────────
+// Finding `parsecli-nine-divergent` (routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1798717507069`, verdict `divergent-implementation`): nine modules carried a
+// private `parseCli` each, split across FOUR error conventions (`{error}` / `null` / `{ok:false}` /
+// throw), THREE help conventions (inline `process.exit(0)` / `help:true` / `null`) and TWO argv index
+// bases (`i=0` over a pre-sliced argv vs `i=2` over the whole `process.argv`) — all of it re-deriving
+// what the shared parser already offers (`errors:"return"`, `help:"return"`, `type:"string[]"`).
+//
+// WHAT IS PINNED — the same property as the `parseArgs` ratchet above, one family over: EVERY carrier
+// names a flag TABLE and delegates the tokens to a shared parser, and NONE compares a token against a
+// `--` literal. The two ARM FIELDS are different because the layers are:
+//   · eight live in plugin/scripts ⇒ `./gate-script-base.ts parseArgs` (the spec-driven parser);
+//   · one lives in Core (`packages/quay/src/semantic/graph/graph-projection.ts`) ⇒ `parseFlags`, whose
+//     ONE definition now sits in the zero-import kernel leaf `packages/quay/src/kernel/argv-flags.ts`
+//     (imported from there; `cli/flags.ts` re-exports the SAME function object). Core is the layer
+//     BELOW the plugin: `plugin/scripts/import-graph-check.ts` ratchets `packages/** → plugin/**` edges
+//     at ZERO, so reaching the plugin's parser from Core is exactly the reverse edge that check
+//     forbids. ⛔ The Core import must stay pointed at the KERNEL leaf: routing it through
+//     `cli/flags.ts` closes the `semantic/graph → cli → … → semantic/graph` directory cycle that
+//     `packages/quay/test/directory-cycle.test.mjs` arm 1 reds on (its whitelist is paid at `[]`).
+const PARSECLI_CARRIERS = [
+  { file: "carrier-retention.ts", arm: "gate-script-base" },
+  { file: "checker-mutation-check.ts", arm: "gate-script-base" },
+  { file: "dev-stats-collect.ts", arm: "gate-script-base" },
+  { file: "dispatch-gap-profile.ts", arm: "gate-script-base" },
+  { file: "execution-throughput-profile.ts", arm: "gate-script-base" },
+  { file: "fan-in-push-lag-check.ts", arm: "gate-script-base" },
+  { file: "release-model-check.ts", arm: "gate-script-base" },
+  { file: "suite-round-memory-projection-check.ts", arm: "gate-script-base" },
+  { file: "packages/quay/src/semantic/graph/graph-projection.ts", arm: "core-flags" },
+];
+
+test("the parseCli predicate can take BOTH values — retired scanner vs adopted adapter (硬规则 2)", () => {
+  // The shape the finding counted (dev-stats-collect's retired loop, verbatim in miniature).
+  const retired = `function parseCli(argv: string[]): Cli {
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--help" || a === "-h") { process.stdout.write(USAGE); process.exit(0); }
+    else if (a === "--json") json = true;
+    else if (a === "--root") root = argv[++i] ?? "";
+    else throw new Error(\`unknown argument: \${a}\`);
+  }
+  return { root, json };
+}`;
+  // What replaced it: a TABLE handed to the shared parser, and no token comparison left.
+  const adopted = `function parseCli(argv: string[]): Cli {
+  const parsed = baseParseArgs(["node", "x", ...argv], {
+    minArgs: 0, usage: USAGE, help: "return", errors: "return", unknown: "reject",
+    flags: { json: { type: "boolean" }, root: { type: "string" } },
+  });
+  return { root: parsed.flags.root, json: parsed.flags.json === true };
+}`;
+  assert.equal(HANDROLLED_TOKEN_COMPARISON.test(retired), true, "the retired loop must read as hand-rolled");
+  assert.equal(DELEGATED_CALL.test(retired), false, "the retired loop must NOT read as delegating");
+  assert.equal(HANDROLLED_TOKEN_COMPARISON.test(adopted), false, "the adapter must NOT read as hand-rolled");
+  assert.equal(DELEGATED_CALL.test(adopted), true, "the adapter must read as delegating");
+  // The same distinction must hold for the Core arm, which delegates to `parseFlags` instead.
+  const coreAdopted = `function parseCli(argv) {
+  const { flags, positional, unknownFlags } = parseFlags(argv, { allowedFlags: ALLOWED });
+  if (unknownFlags.length) return { ok: false, reason: "unknown" };
+  return { ok: true, options: flags };
+}`;
+  assert.equal(CORE_PARSER_CALL.test(coreAdopted), true, "the Core adapter must read as delegating to parseFlags");
+  assert.equal(HANDROLLED_TOKEN_COMPARISON.test(coreAdopted), false, "and must not read as hand-rolled");
+  assert.equal(CORE_PARSER_CALL.test(retired), false, "the retired loop must not match the Core arm either");
+});
+
+for (const { file, arm } of PARSECLI_CARRIERS) {
+  test(`${file} — parses through the shared parser of its layer, with no private token loop`, () => {
+    const abs = file.startsWith("packages/") ? path.join(REPO_ROOT, file) : path.join(SCRIPTS, file);
+    const src = fs.readFileSync(abs, "utf8");
+    const body = declarationBodyOf(src, "parseCli");
+    assert.ok(body !== null, `${file} must still declare parseCli (an adapter, not a deletion)`);
+    assert.equal(
+      HANDROLLED_TOKEN_COMPARISON.test(src),
+      false,
+      `${file} must not compare a token against a "--" literal anywhere — that is the loop this finding closed`,
+    );
+    if (arm === "gate-script-base") {
+      assert.match(src, SHARED_IMPORT, `${file} must import its parser from ./gate-script-base.ts`);
+      assert.match(body, DELEGATED_CALL, `${file}'s parseCli must CALL the shared parser`);
+    } else {
+      assert.match(
+        src,
+        /from\s*["']\.\.\/\.\.\/kernel\/argv-flags\.ts["']/,
+        `${file} must import parseFlags from the zero-import kernel leaf (the ONE parser home a Core module may import)`,
+      );
+      // The negative half (硬规则 2's other direction): `cli/flags.ts` re-exports the SAME function and
+      // is the tempting import — and it is the one that closes a directory cycle under
+      // `packages/quay/src` (`semantic/graph → cli → … → semantic/graph`), which
+      // `packages/quay/test/directory-cycle.test.mjs` arm 1 reds on.
+      assert.doesNotMatch(
+        src,
+        /from\s*["']\.\.\/\.\.\/cli\/flags\.ts["']/,
+        `${file} must NOT import cli/flags.ts — that semantic/graph → cli edge re-closes a directory cycle`,
+      );
+      assert.match(body, CORE_PARSER_CALL, `${file}'s parseCli must CALL parseFlags`);
+    }
+  });
+}
+
+test("no module-level parseCli in plugin/scripts hand-rolls a token loop (family-wide)", () => {
+  const names = fs.readdirSync(SCRIPTS).filter((f) => f.endsWith(".ts")).sort();
+  const offenders = [];
+  let seen = 0;
+  for (const name of names) {
+    const src = fs.readFileSync(path.join(SCRIPTS, name), "utf8");
+    const body = declarationBodyOf(src, "parseCli");
+    if (body === null) continue;
+    seen++;
+    if (!DELEGATED_CALL.test(body)) offenders.push(name);
+  }
+  // The scan must be able to SEE the family — a broken declaration regex would make this vacuous and
+  // 「没扫到」 would wear the shape of 「都合格」 (硬规则 3b / 4).
+  assert.ok(seen >= 8, `expected plugin/scripts to hold the parseCli adapters, saw ${seen}`);
+  assert.deepEqual(offenders, [], `these modules declare parseCli without calling the shared parser: ${offenders.join(", ")}`);
+  // Negative control: the removed shape, run through the SAME window helper.
+  const retired = `function parseCli(argv) {
+  for (const a of argv) if (a === "--json") json = true;
+  return { json };
+}`;
+  assert.equal(declarationBodyOf(retired, "parseCli") !== null, true, "the declaration must be found at all");
+  assert.equal(DELEGATED_CALL.test(declarationBodyOf(retired, "parseCli")), false, "a hand-rolled parseCli must read as NOT delegating");
 });
 
 // Exported so a task's acceptance run can call the predicate DIRECTLY (one arm per call), instead of

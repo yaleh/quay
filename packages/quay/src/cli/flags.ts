@@ -22,26 +22,25 @@ import fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import { Buffer } from "node:buffer";
 
-// CliFlags — the dynamic flag bag produced by parseFlags/parseVerbless.
-// Flag values are strings (--key value), booleans (a bare --key), or arrays of
-// strings (repeated flags, e.g. --label A --label B). The object is keyed
-// arbitrarily by whichever flags a command surface declares, so it is typed as
-// a loose `any`-valued record — restoring the dynamic-shape behavior of the
-// pre-migration bin/quay.ts dispatch (gap-cli-import-command-migration-into-src
-// dropped the type; the handlers read verb-specific fields like gate/file/json/
-// provider/root directly off it).
-export type CliFlags = Record<string, any>;
+// The argv bag parser (`parseFlags`) and its bag type (`CliFlags`) live in the ZERO-import kernel leaf
+// `../kernel/argv-flags.ts` — read that file's header for WHY. Short version (finding
+// `parsecli-nine-divergent`): Core's `semantic/graph/graph-projection.ts` needs this SAME parser, and
+// importing it from THIS module added the edge `semantic/graph → cli`, which closed a
+// fourteen-directory cycle under `packages/quay/src` (`packages/quay/test/directory-cycle.test.mjs`
+// arm 1, a paid shrink-only ratchet at `[]`).
+//
+// Re-exported here so every existing importer keeps working unchanged — bin/quay.ts imports
+// `parseFlags` eagerly for its pre-dispatch plumbing and cli/shared.ts re-exports from this module.
+// This is the same shim pattern `relativeTimeCli` / `stripHeadings` at the bottom of this file already
+// use, and the kernel leaf has no imports at all, so this module's LIGHT property (no provider graph,
+// no per-spawn floor) is unchanged.
+import { parseFlags, type CliFlags, type ParseFlagsOptions } from "../kernel/argv-flags.ts";
+export { parseFlags };
+export type { CliFlags, ParseFlagsOptions };
 
 export function fsSyncExists(p) {
   try { fs.accessSync(p); return true; } catch { return false; }
 }
-
-// DIR-103-A (M223): known boolean flags — when a flag name is in this set,
-// parseFlags sets flags[key]=true WITHOUT consuming the next token (it stays
-// a positional / next flag). Name-scoped and safe: `--dry-run` is already a
-// pure boolean on the `init` surface (:1077) and no command anywhere takes a
-// value after it, so this changes no existing command's parse.
-const BOOLEAN_FLAGS = new Set(["dry-run"]);
 
 // CB-021 (M08-merge-recover): `--format json` is a documented alias for
 // `--json` (both flags are accepted everywhere `--json` is; see printHelp()).
@@ -103,69 +102,8 @@ export function parseIsoSince(
   };
 }
 
-/**
- * gap-native-cli-task-edit-unknown-flag-silent-success: an opt-in, DATA-driven
- * allowlist for one verb's flag surface.
- *
- * Without it `parseFlags` accepts every `--whatever` (by design — it is a
- * generic bag parser). A caller that then reads only the flags it knows turns
- * a typo (`--statuz done`) into an empty patch that still reports success:
- * output identical in shape to a real write (hard rule 3b — "could not
- * understand the input" must not share an output with "valid"). Passing
- * `allowedFlags` makes that distinguishable: `unknownFlags` is non-empty and
- * the CALLER must treat it as a usage error (exit 1, zero writes).
- *
- * The set is a Set (data), not a chain of `if (key === ...)`: adding a flag is
- * a one-line data edit, and the guard is one membership test.
- */
-export interface ParseFlagsOptions {
-  /** Flag names WITHOUT the leading `--` that the calling verb declares. */
-  allowedFlags?: ReadonlySet<string>;
-}
-
-export function parseFlags(
-  argv: string[],
-  opts: ParseFlagsOptions = {},
-): { flags: CliFlags; positional: string[]; unknownFlags: string[] } {
-  const flags = {};
-  const positional = [];
-  // First-seen order, deduped (`--statuz a --statuz b` names the flag once).
-  const unknownFlags: string[] = [];
-  const seenUnknown = new Set<string>();
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a.startsWith("--")) {
-      const key = a.slice(2);
-      if (opts.allowedFlags && !opts.allowedFlags.has(key) && !seenUnknown.has(key)) {
-        seenUnknown.add(key);
-        unknownFlags.push(key);
-      }
-      // DIR-103-A (M223): known boolean flags never consume the next token
-      if (BOOLEAN_FLAGS.has(key)) {
-        flags[key] = true;
-      } else {
-        const next = argv[i + 1];
-        if (next !== undefined && !next.startsWith("--")) {
-          // QX-016 (experiment 4, iteration 4): support repeated flags (e.g. --label A --label B).
-          // If the key already has a value, convert to array or push to existing array.
-          // This fixes CB-013 (CLI last-wins bug): previously `flags[key] = next` silently
-          // overwrote any prior value, so --label A --label B silently used only B.
-          if (flags[key] !== undefined && flags[key] !== true) {
-            flags[key] = Array.isArray(flags[key]) ? [...flags[key], next] : [flags[key], next];
-          } else {
-            flags[key] = next;
-          }
-          i++;
-        } else {
-          flags[key] = true;
-        }
-      }
-    } else {
-      positional.push(a);
-    }
-  }
-  return { flags, positional, unknownFlags };
-}
+// `ParseFlagsOptions` and `parseFlags` themselves moved to `../kernel/argv-flags.ts` (re-exported at
+// the top of this file, so nothing importing them from here changes); see that header for why.
 
 // Verb-less CLI arg ordering: the six verb-less commands (gate/gate-log/complete/
 // adjudicate/promote/retreat) take <task-id> as their first positional. The
