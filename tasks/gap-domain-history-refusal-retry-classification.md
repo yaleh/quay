@@ -116,9 +116,18 @@ transport 上的解码拒绝都盲重问。这与 `refusal-repair.ts` 头注释�
 **无版本位移动（缓存与已发布 campaign 不受影响）.** 本提交的 3 个文件里**没有**任何 prompt / codec / schema 文件（`git show --name-only a15302a8b` 实测：只有 `refusal-repair.ts`、`report-service.ts`、测试文件）。逐字读出的版本常量：`TASK_PROMPT_VERSION = "quay-domain-history-task-prompt/v4"`（legacy 契约）、`COMPACT_PROMPT_VERSION` 生成的 prompt 头为 `quay-domain-history-task-prompt/v7`（本任务见证走的就是这条 compact 契约）、`TASK_DOMAIN_CODEC_VERSION = "quay-domain-history-task-codec/v2"`、unit/synthesis answer schema 均 `v1` —— 全部未被本 diff 触碰，因此已缓存 shard 与已发布 pilot campaign 仍有效。（注：`TASK_PROMPT_VERSION` 是 **v4**、compact 那条才是 **v7**，两者的名字容易混，此处按实测值记录。）
 
 **ADR-007 暗轴 —— 直接读数，不是免责声明.**
-- `L_G archguard: cycles=0 maxScc=1 bridges=0 duplicates=0`（`archguard_detect_cycles` package 粒度，`evaluated=true`，scope `fresh` @ `60b65f051292`，sources `packages/quay/src`：2619 entities / 43 packages / 204 relations；`archguard_detect_duplicates` 扫 285 files / 4659 functions，`totalGroups=0`）。
-- `L_D import-graph: valueSccs=0 typeSccs=0 reverseEdges=0`（`plugin/scripts/import-graph-check.ts --root <worktree>` → exit 0；files=872，edges=2913（value 2646 / type 267），`kernelViolations=0`，`gateLayerViolations=0`，`retiredShimHits=0`，headBaseline `{"valueSccs":0,"typeSccs":0,"reverseEdges":0}`）。
+- L_G archguard: cycles=0 maxScc=1 bridges=0 duplicates=0（`archguard_detect_cycles` package 粒度，`evaluated=true`，scope `fresh` @ `60b65f051292`，sources `packages/quay/src`：2619 entities / 43 packages / 204 relations；`archguard_detect_duplicates` 扫 285 files / 4659 functions，`totalGroups=0`）。
+- L_D import-graph: valueSccs=0 typeSccs=0 reverseEdges=0（`plugin/scripts/import-graph-check.ts --root <worktree>` → exit 0；files=872，edges=2913（value 2646 / type 267），`kernelViolations=0`，`gateLayerViolations=0`，`retiredShimHits=0`，headBaseline `{"valueSccs":0,"typeSccs":0,"reverseEdges":0}`）。
 - 结构理由与读数一致：本 diff 没有新增模块边 —— `report-service.ts` 本来就 import `refusal-repair.ts`，只是多取一个符号；`refusal-repair.ts` 只增常量/函数，未动 import。
+
+**本轮更正（读数行首锚定）.** 以上两条读数原先把轴名包在反引号里（`- \`L_G …\`` 形式），
+而 `packages/quay/src/gate/dark-axis-record.ts` 的 `AXIS_AT_LINE_START_RE` 只允许「列表符 / 勾选框 /
+加粗 / 引用」前缀 —— 反引号不在其中，故上一轮 fan-in 的 dark-axis 步把同一份读数判成 `MISSING`
+（拒翻的唯一原因；读数本身一直在，⛔ 判据没有放宽）。去掉反引号后同一函数对同一文本返回：
+- dark-axis-record-check: state=RECORDED readings=2
+（`plugin/scripts/dark-axis-record-check.ts --task gap-domain-history-refusal-retry-classification`
+在 worktree 任务文件上的实跑输出见本会话记录。）
+
 
 **口径更正登记（可见更正，不是静默改判）.**
 1. **AC-1 / AC-5 的 `node scripts/test.sh` → `bash scripts/test.sh`**：`scripts/test.sh` 是 bash 脚本（`#!/usr/bin/env bash`），`node scripts/test.sh` 实测 exit 1 并抛 `SyntaxError: Invalid or unexpected token`。实质判据（该文件 / 该 task 选择下 `tests` 全绿、退出码 0）未变，且已逐条实跑。
@@ -133,3 +142,11 @@ transport 上的解码拒绝都盲重问。这与 `refusal-repair.ts` 头注释�
 - packages/quay/src/report/report-service.ts
 - plugin/test/domain-history-corrective-retry.test.mjs
 - tasks/gap-domain-history-refusal-retry-classification.md
+
+## Blocker
+
+**2026-12-31T11:41:06.820Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
+- run_id：wk-prod-anchor
+- session_id：1f544da6-0b30-49bf-a68d-a3fe4db6dee9
