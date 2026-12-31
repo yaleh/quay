@@ -51,6 +51,7 @@ import {
   validatePlannerBudget,
   type AnalyzerAdapter,
   type AnalyzerAdapterRegistry,
+  type AnalyzerAnswerProtocol,
   type AnalyzerCall,
   type AnalyzerFactoryRunOptions,
   type AnalyzerFrozenInput,
@@ -135,6 +136,12 @@ export interface PrepareRunOptions {
   /** The planner budget the analyzer's accepted plan is BUILT under. Omitted ⇒ the analyzer's own
    *  documented default; ⛔ it is never silently substituted once an accepted plan exists. */
   analyzerBudget?: Partial<AnalyzerPlannerBudget>;
+  /** WHICH ANSWER CONTRACT this run's plan is built under (task
+   *  gap-domain-history-compact-protocol-unreachable-on-run-path). Omitted ⇒ `"v4"`, the contract
+   *  every existing artifact/cache shard replays under — the option is an AXIS, never a new default.
+   *  The value is RECORDED on the manifest and an execution that would speak another one is refused
+   *  by name. An unreadable value is a named refusal (`answer-protocol-unknown`), ⛔ never v4. */
+  answerProtocol?: AnalyzerAnswerProtocol;
   /** The APPROVED handoff (case B): the Q2 authority-aware snapshot + the plan/reference/protection
    *  the acceptance was made under. A domain run that arrives with one is prepared from THAT
    *  artifact — ⛔ the runtime never re-freezes a weaker legacy projection over an approved corpus,
@@ -203,11 +210,57 @@ function runIsCacheable(adapter: AnalyzerAdapter, binding: AnalyzerModelBinding 
   return binding === null && !isUnresolvedModelIdentity(adapter.modelIdentity());
 }
 
-/** The factory options a resolved binding contributes (⛔ omitted entirely when there is none, so a
- *  replay adapter's own identity is never overwritten by a producer it did not use). */
-function bindingFactoryOptions(binding: AnalyzerModelBinding | null): { modelIdentity: string } | null {
-  if (binding === null) return null;
-  return { modelIdentity: analyzerModelIdentity(binding) };
+// ── THE PROTOCOL AXIS (task gap-domain-history-compact-protocol-unreachable-on-run-path) ─────────
+//
+// The compact answer protocol shipped (catalog prompt, token selection, its own prompt/codec
+// versions) and NO run could reach it: `TASK_DOMAIN_ANALYZER_FACTORY.create` received only the
+// producer binding, so every production run — and every PLAN the public `report plan` built — took
+// the constructor's v4 default. Measured: `.quay/reports/runs/rep-20261231T123401Z-4f7907/
+// analyzer-attempts/task_synthesis--e2-a1.json` recorded `producer.promptVersion
+// = quay-domain-history-task-prompt/v4` + `/codec/v2`.
+//
+// The axis below is what makes the protocol REACHABLE without moving the default: absent ⇔ v4, and
+// a value only ever names one of TWO contracts. It travels on three seams that must stay the same
+// one reading — the plan build (`prepareDomainGeneration`), the accepted run (persisted below), and
+// the execution (`AnalyzerFactoryRunOptions.answerProtocol`) — because a compact DECODE over a
+// v4-shaped PLAN is a lie, not a preference.
+
+/** Parse a caller-supplied protocol, refusing an unknown value BY NAME (⛔ never 「not compact ⇒ v4」,
+ *  which would turn a typo into a paid v4 run). `undefined`/`null` ⇔ absent ⇔ today's behaviour. */
+export function parseAnswerProtocol(value: unknown, subject = "answerProtocol"): AnalyzerAnswerProtocol | null {
+  if (value === undefined || value === null) return null;
+  if (value === "v4" || value === "compact") return value;
+  throw new AnalyzerRefusalError(refuseAnalyzer(
+    "answer-protocol-unknown",
+    subject,
+    `${JSON.stringify(value)} is not an answer contract this runtime can speak — the closed set is ["v4","compact"], and an unreadable protocol is never defaulted to v4 (that would spend a paid run on a typo)`,
+  ));
+}
+
+/** WHAT A PERSISTED MANIFEST SAYS ITS PLAN WAS SHAPED BY. An ABSENT field is not 「unknown」: no
+ *  manifest written before this axis existed can carry a compact plan, so it reads as v4 — and the
+ *  basis is returned so a refusal can say WHICH of the two it read (硬规则 3b). */
+export function recordedAnswerProtocol(state: { answerProtocol?: AnalyzerAnswerProtocol } | null | undefined): {
+  protocol: AnalyzerAnswerProtocol;
+  basis: "recorded" | "absent-before-the-axis";
+} {
+  if (state && state.answerProtocol === "compact") return { protocol: "compact", basis: "recorded" };
+  if (state && state.answerProtocol === "v4") return { protocol: "v4", basis: "recorded" };
+  return { protocol: "v4", basis: "absent-before-the-axis" };
+}
+
+/** The factory options ONE run contributes: the resolved producer binding AND the answer contract.
+ *  `null` ⇔ neither is known, so the factory keeps its own defaults (⛔ a `{}` would still be
+ *  distinguishable from nothing at every call site that tests it). */
+export function analyzerFactoryOptions(
+  binding: AnalyzerModelBinding | null,
+  protocol: AnalyzerAnswerProtocol | null,
+): AnalyzerFactoryRunOptions | null {
+  const options: AnalyzerFactoryRunOptions = {
+    ...(binding === null ? {} : { modelIdentity: analyzerModelIdentity(binding) }),
+    ...(protocol === null ? {} : { answerProtocol: protocol }),
+  };
+  return Object.keys(options).length === 0 ? null : options;
 }
 
 /** The merge-target the acceptance was made against (the snapshot's own authority reading). */
@@ -620,11 +673,16 @@ export function prepareReportRun(options: PrepareRunOptions): PreparedRun {
   // cache: it must be part of the ACCEPTED plan, ⛔ not discovered after the first answer. A model run
   // asks the host that will make the calls; a replay/deterministic run asks nobody (no producer).
   const modelBinding = resolveRunModelBinding({ root: options.root, plan: options.synthesis, explicit: options.modelBinding, probe: options.modelBindingProbe, hostArgv: options.hostArgv });
+  // ── WHICH ANSWER CONTRACT this run's PLAN is built under ─────────────────────────────────────
+  // The protocol is an axis of the plan itself (it moves every shard's `promptHash`, hence the
+  // fingerprint), so it is resolved BEFORE the adapter and recorded WITH the acceptance. An
+  // unreadable value is refused here, by name — ⛔ a typo never becomes a paid v4 run.
+  const answerProtocol = parseAnswerProtocol(options.answerProtocol, "answerProtocol");
   const resolved = resolveAnalyzerAdapterFor(
     options.analyzerAdapters ?? defaultAnalyzerAdapters(),
     options.analyzerKind,
     handoffFrozenSourceFor(handoffSnapshot),
-    bindingFactoryOptions(modelBinding),
+    analyzerFactoryOptions(modelBinding, answerProtocol),
   );
   if (isAnalyzerRefusal(resolved)) throw new AnalyzerRefusalError(resolved);
   const adapter = resolved.adapter;
@@ -636,6 +694,12 @@ export function prepareReportRun(options: PrepareRunOptions): PreparedRun {
     ));
   }
   const analyzer = initialAnalyzerState(options.analyzerKind ?? LEGACY_CLAIMS_KIND, adapter);
+  // ── THE ACCEPTED PLAN'S OWN PROTOCOL IS RECORDED, ⛔ NEVER RE-DERIVED LATER ────────────────
+  // The plan above was BUILT under this contract (its shards' `promptHash`es move with it), so the
+  // acceptance names it: an execution that would speak another one is refused by name. Only a
+  // CALLER-NAMED value is written — an absent option leaves the field absent (⇔ v4), which is what
+  // keeps a default run's manifest byte-identical to the pre-change one.
+  if (answerProtocol !== null) analyzer.answerProtocol = answerProtocol;
   // A REPLAY names its recording and is cacheable: the recording IS the producer, and its identity is
   // a real reading. A MODEL run may read/write the cache ONLY when its producer was resolved.
   const cacheable = adapter !== null && runIsCacheable(adapter, modelBinding);
@@ -783,6 +847,12 @@ export interface ExecuteRunOptions {
   modelBinding?: AnalyzerModelBinding | null;
   /** Test seam: the binding probe's process runner. Omitted ⇒ a real `spawnSync` of the host. */
   modelBindingProbe?: ModelBindingProbeRunner | null;
+  /** WHICH ANSWER CONTRACT the caller believes this run speaks (task
+   *  gap-domain-history-compact-protocol-unreachable-on-run-path). ⛔ This is a CHECK, not an
+   *  override: the PERSISTED manifest is authoritative (its plan's shard hashes were built under
+   *  it), and a request that DISAGREES fails by name (`answer-protocol-mismatch`) before any caller
+   *  is built. Omitted ⇔ 「whatever the acceptance recorded」, which is the only sane resume. */
+  answerProtocol?: AnalyzerAnswerProtocol;
 }
 
 export type ReportModelSpawn = NonNullable<Parameters<typeof createReportModelCall>[0]["spawn"]>;
@@ -1927,6 +1997,27 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
     // edited on disk between the read and here, failing by NAME is the only honest answer.
     return finalise(root, run, "failed", { now, error: "analyzer-state-absent: the manifest named a non-default analyzer kind but carries no analyzer block", report: null, cancelled: false, usage: run.usage, startedAll });
   }
+  // ── WHICH ANSWER CONTRACT *THIS EXECUTION* WOULD SPEAK (task
+  //    gap-domain-history-compact-protocol-unreachable-on-run-path) ──────────────────────────────
+  // The plan this run accepted was BUILT under a contract (every shard's `promptHash`, hence the
+  // fingerprint, moves with it) and the acceptance RECORDED which one. ⛔ A request that disagrees
+  // is a NAMED refusal BEFORE any host is probed or any caller is built — 「execute wins」 would
+  // answer a v4-shaped plan with compact replies (or the reverse), i.e. store one contract's bytes
+  // under the other's key. Absent ⇔ 「whatever was accepted」, the only coherent resume.
+  const requestedProtocol = parseAnswerProtocol(options.answerProtocol, "answerProtocol");
+  const recordedProtocol = recordedAnswerProtocol(state);
+  if (requestedProtocol !== null && requestedProtocol !== recordedProtocol.protocol) {
+    const reason = `this run's accepted plan was recorded under ${JSON.stringify(recordedProtocol.protocol)} (${recordedProtocol.basis === "recorded" ? "analyzer.answerProtocol" : "no answerProtocol field, and no run written before this axis existed can carry a compact plan"}), and this execution requests ${JSON.stringify(requestedProtocol)} — a run executes under ONE contract, because the accepted plan's shard hashes were built by it; re-file the run to change contracts`;
+    run.analyzer = { ...state, refusal: { code: "answer-protocol-mismatch", reason } };
+    return finalise(root, run, "failed", {
+      now,
+      error: `answer-protocol-mismatch: answerProtocol: ${reason}`,
+      report: null,
+      cancelled: false,
+      usage: run.usage,
+      startedAll,
+    });
+  }
   // ── THIS PROCESS MUST HAVE THE EXECUTABLE ADAPTER ─────────────────────────────────────────
   const frozenSource: AnalyzerFrozenSource = snapshot !== null ? snapshot : domainSnapshotFrozenSource(domainSnapshot!);
   // ── WHO WOULD ANSWER THIS RUN'S SHARDS *NOW* (task gap-domain-history-production-execution-binding)
@@ -1944,9 +2035,15 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
     hostArgv: options.hostArgv,
   });
   const acceptedIdentity = state.cacheIdentity && typeof state.cacheIdentity.model === "string" ? state.cacheIdentity.model : null;
-  const bindingRunOptions = observedBinding !== null
-    ? { modelIdentity: acceptedIdentity ?? analyzerModelIdentity(observedBinding) }
-    : acceptedIdentity === null ? null : { modelIdentity: acceptedIdentity };
+  // The model axis keeps the pre-existing precedence (the ACCEPTED identity wins when it exists);
+  // the contract axis is the RECORDED one, ⛔ never the caller's wish.
+  const modelIdentityForFactory = observedBinding !== null
+    ? (acceptedIdentity ?? analyzerModelIdentity(observedBinding))
+    : acceptedIdentity;
+  const bindingRunOptions: AnalyzerFactoryRunOptions = {
+    ...(modelIdentityForFactory === null ? {} : { modelIdentity: modelIdentityForFactory }),
+    answerProtocol: recordedProtocol.protocol,
+  };
   // ── THIS PROCESS MUST HAVE THE EXECUTABLE ADAPTER, BOUND TO THIS RUN'S SOURCE ─────────────
   const resolved = resolveAnalyzerAdapterFor(options.analyzerAdapters ?? defaultAnalyzerAdapters(), state.kind, frozenSource, bindingRunOptions);
   if (isAnalyzerRefusal(resolved) || resolved.adapter === null) {

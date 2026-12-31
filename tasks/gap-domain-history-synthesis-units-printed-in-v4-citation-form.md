@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-synthesis-units-printed-in-v4-citation-form
 title: "domain-history: 合成 prompt 把 unit 答案按 v4 引用形式印出，而规则要求 token"
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
@@ -70,3 +70,9 @@ Q8 第 10 轮的 quay-cohort 运行（`.quay/reports/runs/rep-20261231T135329Z-4
 - plugin/test/fixtures/domain-history-compact-answer.json
 - docs/references/domain-history-answer-contract.md
 - tasks/gap-domain-history-synthesis-units-printed-in-v4-citation-form.md
+
+## 执行中：manager 直接实现（非人工阻塞）
+
+`needs-human` 在这里是生命周期里唯一的**不可派发**状态，用途是防止 driver 与我并行改同一个 worktree（今日已发生过一次：一次 foreign commit 把未参与的文件带进了提交）。当前 worker-driver 的 pool 已满（in_flight 2），本任务一旦被晋升为 `ready` 就会在池空时被派发。
+
+实现完成后会带着验证读数回来，届时本状态解除。

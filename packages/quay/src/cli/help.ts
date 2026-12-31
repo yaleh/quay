@@ -170,11 +170,12 @@ Usage:
   quay lanes [--json] [--window-hours <n>] [--root <path>]
   quay live-state [--json] [--stale-ms <n>] [--root <path>]   (first shipped in 0.23.0)
   quay suite [--json] [--limit <n>] [--since <ISO8601>] [--root <path>]   (first shipped in 0.24.0-dev)
-  quay report plan [--json] [--model <namespace>] [--summary] [--rebuild] [--root <path>]
+  quay report plan [--json] [--model <namespace>] [--summary] [--rebuild] [--root <path>] [--answer-protocol v4|compact]
   quay report run [--root <path>] [--provider <id>] [--model <ns>] [--prompt-schema <id>]
                   [--context-tokens N] [--output-reserve-tokens N] [--detach] [--json]
                   [--no-model-synthesis] [--model-timeout-ms N] [--model-max-wall-ms N]
                   [--model-concurrency N] [--model-retries N] [--model-max-turns N]
+                  [--answer-protocol v4|compact]
   quay report status [--run <runId>] [--json] [--root <path>]
   quay report cancel [--run <runId>] [--reason <text>] [--json] [--root <path>]
   quay report show [--run <runId>] [--json] [--root <path>]
@@ -1233,6 +1234,19 @@ Usage:
                        for a large store; this is the MCP surface's default.
   --rebuild            WRITE the derived index while probing rebuildability (default: dry probe).
   --root <path>        Workspace root (default: discovered via .quay/config.yml from cwd).
+  --answer-protocol <v4|compact>
+                       WHICH ANSWER CONTRACT the plan is derived under, and (on \`run\`) which one the
+                       run speaks. Default \`v4\`: absent, today's prompt bytes, codec and recorded
+                       producer identity are EXACTLY unchanged. \`compact\` moves the prompt, the codec
+                       and the producer identity TOGETHER — it is not a decode-time switch, because
+                       the plan's shard hashes are built from the prompt bytes. The PLAN must be
+                       built under the same contract as the run it feeds
+                       (\`report plan --answer-protocol compact\` ⇒ \`report run --answer-protocol
+                       compact\`); preparing a compact run over a v4-shaped plan is refused by name
+                       (\`handoff-plan-mismatch\`), and an execution that names a contract other than
+                       the one its accepted plan recorded is refused by name
+                       (\`answer-protocol-mismatch\`) ⛔ never 「execute wins」. An unreadable value is a
+                       usage error (\`answer-protocol-unknown\`) — ⛔ never a silent v4.
 
   \`report run\` freezes the WHOLE task store once (title/status/labels/depends_on/body), reuses the
   content-addressed extraction cache, plans a CJK-aware recursive map/reduce inside the context and
