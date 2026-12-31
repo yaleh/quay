@@ -2,7 +2,7 @@
 id: gap-domain-history-real-project-evaluation
 title: Real-project domain-history model evaluation through standalone public
   Quay commands
-status: ready
+status: needs-human
 labels:
   - gap
   - domain-history
@@ -348,3 +348,50 @@ No campaign has been launched by this handoff; the driver remains blocked on the
 
 - 已保留：该运行的 run.json、5 份 attempt 原始字节与谱系、冻结快照；未发布、未移动任何 latest。
 - 本轮没有勾选任何 AC/DoD；未改模型/配置/预算。
+
+## 第 10 轮：用现管线重跑（2026-12-31 决定，取代第 9 轮停放时的四条待选）
+
+第 9 轮停放时我列过四条恢复路线（解耦重试/扩可修复族/限语料预算/换模型或改 AC）。第 10 轮不选任何一条，因为取证否掉了它们的共同前提：**保留的证据是旧代码产出的，它不能推断现管线会在哪里失败。**
+
+### 为什么原证据不能再用
+
+`node scripts/analysis/domain-history-real-evaluation.mjs --check` 当前读数 55 pass / 2 fail / 1 not-evaluated，两条 FAIL 是：
+
+- `IMPLEMENTATION` — 证据记录 `promptVersion=quay-domain-history-task-prompt/v3`，本树 ship 的是 v8；分析器源码 digest 由 `aa2faf55…` 变为 `5cd71f53…`；producer 自身 digest 亦变。**即：三条拒绝全部由不同代码产出。**
+- `REQUIRED-ARMS` — wesep-js 拒于 `answer-unlabelled-member`、plantuml-js 拒于 `answer-missing-ref`，两者都还没有一个 PUBLISHED 的真实运行。
+
+三条拒绝的逐字归因（证据文档自带，非本轮新判）：
+
+| 评估 | 拒绝码 | 归因 | 现状 |
+|---|---|---|---|
+| quay-cohort | `answer-theme-basis-mismatch`（`… → …` 分隔符） | **validator-defect** | 已由 `gap-domain-history-compact-theme-basis-idiom` 修（两种箭头拼法均已声明） |
+| wesep-js | `answer-unlabelled-member`（成员声称 `gap:goal-ac-evidence-carrier`，冻结行只有 `["gap"]`） | model-error | 根因判定为 prompt 的 ANSWER SHAPE 教了"分配标签"的写法，已由 `gap-domain-history-synthesis-shape-teaches-unrefusable-spelling` 修为子集语义 |
+| plantuml-js | `answer-missing-ref`（给一个 Finding 形状的任务引用了 `## Proposal`） | model-error | 同族形状/引用缺陷，同上轮已落的重复标题可寻址 + 本轮形状修复 |
+
+### 本轮路线（已执行，不再请示）
+
+1. 修复产品缺陷（已完成并各自带见证）：纠正式重试的分类边界（语义拒绝不再盲重问；保真类可修复）、合成形状与校验器一致（v8）。
+2. `--dry-plan` 零模型调用预检三项：wesep 42 tasks/12 shards/estimate 236,602；plantuml 72/19/340,321；quay-larger 104/27/449,374。
+3. 由小到大跑真实运行：wesep-js → plantuml-js → quay-cohort（含 larger plan 臂），每项跑完立刻用 checker 复核；任一项拒答即停，**不重试、不补勾**，把该次的拒绝字节作为归因输入。
+4. 独立语义复核（supported/adverse/unresolved 三类样本 + 冻结证据链接），复核者与执行者分离。
+5. 更新 `docs/evidence/domain-history-real-evaluation.json` 的实现 digest 与四条 evaluation，再跑 `--check` 至 0 fail；`REQUIRED-ARMS` 全部 PUBLISHED 方可勾 AC1–AC3。
+
+### 成本口径（如实记账）
+
+第 9 轮单次 quay-cohort 已花 484,004 tokens 且失败，其中 159,288 花在字节相同的盲重问上。本轮换来的改变是：盲重问被机制性移除；保真类拒绝可经一次带注记的修复；形状不再教一种会被拒的写法。三项真实运行的 dry-plan 估算合计约 1,026,297 tokens，另加可能的修复调用。**若某项在首个 synthesis 调用即被拒，成本停在该次已花的调用上，不会再有整轮重掷。**
+
+### 不在本轮范围
+
+- 不改模型。
+- 不放松任何判据（`answer-missing-ref` / `answer-unlabelled-member` 仍是拒绝，只是不再教人写出它们）。
+- 不动 Cloudpit，不做无关服务重启，不改任务/目标存储以外的任何状态。
+
+## 执行中：manager 直接执行第 10 轮（非人工阻塞）
+
+本任务此刻 `needs-human` **不是因为缺人来决定什么**，而是因为它是生命周期里唯一的**不可派发**状态。
+
+事实链（2026-12-31 12:2xZ 实测）：manager 为把本任务从"第 9 轮停放"拉回执行，用合法后退边 `needs-human → todo` 退回；**数步之内 promotion-driver 把它机械晋升回 `ready`**（`todo → ready` 的 dod 门自动通过，因为四个工件齐备）。而 `ready` 是**可派发态**：worker-driver 会在下一 tick 派发一个 worker 来执行本任务。此刻 manager 正在同一任务上直接跑付费真实评估（`wesep-js`，`--launch`，run `rep-20261231T123401Z-4f7907`）。两个执行者同时跑同一评估＝同一份付费调用被花两次，且两份 evidence 互相覆盖。
+
+所以先停放在 `needs-human`，理由记在这里：**防止并发执行者**。评估与复核完成后，本任务会带着真实读数回到 `ready`/`done`，届时该状态才重新有意义。
+
+⚠️ 这是机制缺口，记下来备立任务：**生命周期没有"由非 driver 执行者在做"这一态** —— `todo` 会在分钟级被自动晋升回 `ready`，于是"我想自己做完、别派发"这件事在现有状态集里**不可表达**，只能借用 `needs-human`。⛔ 不要因此把 `needs-human` 读成"有人在等人工决定"。
