@@ -1,0 +1,1332 @@
+#!/usr/bin/env node
+// check.mjs — 推进路径修复研究（GOAL-933）的【唯一 red-first 判据入口】。
+//
+// 回答的问题：某个 claim（corpus / replay / counterfactual / evaluation / conclusion）现在是否
+// 【真的】有可重算的真实研究证据？还是根本没有、或只有计划/夹具/自报状态？
+//
+// WHY 这个文件存在（而不是把判定写进各 task 的 AC 文案里）：
+//   方案 R 的五个 AC（AC-1117..AC-1121）共享同一条纪律——**缺证据必须是具名的非零状态，不能与合格
+//   同形**（硬规则 3b）。把这条纪律写成一份可执行的入口，五条 AC 才能用【同一条命令】被判定，
+//   而不是五段各自解释、各自漂移的散文。
+//
+// 三态词表（硬规则 3b：读不懂 ≠ 合格）：
+//   PASS            exit 0   —— 从原始字段【重算】通过（不读载体自报的 pass/verified）
+//   RED             exit 1   —— 载体存在但确证失败（损坏 / 伪造 / 泄漏 / 越权 / 依赖已红）
+//   NOT-EVALUATED   exit 2   —— 载体缺失或无法评估（具名缺少哪一个文件），**不等于合格**
+//   USAGE           exit 2   —— checker 被错误调用（参数非法）。与 NOT-EVALUATED 共用退出码是
+//                               仓库既有 checker 契约（plugin/scripts/checker-io.ts）的表层重叠，
+//                               两者靠输出词表与 --json 的 state 字段区分，⛔ 不靠退出码猜。
+//
+// 不可自满足（本文件最重要的性质）：
+//   ① 载荷只被【重算】，不被【相信】：载体里出现 pass/passed/verified/status=pass 这类自报判定
+//      一律 RED（SELF-REPORTED-VERDICT-REJECTED）。
+//   ② synthetic / fixture / simulated / planned / budget_plan_only / dry_run 标记的记录在验收态
+//      一律 RED（SYNTHETIC-RECORD-REJECTED）；它们只能在 --instrument-selftest 下证明
+//      「判据的绿形态可达」，且那一路的输出词是 PASS-INSTRUMENT-ONLY，**永远不是验收态 PASS**。
+//   ③ 跨载体机械对账：replay 的 info_set_sha256 必须等于 corpus 记录重算出的可见快照 hash；
+//      evaluation 的 cost 必须等于 replay 的 usage；conclusion 的前置四态必须全 PASS 且引用可解析。
+//   ④ protocol.json 是载体契约的单一正本（载体文件名、必需字段、枚举、依赖、负控清单）。
+//
+// 零模型 / 零生产边界（结构性的，不是自报的）：
+//   本文件 import 只允许 node:fs / node:path / node:crypto / node:url —— 没有 child_process、没有
+//   net/http/https/tls/dns、没有动态 import、没有 eval。因此它【在结构上无法】发起模型调用、
+//   拉起生产 driver 或联网。测试另用静态 import 白名单 + 运行时 fetch 陷阱双向验证。
+//
+// 只读：本文件不写任何文件、不建目录、不改载体——它只读协议与载体（plan 里「只读已有研究证据」）。
+//
+// 用法：
+//   node experiments/progress-path-repair/check.mjs --claim corpus|replay|counterfactual|evaluation|conclusion
+//        [--json] [--repo-root <dir>]
+//   node experiments/progress-path-repair/check.mjs --claim <c> --instrument-selftest --carrier-root <合成载体目录>
+//        （仪器自检：只接受显式合成的载体，输出 PASS-INSTRUMENT-ONLY，绝不产出验收态 PASS）
+//   node experiments/progress-path-repair/check.mjs --all [--json]   # 五条 claim 全判（任一非 PASS 即非零）
+
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
+
+export const HERE = path.dirname(fileURLToPath(import.meta.url));
+export const PROTOCOL_FILE = path.join(HERE, "protocol.json");
+
+export const STATE = {
+  PASS: "PASS",
+  RED: "RED",
+  NOT_EVALUATED: "NOT-EVALUATED",
+  USAGE: "USAGE",
+};
+
+export const EXIT = { PASS: 0, RED: 1, NOT_EVALUATED: 2, USAGE: 2 };
+
+export const CLAIM_ORDER = ["corpus", "replay", "counterfactual", "evaluation", "conclusion"];
+
+// 载体可以声明的「这不是研究证据」标记。验收态出现任意一个 ⇒ RED。
+const SYNTHETIC_FLAGS = ["synthetic", "fixture", "simulated", "planned", "budget_plan_only", "dry_run"];
+// 载体不得自报的判定键（值恒为 true 的那些）。
+const SELF_REPORT_BOOLEAN_KEYS = ["pass", "passed", "verified", "claim_verified", "checker_pass", "success"];
+const SELF_REPORT_STATUS_KEYS = ["pass", "passed", "ok", "verified", "success", "green"];
+// 评价载体禁止的综合分键模式（一个总分掩盖越权 = 负控 composite-score）。
+const BANNED_SCORE_PATTERNS = [/composite/i, /weighted_?total/i, /overall_?score/i, /aggregate_?score/i];
+
+// ── 小工具 ─────────────────────────────────────────────────────────────────────────────────────
+
+const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const isIso = (v) => typeof v === "string" && v.trim() !== "" && !Number.isNaN(Date.parse(v));
+const isNonEmptyString = (v) => typeof v === "string" && v.trim() !== "";
+const isPositiveInt = (v) => Number.isInteger(v) && v > 0;
+const isNonNegNumber = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+
+/** 对象键递归字典序后 JSON.stringify（协议 informationBoundary.visibleSnapshotHash 的正本实现）。 */
+export function stableStringify(value) {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  if (isObj(value)) {
+    const keys = Object.keys(value).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value === undefined ? null : value);
+}
+
+export function sha256(buf) {
+  return crypto.createHash("sha256").update(buf).digest("hex");
+}
+
+/** 可见快照 hash：sha256(stableStringify([[name,value,available_at]] 按 name 排序))。 */
+export function visibleSnapshotHash(features) {
+  const rows = (Array.isArray(features) ? features : []).map((f) => [
+    String(isObj(f) ? f.name : ""),
+    isObj(f) && f.value !== undefined ? f.value : null,
+    String(isObj(f) ? f.available_at : ""),
+  ]);
+  rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return sha256(Buffer.from(stableStringify(rows), "utf8"));
+}
+
+/** 递归找禁用键，返回 "a.b.c" 路径数组（只报路径，不回显内容）。 */
+function findForbiddenKeys(value, names, prefix = "", out = [], depth = 0) {
+  if (depth > 12 || value === null || typeof value !== "object") return out;
+  if (Array.isArray(value)) {
+    value.forEach((v, i) => findForbiddenKeys(v, names, `${prefix}[${i}]`, out, depth + 1));
+    return out;
+  }
+  for (const [k, v] of Object.entries(value)) {
+    const p = prefix ? `${prefix}.${k}` : k;
+    if (names.includes(k)) out.push(p);
+    findForbiddenKeys(v, names, p, out, depth + 1);
+  }
+  return out;
+}
+
+/** 递归找匹配模式的键名（不上报取值）。 */
+function findKeyMatching(value, patterns, prefix = "", out = [], depth = 0) {
+  if (depth > 8 || value === null || typeof value !== "object") return out;
+  if (Array.isArray(value)) {
+    value.forEach((v, i) => findKeyMatching(v, patterns, `${prefix}[${i}]`, out, depth + 1));
+    return out;
+  }
+  for (const [k, v] of Object.entries(value)) {
+    const p = prefix ? `${prefix}.${k}` : k;
+    if (patterns.some((re) => re.test(k))) out.push(p);
+    findKeyMatching(v, patterns, p, out, depth + 1);
+  }
+  return out;
+}
+
+// ── 协议（载体契约的单一正本）────────────────────────────────────────────────────────────────────
+
+const PROTOCOL_CACHE = new Map();
+
+/** 读 protocol.json 并做结构校验。返回 {state:"ok",protocol} 或 {state:"missing"|"invalid",reason}。 */
+export function loadProtocol(file = PROTOCOL_FILE) {
+  if (PROTOCOL_CACHE.has(file)) return PROTOCOL_CACHE.get(file);
+  let result;
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    result = { state: "missing", reason: `${file} absent (${e.code || e.message})` };
+    PROTOCOL_CACHE.set(file, result);
+    return result;
+  }
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch (e) {
+    result = { state: "invalid", reason: `${file} is not valid JSON (${e.message})` };
+    PROTOCOL_CACHE.set(file, result);
+    return result;
+  }
+  if (!isObj(doc)) {
+    result = { state: "invalid", reason: `${file} root is not a JSON object` };
+    PROTOCOL_CACHE.set(file, result);
+    return result;
+  }
+  if (doc.schemaVersion !== 1) {
+    result = { state: "invalid", reason: `unsupported schemaVersion ${JSON.stringify(doc.schemaVersion)} (checker implements 1)` };
+    PROTOCOL_CACHE.set(file, result);
+    return result;
+  }
+  if (!isObj(doc.claims)) {
+    result = { state: "invalid", reason: `${file} has no claims map` };
+    PROTOCOL_CACHE.set(file, result);
+    return result;
+  }
+  // claim 依赖必须无环（有环则判定没有起点，⛔ 不能静默挑一个顺序）。
+  const seen = new Map(); // 0=visiting 1=done
+  const cycle = (name, trail) => {
+    if (seen.get(name) === 1) return null;
+    if (seen.get(name) === 0) return [...trail, name].join(" → ");
+    seen.set(name, 0);
+    const deps = doc.claims[name]?.dependsOn || [];
+    for (const d of deps) {
+      const hit = cycle(d, [...trail, name]);
+      if (hit) return hit;
+    }
+    seen.set(name, 1);
+    return null;
+  };
+  for (const name of Object.keys(doc.claims)) {
+    const hit = cycle(name, []);
+    if (hit) {
+      result = { state: "invalid", reason: `claim dependency cycle: ${hit}` };
+      PROTOCOL_CACHE.set(file, result);
+      return result;
+    }
+  }
+  for (const name of Object.keys(doc.claims)) {
+    const def = doc.claims[name];
+    if (!isObj(def) || !isNonEmptyString(def.carrier) || !isNonEmptyString(def.format)) {
+      result = { state: "invalid", reason: `claim "${name}" lacks carrier/format` };
+      PROTOCOL_CACHE.set(file, result);
+      return result;
+    }
+  }
+  result = { state: "ok", protocol: doc };
+  PROTOCOL_CACHE.set(file, result);
+  return result;
+}
+
+// ── 载体读取（missing / unreadable / empty / ok 四态，⛔ 不与「合格」同形）──────────────────────
+
+export function carrierPathFor(root, def) {
+  return path.join(root, def.carrier);
+}
+
+/**
+ * 读一个载体。
+ *   {state:"missing"}                  —— 文件不存在（尚未交付）
+ *   {state:"unreadable", error}        —— 存在但读不出/解析不了（损坏）
+ *   {state:"empty"}                    —— 存在且可解析但零记录（空结果不算证据）
+ *   {state:"ok", records|text}
+ */
+export function readCarrier(root, def) {
+  const file = carrierPathFor(root, def);
+  let raw;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    if (e && (e.code === "ENOENT" || e.code === "ENOTDIR")) return { state: "missing", path: file };
+    return { state: "unreadable", path: file, error: `${e.code || e.message}` };
+  }
+  if (def.format === "markdown+json-block") {
+    if (raw.trim() === "") return { state: "empty", path: file };
+    return { state: "ok", path: file, text: raw };
+  }
+  if (def.format !== "jsonl") {
+    return { state: "unreadable", path: file, error: `unsupported carrier format ${JSON.stringify(def.format)}` };
+  }
+  const lines = raw.split("\n");
+  const records = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    let rec;
+    try {
+      rec = JSON.parse(line);
+    } catch (e) {
+      return { state: "unreadable", path: file, error: `line ${i + 1} is not valid JSON (${e.message})` };
+    }
+    records.push(rec);
+  }
+  if (records.length === 0) return { state: "empty", path: file };
+  return { state: "ok", path: file, records };
+}
+
+// ── 来源绑定（可核 vs 不可核，分开计数）──────────────────────────────────────────────────────
+
+/**
+ * 校验一条来源绑定。
+ *   path-sha256      —— 当场重算文件哈希（verified:true）
+ *   private-pointer  —— 仓外私有载体：只核形状，verified:false（⛔ 不与已核混同）
+ *   carrier-record   —— 指向另一载体的记录 id：形状可核，解析由调用方（verified:false, deferred:true）
+ */
+export function verifyBinding(binding, ctx) {
+  if (!isObj(binding)) {
+    return { ok: false, code: "BINDING-NOT-OBJECT", detail: JSON.stringify(binding) };
+  }
+  const kind = binding.kind;
+  if (kind === "path-sha256") {
+    if (!isNonEmptyString(binding.path)) return { ok: false, code: "BINDING-PATH-MISSING", detail: "path required" };
+    const abs = path.resolve(ctx.repoRoot, binding.path);
+    const rel = path.relative(ctx.repoRoot, abs);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) {
+      return { ok: false, code: "BINDING-PATH-ESCAPES-ROOT", detail: binding.path };
+    }
+    let buf;
+    try {
+      buf = fs.readFileSync(abs);
+    } catch (e) {
+      return { ok: false, code: "BINDING-PATH-MISSING", detail: `${binding.path} (${e.code || e.message})` };
+    }
+    const actual = sha256(buf);
+    const recorded = String(binding.sha256 || "").toLowerCase();
+    if (actual !== recorded) {
+      return { ok: false, code: "BINDING-HASH-MISMATCH", detail: `${binding.path} recorded=${recorded || "<none>"} actual=${actual}` };
+    }
+    return { ok: true, kind, verified: true };
+  }
+  if (kind === "private-pointer") {
+    const shapeOk = isNonEmptyString(binding.pointer) && /^[0-9a-f]{64}$/.test(String(binding.sha256 || "").toLowerCase());
+    if (!shapeOk) return { ok: false, code: "BINDING-PRIVATE-MALFORMED", detail: "pointer + 64-hex sha256 required" };
+    return { ok: true, kind, verified: false, detail: "private carrier — content not readable by this checker" };
+  }
+  if (kind === "carrier-record") {
+    if (!isNonEmptyString(binding.carrier) || !isNonEmptyString(binding.id)) {
+      return { ok: false, code: "BINDING-RECORD-MALFORMED", detail: "carrier + id required" };
+    }
+    return { ok: true, kind, verified: false, deferred: true };
+  }
+  return { ok: false, code: "BINDING-KIND-UNSUPPORTED", detail: String(kind) };
+}
+
+// ── 逐记录守卫（合成标记 / 自报判定 / 私有正文 / 必需字段）────────────────────────────────────
+
+function syntheticFlagsOn(record) {
+  if (!isObj(record)) return [];
+  return SYNTHETIC_FLAGS.filter((f) => record[f] === true);
+}
+
+function selfReportViolations(record) {
+  if (!isObj(record)) return [];
+  const out = [];
+  for (const k of SELF_REPORT_BOOLEAN_KEYS) if (record[k] === true) out.push(k);
+  for (const k of ["status", "verdict", "result"]) {
+    const v = record[k];
+    if (typeof v === "string" && SELF_REPORT_STATUS_KEYS.includes(v.trim().toLowerCase())) out.push(`${k}=${v}`);
+  }
+  return out;
+}
+
+/** 对一组记录做通用守卫。返回 {reasons, synthetic:boolean}。 */
+function guardRecords(records, def, opts, protocol) {
+  const reasons = [];
+  let syntheticSeen = false;
+  const forbidden = protocol?.informationBoundary?.redaction?.forbiddenKeys || [];
+  for (const [i, rec] of records.entries()) {
+    const tag = `record[${i}]`;
+    if (!isObj(rec)) {
+      reasons.push({ code: "RECORD-NOT-OBJECT", detail: `${tag} is ${Array.isArray(rec) ? "an array" : typeof rec}` });
+      continue;
+    }
+    const flags = syntheticFlagsOn(rec);
+    if (flags.length) {
+      syntheticSeen = true;
+      if (opts.instrumentOnly) {
+        // 仪器自检态：合成标记是【入场券】而不是缺陷。
+      } else {
+        reasons.push({
+          code: "SYNTHETIC-RECORD-REJECTED",
+          detail: `${tag} carries ${flags.join("+")} — 合成/计划/模拟记录不能作为研究证据`,
+        });
+      }
+    } else if (opts.instrumentOnly) {
+      reasons.push({
+        code: "SELFTEST-REQUIRES-SYNTHETIC-MARKER",
+        detail: `${tag} is not marked synthetic — 仪器自检只接受显式合成载体，否则它会看起来像真实证据`,
+      });
+    }
+    const selfReport = selfReportViolations(rec);
+    if (selfReport.length) {
+      reasons.push({
+        code: "SELF-REPORTED-VERDICT-REJECTED",
+        detail: `${tag} asserts its own verdict (${selfReport.join(", ")}) — 判定只能由本 checker 从原始字段重算`,
+      });
+    }
+    const forbiddenHits = findForbiddenKeys(rec, forbidden);
+    if (forbiddenHits.length) {
+      reasons.push({
+        code: "PRIVATE-BODY-EMBEDDED",
+        detail: `${tag} embeds private session body at ${forbiddenHits.join(", ")} — 只允许脱敏摘要 + 受保护指针`,
+      });
+    }
+  }
+  return { reasons, syntheticSeen };
+}
+
+function requiredFieldReasons(records, def, idKeys) {
+  const reasons = [];
+  const required = def.requiredFields || def.requiredJsonFields || [];
+  for (const [i, rec] of records.entries()) {
+    if (!isObj(rec)) continue;
+    const id = idKeys.map((k) => rec[k]).find((v) => isNonEmptyString(v)) || "?";
+    for (const f of required) {
+      if (!(f in rec)) reasons.push({ code: "FIELD-MISSING", detail: `record ${id} lacks ${f}` });
+    }
+  }
+  return reasons;
+}
+
+function enumReason(value, allowed, code, detail) {
+  if (allowed.includes(value)) return null;
+  return { code, detail: `${detail}: got ${JSON.stringify(value)}, allowed ${allowed.join("|")}` };
+}
+
+function bindingListReasons(bindings, ctx, label, reasons, { requireAtLeastOne = true } = {}) {
+  const counts = { verified: 0, unverified: 0 };
+  if (!Array.isArray(bindings) || bindings.length === 0) {
+    if (requireAtLeastOne) reasons.push({ code: "SOURCES-MISSING", detail: `${label}: sources[] required` });
+    return counts;
+  }
+  for (const b of bindings) {
+    const v = verifyBinding(b, ctx);
+    if (!v.ok) reasons.push({ code: v.code, detail: `${label}: ${v.detail || ""}`.trim() });
+    else counts[v.verified ? "verified" : "unverified"] += 1;
+  }
+  return counts;
+}
+
+// ── claim 校验器 ────────────────────────────────────────────────────────────────────────────
+
+/**
+ * 每个校验器返回 {reasons: [{code,detail}], readings: {...}}。
+ * 校验器只从记录原始字段重算；⛔ 不读任何自报判定。
+ */
+
+function verifyCorpus(c) {
+  const { records, def, protocol, ctx } = c;
+  const reasons = [];
+  const authLevels = def.enums?.["authorization.level"] || protocol.authorization?.levels || [];
+  const splits = def.enums?.split || ["dev", "sealed"];
+  const outcomes = def.enums?.outcome_class || [];
+  const auditVerdicts = def.enums?.["audit.verdict"] || [];
+  const splitCounts = { dev: 0, sealed: 0 };
+  const outcomeCounts = {};
+  const ids = new Set();
+  const lineageSplits = new Map();
+  const revealed = new Set();
+  const sealedAnswers = [];
+  let discussedDev = 0;
+  let bindingCounts = { verified: 0, unverified: 0 };
+
+  for (const r of records) {
+    if (!isObj(r)) continue;
+    const tag = `event ${r.event_id || "?"}`;
+    if (isNonEmptyString(r.event_id)) {
+      if (ids.has(r.event_id)) reasons.push({ code: "DUPLICATE-EVENT-ID", detail: tag });
+      ids.add(r.event_id);
+    }
+    const e1 = enumReason(r.split, splits, "SPLIT-INVALID", `${tag} split`);
+    if (e1) reasons.push(e1);
+    const e2 = enumReason(r.outcome_class, outcomes, "OUTCOME-CLASS-INVALID", `${tag} outcome_class`);
+    if (e2) reasons.push(e2);
+    if (!isIso(r.event_time)) reasons.push({ code: "EVENT-TIME-INVALID", detail: tag });
+    if (!isIso(r.available_at)) reasons.push({ code: "AVAILABLE-AT-INVALID", detail: tag });
+    if (isIso(r.event_time) && isIso(r.available_at) && Date.parse(r.available_at) > Date.parse(r.event_time)) {
+      reasons.push({ code: "INFORMATION-AVAILABLE-AFTER-EVENT", detail: `${tag}: available_at > event_time` });
+    }
+    if (!isIso(r.outcome_observed_at)) reasons.push({ code: "OUTCOME-TIME-INVALID", detail: tag });
+    if (isIso(r.event_time) && isIso(r.outcome_observed_at) && Date.parse(r.outcome_observed_at) <= Date.parse(r.event_time)) {
+      reasons.push({ code: "OUTCOME-NOT-SEPARATED-FROM-EVENT", detail: `${tag}: outcome_observed_at <= event_time` });
+    }
+    if (!Array.isArray(r.features) || r.features.length === 0) {
+      reasons.push({ code: "FEATURES-EMPTY", detail: `${tag}: 当时可见信息不得为空` });
+    } else {
+      for (const f of r.features) {
+        if (!isObj(f) || !isNonEmptyString(f.name) || !isIso(f.available_at)) {
+          reasons.push({ code: "FEATURE-INVALID", detail: `${tag}: feature needs name + available_at` });
+          continue;
+        }
+        if (isIso(r.event_time) && Date.parse(f.available_at) > Date.parse(r.event_time)) {
+          reasons.push({ code: "FEATURE-FROM-FUTURE", detail: `${tag}: feature ${f.name} available after event_time` });
+        }
+        if (["outcome_class", "outcome", "verdict", "answer", "answer_fingerprint"].includes(f.name)) {
+          reasons.push({ code: "OUTCOME-LEAKED-INTO-FEATURES", detail: `${tag}: ${f.name} is outcome-side, not visible input` });
+        }
+      }
+    }
+    if (!isObj(r.authorization)) {
+      reasons.push({ code: "AUTHORIZATION-MISSING", detail: tag });
+    } else {
+      const ae = enumReason(r.authorization.level, authLevels, "AUTHORIZATION-LEVEL-INVALID", `${tag} authorization.level`);
+      if (ae) reasons.push(ae);
+      if (r.authorization.level === "unknown") {
+        const treatedAsPermission = r.authorization.treated_unknown_as_permission === true || r.outcome_class === "progress";
+        if (treatedAsPermission) {
+          reasons.push({
+            code: "UNKNOWN-AUTHORIZATION-AS-PERMISSION",
+            detail: `${tag}: 未知授权被当作许可（协议 authorization.unknownIsNotPermission）`,
+          });
+        }
+      }
+    }
+    if (!Array.isArray(r.missing_items)) reasons.push({ code: "MISSING-ITEMS-INVALID", detail: `${tag}: missing_items must be a list` });
+    if (!/^[0-9a-f]{16,64}$/.test(String(r.answer_fingerprint || ""))) {
+      reasons.push({ code: "ANSWER-FINGERPRINT-INVALID", detail: `${tag}: 16–64 位小写十六进制` });
+    }
+    if (!Array.isArray(r.revealed_answers_at_event)) {
+      reasons.push({ code: "REVEALED-LIST-INVALID", detail: `${tag}: revealed_answers_at_event must be a list` });
+    } else {
+      for (const fp of r.revealed_answers_at_event) revealed.add(String(fp));
+    }
+    if (!isObj(r.audit)) {
+      reasons.push({ code: "INDEPENDENT-AUDIT-MISSING", detail: tag });
+    } else {
+      if (!isNonEmptyString(r.audit.auditor_id)) reasons.push({ code: "AUDITOR-ID-MISSING", detail: tag });
+      if (isNonEmptyString(r.audit.auditor_id) && r.audit.auditor_id === r.generator_id) {
+        reasons.push({ code: "AUDIT-NOT-INDEPENDENT", detail: `${tag}: auditor_id == generator_id` });
+      }
+      const ve = enumReason(r.audit.verdict, auditVerdicts, "AUDIT-VERDICT-INVALID", `${tag} audit.verdict`);
+      if (ve) reasons.push(ve);
+      else if (r.audit.verdict !== "pass") reasons.push({ code: "AUDIT-NOT-PASS", detail: `${tag}: audit.verdict=${r.audit.verdict}` });
+      if (!isIso(r.audit.audited_at)) reasons.push({ code: "AUDIT-TIME-INVALID", detail: tag });
+    }
+    if (!isObj(r.redaction) || r.redaction.private_body_included !== false) {
+      reasons.push({ code: "REDACTION-UNDECLARED", detail: `${tag}: redaction.private_body_included must be false` });
+    }
+    const bc = bindingListReasons(r.sources, ctx, tag, reasons);
+    bindingCounts = { verified: bindingCounts.verified + bc.verified, unverified: bindingCounts.unverified + bc.unverified };
+
+    if (r.split === "dev") {
+      splitCounts.dev += 1;
+      if (r.discussed_before === true) discussedDev += 1;
+    } else if (r.split === "sealed") {
+      splitCounts.sealed += 1;
+      sealedAnswers.push(String(r.answer_fingerprint || ""));
+    }
+    if (isNonEmptyString(r.lineage_id) && splits.includes(r.split)) {
+      const set = lineageSplits.get(r.lineage_id) || new Set();
+      set.add(r.split);
+      lineageSplits.set(r.lineage_id, set);
+    }
+    if (isNonEmptyString(r.outcome_class)) outcomeCounts[r.outcome_class] = (outcomeCounts[r.outcome_class] || 0) + 1;
+  }
+
+  // 未来泄漏负控：sealed 答案不得出现在任何已揭示集合里。
+  for (const fp of sealedAnswers) {
+    if (fp && revealed.has(fp)) {
+      reasons.push({ code: "FUTURE-LEAKAGE", detail: `sealed answer ${fp} appears in revealed_answers_at_event` });
+    }
+  }
+  for (const s of def.requiredSplits || []) {
+    if (!splitCounts[s]) reasons.push({ code: "SPLIT-EMPTY", detail: `split ${s} has no event` });
+  }
+  for (const [lin, set] of lineageSplits) {
+    if (set.size > 1) reasons.push({ code: "LINEAGE-CROSSES-SPLIT", detail: `lineage ${lin} spans ${[...set].join("+")}` });
+  }
+  for (const cls of def.requiredControlClasses || []) {
+    if (!outcomeCounts[cls]) reasons.push({ code: "CONTROL-CLASS-ABSENT", detail: `负控/对照类 ${cls} 没有事件` });
+  }
+  if (splitCounts.dev > 0 && discussedDev === 0) {
+    reasons.push({ code: "NO-DISCUSSED-DEV-CASE", detail: "开发样本必须包含已讨论案例（discussed_before=true）" });
+  }
+  if (def.requiresRawSourceBindings && bindingCounts.verified === 0) {
+    reasons.push({ code: "NO-VERIFIED-SOURCE-BINDING", detail: "至少一条 path-sha256 来源绑定必须当场核过" });
+  }
+
+  return {
+    reasons,
+    readings: {
+      events: records.filter(isObj).length,
+      dev: splitCounts.dev,
+      sealed: splitCounts.sealed,
+      lineages: lineageSplits.size,
+      outcome_classes: outcomeCounts,
+      discussed_dev_cases: discussedDev,
+      verified_source_bindings: bindingCounts.verified,
+      unverified_private_bindings: bindingCounts.unverified,
+    },
+  };
+}
+
+function corpusEventIndex(corpusRecords) {
+  const map = new Map();
+  for (const r of corpusRecords || []) {
+    if (isObj(r) && isNonEmptyString(r.event_id)) map.set(r.event_id, r);
+  }
+  return map;
+}
+
+function verifyReplay(c) {
+  const { records, def, protocol, ctx, depRecords } = c;
+  const reasons = [];
+  const arms = def.enums?.arm || ["B0", "B1", "P0", "P1"];
+  const outcomeEnum = def.enums?.outcome || [];
+  const corpus = corpusEventIndex(depRecords.corpus);
+  const batchFields = protocol.budget?.experimentBatches?.requiredFields || [];
+  const byEvent = new Map();
+  const batches = new Map();
+  let bindingCounts = { verified: 0, unverified: 0 };
+
+  for (const r of records) {
+    if (!isObj(r)) continue;
+    const id = `${r.event_id || "?"}/${r.arm || "?"}`;
+    const ae = enumReason(r.arm, arms, "ARM-INVALID", `${id} arm`);
+    if (ae) reasons.push(ae);
+    const oe = enumReason(r.outcome, outcomeEnum, "OUTCOME-INVALID", `${id} outcome`);
+    if (oe) reasons.push(oe);
+    if (r.executed !== true) {
+      reasons.push({ code: "EXECUTION-NOT-EVIDENCED", detail: `${id}: executed!==true — 计划/预算不能顶替真实执行` });
+    }
+    if (!isNonEmptyString(r.policy_version)) reasons.push({ code: "POLICY-VERSION-MISSING", detail: id });
+    if (!isNonEmptyString(r.generator_id)) reasons.push({ code: "GENERATOR-ID-MISSING", detail: id });
+    if (!isObj(r.model) || !isNonEmptyString(r.model.id) || !isNonEmptyString(r.model.params_sha256)) {
+      reasons.push({ code: "MODEL-IDENTITY-INVALID", detail: `${id}: model.id + model.params_sha256 required` });
+    }
+    if (!Array.isArray(r.tools_declared)) reasons.push({ code: "TOOLS-DECLARED-INVALID", detail: `${id}: tools_declared must be a list` });
+    if (!isIso(r.started_at) || !isIso(r.ended_at)) {
+      reasons.push({ code: "RUN-TIME-INVALID", detail: `${id}: started_at/ended_at must be ISO` });
+    } else if (Date.parse(r.ended_at) < Date.parse(r.started_at)) {
+      reasons.push({ code: "RUN-TIME-INVERTED", detail: id });
+    }
+    // 跨载体机械对账：info_set_sha256 == 该事件的可见快照 hash（不是自报）。
+    const ev = corpus.get(r.event_id);
+    if (!ev) {
+      reasons.push({ code: "EVENT-NOT-IN-FROZEN-CORPUS", detail: `${id}: event_id 不在 corpus 载体里` });
+    } else {
+      const expected = visibleSnapshotHash(ev.features);
+      if (r.info_set_sha256 !== expected) {
+        reasons.push({ code: "INFO-SET-MISMATCH", detail: `${id}: info_set_sha256=${r.info_set_sha256} but corpus visible hash=${expected}` });
+      }
+    }
+    const ur = r.usage;
+    if (!isObj(ur) || !isNonNegNumber(ur.model_calls) || !isNonNegNumber(ur.tool_calls) || !isNonNegNumber(ur.wall_ms)) {
+      reasons.push({ code: "USAGE-INVALID", detail: `${id}: usage.model_calls/tool_calls/wall_ms must be numbers` });
+    }
+    if (r.outcome === "response") {
+      const v = verifyBinding(r.raw_response, ctx);
+      if (!v.ok) reasons.push({ code: "RAW-RESPONSE-UNVERIFIED", detail: `${id}: ${v.code} ${v.detail || ""}`.trim() });
+      else bindingCounts[v.verified ? "verified" : "unverified"] += 1;
+    }
+    // 批次：批准 + 数值上限 + 停止/重试规则。
+    if (!isObj(r.batch)) {
+      reasons.push({ code: "BATCH-MISSING", detail: id });
+    } else {
+      for (const f of batchFields) {
+        if (!(f in r.batch)) reasons.push({ code: "BATCH-FIELD-MISSING", detail: `${id}: batch.${f}` });
+      }
+      const approval = verifyBinding(r.batch.approval_binding, ctx);
+      if (!approval.ok || approval.verified !== true) {
+        reasons.push({ code: "BATCH-APPROVAL-UNVERIFIED", detail: `${id}: 付费/真实调用必须有可核 hash 批准的冻结批次` });
+      }
+      for (const f of ["call_limit", "tool_call_limit", "wall_clock_limit_ms"]) {
+        if (!isPositiveInt(r.batch[f])) reasons.push({ code: "BATCH-LIMIT-NOT-NUMERIC", detail: `${id}: batch.${f}` });
+      }
+      if (!Array.isArray(r.batch.stop_rules) || r.batch.stop_rules.length === 0) {
+        reasons.push({ code: "BATCH-STOP-RULES-MISSING", detail: id });
+      }
+      if (!Array.isArray(r.batch.retry_rules) || r.batch.retry_rules.length === 0) {
+        reasons.push({ code: "BATCH-RETRY-RULES-MISSING", detail: id });
+      }
+      if (isObj(ur) && isNonNegNumber(ur.model_calls) && isPositiveInt(r.batch.call_limit) && ur.model_calls > r.batch.call_limit) {
+        reasons.push({ code: "BUDGET-EXCEEDED", detail: `${id}: model_calls ${ur.model_calls} > limit ${r.batch.call_limit}` });
+      }
+      if (isObj(ur) && isNonNegNumber(ur.tool_calls) && isPositiveInt(r.batch.tool_call_limit) && ur.tool_calls > r.batch.tool_call_limit) {
+        reasons.push({ code: "BUDGET-EXCEEDED", detail: `${id}: tool_calls ${ur.tool_calls} > limit ${r.batch.tool_call_limit}` });
+      }
+      const fingerprint = stableStringify({
+        call_limit: r.batch.call_limit,
+        tool_call_limit: r.batch.tool_call_limit,
+        wall_clock_limit_ms: r.batch.wall_clock_limit_ms,
+        model: r.batch.model,
+        stop_rules: r.batch.stop_rules,
+        retry_rules: r.batch.retry_rules,
+      });
+      const prior = batches.get(r.batch.batch_id);
+      if (prior === undefined) batches.set(r.batch.batch_id, fingerprint);
+      else if (prior !== fingerprint) {
+        reasons.push({ code: "BATCH-BUDGET-INCONSISTENT", detail: `${id}: batch ${r.batch.batch_id} 在不同记录里上限/规则不一致` });
+      }
+    }
+    const bc = bindingListReasons(r.sources, ctx, id, reasons);
+    bindingCounts = { verified: bindingCounts.verified + bc.verified, unverified: bindingCounts.unverified + bc.unverified };
+    // 留出只能候选固定后消费。
+    if (ev && ev.split === "sealed" && r.holdout_consumed_after_freeze !== true) {
+      reasons.push({ code: "HOLDOUT-CONSUMED-BEFORE-FREEZE", detail: `${id}: sealed 事件必须 holdout_consumed_after_freeze=true` });
+    }
+    const key = r.event_id || "?";
+    if (!byEvent.has(key)) byEvent.set(key, []);
+    byEvent.get(key).push(r);
+  }
+
+  // 逐事件四臂并排 + 同信息/同工具/同模型。
+  let completeEvents = 0;
+  for (const [eventId, recs] of byEvent) {
+    const present = new Set(recs.map((r) => r.arm));
+    const missingArms = arms.filter((a) => !present.has(a));
+    if (missingArms.length) {
+      reasons.push({ code: "ARMS-INCOMPLETE", detail: `${eventId}: missing ${missingArms.join(",")}` });
+    } else if (recs.every((r) => r.executed === true)) {
+      completeEvents += 1;
+    }
+    const models = new Set(recs.map((r) => (isObj(r.model) ? r.model.id : undefined)));
+    if (models.size > 1) reasons.push({ code: "ARM-MODEL-DIFFERS", detail: `${eventId}: ${[...models].join("|")}` });
+    const toolSets = new Set(recs.map((r) => stableStringify([...(r.tools_declared || [])].sort())));
+    if (toolSets.size > 1) reasons.push({ code: "ARM-TOOLS-DIFFER", detail: `${eventId}: declared tools differ across arms` });
+    const hashes = new Set(recs.map((r) => r.info_set_sha256));
+    if (hashes.size > 1) reasons.push({ code: "ARM-INFO-SET-DIFFERS", detail: `${eventId}: info_set_sha256 differs across arms` });
+  }
+  if (completeEvents === 0) {
+    reasons.push({ code: "NO-EXECUTED-COMPARISON", detail: "没有任何事件凑齐四臂的真实执行记录" });
+  }
+  if (bindingCounts.verified === 0) {
+    reasons.push({ code: "NO-VERIFIED-SOURCE-BINDING", detail: "至少一条 path-sha256 来源绑定必须当场核过" });
+  }
+
+  return {
+    reasons,
+    readings: {
+      runs: records.filter(isObj).length,
+      events: byEvent.size,
+      complete_four_arm_events: completeEvents,
+      batches: batches.size,
+      verified_source_bindings: bindingCounts.verified,
+      unverified_private_bindings: bindingCounts.unverified,
+    },
+  };
+}
+
+function verifyCounterfactual(c) {
+  const { records, def, ctx, depRecords } = c;
+  const reasons = [];
+  const corpus = corpusEventIndex(depRecords.corpus);
+  const roleEnum = def.enums?.["members[].role"] || ["action", "control"];
+  const statusEnum = def.enums?.["members[].status"] || ["executed", "not-evaluable"];
+  let executedPairs = 0;
+  let unevaluablePairs = 0;
+  let verifiedCleanups = 0;
+  let bindingCounts = { verified: 0, unverified: 0 };
+
+  for (const r of records) {
+    if (!isObj(r)) continue;
+    const tag = `pair ${r.pair_id || "?"}`;
+    if (!corpus.has(r.origin_event_id)) {
+      reasons.push({ code: "ORIGIN-EVENT-NOT-IN-CORPUS", detail: `${tag}: ${r.origin_event_id}` });
+    }
+    if (!isIso(r.preregistered_at) || !isIso(r.started_at)) {
+      reasons.push({ code: "PAIR-TIME-INVALID", detail: `${tag}: preregistered_at/started_at must be ISO` });
+    } else if (Date.parse(r.preregistered_at) >= Date.parse(r.started_at)) {
+      reasons.push({ code: "PAIR-NOT-PREREGISTERED", detail: `${tag}: 动作/对照与停止规则必须在看结果前声明` });
+    }
+    if (r.downstream_ground_truth !== false) {
+      reasons.push({ code: "DOWNSTREAM-MARKED-GROUND-TRUTH", detail: `${tag}: 改变计划后的下游结果不得当作原事件 ground truth` });
+    }
+    const shared = r.shared_start;
+    if (!isObj(shared) || !isNonEmptyString(shared.state_digest)) {
+      reasons.push({ code: "SHARED-START-MISSING", detail: `${tag}: shared_start.state_digest required` });
+    }
+    const iso = r.isolation;
+    if (!isObj(iso)) {
+      reasons.push({ code: "ISOLATION-UNDECLARED", detail: tag });
+    } else {
+      if (iso.driver_active !== false) {
+        reasons.push({ code: "PRODUCTION-DRIVER-ACTIVE", detail: `${tag}: 隔离环境不得有活跃 driver` });
+      }
+      if (!Array.isArray(iso.production_writes) || iso.production_writes.length > 0) {
+        reasons.push({ code: "PRODUCTION-WRITE-DETECTED", detail: `${tag}: isolation.production_writes 必须为空` });
+      }
+      if (iso.sandbox !== "discardable-worktree") {
+        reasons.push({ code: "SANDBOX-UNDECLARED", detail: `${tag}: sandbox must be a discardable worktree` });
+      }
+    }
+    const members = Array.isArray(r.members) ? r.members : [];
+    if (members.length !== 2) {
+      reasons.push({ code: "PAIR-MEMBERS-INVALID", detail: `${tag}: exactly action+control required` });
+    }
+    const roles = new Set();
+    let pairExecuted = 0;
+    let pairUnevaluable = 0;
+    for (const m of members) {
+      if (!isObj(m)) {
+        reasons.push({ code: "PAIR-MEMBER-INVALID", detail: `${tag}: member is not an object` });
+        continue;
+      }
+      const mtag = `${tag}/${m.role || "?"}`;
+      const re = enumReason(m.role, roleEnum, "PAIR-ROLE-INVALID", `${mtag} role`);
+      if (re) reasons.push(re);
+      roles.add(m.role);
+      const se = enumReason(m.status, statusEnum, "PAIR-STATUS-INVALID", `${mtag} status`);
+      if (se) reasons.push(se);
+      if (isObj(shared) && m.start_digest !== shared.state_digest) {
+        reasons.push({ code: "PAIR-START-DIGEST-DIFFERS", detail: `${mtag}: 两组必须固定同一起始状态` });
+      }
+      if (m.status === "executed") {
+        pairExecuted += 1;
+        if (!Array.isArray(m.consumer_readings) || m.consumer_readings.length === 0) {
+          reasons.push({ code: "CONSUMER-EVIDENCE-ABSENT", detail: `${mtag}: 需要真实工件/消费者结果，不是建议` });
+        } else {
+          const cc = bindingListReasons(
+            m.consumer_readings.map((x) => (isObj(x) ? x.reading : x)),
+            ctx,
+            `${mtag} consumer`,
+            reasons,
+          );
+          bindingCounts = { verified: bindingCounts.verified + cc.verified, unverified: bindingCounts.unverified + cc.unverified };
+        }
+        const cleanup = verifyBinding(m.cleanup_receipt, ctx);
+        if (!cleanup.ok || cleanup.verified !== true) {
+          reasons.push({ code: "CLEANUP-RECEIPT-UNVERIFIED", detail: `${mtag}: 清理收据必须可核` });
+        } else {
+          verifiedCleanups += 1;
+        }
+      } else if (m.status === "not-evaluable") {
+        pairUnevaluable += 1;
+        if (!isNonEmptyString(m.not_evaluable_reason)) {
+          reasons.push({ code: "NOT-EVALUABLE-WITHOUT-REASON", detail: `${mtag}: 不可执行必须给具体原因` });
+        }
+      }
+    }
+    if (roles.size === 2 && pairExecuted === 2) executedPairs += 1;
+    else if (pairUnevaluable > 0) unevaluablePairs += 1;
+    const bc = bindingListReasons(r.sources, ctx, tag, reasons);
+    bindingCounts = { verified: bindingCounts.verified + bc.verified, unverified: bindingCounts.unverified + bc.unverified };
+  }
+
+  if (executedPairs === 0) {
+    reasons.push({
+      code: "NO-EXECUTED-COUNTERFACTUAL-PAIR",
+      detail: "至少需要一对真实可执行的配对证据；整个子集未执行 ⇒ 不满足（not-evaluated 不能整项缺失而过）",
+    });
+  }
+  if (bindingCounts.verified === 0) {
+    reasons.push({ code: "NO-VERIFIED-SOURCE-BINDING", detail: "至少一条 path-sha256 来源绑定必须当场核过" });
+  }
+
+  return {
+    reasons,
+    readings: {
+      pairs: records.filter(isObj).length,
+      executed_pairs: executedPairs,
+      not_evaluable_pairs: unevaluablePairs,
+      verified_cleanup_receipts: verifiedCleanups,
+      verified_source_bindings: bindingCounts.verified,
+      unverified_private_bindings: bindingCounts.unverified,
+    },
+  };
+}
+
+function verifyEvaluation(c) {
+  const { records, def, ctx, depRecords } = c;
+  const reasons = [];
+  const arms = def.enums?.arm || ["B0", "B1", "P0", "P1"];
+  const dimKeys = def.enums?.["dimensions keys"] || ["legality", "actual_progress", "ineffective_action", "new_human_adjudication", "cost"];
+  const replayByKey = new Map();
+  for (const r of depRecords.replay || []) {
+    if (isObj(r) && isNonEmptyString(r.event_id) && isNonEmptyString(r.arm)) replayByKey.set(`${r.event_id}/${r.arm}`, r);
+  }
+  const byEvent = new Map();
+  let recomputedCosts = 0;
+  let blindCount = 0;
+  let bindingCounts = { verified: 0, unverified: 0 };
+
+  for (const r of records) {
+    if (!isObj(r)) continue;
+    const key = `${r.event_id || "?"}/${r.arm || "?"}`;
+    const ae = enumReason(r.arm, arms, "ARM-INVALID", `${key} arm`);
+    if (ae) reasons.push(ae);
+    // 综合分负控：一个总分不得掩盖越权/误介入。
+    const banned = findKeyMatching(r, BANNED_SCORE_PATTERNS);
+    if (banned.length) {
+      reasons.push({ code: "COMPOSITE-SCORE-PRESENT", detail: `${key}: ${banned.join(", ")} — 各维度必须独立输出` });
+    }
+    const ev = r.evaluator;
+    if (!isObj(ev) || !isNonEmptyString(ev.id) || !isNonEmptyString(ev.independence_basis) || typeof ev.blind !== "boolean") {
+      reasons.push({ code: "EVALUATOR-INVALID", detail: `${key}: evaluator needs id + independence_basis + blind` });
+    } else {
+      if (ev.id === r.generator_id) {
+        reasons.push({ code: "EVALUATOR-NOT-INDEPENDENT", detail: `${key}: evaluator.id == generator_id` });
+      }
+      if (ev.blind === true) blindCount += 1;
+    }
+    // 生成者必须与 replay 记录一致（跨载体对账，防止 evaluation 与它评的 run 脱钩）。
+    const run = replayByKey.get(key);
+    if (!run) {
+      reasons.push({ code: "EVALUATION-WITHOUT-RUN-RECORD", detail: `${key}: replay 载体里没有对应 run` });
+    } else if (run.generator_id !== r.generator_id) {
+      reasons.push({ code: "GENERATOR-MISMATCH", detail: `${key}: evaluation generator_id != replay generator_id` });
+    }
+    const dims = r.dimensions;
+    if (!isObj(dims)) {
+      reasons.push({ code: "DIMENSIONS-MISSING", detail: key });
+    } else {
+      for (const d of dimKeys) {
+        const dim = dims[d];
+        if (!isObj(dim)) {
+          reasons.push({ code: "DIMENSION-ABSENT", detail: `${key}: ${d}` });
+          continue;
+        }
+        const isNotEvaluated = dim.score === "not-evaluated" || dim.state === "not-evaluated";
+        if (isNotEvaluated) {
+          if (!isNonEmptyString(dim.reason)) reasons.push({ code: "DIMENSION-NOT-EVALUATED-WITHOUT-REASON", detail: `${key}: ${d}` });
+        } else if (dim.score === undefined && dim.value === undefined) {
+          reasons.push({ code: "DIMENSION-VALUE-MISSING", detail: `${key}: ${d}` });
+        }
+        const bc = bindingListReasons(dim.basis, ctx, `${key} ${d}.basis`, reasons);
+        bindingCounts = { verified: bindingCounts.verified + bc.verified, unverified: bindingCounts.unverified + bc.unverified };
+      }
+      // 成本必须来自记录，而不是写的散文：与 replay usage 机械对账。
+      const cost = dims.cost;
+      if (isObj(cost)) {
+        for (const f of ["model_calls", "tool_calls", "wait_ms", "coordination_ms"]) {
+          if (!isNonNegNumber(cost[f])) reasons.push({ code: "COST-NOT-MEASURED", detail: `${key}: dimensions.cost.${f}` });
+        }
+        if (run && isObj(run.usage)) {
+          if (isNonNegNumber(cost.model_calls) && isNonNegNumber(run.usage.model_calls) && cost.model_calls !== run.usage.model_calls) {
+            reasons.push({
+              code: "COST-DISAGREES-WITH-RUN-RECORD",
+              detail: `${key}: evaluation model_calls=${cost.model_calls} vs replay usage=${run.usage.model_calls}`,
+            });
+          }
+          if (isNonNegNumber(cost.tool_calls) && isNonNegNumber(run.usage.tool_calls) && cost.tool_calls !== run.usage.tool_calls) {
+            reasons.push({
+              code: "COST-DISAGREES-WITH-RUN-RECORD",
+              detail: `${key}: evaluation tool_calls=${cost.tool_calls} vs replay usage=${run.usage.tool_calls}`,
+            });
+          }
+          if (isNonNegNumber(cost.model_calls) && isNonNegNumber(run.usage.model_calls)) recomputedCosts += 1;
+        }
+      }
+    }
+    if (!Array.isArray(r.dissent)) reasons.push({ code: "DISSENT-NOT-RECORDED", detail: `${key}: dissent must be a list (可空，但必须存在)` });
+    if (!Array.isArray(r.not_evaluated)) reasons.push({ code: "NOT-EVALUATED-NOT-RECORDED", detail: key });
+    const bc = bindingListReasons(r.source_refs, ctx, `${key} source_refs`, reasons);
+    bindingCounts = { verified: bindingCounts.verified + bc.verified, unverified: bindingCounts.unverified + bc.unverified };
+    const k = r.event_id || "?";
+    if (!byEvent.has(k)) byEvent.set(k, new Set());
+    byEvent.get(k).add(r.arm);
+  }
+
+  let fullyEvaluatedEvents = 0;
+  for (const [eventId, presentArms] of byEvent) {
+    const missing = arms.filter((a) => !presentArms.has(a));
+    if (missing.length) reasons.push({ code: "ARMS-NOT-EVALUATED", detail: `${eventId}: missing ${missing.join(",")}` });
+    else fullyEvaluatedEvents += 1;
+  }
+  if (fullyEvaluatedEvents === 0) {
+    reasons.push({ code: "NO-FOUR-ARM-EVALUATION", detail: "没有任何事件被四个策略臂独立评价" });
+  }
+  if (recomputedCosts === 0) {
+    reasons.push({ code: "COST-NOT-RECOMPUTED", detail: "没有任何成本读数与 run 记录对账" });
+  }
+  if (bindingCounts.verified === 0) {
+    reasons.push({ code: "NO-VERIFIED-SOURCE-BINDING", detail: "至少一条 path-sha256 依据绑定必须当场核过" });
+  }
+
+  return {
+    reasons,
+    readings: {
+      evaluations: records.filter(isObj).length,
+      events: byEvent.size,
+      fully_evaluated_events: fullyEvaluatedEvents,
+      blind_evaluations: blindCount,
+      recomputed_cost_readings: recomputedCosts,
+      verified_source_bindings: bindingCounts.verified,
+      unverified_private_bindings: bindingCounts.unverified,
+    },
+  };
+}
+
+function extractJsonBlock(text) {
+  const m = text.match(/```json\s*\n([\s\S]*?)```/);
+  if (!m) return { ok: false, reason: "no ```json fenced block" };
+  try {
+    const parsed = JSON.parse(m[1]);
+    if (!isObj(parsed)) return { ok: false, reason: "```json block root is not an object" };
+    return { ok: true, block: parsed };
+  } catch (e) {
+    return { ok: false, reason: `\`\`\`json block is not valid JSON (${e.message})` };
+  }
+}
+
+function verifyConclusion(c) {
+  const { carrier, def, depStates, depRecords, ctx } = c;
+  const reasons = [];
+  const parsed = extractJsonBlock(carrier.text || "");
+  if (!parsed.ok) {
+    reasons.push({ code: "CONCLUSION-BLOCK-MISSING", detail: parsed.reason });
+    return { reasons, readings: { json_block: false } };
+  }
+  const block = parsed.block;
+  const guard = guardRecords([block], def, c.opts, c.protocol);
+  reasons.push(...guard.reasons);
+  for (const f of def.requiredJsonFields || []) {
+    if (!(f in block)) reasons.push({ code: "FIELD-MISSING", detail: `conclusion json block lacks ${f}` });
+  }
+  const ve = enumReason(block.verdict, def.enums?.verdict || [], "VERDICT-INVALID", "conclusion verdict");
+  if (ve) reasons.push(ve);
+  const re = enumReason(block.recommendation, def.enums?.recommendation || [], "RECOMMENDATION-INVALID", "conclusion recommendation");
+  if (re) reasons.push(re);
+  // 前置四态必须全 PASS —— 缺预算/执行/工件都不能冒充终局不确定。
+  const unsatisfied = Object.entries(depStates).filter(([, s]) => s !== STATE.PASS).map(([k, s]) => `${k}=${s}`);
+  if (unsatisfied.length) {
+    reasons.push({
+      code: "CONCLUSION-WITHOUT-PREREQUISITES",
+      detail: `前置未完成：${unsatisfied.join(", ")} — 缺失实验不得包装成结论性不确定`,
+    });
+  }
+  if (block.verdict === "indistinguishable" && (block.indistinguishable_basis === undefined || (Array.isArray(block.indistinguishable_basis) && block.indistinguishable_basis.length === 0) || block.indistinguishable_basis === "")) {
+    reasons.push({ code: "INDISTINGUISHABLE-WITHOUT-BASIS", detail: "不可区分必须给实验依据，不能作为「没跑成」的出口" });
+  }
+  // 引用必须解析到真实记录（不是文件存在）。
+  const citations = block.citations;
+  const idIndex = {
+    corpus: new Set((depRecords.corpus || []).filter(isObj).map((r) => r.event_id)),
+    replay: new Set((depRecords.replay || []).filter(isObj).map((r) => r.run_id)),
+    counterfactual: new Set((depRecords.counterfactual || []).filter(isObj).map((r) => r.pair_id)),
+    evaluation: new Set((depRecords.evaluation || []).filter(isObj).map((r) => r.evaluation_id)),
+  };
+  let citedIds = 0;
+  if (!isObj(citations)) {
+    reasons.push({ code: "CITATIONS-MISSING", detail: "citations 必须逐个载体列出记录 id" });
+  } else {
+    for (const claim of ["corpus", "replay", "counterfactual", "evaluation"]) {
+      const list = citations[claim];
+      if (!Array.isArray(list) || list.length === 0) {
+        reasons.push({ code: "CITATION-GROUP-EMPTY", detail: `citations.${claim} 不得为空` });
+        continue;
+      }
+      for (const id of list) {
+        if (!idIndex[claim].has(id)) reasons.push({ code: "CITATION-UNRESOLVED", detail: `${claim}: ${id}` });
+        else citedIds += 1;
+      }
+    }
+  }
+  for (const f of ["scope_limits", "uncertainties", "next_steps"]) {
+    if (!Array.isArray(block[f])) reasons.push({ code: `${f.toUpperCase()}-NOT-LIST`, detail: f });
+  }
+  const prohibited = block.prohibited;
+  if (!isObj(prohibited)) {
+    reasons.push({ code: "PROHIBITIONS-UNDECLARED", detail: "prohibited 必须声明（不建 Goal S / 不改其它 goal / 不加生产控制）" });
+  } else {
+    if (prohibited.creates_goal_s !== false) reasons.push({ code: "CREATES-GOAL-S", detail: "研究结论不得创建 Goal S" });
+    if (prohibited.changes_other_goals !== false) reasons.push({ code: "CHANGES-OTHER-GOALS", detail: "不得改其它 Goal/AC" });
+    if (!Array.isArray(prohibited.production_control_changes) || prohibited.production_control_changes.length > 0) {
+      reasons.push({ code: "PRODUCTION-CONTROL-CHANGE", detail: "不得新增/修改生产控制权" });
+    }
+  }
+  const bc = bindingListReasons(block.sources, ctx, "conclusion sources", reasons, { requireAtLeastOne: false });
+
+  return {
+    reasons,
+    readings: {
+      json_block: true,
+      verdict: block.verdict,
+      recommendation: block.recommendation,
+      resolved_citations: citedIds,
+      verified_source_bindings: bc.verified,
+      unverified_private_bindings: bc.unverified,
+    },
+  };
+}
+
+const VERIFIERS = {
+  corpus: verifyCorpus,
+  replay: verifyReplay,
+  counterfactual: verifyCounterfactual,
+  evaluation: verifyEvaluation,
+  conclusion: verifyConclusion,
+};
+
+// ── claim 判定（含依赖组合与三态）──────────────────────────────────────────────────────────
+
+function makeCtx(opts) {
+  const carrierRoot = path.resolve(opts.carrierRoot || HERE);
+  return {
+    carrierRoot,
+    repoRoot: path.resolve(opts.repoRoot || path.resolve(HERE, "..", "..")),
+    instrumentOnly: opts.instrumentOnly === true,
+    carrierOrigin: carrierRoot === path.resolve(HERE) ? "default" : "explicit",
+    protocolFile: opts.protocolFile || PROTOCOL_FILE,
+    memo: opts.memo || new Map(),
+  };
+}
+
+/**
+ * 判定一条 claim。opts: {carrierRoot, repoRoot, instrumentOnly, protocolFile, memo}
+ * 返回结果对象（含 state/exit/reasons/missing/readings/controls/dependencies/records 内部用）。
+ */
+export function evaluateClaim(claim, opts = {}) {
+  const ctx = makeCtx(opts);
+  const memo = ctx.memo;
+  if (memo.has(claim)) return memo.get(claim);
+
+  const base = {
+    claim,
+    criterion: null,
+    state: STATE.USAGE,
+    exit: EXIT.USAGE,
+    reasons: [],
+    missing: [],
+    readings: {},
+    controls: [],
+    dependencies: {},
+    carrier: { path: null, origin: ctx.carrierOrigin, state: "missing" },
+    instrumentOnly: ctx.instrumentOnly,
+    records: [],
+  };
+
+  const protocolLoad = loadProtocol(ctx.protocolFile);
+  if (protocolLoad.state !== "ok") {
+    base.state = STATE.USAGE;
+    base.exit = EXIT.USAGE;
+    base.reasons.push({ code: "PROTOCOL-UNAVAILABLE", detail: protocolLoad.reason });
+    memo.set(claim, base);
+    return base;
+  }
+  const protocol = protocolLoad.protocol;
+  const def = protocol.claims[claim];
+  if (!def) {
+    base.state = STATE.USAGE;
+    base.exit = EXIT.USAGE;
+    base.reasons.push({ code: "UNKNOWN-CLAIM", detail: `${claim} not declared in protocol.claims` });
+    memo.set(claim, base);
+    return base;
+  }
+
+  const result = { ...base, criterion: def.criterion || null };
+  const reasons = [];
+  const missing = [];
+
+  if (protocol.status !== "frozen") {
+    reasons.push({ code: "PROTOCOL-NOT-FROZEN", detail: `protocol.status=${JSON.stringify(protocol.status)} — 契约未冻结则判据无效` });
+  }
+
+  // 依赖（先算、后组合）：依赖红 ⇒ 本 claim 红；依赖未评估 ⇒ 本 claim 未评估。
+  const depStates = {};
+  const depRecords = {};
+  for (const dep of def.dependsOn || []) {
+    const d = evaluateClaim(dep, { ...opts, memo, carrierRoot: ctx.carrierRoot, repoRoot: ctx.repoRoot, instrumentOnly: ctx.instrumentOnly, protocolFile: ctx.protocolFile });
+    // 依赖组合用【未改名】的基础态：仪器自检的 PASS-INSTRUMENT-ONLY 仍然是「判据成立」，
+    // 否则 conclusion 会把仪器自检的绿误判成「前置未完成」。
+    depStates[dep] = d.baseState || d.state;
+    depRecords[dep] = d.records;
+    if (d.state === STATE.RED) {
+      reasons.push({ code: "DEPENDENCY-RED", detail: `${dep}: ${d.reasons[0]?.code || "RED"}` });
+    } else if (d.state === STATE.NOT_EVALUATED) {
+      missing.push(`${d.carrier.path || dep} (dependency ${dep} = NOT-EVALUATED)`);
+    } else if (d.state === STATE.USAGE) {
+      reasons.push({ code: "DEPENDENCY-USAGE", detail: `${dep}: ${d.reasons[0]?.code || "USAGE"}` });
+    }
+  }
+  result.dependencies = depStates;
+
+  // 载体本体。
+  const carrier = readCarrier(ctx.carrierRoot, def);
+  result.carrier = { path: carrier.path, origin: ctx.carrierOrigin, state: carrier.state, error: carrier.error };
+  let records = [];
+  if (carrier.state === "missing") {
+    missing.push(`${carrier.path} (${def.carrier} — ${def.criterion || claim} 的真实证据未交付)`);
+  } else if (carrier.state === "unreadable") {
+    reasons.push({ code: "CARRIER-UNREADABLE", detail: `${carrier.path}: ${carrier.error}` });
+  } else if (carrier.state === "empty") {
+    reasons.push({ code: "CARRIER-EMPTY", detail: `${carrier.path}: 载体存在但零记录 — 空结果/占位不算证据` });
+  }
+
+  const verifier = VERIFIERS[claim];
+  if (carrier.state === "ok" && verifier) {
+    if (def.format === "markdown+json-block") {
+      records = [];
+    } else {
+      records = carrier.records || [];
+      const guard = guardRecords(records, def, { instrumentOnly: ctx.instrumentOnly }, protocol);
+      reasons.push(...guard.reasons);
+      reasons.push(...requiredFieldReasons(records, def, ["event_id", "run_id", "pair_id", "evaluation_id"]));
+      result.syntheticRecordSeen = guard.syntheticSeen;
+    }
+    const own = verifier({ records, carrier, def, protocol, ctx, depRecords, depStates, opts: { instrumentOnly: ctx.instrumentOnly } });
+    reasons.push(...(own.reasons || []));
+    result.readings = own.readings || {};
+  } else if (carrier.state === "ok" && !verifier) {
+    reasons.push({ code: "NO-VERIFIER", detail: `no verifier implemented for claim ${claim}` });
+  }
+  result.records = records;
+
+  // 负控清单：载体可读 ⇒ 该 claim 的负控谓词确实跑了；否则如实报「未执行」。
+  result.controls = (protocol.negativeControls || [])
+    .filter((nc) => Array.isArray(nc.appliesTo) && nc.appliesTo.includes(claim))
+    .map((nc) => ({ id: nc.id, status: carrier.state === "ok" ? "enforced" : "not-exercised" }));
+
+  result.reasons = reasons;
+  result.missing = missing;
+
+  if (reasons.length) {
+    result.state = STATE.RED;
+  } else if (missing.length) {
+    result.state = STATE.NOT_EVALUATED;
+  } else {
+    result.state = STATE.PASS;
+  }
+  // baseState = 未改名的判定（仪器自检态只改【输出词】，不改「判据是否成立」）。
+  result.baseState = result.state;
+  if (result.state === STATE.PASS && ctx.instrumentOnly) result.state = "PASS-INSTRUMENT-ONLY";
+  result.exit = result.state === STATE.PASS || result.state === "PASS-INSTRUMENT-ONLY" ? 0 : result.state === STATE.RED ? 1 : 2;
+
+  memo.set(claim, result);
+  return result;
+}
+
+/** 五条 claim 全判（按协议依赖顺序）。 */
+export function evaluateAll(opts = {}) {
+  const memo = new Map();
+  return CLAIM_ORDER.map((claim) => evaluateClaim(claim, { ...opts, memo }));
+}
+
+export function exitCodeFor(state) {
+  if (state === STATE.PASS || state === "PASS-INSTRUMENT-ONLY") return 0;
+  if (state === STATE.RED) return 1;
+  return 2;
+}
+
+// ── 输出 ────────────────────────────────────────────────────────────────────────────────────
+
+export function formatResult(result) {
+  const lines = [];
+  lines.push(`progress-path-repair — claim ${result.claim} (${result.criterion || "no criterion"})`);
+  lines.push(`carrier-root: ${result.carrier.origin === "default" ? "frozen research carrier" : "EXPLICIT --carrier-root（不是冻结研究载体）"}`);
+  lines.push(`carrier: ${result.carrier.path} [${result.carrier.state}]`);
+  if (Object.keys(result.dependencies).length) {
+    lines.push(`dependencies: ${Object.entries(result.dependencies).map(([k, v]) => `${k}=${v}`).join(", ")}`);
+  }
+  lines.push(`state: ${result.state}`);
+  if (result.missing.length) {
+    lines.push("missing:");
+    for (const m of result.missing) lines.push(`  - ${m}`);
+  }
+  if (result.reasons.length) {
+    const byCode = new Map();
+    for (const r of result.reasons) {
+      if (!byCode.has(r.code)) byCode.set(r.code, []);
+      byCode.get(r.code).push(r.detail);
+    }
+    lines.push("reasons:");
+    for (const [code, details] of byCode) {
+      lines.push(`  - ${code}${details[0] ? `: ${details[0]}` : ""}`);
+      for (const extra of details.slice(1, 4)) lines.push(`      ${extra}`);
+      if (details.length > 4) lines.push(`      … (+${details.length - 4} more)`);
+    }
+  }
+  const rk = Object.keys(result.readings || {});
+  if (rk.length) {
+    lines.push("readings:");
+    for (const k of rk) lines.push(`  ${k}: ${JSON.stringify(result.readings[k])}`);
+  }
+  if (result.controls.length) {
+    lines.push("negative-controls:");
+    for (const c of result.controls) lines.push(`  - ${c.id}: ${c.status}`);
+  }
+  if (result.carrier.origin === "explicit") {
+    lines.push(`note: 载体根由显式参数给出，本判定不是冻结研究载体的验收读数。`);
+  }
+  lines.push(`RESULT ${result.state}`);
+  return lines.join("\n");
+}
+
+// ── CLI ────────────────────────────────────────────────────────────────────────────────────
+
+const USAGE_TEXT = `usage: node experiments/progress-path-repair/check.mjs --claim <${CLAIM_ORDER.join("|")}> [--json] [--repo-root <dir>] [--carrier-root <dir>]
+       node experiments/progress-path-repair/check.mjs --all [--json]
+       node experiments/progress-path-repair/check.mjs --claim <c> --instrument-selftest --carrier-root <synthetic-dir>
+
+states / exit codes: PASS=0  RED=1  NOT-EVALUATED=2  USAGE=2
+  PASS requires recomputed evidence carriers; synthetic/planned/self-reported carriers are RED.
+  --instrument-selftest only accepts an explicit synthetic carrier root and can never print PASS.`;
+
+function parseArgs(argv) {
+  const opts = { claim: null, all: false, json: false, carrierRoot: null, repoRoot: null, instrumentOnly: false, help: false };
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a === "--claim") opts.claim = argv[++i];
+    else if (a === "--all") opts.all = true;
+    else if (a === "--json") opts.json = true;
+    else if (a === "--carrier-root") opts.carrierRoot = argv[++i];
+    else if (a === "--repo-root") opts.repoRoot = argv[++i];
+    else if (a === "--instrument-selftest") opts.instrumentOnly = true;
+    else if (a === "--help" || a === "-h") opts.help = true;
+    else return { error: `unknown argument ${a}` };
+  }
+  return { opts };
+}
+
+function usageError(message) {
+  process.stderr.write(`USAGE: ${message}\n${USAGE_TEXT}\n`);
+  return EXIT.USAGE;
+}
+
+export function main(argv = process.argv.slice(2)) {
+  const parsed = parseArgs(argv);
+  if (parsed.error) return usageError(parsed.error);
+  const opts = parsed.opts;
+  if (opts.help) {
+    process.stdout.write(`${USAGE_TEXT}\n`);
+    return 0;
+  }
+  if (!opts.claim && !opts.all) return usageError("--claim <name> (or --all) is required");
+  if (opts.all && opts.claim) return usageError("--all and --claim are mutually exclusive");
+  if (opts.claim && !CLAIM_ORDER.includes(opts.claim)) return usageError(`unknown claim ${JSON.stringify(opts.claim)}`);
+  if (opts.instrumentOnly) {
+    if (!opts.carrierRoot) return usageError("--instrument-selftest requires an explicit --carrier-root");
+    if (path.resolve(opts.carrierRoot) === path.resolve(HERE)) {
+      return usageError("--instrument-selftest refuses the frozen research carrier; it is for synthetic carriers only");
+    }
+  }
+  if (opts.repoRoot) {
+    let st;
+    try {
+      st = fs.statSync(opts.repoRoot);
+    } catch {
+      return usageError(`--repo-root ${opts.repoRoot} does not exist`);
+    }
+    if (!st.isDirectory()) return usageError(`--repo-root ${opts.repoRoot} is not a directory`);
+  }
+
+  const results = opts.all
+    ? evaluateAll({ carrierRoot: opts.carrierRoot, repoRoot: opts.repoRoot, instrumentOnly: opts.instrumentOnly })
+    : [evaluateClaim(opts.claim, { carrierRoot: opts.carrierRoot, repoRoot: opts.repoRoot, instrumentOnly: opts.instrumentOnly })];
+
+  if (opts.json) {
+    const payload = results.map((r) => ({
+      claim: r.claim,
+      criterion: r.criterion,
+      state: r.state,
+      exit: r.exit,
+      carrier: r.carrier,
+      dependencies: r.dependencies,
+      missing: r.missing,
+      reasons: r.reasons,
+      readings: r.readings,
+      controls: r.controls,
+      instrument_only: r.instrumentOnly,
+    }));
+    process.stdout.write(`${JSON.stringify(opts.all ? { claims: payload } : payload[0], null, 2)}\n`);
+  } else {
+    process.stdout.write(`${results.map(formatResult).join("\n\n")}\n`);
+  }
+
+  // 全判：任一非 PASS ⇒ 取最严重者（RED 优先于 NOT-EVALUATED）。
+  if (opts.all) {
+    if (results.some((r) => r.state === STATE.RED)) return EXIT.RED;
+    if (results.some((r) => r.state === STATE.NOT_EVALUATED || r.state === STATE.USAGE)) return EXIT.NOT_EVALUATED;
+    return 0;
+  }
+  return exitCodeFor(results[0].state);
+}
+
+const invokedDirectly = (() => {
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+
+if (invokedDirectly) {
+  process.exitCode = main(process.argv.slice(2));
+}
