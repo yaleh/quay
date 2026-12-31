@@ -17,6 +17,32 @@ AC-1064 (achieved, GOAL-927) has failed for 20 consecutive rounds on one clause 
 本轮读数（divergences.AC-1114.handler）= `{"kind":"none","state":"absent"}`，采于 2026-12-31T06:03:57Z，由 meta-driver 机械采集。
 涉及机制关键词：`declaresRecordTimeoutMs`（立案前已搜既有任务，无人认领）。
 
+## 执行轮读数（2026-12-31，worker 轮）
+
+**已实现**（本分支提交 `abfa535a4 goals: AC-1114 field:timeoutMs by cli:1611471`）：经 store 写面给该记录补期限 —— `node --experimental-strip-types packages/quay/bin/quay.ts goal write AC-1114 --timeout-ms 120000 --root <worktree>`，读回 `goal get AC-1114 --json --store` ⇒ `{"status":"achieved","timeoutMs":120000}`。取值 120000 与守卫拒绝语里给出的补救值同源（判据实测 ~0.05s，留足余量；⛔ 不取 60000 默认值）。写面自身即守卫面：这条写之所以能过，是因为它同时声明了期限。
+
+**臂一（witness）绿**：`node --test packages/quay/test/goal-store-timeout-budget-guard.test.mjs` ⇒ `pass 15 / fail 0`；同一文件在判据树 `/home/yale/work/quay-worktrees/goal-GOAL-927` 也是 15/15。覆盖拒绝臂（spawning 且无声明 ⇒ 拒、盘上字节不变）、放行臂（同写带 `--timeout-ms` ⇒ 写入）、既有违规记录 status-only 写仍可、env 档、GOAL 记录不受管。
+
+**臂二在本树结构性不可达 —— 这是本轮的结论，不是「没跑成」**（证据逐条）：
+1. 判据 cwd 由 `resolveCriterionRoot`（`packages/quay/src/core/goal-store-criterion-address.ts`）对 `branch: true` 的 GOAL-927 派生为**固定**路径；`--root` 只决定 `mainRoot`，对 branch-mode goal 不改变判据 cwd。实测 `goal gate AC-1064 --root "$PWD"` 的 payload：`evaluationRoot=/data/home/yale/work/quay-worktrees/goal-GOAL-927`、`treeSha=4a03d9ed…`（= `goal/GOAL-927^{tree}`），`verdict=fail`，reason 逐字点名 `AC-1114`。
+2. 该 cwd 的 `goals/` 是 `goal/GOAL-927` **分支 tip** 的内容。对照实验：先在本 worktree 给记录加 `timeoutMs`，再跑同一命令 ⇒ 仍逐字点名 `AC-1114`（改动对判据不可见）；改回去再跑 ⇒ 结果相同，所以差异不来自我的写。
+3. 记录只能经落地进入该分支：`plugin/scripts/dispatch-worktree-setup.sh` 显式拒绝对非 `task/<id>` 分支 provisioning —— 逐字「worktree branch 'goal/GOAL-927' is not task/<id> — refusing to provision (a non-task branch would land commits on goal/GOAL-927 bypassing fan-in)」，本轮实测被拒（临时 worktree 已删除）。
+4. 机械 fan-in 的 `ac-gate`（`plugin/scripts/worker-fan-in.ts:6338`）在 `ff`（同文件 `:6417`）**之前**；而判据 worktree 由 goal-driver 每轮 `syncGoalCriterionWorktrees`（`goal-driver.ts:5727`）刷新，落地到刷新之间判据只读到 stale ⇒ exit 3。
+
+⇒ 臂二测的是「落地之后的事实」，而落地要求它先通过：先后顺序闭环。⛔ 不是实现缺陷，也⛔ 不是再跑一次能解决的。
+
+**可达性干跑（硬规则 2 的另一半）**：把本分支 `goals/` 拷到临时目录，逐字取出 store 里 AC-1064 的 criterion 跑 ⇒ `{"checked":13,"missing":0}` exit 0；对未改的 `goals/` 跑同一条谓词 ⇒ exit 1 且逐字点名 `AC-1114`。⇒ 谓词与目标态都对得上，只差「落地这一跳」。
+
+### 建议（over-anchor 需 adjudicator/人做，执行轮⛔不自行放宽判据）
+
+把臂二重挂为「落地分支上的记录副本 + 对该副本跑 store 里同一条谓词」两条并列，落地后原字面命令自然转绿（可留作落地后续跑的观察项）：
+- `git show <本分支>:goals/AC-1114-a-gap-…md | grep -q '^timeoutMs: [1-9][0-9]*$'`；
+- 把该副本的 `goals/` 拷出、逐字跑 AC-1064 的 criterion，要求 `{"missing":0}` 且 exit 0。
+
+### 暗轴
+
+该轴仍暗,理由：本任务只经 goal store 写面为一条 goal 记录补 `timeoutMs` 声明，不触碰 `packages/` 的依赖结构、模块边界或重复抽象，L_D/L_G 轴对此类记录声明没有信号。
+
 ## AC（draft）
 - [ ] `bash -c 'set -u; node --test packages/quay/test/goal-store-timeout-budget-guard.test.mjs || { echo UNMET: the deadline witness is absent from this tree or red, so the write face does not refuse a spawning criterion that declares no timeoutMs; exit 1; }; node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1064 --root "$PWD"; rc=$?; if [ "$rc" -ne 0 ]; then echo UNMET: the AC-1064 detector still exits $rc, so the record it names still declares no timeoutMs; fi; exit "$rc"'` ⇒ The ported witness is green in this tree (the write face really refuses a spawning criterion with no declared timeoutMs, and its below-deadline arm still writes), and the store's own AC-1064 criterion exits 0 with missing:0 — i.e. AC-1114's record now declares a positive integer timeoutMs.
 
