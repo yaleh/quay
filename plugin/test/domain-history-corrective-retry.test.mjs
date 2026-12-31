@@ -540,15 +540,18 @@ function unitRelationReply(header) {
   };
 }
 
-/** The CATALOG TOKEN one decoded evidence locator was printed as. A unit answer is DECODED (its
- *  `locator.ref` is the resolved task id, its `selector` the heading), so carrying it back into the
- *  compact wire means looking the token up in the catalog this prompt printed — exactly the copy a
- *  model performs. ⛔ No token is invented: an unmatched locator fails the arm. */
-function tokenOfLocator(header, locator) {
-  const hit = (header.catalog?.refs ?? []).find((entry) =>
-    entry.kind === "section" && entry.taskId === locator.ref && entry.heading === locator.selector);
-  assert.ok(hit, `no catalog token names ${JSON.stringify(locator)}`);
-  return hit.ref;
+/** The EVIDENCE a unit answer printed, carried into the reduce. Since prompt v9 (task
+ *  gap-domain-history-synthesis-units-printed-in-v4-citation-form) the GLOBAL prompt's `units[]` block
+ *  prints each citation as the catalog TOKEN this same prompt carries, so the copy a model performs is
+ *  the IDENTITY map: ⛔ no locator lookup, ⛔ no invented id. A decoded (v4-shaped) citation here would
+ *  mean the block regressed to the spelling the codec refuses — which is exactly what this arm would
+ *  then be unable to repair. */
+function copiedEvidenceOf(recorded) {
+  return (recorded.evidence ?? []).map((ref) => {
+    assert.equal(typeof ref, "string", `the units block printed a ${typeof ref} citation instead of a catalog token: ${JSON.stringify(ref)}`);
+    assert.match(ref, /^[tsf][0-9a-f]{6}-\d{2}$/, `the units block printed ${JSON.stringify(ref)}, which is not a catalog token`);
+    return ref;
+  });
 }
 
 /** The task TOKEN for a resolved task id, from the same printed catalog. */
@@ -584,8 +587,9 @@ test("4c ARM FIDELITY: a drifted relation is repaired — attempt 2 copies the u
       assert.ok(source, "no unit answer carries the relation the global pass must reduce");
       const recorded = source.answer.relations[0];
       // ⛔ The reduce carries the relation with the unit's OWN note — this is the legal reading. The
-      // locators are DECODED, so both endpoints and every citation are carried back as the TOKENS
-      // this prompt printed (the same copy a model performs), ⛔ never as an invented id.
+      // endpoints are still DECODED (a unit answer names them by frozen id), so they are carried back
+      // as the `t…` tokens this prompt printed; the EVIDENCE, by contrast, is printed as tokens
+      // already (prompt v9), so its copy is byte-identical.
       const carried = {
         kind: recorded.kind,
         direction: recorded.direction,
@@ -593,7 +597,7 @@ test("4c ARM FIDELITY: a drifted relation is repaired — attempt 2 copies the u
         to: tokenOfTask(header, recorded.toRef),
         labels: Array.isArray(recorded.labels) ? recorded.labels : [],
         note: recorded.note,
-        evidence: (recorded.evidence ?? []).map((ref) => tokenOfLocator(header, ref.locator)),
+        evidence: copiedEvidenceOf(recorded),
       };
       const reply = synthesisReply(header);
       // FIRST synthesis attempt RE-WORDS the note (the unit's relation with a different note).
