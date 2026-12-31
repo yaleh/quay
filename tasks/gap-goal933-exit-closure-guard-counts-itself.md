@@ -3,7 +3,7 @@ id: gap-goal933-exit-closure-guard-counts-itself
 title: GOAL-933「不得全暗」判据把自己算进 live 集 ⇒ 结构上恒绿（五条 AC 全 draft 且载体全不解析的夹具上仍 exit 0
   `judgeable:[AC-1122]`）：换成参数化只读 goal-exit-closure meter（git 派生数据根 / 枚举 live 状态
   / 载体非空 / 判据从 store 读而非折行首行），原子替换 AC-1122 的 criterion 且只许收紧
-status: ready
+status: done
 labels:
   - gap
   - defect
