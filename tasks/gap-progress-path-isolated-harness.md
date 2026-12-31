@@ -78,7 +78,9 @@ goal_ac: AC-1118
 1. **候选请求曾在传递层携带晚到特征的【名字】**：`renderPolicyRequest` 返回 `dropped_features: ["later_fix_landed"]`。名字本身就是「未来发生过什么」的提示（一个叫 later_fix_landed 的特征出现在候选面，等于告诉它之后有东西落地），而信息边界要挡的是可推断的未来知识，不只是取值。改为 `dropped_feature_count`（计数进候选面），**名字只留在 runner 侧收据**（`receipt.truncation.dropped_features`）。`policy-records.jsonl` 由 `policies.mjs --build --write` 机械重渲染，逐字段比对：只有该字段从 `[]` 变成 `0`，其余语义零改动（`policies.mjs --verify` ⇒ `RESULT PASS`）。
 2. **同名读数撞键**：replay 判定与 R3 的 policy 分支都报 `complete_four_arm_events` / `verified_source_bindings`（**不同载体、不同单位**），合并后 run 侧读数会被 policy 侧覆盖（实测「模拟不得凑成四臂事件」一条因此读到 4 而应当是 0）。已把 run 侧改名为 `run_*`，两个单位各自可读。这正是硬规则 4b 说的「一个量由两层各自产生 ⇒ 读数会撒谎」。
 
-**跨载体机械绑定（协议一动，绑定就得重贴）**：`protocol.json` 升到 v4 ⇒ 由 `reference.mjs --build --write` 重贴 `reference.jsonl` / `sealed-reference.jsonl` 的 protocol 摘要与 access-proof。逐字段比对（屏蔽哈希与 `authored_at`）：**参考语义内容零改动**，唯 `sealed_pointer.sha256` 随封存参考自身字节更新。重贴后 `reference.mjs --verify` ⇒ `RESULT PASS`、`check.mjs --claim corpus` ⇒ `RESULT PASS`；既有三套 `progress-path-{repair,corpus,reference,policies}` 测试 29+12+12+24 全绿（R1 的合成载体补上了 v4 收据形状）。
+**跨载体机械绑定（协议一动，绑定就得重贴）**：`protocol.json` 升到 v4 ⇒ 由 `reference.mjs --build --write` 重贴 `reference.jsonl` / `sealed-reference.jsonl` 的 protocol 摘要与 access-proof。逐字段比对（屏蔽哈希与 `authored_at`）：**参考语义内容零改动**，唯 `sealed_pointer.sha256` 随封存参考自身字节更新。重贴后 `reference.mjs --verify` ⇒ `RESULT PASS`、`check.mjs --claim corpus` ⇒ `RESULT PASS`；既有三套 `progress-path-{repair,corpus,reference,policies}` 测试 31+12+12+24 全绿（R1 的合成载体补上了 v4 收据形状）。
+
+**scoped 门**（`bash scripts/test.sh --for-task gap-progress-path-isolated-harness --allow-thin`）⇒ **exit 0**，`tests 64 / pass 64 / fail 0`，静态检查全 PASS（含 `delta bare-filename scan`、`reattribution ratchet`、`task-file-bypass`、`landing-target`、`import-graph`、`sh-census`、`host-parity`）。门禁消费**预构建 dist**（不在测试内建）：worktree 缺产物时先跑一次真实 build 步骤（`build-dist.mjs` ×2 + `sync-vendor --sync-dist`，产物 `packages/{quay,quay-native}/dist/*`，vendor 同步后零字节漂移）。新增测试文件的静态归属是纯 S（唯一信号是 `scripts/test.sh` 提及），按 AC121 补一条 reattribution 记录：`.quay/suite-bucket-reattribution.jsonl` += `progress-path-harness.test.mjs → judgment M`（它的真实主体是 checker 与 runner 这两个机制，M 变化必须重跑它）。
 
 **如实标注的四处边界**：
 
@@ -89,7 +91,7 @@ goal_ac: AC-1118
 
 ## ADR-007 暗轴记录
 
-该轴仍暗,理由: 本任务只新增 experiments/progress-path-repair/ 下的隔离工装与其判据分支、一个 plugin/test 测试和协议/契约声明（无 packages/ 改动、无新增跨包导入边，git diff 只碰 experiments/ + plugin/test/），L_D/L_G 图不因本改动移动；archguard 读数本轮未取（analyze 会写到主检出的 .archguard/，越出本 worktree），故不冒充读数。
+该轴仍暗,理由: 本任务只新增 experiments/progress-path-repair/ 下的隔离工装与其判据分支、一个 plugin/test 测试和协议/契约声明（无 packages/ 改动、无新增跨包导入边，git diff 只碰 experiments/ + plugin/test/ + .quay/ 一条记录），L_D/L_G 图不因本改动移动；archguard 读数本轮未取（analyze 会写到主检出的 .archguard/，越出本 worktree），故不冒充读数。
 
 ## Touches
 - experiments/progress-path-repair/harness.mjs (new)
@@ -104,4 +106,5 @@ goal_ac: AC-1118
 - experiments/progress-path-repair/sealed-reference.jsonl
 - experiments/progress-path-repair/reference-access-proof.json
 - plugin/test/progress-path-repair.test.mjs
+- .quay/suite-bucket-reattribution.jsonl
 - tasks/gap-progress-path-isolated-harness.md
