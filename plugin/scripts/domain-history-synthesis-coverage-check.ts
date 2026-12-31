@@ -458,5 +458,9 @@ export function main(argv: string[]): number {
 
 
 if (isDirectEntrySafe("domain-history-synthesis-coverage-check")) {
-  process.exit(main(process.argv));
+  // ⛔ NOT `process.exit(main(...))`: `--json` writes a multi-KB payload through `process.stdout`,
+  // which Node flushes to a PIPE asynchronously — exiting in the same tick truncates it for a
+  // consumer on the far side of a shell pipe (gap-ac305-sh-census-json-pipe-exit-truncation). The
+  // assignment form leaves the exit code set and lets the loop drain stdout first.
+  process.exitCode = main(process.argv);
 }
