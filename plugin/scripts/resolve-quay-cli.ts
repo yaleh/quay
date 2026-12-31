@@ -63,7 +63,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { realpathOrResolve } from "./fs-path.ts";
-import { isDirectEntry } from "./gate-script-base.ts";
+import { isDirectEntry, makeCliFail } from "./gate-script-base.ts";
 
 /** One normalised `quay@<marketplace>` install record entry. Unknown/missing fields are `null` —
  *  ⛔ not `""` and not `false`: "the field was not there" is not a value of that field. */
@@ -515,9 +515,12 @@ Contract: docs/references/external-consumer-cli-location.md
 exit: 0 resolved · 2 absent · 3 not-evaluated · 64 usage error
 ⛔ never falls back to \`quay\` on PATH — an unresolvable pin is a refusal, not a substitution.`;
 
+// Shared CLI-failure helper (finding `fail-stderr-exit-x3`, routine `semantic-dedup-scan`) — the
+// `<prefix>: ${message}` stderr write was a per-script copy. `code` is per call site (64 usage error
+// today; 2 absent / 3 not-evaluated are the resolved verdicts, not fail() paths), so it goes in as
+// makeCliFail's `exitCode` rather than staying in a local write+exit pair.
 function fail(message: string, code: number): never {
-  process.stderr.write(`resolve-quay-cli: ${message}\n`);
-  process.exit(code);
+  process.exit(makeCliFail("resolve-quay-cli", false, code)(message));
 }
 
 function main(argv: string[]): number {

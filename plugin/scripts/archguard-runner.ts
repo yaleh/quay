@@ -85,7 +85,7 @@ import path from "node:path";
 // "Identifier 'createRequire' has already been declared" SyntaxError at bundle boot.
 import { createRequire as nodeCreateRequire } from "node:module";
 import { spawnSync } from "node:child_process";
-import { isDirectEntry } from "./gate-script-base.ts";
+import { isDirectEntry, makeCliFail } from "./gate-script-base.ts";
 // `isRegularFile` (regular-file test) is the plugin-tree leaf shared with capability-catalog.ts —
 // ⛔ never re-declare it privately here (finding isfile-vs-fileexists).
 import { isRegularFile, realpathOrResolve } from "./fs-path.ts";
@@ -198,18 +198,24 @@ const CROSS_SCOPE_NOT_EVALUATED = {
 
 // ── Helpers ────────────────────────────────────────────────────────────────────────────────────────
 
+// Both report through the shared CLI-failure helper (finding `fail-stderr-exit-x3`, routine
+// `semantic-dedup-scan`: the `<prefix>: ${msg}` stderr write was a per-script copy). They differ only
+// in exit code — `fail` is the fail-closed verdict (1), `usage` a usage error (2) that also prints the
+// usage text. The caller keeps `process.exit(...)` so the `never` return type still narrows.
+const cliFail = makeCliFail("archguard-runner", false, 1);
+const cliUsageFail = makeCliFail("archguard-runner", false, 2);
+
 function fail(msg: string): never {
-  process.stderr.write(`archguard-runner: ${msg}\n`);
-  process.exit(1);
+  process.exit(cliFail(msg));
 }
 
 const USAGE_TEXT =
   "usage: node --experimental-strip-types plugin/scripts/archguard-runner.ts --root <repo-root> [--work-dir <dir>]\n";
 
 function usage(msg: string): never {
-  process.stderr.write(`archguard-runner: ${msg}\n`);
+  const code = cliUsageFail(msg); // written first — the usage text follows the message
   process.stderr.write(USAGE_TEXT);
-  process.exit(2);
+  process.exit(code);
 }
 
 /** Where a resolved archguard CLI came from. The provenance is recorded on every refresh so a

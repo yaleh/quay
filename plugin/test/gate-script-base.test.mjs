@@ -32,6 +32,7 @@ import {
   parseJsonArg,
   createSelftest,
   createAssertionAccumulator,
+  makeCliFail,
   readJsonLines,
   readJsonlLines,
   readJsonOrNull,
@@ -2652,4 +2653,120 @@ test("stringFlag: deleting the shared export makes a carrier import fail (the me
     const present = spawnSync("node", ["--experimental-strip-types", "consumer.ts"], { cwd: dir, encoding: "utf8" });
     assert.equal(present.status, 0, "the same consumer links once the export is present");
   });
+});
+
+// ── makeCliFail: the per-script `<prefix>: ${msg}` + process.exit closure is declared NOWHERE ─────
+// Finding `fail-stderr-exit-x3` (routine `semantic-dedup-scan`, runId
+// semantic-dedup-scan-1798717507069) named three scripts that each carried the same program-prefixed
+// stderr message plus a `process.exit(code)` helper while gate-script-base.ts already exported
+// makeCliFail. Binding them once is not enough — this ratchet makes a NEW copy red, so the family
+// cannot quietly re-grow (hard rule 5b: the defect is a CLUSTER, not the one reported instance).
+//
+// BOUNDARY (stated, not hidden): the predicate reads one function's body between `function … {` and
+// the next `}`, so a copy that wraps the write inside a nested block is NOT matched. That copy is
+// still a different shape from the one this finding fixed; what this ratchet forbids is the flat
+// clone that was actually duplicated here.
+const FAIL_CLOSURE_SHAPE_RE =
+  /function\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*(?::\s*never)?\s*\{[^}]*(?:process\.stderr\.write|console\.error)\(\s*`([A-Za-z][\w.-]*): \$\{(\w+)\}\\n`\s*\)[^}]*process\.exit\(/;
+
+/** The four closures the finding left behind, verbatim from git history before the extraction
+ *  (archguard-runner.ts `fail`/`usage`, obligation-ledger.ts `fail`, resolve-quay-cli.ts `fail`).
+ *  If the predicate stops matching these, the ratchet is vacuous and a real copy would pass unseen. */
+const FAIL_CLOSURE_PRE_EXTRACTION_SAMPLES = [
+  "function fail(msg: string): never {\n" +
+    "  process.stderr.write(`archguard-runner: ${msg}\\n`);\n" +
+    "  process.exit(1);\n" +
+    "}",
+  "function usage(msg: string): never {\n" +
+    "  process.stderr.write(`archguard-runner: ${msg}\\n`);\n" +
+    "  process.stderr.write(USAGE_TEXT);\n" +
+    "  process.exit(2);\n" +
+    "}",
+  "function fail(msg: string): never {\n" +
+    "  process.stderr.write(`obligation-ledger: ${msg}\\n`);\n" +
+    "  process.exit(2);\n" +
+    "}",
+  "function fail(message: string, code: number): never {\n" +
+    "  process.stderr.write(`resolve-quay-cli: ${message}\\n`);\n" +
+    "  process.exit(code);\n" +
+    "}",
+];
+
+/** Neighbours with a DIFFERENT contract that must NOT match, or the ratchet reds on legitimate code
+ *  and gets "fixed" by weakening it. */
+const NOT_A_FAIL_CLOSURE_SAMPLES = [
+  // suite-evidence-report.ts `fail`: returns the code (never exits) and appends the USAGE text.
+  "function fail(message: string): number {\n" +
+    "  process.stderr.write(`suite-evidence-report: ${message}\\n${USAGE}\\n`);\n" +
+    "  return 2;\n" +
+    "}",
+  // select-tests-for-touches.ts: a downgraded WARNING on stderr, no exit.
+  "process.stderr.write(`warning: ${msg}\\n`);",
+  // worker-driver.ts resident-loop log: message + stack, not a `<program>: ${msg}` failure line.
+  "process.stderr.write(`worker-driver resident-loop error (round=${round} step=${step}): ${message}\\n${stack}\\n`);",
+  // makeCliFail itself: the prefix is a PARAMETER, not a literal program name.
+  "console.error(`${prefix}: ${msg}`);",
+];
+
+test("makeCliFail: the fail-closure predicate MATCHES every pre-extraction body (guards against a vacuous ratchet)", () => {
+  for (const [i, sample] of FAIL_CLOSURE_PRE_EXTRACTION_SAMPLES.entries()) {
+    assert.match(
+      sample,
+      FAIL_CLOSURE_SHAPE_RE,
+      `the scan would have MISSED pre-extraction body #${i + 1} — the ratchet is vacuous`,
+    );
+  }
+});
+
+test("makeCliFail: neighbours with a DIFFERENT contract do not match the predicate", () => {
+  for (const [i, sample] of NOT_A_FAIL_CLOSURE_SAMPLES.entries()) {
+    assert.doesNotMatch(
+      sample,
+      FAIL_CLOSURE_SHAPE_RE,
+      `neighbour #${i + 1} has a DIFFERENT contract and must not match`,
+    );
+  }
+});
+
+test("makeCliFail: no script under plugin/scripts declares its own <prefix>: ${msg} + exit closure", () => {
+  const defs = scriptTsFiles().filter((f) => FAIL_CLOSURE_SHAPE_RE.test(sourceOf(f)));
+  assert.deepEqual(
+    defs,
+    [],
+    `no module-level \`<program>: \${msg}\` + process.exit closure may be declared (use makeCliFail); found in: ${defs.join(", ") || "none"}`,
+  );
+});
+
+test("makeCliFail: the three finding carriers import and CALL the shared helper (extracted, not deleted)", () => {
+  for (const rel of ["archguard-runner.ts", "obligation-ledger.ts", "resolve-quay-cli.ts"]) {
+    assert.match(
+      sourceOf(rel),
+      /import \{[^}]*\bmakeCliFail\b[^}]*\} from "\.\/gate-script-base\.ts"/,
+      `${rel} must import makeCliFail from gate-script-base.ts`,
+    );
+    assert.match(sourceOf(rel), /\bmakeCliFail\(/, `${rel} imports makeCliFail but never calls it`);
+  }
+  assert.match(
+    codeOnlyText(sourceOf("gate-script-base.ts")),
+    /export function makeCliFail\s*\(/,
+    "the shared definition lives in gate-script-base.ts",
+  );
+});
+
+test("makeCliFail: exitCode defaults to 2 and is returned verbatim otherwise", () => {
+  const human = captureStream("stderr", () => makeCliFail("demo", false)("boom"));
+  assert.equal(human.value, 2, "the default exit code stays 2 — the wave-1 callers `return fail(...)` it");
+  assert.equal(human.out(), "demo: boom\n", "human mode prints `<prefix>: <msg>` to stderr");
+
+  const failClosed = captureStream("stderr", () => makeCliFail("demo", false, 1)("nope"));
+  assert.equal(failClosed.value, 1, "a caller that fails closed passes its own exit code");
+  assert.equal(failClosed.out(), "demo: nope\n", "the prefix is preserved for any exit code");
+
+  const json = captureStream("stdout", () => makeCliFail("demo", true, 64)("bad flag"));
+  assert.equal(json.value, 64, "--json mode returns the requested code too");
+  assert.deepEqual(
+    JSON.parse(json.out()),
+    { ok: false, error: "bad flag" },
+    "--json mode prints the machine-readable failure on stdout",
+  );
 });

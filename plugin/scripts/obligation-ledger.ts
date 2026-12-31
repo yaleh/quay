@@ -55,7 +55,7 @@ import { pathToFileURL } from "node:url";
 import { validateDischargeVerdict, deriveObligationId, DISCHARGE_VERDICT_SCHEMA } from "./obligation-discharge-agent.ts";
 // readJsonLines — semantic-dedup-scan finding `readjsonlines-seven-defs-three-behaviors`: this module
 // carried its own private copy; the ledger reader now lives in gate-script-base.ts, once.
-import { readJsonLines, parseArgs as baseParseArgs, isDirectEntry } from "./gate-script-base.ts";
+import { readJsonLines, parseArgs as baseParseArgs, isDirectEntry, makeCliFail } from "./gate-script-base.ts";
 
 // ── generator registry — the SINGLE SOURCE the obligation set is DERIVED from (三层共用) ─────────────
 // The `condition` describes WHEN the obligation is live (needs handling). `semantic:true` means the
@@ -374,9 +374,12 @@ function readReadings(spec: string | undefined): Reading[] {
   return rows;
 }
 
+// Shared CLI-failure helper (finding `fail-stderr-exit-x3`, routine `semantic-dedup-scan`) — the
+// `<prefix>: ${msg}` stderr write was a per-script copy; the exit (2) stays here.
+const cliFail = makeCliFail("obligation-ledger", false);
+
 function fail(msg: string): never {
-  process.stderr.write(`obligation-ledger: ${msg}\n`);
-  process.exit(2);
+  process.exit(cliFail(msg));
 }
 
 const USAGE = `obligation-ledger.ts — 义务台账机械化
