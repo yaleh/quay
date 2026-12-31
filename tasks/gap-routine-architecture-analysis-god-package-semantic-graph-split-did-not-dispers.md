@@ -106,6 +106,7 @@ size-only 调用（`archguard_detect_god_packages({scope:"2e28fa6d", minFanIn:0,
 ## Touches
 - `packages/quay/src/semantic/**`
 - `packages/quay/test/*.mjs`
+- `packages/quay/src/cli/flags.ts`
 - `packages/quay/src/cli/report.ts`
 - `packages/quay/src/cli/semantic-warmup.ts`
 - `packages/quay/src/core/semantic-warmup-carriers.ts`
