@@ -186,6 +186,11 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
   parseTask, extractSection, readDependsOn, readTaskStatusAtRef, readFrontField,
+  // LANDING-PREREQUISITE DIMENSION (gap-depends-on-landing-prerequisite-dimension): `lands_after`
+  // is the SECOND relation — it gates the DONE flip, never the ready flip. Read + judged through the
+  // schema layer's single implementation (⛔ no parallel reader here; worker-driver consumes the
+  // SAME `judgeLandsAfter`).
+  readLandsAfter, judgeLandsAfter,
   // CONTENT-ADDRESSED STATUS MEMO (gap-ready-pool-apply-zero-promotion-fixed-overhead C2/C3): the
   // ref→oid pin + the oid-keyed status memo + the batch primer. `readTaskStatusAtRef` itself is now
   // (root, resolved refOid, taskId)-keyed — its former per-call `git show <ref>:path` spawned once
@@ -2806,13 +2811,42 @@ export function depsReadinessFor(task, allTasks, root, develop = "develop") {
   // spawns and every answer comes from the ONE batched prefetch below; outside a pass it costs one
   // `rev-parse` per call instead of one `git show` per dependency. ⛔ Not a ref-name-keyed cache: the
   // oid IS the content identity, so a ref that moved mid-process is observed rather than hidden.
+  // (The pinning lives in `dependencyStatusReader` now — the SAME reader serves the landing dimension,
+  // so there is one status source and not two.)
+  return judgeDeps(deps, dependencyStatusReader(root, allTasks, develop));
+}
+
+/** THE one status source for a RELATION edge (start-side `depends_on` / parent, and landing-side
+ *  `lands_after`): the canonical ref's status first (硬规则 4b — the disk is a stale agent-proxy),
+ *  the in-memory store only as the fallback for a ref that does not carry the id. Both dimensions
+ *  therefore read prerequisites from the SAME place; a landing prerequisite cannot be judged against
+ *  a different state than the dispatch prerequisite of the same task.
+ *
+ *  ⛔ Returns null (not "done", not "not-done") when NEITHER source can answer — `judgeDeps` maps
+ *  null to `blocking`, i.e. fail-closed, never "satisfied". */
+function dependencyStatusReader(root, allTasks, develop = "develop") {
   const depRefOid = root ? resolveTaskStatusRefOid(root, develop) : null;
-  return judgeDeps(deps, (depId) => {
+  return (depId) => {
     const refStatus = depRefOid !== null ? readTaskStatusAtOid(root, depRefOid, depId) : null;
     if (refStatus !== null) return refStatus;
     const p = allTasks.get(depId);
     return p ? p.status : null;
-  });
+  };
+}
+
+/** ── `lands_after`: the LANDING-prerequisite dimension (gap-depends-on-landing-prerequisite-dimension)
+ *  — what `depsReadinessFor` is to "may this task START", this is to "may its result LAND".
+ *
+ *  The two are DELIBERATELY separate readings, never one boolean: the defect this closes is exactly
+ *  the collapse of both questions into the `depends_on` relation, which forces the dispatch gate to
+ *  take the stricter answer and serialises work that could have run in parallel. A consumer that wants
+ *  "can it be dispatched" reads `depsReady`; a consumer that wants "can it be called done" reads
+ *  `landingDepsReady`; ⛔ no consumer may derive one from the other.
+ *
+ *  `landingDepsReady` is a CONJUNCTION of both dimensions (`depends_on` AND `lands_after`): a task
+ *  whose start prerequisite never landed cannot have landed either (it could not have run). */
+export function landingPrereqReadinessFor(task, allTasks, root, develop = "develop") {
+  return judgeLandsAfter(readLandsAfter(task.frontmatterRaw), dependencyStatusReader(root, allTasks, develop));
 }
 
 /** ONE `git cat-file --batch` for EVERY dependency id the pass can ask about (parent edges +
@@ -2827,6 +2861,11 @@ function primeDependencyStatuses(root, ref, allTasks) {
     const parent = t.parent;
     if (parent && parent !== "null" && parent !== "~" && !isCompoundTask(allTasks.get(parent))) ids.add(parent);
     for (const d of readDependsOn(t.frontmatterRaw)) ids.add(d);
+    // The LANDING relation's prerequisites are asked about by the same pass
+    // (gap-depends-on-landing-prerequisite-dimension) — prime them here too, otherwise each of them
+    // pays one un-batched `git show` per candidate (the exact cost this primer removes for
+    // `depends_on`).
+    for (const d of readLandsAfter(t.frontmatterRaw).ids) ids.add(d);
   }
   if (ids.size === 0) return { ids: 0, present: 0, primed: 0 };
   const rawById = readTaskFilesAtRefBatch(root, ref, [...ids]);
@@ -2909,6 +2948,17 @@ function buildCandidate(id, task, root, allTasks, poolParsed, inFlightParsed, ex
   // 尚未满足). The candidate output below exposes `supersededDeps` / `blockingDeps` alongside it.
   const depsReadiness = depsReadinessFor(task, allTasks, root, develop);
   const depsReady = depsReadiness.ready;
+  // ── LANDING-PREREQUISITE DIMENSION (gap-depends-on-landing-prerequisite-dimension) ────────────
+  // `depends_on` answers "may this task START"; `lands_after` answers "may its result LAND". They are
+  // TWO readings of TWO relations and are reported separately: before this relation existed the only
+  // edge was `depends_on`, so a landing-only prerequisite had to be declared as a start prerequisite —
+  // the dispatch gate then took the stricter answer and serialised work that could run in parallel
+  // (measured 2026-12-31: 4 landing-only edges collapsed a width-2 DAG to a dispatched width of 1).
+  // ⛔ `eligible` below stays keyed on `depsReady` ALONE — this relation never withholds a promotion;
+  // it withholds only the DONE flip (worker-driver's computeLandingState consumes the SAME
+  // `judgeLandsAfter` judgment).
+  const landingReadiness = landingPrereqReadinessFor(task, allTasks, root, develop);
+  const landingDepsReady = depsReady && landingReadiness.ready;
   const four = artifactsComplete(task.body);
   // EXECUTOR-UNSATISFIABLE AC, UNANNOTATED (gap-executor-unsatisfiable-ac-unannotated-burns-rounds):
   // an unchecked AC/DoD item whose own text declares the executor cannot satisfy it, with no
@@ -3006,6 +3056,19 @@ function buildCandidate(id, task, root, allTasks, poolParsed, inFlightParsed, ex
     depsDone: depsReadiness.doneDeps,
     supersededDeps: depsReadiness.supersededDeps,
     blockingDeps: depsReadiness.blockingDeps,
+    // ── LANDING-PREREQUISITE READING (gap-depends-on-landing-prerequisite-dimension AC1) ────────
+    // A SEPARATE field from `depsReady`, not a second name for it — AC1's falsifiable form is "at
+    // least one candidate where the two values DIFFER", which a single boolean collapsed into one
+    // name can never produce. `landsAfterStatus` keeps absent / declared / malformed distinguishable
+    // so "this task declares no landing prerequisite" never shares a shape with "its declaration
+    // could not be read" (硬规则 3b).
+    landingDepsReady,
+    landsAfter: landingReadiness.landsAfter,
+    landsAfterStatus: landingReadiness.status,
+    doneLands: landingReadiness.doneLands,
+    supersededLands: landingReadiness.supersededLands,
+    blockingLands: landingReadiness.blockingLands,
+    landsAfterReason: landingReadiness.reason,
     fourArtifacts: four.complete,
     missingArtifacts: four.missing,
     disjointScore,
@@ -3181,6 +3244,12 @@ export function buildTargetedPromotion(id, task, root, allTasks, develop = "deve
   // forever): the targeted checks block carries the breakdown, not just the boolean.
   const depsReadiness = depsReadinessFor(task, allTasks, root, develop);
   const depsReady = depsReadiness.ready;
+  // Same LANDING reading as the bulk path (gap-depends-on-landing-prerequisite-dimension): targeted
+  // promotion is the other way a task enters ready, so the reading must be nameable there too. It is
+  // REPORTED, never a promotion gate — `eligible` below stays keyed on the start-side `depsReady`
+  // alone (`lands_after` withholds the DONE flip, not the promotion).
+  const landingReadiness = landingPrereqReadinessFor(task, allTasks, root, develop);
+  const landingDepsReady = depsReady && landingReadiness.ready;
   const touches = checkTaskTouchesResolve(task.body, root);
   const touchesResolve = !touches.majorityMissing;
   const touchesNarrow = checkTouchesNarrow(task.body);
@@ -3202,6 +3271,13 @@ export function buildTargetedPromotion(id, task, root, allTasks, develop = "deve
     depsDone: depsReadiness.doneDeps,
     supersededDeps: depsReadiness.supersededDeps,
     blockingDeps: depsReadiness.blockingDeps,
+    // LANDING dimension on the targeted path (gap-depends-on-landing-prerequisite-dimension): the
+    // same fields as the bulk candidate so a ledger can compare the two paths without a translation.
+    landingDepsReady,
+    landsAfter: landingReadiness.landsAfter,
+    landsAfterStatus: landingReadiness.status,
+    blockingLands: landingReadiness.blockingLands,
+    landsAfterReason: landingReadiness.reason,
     touchesResolve,
     touchesNarrow: touchesNarrow.narrow,
     wideTouches: touchesNarrow.wideGlobs,

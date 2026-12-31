@@ -120,6 +120,12 @@ export { frontmatterDependsOn, frontmatterDependsOnOrNull } from "../../packages
 // body (finding `as-string-array`, routine `semantic-dedup-scan`), i.e. an existing export restated.
 import { asStringArray } from "../../packages/quay/src/kernel/frontmatter.ts";
 export { asStringArray } from "../../packages/quay/src/kernel/frontmatter.ts";
+// The ONE dependency-edge judge (done / superseded / blocking) — reached from the kernel leaf, NOT
+// re-spelled here: `judgeLandsAfter` (the `lands_after` LANDING dimension) judges its prerequisites
+// with the SAME three values the `depends_on` START dimension uses, so a retired prerequisite cannot
+// mean one thing to the dispatch gate and another to the landing gate.
+import { judgeDeps } from "../../packages/quay/src/kernel/frontmatter.ts";
+export { judgeDeps } from "../../packages/quay/src/kernel/frontmatter.ts";
 // The ONE regex-literal escaper (kernel leaf via the plugin shim) — replaces an inline escape body in
 // the section-heading matcher (finding `escaperegexp-sweep-missed-two`, routine `semantic-dedup-scan`).
 import { escapeRegExp } from "./regex-escape.ts";
@@ -273,6 +279,133 @@ export function readDependsOn(frontmatterRaw) {
 // from a concrete AC id, never conflated with an empty string).
 export function readGoalAc(frontmatterRaw) {
   return frontmatterGoalAc(parseFrontmatterCompletely(frontmatterRaw));
+}
+
+// ── frontmatterLandsAfter / readLandsAfter / judgeLandsAfter — the `lands_after:` LANDING- ─────────
+//    prerequisite edge (task gap-depends-on-landing-prerequisite-dimension).
+//
+// THE DEFECT THIS CLOSES: `depends_on` carries TWO different questions in ONE field — "may this task
+// START now?" (dispatch prerequisite) and "may this task's result be MERGED / called done?" (landing
+// prerequisite). Because the dispatch gate reads the only relation there is, it must take the STRICTER
+// of the two, so every "only the landing needs it" edge serialises a chain that could have run wide.
+// measured 2026-12-31 on the 9-node `gap-progress-path-*` sub-DAG / 24 edges: 17 true-start edges,
+// 4 LANDING-only edges, 3 redundant — and those 4 landing-only edges squeezed a DAG of width 2 down to
+// a dispatched width of 1 (`temporal-corpus ∥ policy-adapters` collapsed to a sequence).
+//
+// ⛔ WHY THOSE 4 EDGES CANNOT SIMPLY BE DELETED: the constraint is real, it just binds later — the
+// adapters do not READ the independent reference, they must PROVE at acceptance time that candidates
+// cannot reach it. Dropping the edge would make 「尚未隔离」 and 「参考根本不存在」 the same observation
+// (硬规则 3b): a negative control that passes for the wrong reason. The fix is therefore to give the
+// landing half its OWN relation, never to widen the hole.
+//
+// THE THREE STATES (硬规则 3b — 读不懂 must not share a shape with 合格):
+//   absent    — the field is not declared (or is null). No landing constraint. This is the ONLY state
+//               that means "nothing to wait for".
+//   declared  — an ARRAY of non-empty id strings (possibly empty: `lands_after: []` declares the
+//               relation and constrains nothing — behaviorally identical to `absent`, per AC4).
+//   malformed — the key is present but is NOT an array of non-empty strings (a scalar, a map, a list
+//               carrying a non-string). A value this layer cannot READ must never be reported as
+//               "no constraint": that would turn a typo into a silently-dropped prerequisite.
+export type LandsAfterReading =
+  | { status: "absent"; ids: string[]; malformed: null }
+  | { status: "declared"; ids: string[]; malformed: null }
+  | { status: "malformed"; ids: string[]; malformed: string };
+
+/** Project the `lands_after:` LANDING-prerequisite edge from a PARSED frontmatter.
+ *  Top-level only — unlike `depends_on` there is NO legacy nested home to fall back to: this field
+ *  was born after the top-level rule, so a nested declaration is not "an old spelling", it is an
+ *  unreadable value (⇒ `malformed`, fail-closed). */
+export function frontmatterLandsAfter(fm): LandsAfterReading {
+  const record = fm && typeof fm === "object" && !Array.isArray(fm) ? (fm as Record<string, unknown>) : {};
+  const v = record.lands_after;
+  if (v === undefined || v === null) {
+    // A NESTED `extra: { lands_after: [...] }` is NOT an old spelling of this field (the field was
+    // born after the top-level rule) — it is a declaration this reader cannot honour. Reporting it as
+    // `absent` would turn a mis-placed relation into "no landing constraint at all", the exact silent
+    // degradation this whole entry point fails closed against. It is surfaced as `malformed` instead.
+    const nested = record.extra && typeof record.extra === "object" && !Array.isArray(record.extra)
+      ? (record.extra as Record<string, unknown>).lands_after
+      : undefined;
+    if (nested !== undefined && nested !== null) {
+      return {
+        status: "malformed",
+        ids: [],
+        malformed: "lands_after is nested under extra — it is a TOP-LEVEL relation (move it to column 0)",
+      };
+    }
+    return { status: "absent", ids: [], malformed: null };
+  }
+  if (!Array.isArray(v)) {
+    const kind = Array.isArray(v) ? "array" : typeof v === "object" ? "map" : typeof v;
+    return { status: "malformed", ids: [], malformed: `lands_after is a ${kind}, not a list of task ids` };
+  }
+  const ids: string[] = [];
+  for (const [i, entry] of v.entries()) {
+    if (typeof entry !== "string" || entry.trim() === "") {
+      return { status: "malformed", ids: [], malformed: `lands_after[${i}] is not a non-empty task id` };
+    }
+    ids.push(entry.trim());
+  }
+  return { status: "declared", ids, malformed: null };
+}
+
+/** The `lands_after:` raw-frontmatter reader (mirrors readDependsOn / readGoalAc). */
+export function readLandsAfter(frontmatterRaw): LandsAfterReading {
+  return frontmatterLandsAfter(parseFrontmatterCompletely(frontmatterRaw));
+}
+
+/** A whole-`lands_after` judgment — the SAME three-value dependency judge the start-side relation
+ *  uses (`judgeDeps`: done / superseded / blocking), plus the `malformed` arm the start side has no
+ *  equivalent for. One judge, two dimensions: a retired prerequisite (`superseded`) does not block a
+ *  landing for exactly the reason it does not block a dispatch, and an UNREADABLE one
+ *  (missing id ⇒ `statusOf` returns null) blocks both (fail-closed).
+ *
+ *  ⚠️ `ready` here answers ONLY the landing question. It is NOT a dispatch verdict — a caller that
+ *  gates START on this ordering has re-created the very conflation this field exists to remove. */
+export interface LandingPrereqReadiness {
+  /** The relation's own state — `absent` / `declared` / `malformed` (never a bare boolean). */
+  status: "absent" | "declared" | "malformed";
+  /** The declared ids, verbatim. */
+  landsAfter: string[];
+  /** False when the value is unreadable OR any prerequisite has not landed. */
+  ready: boolean;
+  /** Prerequisites that already landed. */
+  doneLands: string[];
+  /** Prerequisites retired by a human ruling (terminal; does NOT block, ⛔ not `done`). */
+  supersededLands: string[];
+  /** Prerequisites still open / unreadable — the fail-closed set. */
+  blockingLands: string[];
+  /** Why this relation cannot be satisfied right now; null when `ready`. */
+  malformed: string | null;
+  /** One-line, name-the-prerequisite reason; null when `ready`. */
+  reason: string | null;
+}
+
+/** Judge a `lands_after` reading against a status source. `statusOf` returns the prerequisite's
+ *  status word, or null when it cannot be read (⛔ a dependency whose status is unreadable is NOT
+ *  satisfied — 缺值 = 未查, 硬规则 6). Empty ids (absent OR `lands_after: []`) ⇒ ready, both alike. */
+export function judgeLandsAfter(
+  reading: LandsAfterReading,
+  statusOf: (taskId: string) => string | null,
+): LandingPrereqReadiness {
+  const judged = judgeDeps(reading.ids, statusOf);
+  const malformed = reading.malformed;
+  const ready = malformed === null && judged.ready;
+  const reason = malformed !== null
+    ? `lands_after unreadable (${malformed}) — a value this layer cannot read is ⛔ not "no constraint"`
+    : judged.blockingDeps.length > 0
+      ? `lands_after prerequisite(s) have not landed: ${judged.blockingDeps.join(", ")}`
+      : null;
+  return {
+    status: reading.status,
+    landsAfter: reading.ids,
+    ready,
+    doneLands: judged.doneDeps,
+    supersededLands: judged.supersededDeps,
+    blockingLands: judged.blockingDeps,
+    malformed,
+    reason,
+  };
 }
 
 // ── readFrontField — the ONE raw-frontmatter single-field reader

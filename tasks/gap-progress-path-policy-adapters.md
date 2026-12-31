@@ -11,6 +11,7 @@ extra:
 depends_on:
   - gap-progress-path-research-protocol
   - gap-progress-path-temporal-corpus
+lands_after:
   - gap-progress-path-independent-reference
 goal_ac: AC-1118
 ---
