@@ -3,7 +3,7 @@ id: gap-meta-shellcannotparse
 title: AC-1116's criterion cannot compile and is being scored as a violated
   requirement — repair the record and stop reading an interpreter parse crash as
   a verdict
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
