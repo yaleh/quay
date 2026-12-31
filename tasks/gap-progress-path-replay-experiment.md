@@ -71,9 +71,41 @@ goal_ac: AC-1118
 1. **批次账超限，如实记账**：研究运行 16 次 + 执行器/渲染器缺陷诊断 6 次 = **22 > `call_limit` 16**。`replay-preflight.json.readings` 里 `research_model_calls 16` / `burned_model_calls 6` / `burned_reason`（三次尝试各自的真实成因：launcher 在结果 JSON 前打一行装饰导致整段 `JSON.parse` 失败 ×4、受限执行器冒烟 ×1、提示词渲染缺枚举导致 `DECISION-NOT-IN-VOCABULARY` ×1）/ `total_model_calls 22` / `within_call_limit false`。⛔ 两个数各写一处、不合并成一个和值。
 2. **看 dev 失败后改了提示词渲染**：首次真跑暴露 R3 的 `renderPrompt` 只列字段名、没渲染 `action_schema` 已声明的 `decision_enum` / `prediction_fields` / `abstain_requires_reason`，模型只能猜 ⇒ `DECISION-NOT-IN-VOCABULARY`。修法是把**已声明**的契约渲染出来（四臂同改、⛔ 不改任何策略内容或枚举取值），`policies.mjs --build --write` 机械重渲染 16 条策略记录后 `--verify` 仍 PASS。**封存留出集全程 0 次查询**，⛔ 不存在「看过 sealed 后调参」。
 3. **独立评分未发生**：`evaluations.jsonl` 是 R7 的交付物，本任务只交**盲输入**与绑定；`--claim replay` 因此停在 NOT-EVALUATED（这正是 AC1 要求的形态）。
-4. **信封重算，不是重跑**：首轮 16 条记录本体（raw 绑定 / 计量 / 收据 / 来源）正确，但 `batch.policy_versions`、可核 `approval_binding`、`judge_input` 三项装配漏了 ⇒ `--claim replay` 报 RED。修法 = `run-replay.mjs --rebuild-carrier`：只重算这三个信封键（白名单外任何字段漂移即 RED 退出），**零模型调用**；16 条记录改动集合实测恒为 `["batch","judge_input"]`。
+4. **信封重算，不是重跑**：首轮 16 条记录本体（raw 绑定 / 计量 / 收据 / 来源）正确，但 `batch.policy_versions`、可核 `approval_binding`、`judge_input` 三项装配漏了 ⇒ `--claim replay` 报 RED。修法 = `run-replay.mjs --rebuild-carrier`：只重算这三个信封键（白名单外任何字段漂移即 RED 退出），**零模型调用**；16 条记录改动集合实测恒为 `[\"batch\",\"judge_input\"]`。
 5. **协议升 v5 触发 R2 的机械绑定**：`reference.jsonl` / `sealed-reference.jsonl` 重新 pin 后逐字段比对，只有 `authored_at` / `sources`（protocol 摘要）/ `sealed_pointer.sha256` 变化，**参考语义内容零改动**；`reference.mjs --verify` 与 `check.mjs --claim corpus` 均 PASS。
-6. **受限执行器把「无副作用」变成测量而不是声明**：子进程以 `--tools ""`（无任何内置工具）+ `--strict-mcp-config` + 空 `mcpServers` + `--max-turns 1` + cwd=本次 disposable workspace 启动 ⇒ 它**结构上**没有执行副作用的能力；argv 原样写进 `record.runner`。收据里 `side_effects.performed=[]` 因此可核。
+6. **受限执行器把「无副作用」变成测量而不是声明**：子进程以 `--tools \"\"`（无任何内置工具）+ `--strict-mcp-config` + 空 `mcpServers` + `--max-turns 1` + cwd=本次 disposable workspace 启动 ⇒ 它**结构上**没有执行副作用的能力；argv 原样写进 `record.runner`。收据里 `side_effects.performed=[]` 因此可核。
+
+### R5 AC5 的结构性阻塞（2027-01-01 worker 续做轮实测）
+
+**结论：AC5 在本任务范围内结构上不可达成，且不是「再跑一轮」能解决的 —— 它是一个依赖环。**
+
+AC5 要求 `--claim replay` 达 **PASS**，而该 PASS 的必要载体 `evaluations.jsonl` 是 **R7（`gap-progress-path-independent-evaluation`）的交付物**（R7 的 `## Touches` 首列即 `experiments/progress-path-repair/evaluations.jsonl (new)`）。同时 R7 声明 `depends_on: [..., gap-progress-path-replay-experiment, ...]`，而 `depends_on` 是**启动门**（`ready-pool-check.ts:2952`：`depends_on` answers \"may this task START\"）⇒ **R7 必须先等本任务 done 才可派发**。两条边合起来成环：本任务 AC5 需要 R7 的产物；R7 派发需要本任务 done。
+
+机械读数（本轮实取，不是推断）：
+
+| 读数 | 命令 | 结果 |
+|---|---|---|
+| judge 输出缺失 | `node experiments/progress-path-repair/check.mjs --claim replay` | `judge_outputs 0` · `judge_missing_outputs 16` · `judgeable_runs 16` · `RESULT NOT-EVALUATED` · **exit 2** |
+| 载体不存在 | `test -f experiments/progress-path-repair/evaluations.jsonl` | **NO** |
+| R7 被本任务阻塞 | `ready-pool-check.ts --root <wt> --targeted gap-progress-path-independent-evaluation` | `not eligible` · `four-artifacts complete` · **`deps NOT-ready(gap-progress-path-replay-experiment)`** |
+| R7 当前状态 | `task_get gap-progress-path-independent-evaluation` | `status: todo` |
+| 依赖判定的三值核 | `packages/quay/src/kernel/frontmatter.ts:197 judgeDeps` | 仅 `done` / `superseded` 放行；其余（含 `todo`）计入 `blockingDeps` 且 `ready:false` |
+
+**本轮没有勾选 AC5，也不应代为评分**：本任务 AC5 的正文自己写明「评分是 R7 的交付物，不在本任务范围内，⛔ 本任务不代为评分，也不因「跑完了」把这一条勾上」；研究纪律亦规定 `not_evaluated` / 待外部**不是 done**，执行者不得单方面放宽验收定义。故 AC5 保持 `- [ ]`，如实记为「不可在本任务范围内达成」，⛔ 不以「16 条已跑完」冒充。
+
+**代码侧已无遗留缺口（区分「AC5 挡住」与「实现没做完」）** —— 本轮实取：
+
+- `node --test plugin/test/progress-path-replay.test.mjs` ⇒ `tests 14 / pass 14 / fail 0`。
+- `anti-drift-touches-check.ts --task … --merge-target develop` ⇒ **OK**，33 个实际改动文件全部落在声明的 19 条 Touches glob 内。
+- `registry-bare-filename-scan.ts --check` ⇒ **PASS**（exit 0；⛔ 非 exit 3）。
+- `scripts/test.sh --for-task gap-progress-path-replay-experiment --allow-thin` ⇒ **exit 0 / 78 tests / pass 78 / fail 0**（绿）。⚠️ 读数需附条件：该 worktree 原本**没有** `packages/*/dist/`，直接跑得 **exit 3 = `PREBUILT_DIST_MISSING`**（前置状态，不是红）；先按 fan-in 同一条入口 `ensurePrebuiltDist` 的三条命令（`build-dist.mjs` ×2 + `sync-vendor.sh --sync-dist`）产出 dist 后重跑才得 exit 0。build 后 `git status` 实测**零 tracked 改动、零 untracked**（dist 为 gitignored，未污染分支）。
+
+**解除该环需要一个作者/人的决定，执行者无权自行选择**（两条都属改验收定义或改他人任务的依赖边，不是本任务能单方面做的）：
+
+1. **改 R7 的依赖边**：R7 真正需要的是本任务**已落地的回放记录**（`replay-records.jsonl` / `judge-inputs.jsonl` 已在本分支提交），而不是本任务的 `done` 状态 ⇒ 可把 `gap-progress-path-replay-experiment` 从 R7 的 `depends_on` 移除（若语义是「必须等它落地」，改用 `lands_after` 这一**独立的**落地面维度，⛔ 不要靠 `depends_on` 兼表两者）。
+2. **改本任务的验收面**：AC5 本质是 R7 的验收条件（R7 的 AC1 `--claim replay` 的评价侧对照 `--claim evaluation` 已覆盖判定），可移入 R7；本任务以 AC1-AC4 收口，DoD 的「独立评分结果实际留存」由 R7 承担。
+
+⛔ 两种解都**不应**由执行者单方面落笔：第 1 条改的是别人的任务，第 2 条放宽的是本任务自己的验收定义。
 
 ## ADR-007 暗轴记录
 
@@ -136,3 +168,12 @@ policy_versions: B0/B1/P0/P1 (R3 gap-progress-path-policy-adapters)。
 边界: 一次批准 = 一个冻结批次，不是逐样本请示；不得在看过 sealed 留出集结果后调参重跑。
 ```
 ````
+
+## Blocker
+
+**2026-12-31T19:38:33.314Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 4/5，剩余未勾 1）
+- run_id：wk-prod-anchor
+
+**2027-01-01 — 续做轮复验：剩余那 1 条（AC5）确认为依赖环，非「未勾」。** 详见 `## Evidence` 末节「R5 AC5 的结构性阻塞」：AC5 需 R7 的 `evaluations.jsonl`，而 R7 的 `depends_on` 含本任务且本任务非 `done` ⇒ R7 不可派发（`ready-pool-check --targeted` 实测 `deps NOT-ready`）。本轮**未勾 AC5**（不代为评分、不放宽定义），其余 4 条复验全绿，代码侧 scoped gate 实测 exit 0 / 78 passed。解除需作者/人择一改依赖边或改验收面。
