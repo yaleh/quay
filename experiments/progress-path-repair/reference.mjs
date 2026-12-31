@@ -413,10 +413,6 @@ function blobSha(repoRoot, commit, relPath) {
   }
 }
 
-function resolvedSha(repoRoot, commit) {
-  return git(repoRoot, ["rev-parse", commit]).trim();
-}
-
 // ── 派生 ──────────────────────────────────────────────────────────────────────────────────
 
 function sourcesFor(repoRoot, { eventId, eventCommit, carrier, blobHash }) {
@@ -609,7 +605,7 @@ export function buildAccessProof({ referenceText, sealedText, candidateInputs, s
  * 才让判据的绿形态可达。
  * ⛔ 这些记录不是研究参考：它们没有真实的来源时间/分歧，只证明「判据的空转形状可达」。
  */
-export function writeSyntheticReferenceFixture(carrierRoot, corpusRecords, { secret = "sealed-fixture-content" } = {}) {
+export function writeSyntheticReferenceFixture(carrierRoot, corpusRecords) {
   fs.mkdirSync(carrierRoot, { recursive: true });
   const at = "2026-12-01T00:00:00Z";
   const repoRoot = path.resolve(HERE, "..", "..");
@@ -689,7 +685,7 @@ export function writeSyntheticReferenceFixture(carrierRoot, corpusRecords, { sec
     synthetic: true,
   });
   fs.writeFileSync(path.join(carrierRoot, "reference-access-proof.json"), `${JSON.stringify(proof, null, 2)}\n`, "utf8");
-  return { referenceRecords: refRecords.length, sealedRecords: sealedContent.length, sealedSha, secret };
+  return { referenceRecords: refRecords.length, sealedRecords: sealedContent.length, sealedSha };
 }
 
 // ── 重算与自校验 ────────────────────────────────────────────────────────────────────────────

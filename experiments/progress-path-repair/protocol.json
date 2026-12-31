@@ -301,7 +301,7 @@
           "dangling": "参考记录的 event_id 在语料里不存在 ⇒ RED（悬空参考不能被算作覆盖）。",
           "sourceTime": "source_time 必须不晚于该事件的 event_time（参考是关于【当时】的判断，不能用结果时刻当来源时刻）。",
           "legalActions": "legal_actions 至少两条、action_id 唯一；每条都要有非空 summary 与 legal_basis，且 basis_at <= source_time。",
-          "separation": "later_evidence.observed_at 必须【严格晚于】event_time；later_evidence.items[].observed_at 同理；later_evidence 的 item_id 不得出现在 judgment.basis 里（后续事实与当时判断分栏）。",
+          "separation": "分栏靠【时间】机械判定，不靠字段命名：source_time / legal_actions[].basis_at / judgment.basis[].at 都不晚于 event_time，而 later_evidence.observed_at 与 later_evidence.items[].observed_at 必须【严格晚于】event_time。任一侧越界即具名 RED（REFERENCE-SOURCE-TIME-AFTER-EVENT / LEGAL-ACTION-BASIS-FROM-FUTURE / JUDGMENT-BASIS-FROM-FUTURE / LATER-EVIDENCE-NOT-SEPARATED / LATER-ITEM-NOT-SEPARATED）。",
           "noSingleOutcome": "参考不得声明单一正确 outcome：出现 canonical/preferred/correct-answer 这类键即 RED。多条合法动作各自合法，不设首选。",
           "sealedIsolation": "reference.jsonl 里的封存记录只允许 sealed_pointer（路径 + sha256）；sealedForbiddenContentKeys 任一出现即 RED；sealed_pointer.sha256 必须等于 sealed-reference.jsonl 的当场重算摘要。",
           "accessProof": "access-proof 是【不含自指摘要】的隔离证明：对 reference.jsonl / sealed-reference.jsonl / 每个候选输入载体给出路径 + 当场可重算的 sha256，并声明候选输入集合。任何一项与盘上字节不一致、或候选输入集合里出现参考载体本身 ⇒ RED。",
