@@ -35,8 +35,11 @@
 //     even see the leaves' own declarations). "Could not look" never comes back shaped like "clean".
 //   · OUT-OF-POPULATION sha256 chains are PRINTED, not silently dropped: a wrapper that hashes a FILE
 //     (`update(fs.readFileSync(p))`) or a composed key (`update(\`${a}\u0000${b}\`)`) is a different
-//     responsibility — no leaf offers `sha256OfFile`/a key derivation — so it is listed separately
-//     with its own arm rather than either polluting the offenders or vanishing from the reading.
+//     responsibility from a pass-through of the argument — the leaf's `sha256File` now covers the file
+//     form (finding `sha256file-inline-x3`, runId `semantic-dedup-scan-1798717507069`), but this
+//     predicate judges pass-through wrappers only, and a key derivation has no leaf at all — so such a
+//     chain is listed separately with its own arm rather than either polluting the offenders or
+//     vanishing from the reading.
 //
 // SCOPE, stated rather than implied: `plugin/scripts/**` + `packages/*/src/**` — the two layers the
 // two leaves live in and are importable from. Test trees, fixtures, `archive/`, `dist/` and
@@ -255,7 +258,7 @@ export function classifyBody(rawBody: string, params: string[]): BodyVerdict | n
     return { kind: "pass-through", argument: id, reason: "hashes its own argument" };
   }
   const reason = /readFileSync|readFile|createReadStream/.test(id)
-    ? "hashes a FILE's contents — no leaf offers sha256OfFile"
+    ? "hashes a FILE's contents — the leaf's sha256File covers this; out of population because this census judges pass-through wrappers"
     : /[`+[]/.test(id)
       ? "hashes a COMPOSED key, not the bare argument — a derivation, not a leaf wrapper"
       : "the hashed value is not the declaration's own argument";

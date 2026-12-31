@@ -1,9 +1,10 @@
-// sha256.ts — the ONE sha256 helper family (`sha256OfString` / `sha256OfBuffer` / `sha256Hex`), a
-// plugin-scripts leaf. `sha256OfString` and `sha256OfBuffer` are the two implementations; both bodies
-// are `createHash("sha256").update(...).digest("hex")`, differing only in whether the input is a
-// UTF-8 string or an already-encoded Buffer. `sha256Hex` is the third, DISPATCHING form for call
-// sites whose input type is a union (`string | Buffer`) — it adds no digest implementation, it picks
-// one of the two.
+// sha256.ts — the ONE sha256 helper family (`sha256OfString` / `sha256OfBuffer` / `sha256Hex` /
+// `sha256File`), a plugin-scripts leaf. `sha256OfString` and `sha256OfBuffer` are the TWO digest
+// implementations; both bodies are `createHash("sha256").update(...).digest("hex")`, differing only
+// in whether the input is a UTF-8 string or an already-encoded Buffer. The other two are
+// DELEGATIONS that add no digest body of their own: `sha256Hex` is the dispatching form for call
+// sites whose input type is a union (`string | Buffer`), `sha256File` is the file form (read the
+// bytes, then hash them through `sha256OfBuffer`).
 //
 // WHY THIS LEAF EXISTS (`.quay/routine-findings.jsonl` finding `B1`, routine `semantic-dedup-scan`,
 // runId `semantic-dedup-scan-1793491958069`, 2026-11-01): SEVEN independently-declared wrappers
@@ -33,10 +34,31 @@
 // `plugin/scripts/sha256-single-home-census.ts` (body-shaped, name-independent, with a planted-sixth
 // negative control) — prose alone was what let the eight regrow in the first place.
 //
+// ── THE THIRD CONSOLIDATION (2026-12-31) ───────────────────────────────────────────────────────
+// `.quay/routine-findings.jsonl` finding `sha256file-inline-x3` (concept
+// `semantic-dedup-scan|sha256file-inline-x3`, routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1798717507069`): FOUR declarations named `sha256File` existed and only one
+// delegated — `stage-receipt.ts` went through `sha256OfBuffer` while
+// `build-evidence-manifest.ts`, `codebuddy-probe-lib.ts` and `worker-fan-in.ts` each re-inlined
+// `createHash('sha256').update(fs.readFileSync(f)).digest('hex')`.
+//   · WHY `sha256File` LIVES HERE AND NOT AT THE CALLERS: "hash a file's bytes" is the SAME digest
+//     question the two implementations above answer, differing only in how the bytes are obtained.
+//     It delegates to `sha256OfBuffer`, so this leaf still contains exactly TWO digest bodies — the
+//     file form adds an input adapter, never a third hash.
+//   · THE ERROR POLICY STAYS AT THE CALLER (finding's own `Requested action`). This helper THROWS
+//     when the file is unreadable, like `fs.readFileSync` and like its two siblings; a call site
+//     that wants "unreadable ⇒ null" keeps a THIN try/catch around it
+//     (`codebuddy-probe-lib.ts`'s `string | null` arm). Folding a null arm into the leaf would make
+//     two different contracts share one name — the same drift, one level up.
+//   · `sha256-single-home-census.ts` still classifies a bare `update(fs.readFileSync(x))` chain as
+//     out-of-population (it judges pass-through wrappers only); the four converted sites now import
+//     this helper, and the census's report of the remaining file chains is what keeps that visible.
+//
 // NOT A CHECKER, NOT AN INSTRUMENT: it answers no question of its own and is deliberately absent
 // from the capability catalog's QUESTION table — it is a primitive consumed by instruments that do.
 
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 
 /** SHA-256 of a UTF-8 string, lowercase hex. */
 export function sha256OfString(s: string): string {
@@ -59,4 +81,16 @@ export function sha256OfBuffer(buf: Buffer): string {
  */
 export function sha256Hex(input: string | Buffer): string {
   return typeof input === "string" ? sha256OfString(input) : sha256OfBuffer(input);
+}
+
+/**
+ * SHA-256 lowercase hex of a FILE's bytes — the ONE file form.
+ *
+ * A DELEGATION, not a third implementation: it obtains the bytes (`fs.readFileSync`) and hands them
+ * to `sha256OfBuffer`, so the digest body exists once. THROWS if the file cannot be read — the same
+ * contract as `readFileSync` and as the two helpers above; a caller that wants an "unreadable ⇒
+ * null" reading wraps this in a try/catch rather than getting a silently-different helper here.
+ */
+export function sha256File(filePath: string): string {
+  return sha256OfBuffer(fs.readFileSync(filePath));
 }
