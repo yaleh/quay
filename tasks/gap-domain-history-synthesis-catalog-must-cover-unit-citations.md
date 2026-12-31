@@ -230,10 +230,8 @@ process.exitCode = main(process.argv);
 
 ## Blocker
 
-**2026-12-31T16:40:38.802Z — worker 未落地（exited-not-landed）**
+**2026-12-31T17:26:33.798Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 109 sites > baseline 108 — fix the new one (process.exitCode), do NOT raise the baseline: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/stdout-pipe-exit-guard.test.mjs,plugin/test/stdout-pipe-exit-guard.test.mjs changed=-]
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 1 条现存判据被误判为非只读 —— 这把闸在生产上会开始拒绝真判据 [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=packages/quay/test/goal-store.test.mjs]
 - run_id：wk-prod-anchor
-- session_id：bbe395bd-212a-4326-a9b3-a29e753e55cd
-
-**已解除（2027-01-01，同一 worktree 续做）**：真因是本任务新增的 `domain-history-synthesis-coverage-check.ts` 自身就是一个 axis-B site，不是环境噪声、也不是无关任务的红。入口按测试指定的 `process.exitCode = main(...)` 改掉后两条轴回到基线（66 / 108），`stdout-pipe-exit-guard.test.mjs` 经 `scripts/test.sh` 6/6 通过；基线未被抬高。该改动顺带引入的 EPIPE 假判决也在同一轮内修掉（6b）。逐条读数见第六节。
+- session_id：1fc68262-658a-491f-91e0-836983702dc6

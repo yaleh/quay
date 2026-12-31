@@ -59,11 +59,11 @@ goal_ac: AC-1118
 
 **AC2/AC3 读数**：`node --test plugin/test/progress-path-policies.test.mjs` ⇒ `tests 24 / pass 24 / fail 0`。覆盖：三处声明（实现/契约/协议）四臂同集合 + 版本唯一；每个开发事件 4×6 逐对差异 = `schema.pairwiseDeltas` 声明值（不是「大致只在 instructions 上不同」）；`identicalAcrossArms` 逐字段 deepEqual（输入、`info_set_sha256`、预算、零工具声明、适配接口、动作 schema、权限面）；候选输入禁用键扫描；封存事件**渲染即拒**（`HOLDOUT-EVENT-REFUSED`）；解析层三条负控（生产动作 / 私有推理 / 输入外证据）具名抛错；`policies.mjs` 静态零 child_process/fetch/动态 import + 运行时 fetch 陷阱保持冷（含「陷阱本身会咬」的反向对照）。
 
-**DoD 读数**：`node experiments/progress-path-repair/policies.mjs --verify` ⇒ `RESULT PASS`（expected 16 / delivered 16，逐字段重渲染比对）；篡改一条记录 ⇒ `POLICY-RECORD-DRIFT`；`--manifest` 逐臂读数 `feedback_entries_total` = B0/B1/P0 **0** · P1 **6**（封存组 3 条 + 本事件 1 条 + 未来 3 条被排除，排除计数逐事件可查）。生产载体：4 个开发事件、决策时刻之前的可观察效果确实存在（不是恒空）。`bash scripts/test.sh --for-task gap-progress-path-policy-adapters --allow-thin` ⇒ exit 0（24/24，scoped 静态检查全 PASS）；既有三套 `progress-path-{repair,corpus,reference}` 仍 55/55。
+**DoD 读数**：`node experiments/progress-path-repair/policies.mjs --verify` ⇒ `RESULT PASS`（expected 16 / delivered 16，逐字段重渲染比对）；篡改一条记录 ⇒ `POLICY-RECORD-DRIFT`；`--manifest` 逐臂读数 `feedback_entries_total` = B0/B1/P0 **0** · P1 **6**，且每条 P1 记录的 `feedback.excluded` 逐事件留痕（最早事件 = `sealed:3 / self:1 / from_future:3`，最后一个开发事件 = `sealed:3 / self:1 / from_future:0`）。`bash scripts/test.sh --for-task gap-progress-path-policy-adapters --allow-thin` ⇒ exit 0（24/24，scoped 静态检查全 PASS）；既有三套 `progress-path-{repair,corpus,reference}` 仍 55/55。
 
 **预算不是适配器自拍的数字**：`call_limit 16 / tool_call_limit 160 / 单次 900000ms` 全部从 R5 的 `## Frozen Batch Authorization` 表读出，按「运行数 = 4 开发事件 × 4 臂 = 16」整数除法派生；不能整除 ⇒ `POLICY-BUDGET-NOT-DIVISIBLE`（上表第一行就是它真的咬了的证据），⛔ 不四舍五入、⛔ 无字面量兜底。
 
-**轮询可见的两处如实标注**：
+**如实标注的三处边界**：
 
 1. `policy_version` / `delta_fields` 的**取值**是预注册声明，不是派生量。可机械核的只有三件事：记录里的版本 == 声明版本、臂集合 == 协议枚举、渲染差异 == 声明差异。⛔ 本任务不宣称「哪条策略更好」——那是 R5/R6 的评价面。
 2. `protocol.json` 升到 v3 触发了 R2 的机械绑定：`reference.jsonl` / `sealed-reference.jsonl` 记录的 `sources[protocol.json].sha256` 必须重贴。**重贴后逐字段比对：只有 `authored_at` 与该摘要字段变化，参考语义内容零改动**（`reference.mjs --verify` ⇒ `RESULT PASS`；`check.mjs --claim corpus` ⇒ `RESULT PASS`）。这是「协议一动，绑定就得重贴」的既定机制，不是为本轮变绿。
