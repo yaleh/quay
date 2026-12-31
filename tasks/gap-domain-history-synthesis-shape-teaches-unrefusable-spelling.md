@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-synthesis-shape-teaches-unrefusable-spelling
 title: "domain-history: 合成 prompt 的 ANSWER SHAPE 教了校验器会拒绝的写法"
-status: ready
+status: done
 labels:
   - gap
   - defect
