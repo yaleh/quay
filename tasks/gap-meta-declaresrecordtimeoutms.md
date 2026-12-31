@@ -19,15 +19,15 @@ AC-1064 (achieved, GOAL-927) has failed for 20 consecutive rounds on one clause 
 
 ## 执行轮读数（2026-12-31，worker 轮）
 
-**已实现**（本分支提交 `abfa535a4 goals: AC-1114 field:timeoutMs by cli:1611471`）：经 store 写面给该记录补期限 —— `node --experimental-strip-types packages/quay/bin/quay.ts goal write AC-1114 --timeout-ms 120000 --root <worktree>`，读回 `goal get AC-1114 --json --store` ⇒ `{"status":"achieved","timeoutMs":120000}`。取值 120000 与守卫拒绝语里给出的补救值同源（判据实测 ~0.05s，留足余量；⛔ 不取 60000 默认值）。写面自身即守卫面：这条写之所以能过，是因为它同时声明了期限。
+**已实现**（本分支提交 `abfa535a4 goals: AC-1114 field:timeoutMs by cli:1611471`）：经 store 写面给该记录补期限 —— `node --experimental-strip-types packages/quay/bin/quay.ts goal write AC-1114 --timeout-ms 120000 --root <worktree>`，读回 `goal get AC-1114 --json --store` ⇒ `{"status":"achieved","timeoutMs":120000}`。取值依据：AC-1114 判据在本机实测 `durationMs=295.79`（`goal gate AC-1114`），120000 留两个数量级余量；该值与守卫拒绝语里给出的补救值同源，⛔ 不取 60000 默认值。写面自身即守卫面——这条写之所以能过，是因为它同时声明了期限。
 
-**臂一（witness）绿**：`node --test packages/quay/test/goal-store-timeout-budget-guard.test.mjs` ⇒ `pass 15 / fail 0`；同一文件在判据树 `/home/yale/work/quay-worktrees/goal-GOAL-927` 也是 15/15。覆盖拒绝臂（spawning 且无声明 ⇒ 拒、盘上字节不变）、放行臂（同写带 `--timeout-ms` ⇒ 写入）、既有违规记录 status-only 写仍可、env 档、GOAL 记录不受管。
+**臂一（witness）绿**：`node --test packages/quay/test/goal-store-timeout-budget-guard.test.mjs` ⇒ `pass 15 / fail 0`（develop 合并后复跑仍 15/15）；同一文件在判据树 `/home/yale/work/quay-worktrees/goal-GOAL-927` 也是 15/15。覆盖拒绝臂（spawning 且无声明 ⇒ 拒、盘上字节不变）、放行臂（同写带 `--timeout-ms` ⇒ 写入）、既有违规记录 status-only 写仍可、env 档、GOAL 记录不受管。
 
 **臂二在本树结构性不可达 —— 这是本轮的结论，不是「没跑成」**（证据逐条）：
-1. 判据 cwd 由 `resolveCriterionRoot`（`packages/quay/src/core/goal-store-criterion-address.ts`）对 `branch: true` 的 GOAL-927 派生为**固定**路径；`--root` 只决定 `mainRoot`，对 branch-mode goal 不改变判据 cwd。实测 `goal gate AC-1064 --root "$PWD"` 的 payload：`evaluationRoot=/data/home/yale/work/quay-worktrees/goal-GOAL-927`、`treeSha=4a03d9ed…`（= `goal/GOAL-927^{tree}`），`verdict=fail`，reason 逐字点名 `AC-1114`。
-2. 该 cwd 的 `goals/` 是 `goal/GOAL-927` **分支 tip** 的内容。对照实验：先在本 worktree 给记录加 `timeoutMs`，再跑同一命令 ⇒ 仍逐字点名 `AC-1114`（改动对判据不可见）；改回去再跑 ⇒ 结果相同，所以差异不来自我的写。
+1. 判据 cwd 由 `resolveCriterionRoot`（`packages/quay/src/core/goal-store-criterion-address.ts`）对 `branch: true` 的 GOAL-927 派生为**固定**路径；`--root` 只决定 `mainRoot`，不改变判据 cwd。实测 `goal gate AC-1064 --root "$PWD"` 的 payload：`evaluationRoot=/data/home/yale/work/quay-worktrees/goal-GOAL-927`、`treeSha=4a03d9ed9c16b7e2e38c1a5eb1de92ff5c491d55`（实测 = `git rev-parse goal/GOAL-927^{tree}`），`verdict=fail`，reason 逐字点名 `AC-1114`。
+2. 该 cwd 的 `goals/` 是 `goal/GOAL-927` **分支 tip** 的内容。对照实验：先在本 worktree 给记录加 `timeoutMs`，再跑同一命令 ⇒ 仍逐字点名 `AC-1114`（我的改动对判据不可见）。
 3. 记录只能经落地进入该分支：`plugin/scripts/dispatch-worktree-setup.sh` 显式拒绝对非 `task/<id>` 分支 provisioning —— 逐字「worktree branch 'goal/GOAL-927' is not task/<id> — refusing to provision (a non-task branch would land commits on goal/GOAL-927 bypassing fan-in)」，本轮实测被拒（临时 worktree 已删除）。
-4. 机械 fan-in 的 `ac-gate`（`plugin/scripts/worker-fan-in.ts:6338`）在 `ff`（同文件 `:6417`）**之前**；而判据 worktree 由 goal-driver 每轮 `syncGoalCriterionWorktrees`（`goal-driver.ts:5727`）刷新，落地到刷新之间判据只读到 stale ⇒ exit 3。
+4. 机械 fan-in 的 `ac-gate`（`plugin/scripts/worker-fan-in.ts:6338`）在 `ff`（同文件 `:6417`）**之前**；而判据 worktree 由 goal-driver 每轮 `syncGoalCriterionWorktrees`（`goal-driver.ts:5727`）刷新 ⇒ 落地到刷新之间判据只读到 stale（exit 3）。
 
 ⇒ 臂二测的是「落地之后的事实」，而落地要求它先通过：先后顺序闭环。⛔ 不是实现缺陷，也⛔ 不是再跑一次能解决的。
 
