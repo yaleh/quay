@@ -49,7 +49,11 @@ export const CORPUS_FILE = path.join(HERE, "corpus.jsonl");
 export const PROTOCOL_FILE = path.join(HERE, "protocol.json");
 
 export const STATE = { PASS: "PASS", RED: "RED", NOT_EVALUATED: "NOT-EVALUATED" };
-export const EXIT = { PASS: 0, RED: 1, NOT_EVALUATED: 2 };
+// 退出码词汇与 check.mjs / goal gate（acceptance-runner `r.code === 3 ? "declared"`）/ harness
+// （checker-cost-lib.sh `RUN_CHECKER_EXIT_NOT_EVALUATED=3`）同一套：NOT-EVALUATED=3，⛔ 不是 2
+// （2 归 usage）。本目录五个模块各持一份副本（check.mjs 的零依赖边界不许它 import 兄弟模块），
+// 由 plugin/test/progress-path-repair.test.mjs 的词汇一致性检查钉住 —— ⛔ 不得各自漂移。
+export const EXIT = { PASS: 0, RED: 1, NOT_EVALUATED: 3 };
 
 export const REFERENCE_VERSION = "reference-v1";
 export const SCORING_RULE_ID = "legal-action-set-v1";
