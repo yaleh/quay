@@ -2,7 +2,7 @@
 id: gap-domain-history-real-project-evaluation
 title: Real-project domain-history model evaluation through standalone public
   Quay commands
-status: ready
+status: needs-human
 labels:
   - gap
   - domain-history
@@ -329,3 +329,22 @@ citation address the runtime could not resolve.
 ```
 
 No campaign has been launched by this handoff; the driver remains blocked on the declared dependency.
+
+## Needs-Human
+
+**执行 2026-12-31T10:27Z — 第九轮首次付费运行的读数与一项成本裁定（⛔ 不是再派一个 worker 能解决）**
+
+- 运行 `rep-20261231T102225Z-52c050`（quay-cohort，10 任务）**失败**：`answer-relation-drift` —— 全局合成把 unit `u002-3ea385ed3f5a` 的关系 `precedes|forward|…|…` 连 NOTE 一起改写，而契约要求原样搬运。**这是模型保真度（复制自己上一轮的答案）问题，不是语料事实问题。**
+- **花费结构（实测，不是估算）**：5 次调用 / **484,004** tokens。其中单元 shard 各 48–60k；**合成两次各 159,288 tokens，且第二次是盲重试**（`answer-relation-drift` 不在新的 REPAIRABLE 六码表里 ⇒ 第二次请求字节相同、拒绝相同）——**即约 159k 是纯浪费**。
+- 本轮 corpus 的单次成本比第七轮（144k / 3 调用）高约 3.3×，原因是 cohort 内任务体自身变长（多个任务的 `## Needs-Human`/轮次记录持续追加）。
+- 按第九轮 handoff 的条款，遇到真实失败应停下并交由 owner 裁定，因此**不继续自动重跑**：若原样重派，下一轮会在同一语料上重复同一拒绝与同一开销。
+
+**恢复前置（需人裁定其一或多项）**
+
+1. **把纠正式重试与 `retries` 解耦**：现在 `retries: 0` 会连修复机会一起关掉，而 `retries: 1` 又为非可修复拒绝白白再花一次。建议改为「`retries` 只控制盲重试；每个 shard 至多一次修复尝试独立存在」。此改动会**显著降低失败成本**（本例省 ~159k）。
+2. **把 `answer-relation-drift` / `answer-omitted-relation` 纳入可修复类**（保真类：注记只要求「原样搬运 unit uN 的该条关系」，内容来自模型自己已产出的 unit 答案，不泄露语料）。这是对已批准「仅解析类」边界的**扩展**，须 owner 同意。
+3. **限定单次评估的语料内容预算**（例如每任务仅冻结摘要 + 限量小节），以压住 150k/次的合成输入；这会改变 corpus 语义，须单独验收。
+4. 或改模型／重新界定 AC（owner 决定）。
+
+- 已保留：该运行的 run.json、5 份 attempt 原始字节与谱系、冻结快照；未发布、未移动任何 latest。
+- 本轮没有勾选任何 AC/DoD；未改模型/配置/预算。
