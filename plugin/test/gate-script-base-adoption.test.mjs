@@ -140,9 +140,10 @@ const PARSER_DECLARATION = /^(?:export\s+)?(?:function|const|let|var)\s+parseArg
  *  carriers that hand-rolled a CLI scanner under that name. Kept as its own literal so a rename in
  *  one family cannot silently widen the other. */
 const PARSE_CLI_DECLARATION = /^(?:export\s+)?(?:function|const|let|var)\s+parseCli\b/m;
-/** The Core-side delegation arm: `cli/flags.ts parseFlags` is the ONE argv parser of the layer BELOW
- *  the plugin, which a `packages/**` module must use instead (`packages/** → plugin/**` edges are
- *  ratcheted at zero by import-graph-check.ts). */
+/** The Core-side delegation arm: `parseFlags` (whose ONE definition is the zero-import kernel leaf
+ *  `kernel/argv-flags.ts`, re-exported by `cli/flags.ts`) is the ONE argv parser of the layer BELOW
+ *  the plugin, which a `packages/**` module must use instead of reaching into the plugin's
+ *  (`packages/** → plugin/**` edges are ratcheted at zero by import-graph-check.ts). */
 const CORE_PARSER_CALL = /\bparseFlags\s*\(/;
 
 function readCarrier(name) {
@@ -629,12 +630,14 @@ test("routine-round CLI: a private `--no-run` flag spec reds — the skeleton is
 // names a flag TABLE and delegates the tokens to a shared parser, and NONE compares a token against a
 // `--` literal. The two ARM FIELDS are different because the layers are:
 //   · eight live in plugin/scripts ⇒ `./gate-script-base.ts parseArgs` (the spec-driven parser);
-//   · one lives in Core (`packages/quay/src/semantic/graph/graph-projection.ts`) ⇒ that layer's own
-//     single parser, `./cli/flags.ts parseFlags`. Core is the layer BELOW the plugin:
-//     `plugin/scripts/import-graph-check.ts` ratchets `packages/** → plugin/**` edges at ZERO, so
-//     reaching the plugin's parser from Core is exactly the reverse edge that check forbids. The
-//     remaining convergence (one parser for BOTH layers) is a kernel-leaf move, not a call-site edit
-//     — it is named as the next step in the task body, not silently claimed here.
+//   · one lives in Core (`packages/quay/src/semantic/graph/graph-projection.ts`) ⇒ `parseFlags`, whose
+//     ONE definition now sits in the zero-import kernel leaf `packages/quay/src/kernel/argv-flags.ts`
+//     (imported from there; `cli/flags.ts` re-exports the SAME function object). Core is the layer
+//     BELOW the plugin: `plugin/scripts/import-graph-check.ts` ratchets `packages/** → plugin/**` edges
+//     at ZERO, so reaching the plugin's parser from Core is exactly the reverse edge that check
+//     forbids. ⛔ The Core import must stay pointed at the KERNEL leaf: routing it through
+//     `cli/flags.ts` closes the `semantic/graph → cli → … → semantic/graph` directory cycle that
+//     `packages/quay/test/directory-cycle.test.mjs` arm 1 reds on (its whitelist is paid at `[]`).
 const PARSECLI_CARRIERS = [
   { file: "carrier-retention.ts", arm: "gate-script-base" },
   { file: "checker-mutation-check.ts", arm: "gate-script-base" },
@@ -697,7 +700,20 @@ for (const { file, arm } of PARSECLI_CARRIERS) {
       assert.match(src, SHARED_IMPORT, `${file} must import its parser from ./gate-script-base.ts`);
       assert.match(body, DELEGATED_CALL, `${file}'s parseCli must CALL the shared parser`);
     } else {
-      assert.match(src, /from\s*["']\.\.\/\.\.\/cli\/flags\.ts["']/, `${file} must import parseFlags from the Core CLI's own parser module`);
+      assert.match(
+        src,
+        /from\s*["']\.\.\/\.\.\/kernel\/argv-flags\.ts["']/,
+        `${file} must import parseFlags from the zero-import kernel leaf (the ONE parser home a Core module may import)`,
+      );
+      // The negative half (硬规则 2's other direction): `cli/flags.ts` re-exports the SAME function and
+      // is the tempting import — and it is the one that closes a directory cycle under
+      // `packages/quay/src` (`semantic/graph → cli → … → semantic/graph`), which
+      // `packages/quay/test/directory-cycle.test.mjs` arm 1 reds on.
+      assert.doesNotMatch(
+        src,
+        /from\s*["']\.\.\/\.\.\/cli\/flags\.ts["']/,
+        `${file} must NOT import cli/flags.ts — that semantic/graph → cli edge re-closes a directory cycle`,
+      );
       assert.match(body, CORE_PARSER_CALL, `${file}'s parseCli must CALL parseFlags`);
     }
   });

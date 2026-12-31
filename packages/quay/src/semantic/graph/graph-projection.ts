@@ -68,9 +68,11 @@ import * as A from "./status-assessment.ts";
 // (kernel-record-narrow ①b: a private declaration fails regardless of its name).
 import { isPlainRecord as isPlainObject } from "../../kernel/plain-record.ts";
 // The ONE argv parser of this layer (finding `parsecli-nine-divergent`): the CLI's flag TABLE goes
-// through it instead of a private token loop. See the parseCli block for why the plugin's parser is
-// not reachable from Core.
-import { parseFlags } from "../../cli/flags.ts";
+// through it instead of a private token loop. It lives in the ZERO-import kernel leaf — ⛔ NOT in
+// `cli/flags.ts`, which re-exports this same function: importing `cli/` from `semantic/graph/` closed a
+// fourteen-directory cycle under `packages/quay/src` (directory-cycle.test.mjs arm 1). Read the parseCli
+// block below and `kernel/argv-flags.ts`'s header for the full reason.
+import { parseFlags } from "../../kernel/argv-flags.ts";
 
 // ── VERSION + CLOSED VOCABULARIES ───────────────────────────────────────────────────────────
 
@@ -1716,42 +1718,49 @@ export function describeGraphProjection(): {
 
 // ── CLI ────────────────────────────────────────────────────────────────────────────────────
 
-/** The flags that TAKE a value (everything else here is a boolean), as DATA handed to the parser. */
-const CLI_VALUED_FLAGS = ["root", "view", "from", "to", "clock", "theme", "relation-kind", "node-kind", "limit", "cursor"] as const;
+/** The flags that TAKE a value, spelled as the caller writes them — a CODE POSITION literal
+ *  (`pec-010-handoff.mjs`'s contract-surface arm reads `"--root"` / `"--view"` out of this file, so the
+ *  table spells the flag, not its key) — handed to the parser as DATA. */
+const CLI_VALUED_FLAGS = ["--root", "--view", "--from", "--to", "--clock", "--theme", "--relation-kind", "--node-kind", "--limit", "--cursor"] as const;
 /** The two pure booleans — a value after them is an input the CLI cannot read, not a value. */
-const CLI_BOOLEAN_FLAGS = ["json", "include-unknown"] as const;
+const CLI_BOOLEAN_FLAGS = ["--json", "--include-unknown"] as const;
+/** `parseFlags` keys its bag WITHOUT the `--` (it is the generic bag parser every Core verb shares). */
+const flagName = (spelling: string): string => spelling.slice(2);
 
 // Finding `parsecli-nine-divergent` (routine `semantic-dedup-scan`, runId
 // `semantic-dedup-scan-1798717507069`): the hand-rolled token loop is gone. The flag TABLE above goes
-// to this LAYER's one shared parser (`cli/flags.ts parseFlags`, the bag parser every Core verb uses),
-// with `allowedFlags` on, so an unrecognized `--flag` is reported instead of silently accepted.
+// to this LAYER's one shared parser (`parseFlags`, the bag parser every Core verb uses), with
+// `allowedFlags` on, so an unrecognized `--flag` is reported instead of silently accepted.
 //
 // ⛔ WHY NOT `plugin/scripts/gate-script-base.ts parseArgs`, which is what the other eight carriers of
 // this finding now call: Core is the layer BELOW the plugin (the dependency runs plugin → Core, never
 // back), and `plugin/scripts/import-graph-check.ts` ratchets `packages/** → plugin/**` edges at ZERO.
-// Importing the plugin's parser from here would be exactly that reverse edge. Converging Core onto the
-// SAME spec-driven parser therefore needs the parser moved into a kernel leaf
-// (`packages/quay/src/kernel/`) with a `./`-shaped plugin re-export shim — the pattern that
-// `kernel/plain-record.ts` and `kernel/write-json-atomic.ts` already follow — which is a structural
-// change, not a call-site edit. Until then the property this finding is about holds on BOTH layers:
-// each layer has exactly ONE argv parser and no carrier keeps a private token loop.
+// Importing the plugin's parser from here would be exactly that reverse edge. The parser therefore
+// lives in the ONE place both layers may import in the legal direction: the zero-import kernel leaf
+// `packages/quay/src/kernel/argv-flags.ts`. `cli/flags.ts` re-exports that same function object, so the
+// repo still holds exactly ONE `parseFlags`; ⛔ this import must stay pointed at the KERNEL leaf —
+// routing it through `cli/flags.ts` re-closes the `semantic/graph → cli → … → semantic/graph`
+// directory cycle that `packages/quay/test/directory-cycle.test.mjs` (arm 1, a paid ratchet at `[]`)
+// reds on, and that cycle is invisible at the file level because no single file pair loops.
 function parseCli(argv: string[]): { ok: true; options: Record<string, unknown> } | { ok: false; reason: string } {
-  const allowed = new Set<string>([...CLI_VALUED_FLAGS, ...CLI_BOOLEAN_FLAGS]);
+  const allowed = new Set<string>([...CLI_VALUED_FLAGS, ...CLI_BOOLEAN_FLAGS].map(flagName));
   const { flags, positional, unknownFlags } = parseFlags(argv, { allowedFlags: allowed });
   // Both "an undeclared flag" and "a bare token" are input this CLI cannot read; ⛔ neither may fall
   // through to a default (硬规则 3b).
   if (unknownFlags.length > 0) return { ok: false, reason: `unknown argument ${JSON.stringify(`--${unknownFlags[0]}`)}` };
   if (positional.length > 0) return { ok: false, reason: `unknown argument ${JSON.stringify(positional[0])}` };
-  for (const name of CLI_BOOLEAN_FLAGS) {
+  for (const spelling of CLI_BOOLEAN_FLAGS) {
     // `parseFlags` reads the token after an UNDECLARED-boolean flag as its value; for these two that
     // means the caller wrote `--json <token>`, which is not a spelling this CLI accepts.
-    if (flags[name] !== undefined && flags[name] !== true) return { ok: false, reason: `--${name} requires no value` };
+    const value = flags[flagName(spelling)];
+    if (value !== undefined && value !== true) return { ok: false, reason: `${spelling} requires no value` };
   }
   const options: Record<string, unknown> = { root: process.cwd(), view: "timeline", clock: "event", json: flags.json === true, includeUnknown: flags["include-unknown"] === true };
-  for (const name of CLI_VALUED_FLAGS) {
+  for (const spelling of CLI_VALUED_FLAGS) {
+    const name = flagName(spelling);
     if (flags[name] === undefined) continue;
     const value = flags[name];
-    if (typeof value !== "string") return { ok: false, reason: `--${name} requires a value` };
+    if (typeof value !== "string") return { ok: false, reason: `${spelling} requires a value` };
     const key = name.replace(/-([a-z])/g, (_match, letter: string) => letter.toUpperCase());
     options[key] = key === "limit" ? Number(value) : value;
   }

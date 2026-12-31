@@ -66,7 +66,14 @@ test("flags.ts stays free of the provider-machinery graph (CLI spawn-floor guard
     );
   }
   // Sanity: the light module is actually a module (has content), not accidentally empty.
-  assert.match(src, /export function parseFlags/, "flags.ts must still define parseFlags");
+  // Since finding `parsecli-nine-divergent`, `parseFlags` is DEFINED in the zero-import kernel leaf
+  // (`../kernel/argv-flags.ts`) and re-exported here: Core's `semantic/graph/graph-projection.ts`
+  // needs the same parser, and importing it from THIS module added the `semantic/graph → cli` edge
+  // that closed a directory cycle. Both halves are pinned — the re-export must exist, and a SECOND
+  // definition must not come back (that is the duplication, not the fix).
+  assert.match(src, /export \{ parseFlags \}/, "flags.ts must re-export parseFlags");
+  assert.match(src, /from "\.\.\/kernel\/argv-flags\.ts"/, "flags.ts must take parseFlags from the kernel leaf");
+  assert.doesNotMatch(src, /export function parseFlags/, "flags.ts must not re-declare a second parseFlags — the kernel leaf owns the ONE definition");
 });
 
 test("shared.ts re-exports the light helpers from flags.ts (importers unchanged)", async () => {
