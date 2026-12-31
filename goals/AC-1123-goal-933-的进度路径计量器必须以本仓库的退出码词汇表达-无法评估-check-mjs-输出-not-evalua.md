@@ -2,7 +2,7 @@
 id: AC-1123
 title: GOAL-933 的进度路径计量器必须以本仓库的退出码词汇表达「无法评估」：check.mjs 输出 NOT-EVALUATED 时须 exit
   3，否则四条 AC 会被判成被违反的需求
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-933
 criterion: node -e "const cp=require('child_process');const
@@ -34,6 +34,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-31T20:53:10.676Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
