@@ -313,8 +313,9 @@ catalog). 「Carry it unchanged」 becomes both satisfiable and the only correct
   off the page), the build refuses `answer-unit-evidence-unprintable` and prints **no** prompt. ⛔ A
   silent fallback to the v4 form would re-introduce exactly the spelling this section removes.
 
-The version moved to `…/v9` because the prompt BYTES moved; a shard cached under v8 is not a reading
-of v9 (硬规则 3b), so it must not be served as one.
+The version moved to `…/v9` for this change (and to `…/v10` for §5e), each time because the prompt
+BYTES moved; a shard cached under v8 is not a reading of v9, and one cached under v9 is not a reading
+of v10 (硬规则 3b), so it may not be served as one.
 
 ---
 
