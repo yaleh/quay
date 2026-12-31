@@ -45,12 +45,65 @@ extract - migrate the nine onto gate-script-base parseArgs with a per-caller spe
 - recorded_at: 2026-12-31T11:45:07.069Z
 
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `parsecli-nine-divergent`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1798717507069`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `parsecli-nine-divergent`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1798717507069`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+
+## Evidence
+
+**处置结论 = 修掉**（不是「已有机制在管」）。commit `488c481be`「refactor(cli): converge the nine parseCli
+scanners onto one shared parser per layer」，工作树
+`/data/home/yale/work/quay-worktrees/gap-routine-semantic-dedup-scan-parsecli-nine-divergent`（branch
+`task/gap-routine-semantic-dedup-scan-parsecli-nine-divergent`）。
+
+**1. 三类发散各自的落点（finding 的三条断言 → 修复后形态）**
+
+- 四种 error 约定（`{error}` / `null` / `{ok:false}` / `throw`）→ 解析层统一为 `errors:"return"`（八个
+  `plugin/scripts/*` 交 `gate-script-base.parseArgs`），Core 侧 `cli/flags.parseFlags`；**各 caller 自己的
+  exit-code 词表保留在 caller 内**（3 = usage 等），因为那是产品表层、不是解析细节。
+- 三种 help 约定 → 统一 `help:"return"` + caller 自带 usage 文本。
+- 两种 argv index base（`i=0` 预切 vs `i=2` 读 `process.argv`）→ 全部按各层解析器的单一约定。
+- 另收紧三处（全部朝 fail-closed 方向）：未声明 flag 现在是 usage error（carrier-retention 原来静默忽略）；
+  两个命令选择器同时给出是 usage error（checker-mutation-check 原来 last-wins）；纯 boolean flag 后带值是
+  usage error（graph-projection）。`unknown:"reject"` 显式声明 —— 继承默认 `"accept"` 会把拼错的 flag 存下来
+  并吃掉下一个 token 当它的值（硬规则 3b）。
+
+**2. 复核（finding 逐条重测，不是只看 diff）**
+
+- 每个 carrier 仍有一个名为 `parseCli` 的入口函数，但**函数体只剩一张 flag TABLE**交给本层解析器；
+  九个文件里再无私有 token 循环。逐文件核过（`grep -n 'function parseCli'` + 读函数体）。
+- `node --test plugin/test/gate-script-base-adoption.test.mjs` → **tests 41 / pass 41 / fail 0**。其中直接
+  钉住 finding 的用例：九个 carrier 各一条「parses through the shared parser of its layer, with no private
+  token loop」、一条 family-wide「no module-level parseCli in plugin/scripts hand-rolls a token loop」、
+  以及**双向谓词用例**「the parseCli predicate can take BOTH values — retired scanner vs adopted adapter」
+  （硬规则 2：谓词对已退役形状也要能取假，否则它只是恒真）。
+- 行为抽查（真跑 CLI，不是读代码）：`carrier-retention.ts --dryrun` → `unknown argument: --dryrun`（修复前
+  静默忽略）；`--help` → 打印用法、退出 0；`checker-mutation-check.ts --help`、`release-model-check.ts --help`
+  → 各自的 usage 与 exit-code 词表不变。
+
+**3. 复发棘轮（Effect Prediction 的落地物）**
+
+`plugin/test/gate-script-base-adoption.test.mjs` 新增/扩展了棘轮：九个 carrier 按名钉住 + family-wide 扫描
+任何**新的** module-level `parseCli` 若不委托就报红，两条谓词都对 retired shape 做了负控制。⇒ 同一
+concept_key 若要复发，必须先把这条测试改红。
+
+**4. 门（scoped gate，merge develop 之后重跑）**
+
+- merged develop `416079af40e1531af99872ca5d8a1cb819726a69`；重建 dist（`build-dist.mjs` ×2 +
+  `sync-vendor.sh --sync-dist`）后跑
+  `bash scripts/test.sh --for-task gap-routine-semantic-dedup-scan-parsecli-nine-divergent --allow-thin`
+  → **tests 240 / pass 240 / fail 0 / cancelled 0**，**exit 0**。
+- `registry-bare-filename-scan.ts --check` → PASS，dead set 中 0 命中。
+- `anti-drift-touches-check.ts --merge-target develop` → OK，10 个实际改动文件全部在 `## Touches` 内。
+
+**5. ADR-007 暗轴读数（L_D：本任务是「同一份解析职责被复制九次」，正是 L_D 的结构问题）**
+
+- L_D import-graph-check: valueSccs=0, typeSccs=0, reverseEdges=0, files=872, edges=2914
+  - 探针：`node --experimental-strip-types plugin/scripts/import-graph-check.ts --root <worktree>`，PASS
+  - L_G / L_S 未测：本任务不改运行时行为与变异体度量，只改「谁来做解析」，对这两轴无读数可言。
 
 ## Touches
 - `plugin/scripts/carrier-retention.ts`
