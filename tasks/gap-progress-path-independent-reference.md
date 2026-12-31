@@ -26,8 +26,16 @@ goal_ac: AC-1117
 ## DoD
 独立参考的实际记录、来源及访问隔离证明已经存在并可由 corpus claim 重算；评分规则允许合法动作集合和公开分歧，不把缺乏参考误记成正确。不得将测试夹具中的参考当成实际研究参考。
 
+该轴仍暗,理由: 本任务只改 experiments/progress-path-repair/（研究脚本与载体）与两个 plugin/test 文件，无 packages/ 改动、无新增跨包导入边，L_D/L_G 图不因它移动；archguard 读数本轮未取，故不冒充读数。
+
 ## Touches
 - experiments/progress-path-repair/reference.mjs (new)
 - experiments/progress-path-repair/reference.jsonl (new)
+- experiments/progress-path-repair/sealed-reference.jsonl (new)
+- experiments/progress-path-repair/reference-access-proof.json (new)
+- experiments/progress-path-repair/check.mjs
+- experiments/progress-path-repair/protocol.json
 - plugin/test/progress-path-reference.test.mjs (new)
+- plugin/test/progress-path-repair.test.mjs
+- .quay/suite-bucket-reattribution.jsonl
 - tasks/gap-progress-path-independent-reference.md

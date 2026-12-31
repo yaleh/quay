@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-synthesis-catalog-must-cover-unit-citations
 title: "domain-history: 合成 catalog 必须覆盖 unit 引用过的事实，并由零成本判据守住"
-status: needs-human
+status: ready
 labels:
   - gap
   - defect
@@ -73,6 +73,10 @@ units[u000-df80677fd887].answer.tasks[1].development.evidence[6]:
 - plugin/test/domain-history-compact-answer.test.mjs
 - plugin/test/fixtures/domain-history-compact-answer.json
 - tasks/gap-domain-history-synthesis-catalog-must-cover-unit-citations.md
+- packages/quay/src/semantic/domain-history/task-analyzer.ts
+- packages/quay/src/semantic/domain-history/task-codec.ts
+
+以上两项为机械必需，不是补充范围：`task-analyzer.ts` 的合成 catalog 不再按 `(inputHash, shardId)` 记忆化（否则回复回显 prompt 自己的 `catalogDigest` 会被 `answer-catalog-drift` 拒绝）；`task-codec.ts` 的 `checkSynthesisPayload` 需从 `input.units` 重新推导 `corpusDigest`（否则只按前缀推导会对每一份诚实回复报 `answer-corpus-drift`）。TypeScript 编译器在缺任一处时直接拒绝该改动（`TS2554`）。
 
 ## 执行中：manager 直接实现（非人工阻塞）
 
