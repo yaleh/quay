@@ -420,7 +420,11 @@ async function buildCampaign(spec) {
       originClaimedHeadings: spec.shape.claimedHeading === null ? [] : [{ heading: spec.shape.claimedHeading, presentInFrozenSet: responder.catalog.sections.some((section) => section.heading === spec.shape.claimedHeading), frozenHeadingsSharingText: [] }],
       complexity: responder.corpus.tasks.map((task) => ({ taskId: task.taskId, bodyChars: String(task.body ?? "").length, sections: task.sections.length })).sort((a, b) => b.bodyChars - a.bodyChars),
     },
-    preflight: { modelCalls: 0, evaluated: true, launchAuthorized: false, protection: { budget: { ...A.DOMAIN_PLANNER_BUDGET }, limits: { retries: 0 }, retries: 0, role: "report-synthesizer" } },
+    // A CAMPAIGN's own preflight is the zero-model reading that then AUTHORIZED its spend:
+    // `produce.mjs` writes `launchAuthorized: true` for exactly this record and `false` only for a
+    // standalone plan-only bundle. The fixture must carry the shape the producer really writes,
+    // or the witness cannot see a criterion that judges the wrong shape (硬规则 4c).
+    preflight: { modelCalls: 0, evaluated: true, launchAuthorized: true, protection: { budget: { ...A.DOMAIN_PLANNER_BUDGET }, limits: { retries: 0 }, retries: 0, role: "report-synthesizer" } },
     snapshot: { snapshotId: snapshot.snapshotId, manifestHash: snapshot.manifestHash, frozenAt: snapshot.frozenAt ?? null, schema: snapshot.schema, tasks: snapshot.tasks.length, rows: Object.fromEntries(snapshot.tasks.map((task) => [task.taskId, task.recordHash ?? null])), authority: snapshot.manifest.authority ?? null, file: path.join(bundleDir, "snapshot.json"), planFile: path.join(bundleDir, "plan.json") },
     protocol: { promptVersion: built.value.promptVersion, codecVersion: built.value.codecVersion, producerVersion: built.value.producerVersion, catalogVersion: CA.COMPACT_CATALOG_SCHEMA_VERSION, inputHash: header.inputHash, planFingerprint: planned.value.fingerprint },
     modelConfig: { declaredServedModel: "v4.1flash", declarationSource: "explicit", namespaceState: "explicit", namespaceBasis: "test-fixture", namespace: manifest.namespace, role: "report-synthesizer", limits: { retries: 0 }, modelBinding: manifest.analyzer.modelBinding },
@@ -680,4 +684,41 @@ test("14 the criterion can be made to FAIL: a deleted artifact is a named non-pa
   const run = check(["--check", "--evidence", file]);
   assert.notEqual(run.exit, 0, "a deleted artifact was read as a pass");
   assert.ok(run.document.results.some((result) => result.arm === "wesep-js/REPORT" && result.state !== "pass"), "the deleted artifact did not turn its own REPORT arm non-pass");
+});
+
+// ══ 15 the launch-authorization shape is judged by KIND (false-always regression) ═════════════
+test("15 a campaign's preflight must record the spend it authorized (launchAuthorized=true)", () => {
+  // The producer writes `launchAuthorized: true` on the zero-model preflight EMBEDDED in a paid
+  // campaign (it is the reading that authorized the spend) and `false` only on a plan-only bundle.
+  // Judging both with one constant made the arm FALSE-ALWAYS for every real campaign: no pilot
+  // could ever pass it, no matter how well the run went (硬规则 4 推论三 / 4c).
+  const forged = JSON.parse(JSON.stringify(PRIVATE.evidence));
+  forged.campaigns[1].preflight = { ...forged.campaigns[1].preflight, launchAuthorized: false };
+  const file = path.join(makeDir("launch-authorization"), "evidence.json");
+  fs.writeFileSync(file, JSON.stringify(forged, null, 2), "utf8");
+  const run = check(["--check", "--evidence", file]);
+  assert.equal(run.exit, 1, "a campaign whose preflight denies that it authorized its own spend was read as a pass");
+  const arm = run.document.results.find((result) => result.arm === "plantuml-js/PREFLIGHT");
+  assert.equal(arm.state, "fail");
+  assert.ok(/launchAuthorized/.test(arm.detail), `the refusal did not name the field: ${arm.detail}`);
+});
+
+// ══ 16 a preflight recorded under an OLDER contract is not a preflight of this one ═══════════
+test("16 a preflight of an older contract identity fails its own PREFLIGHT arm", () => {
+  // Plan 9 asks for a FRESH zero-model preflight of the CURRENT source. A preflight taken under
+  // prompt v5 / codec compact/v1 while the document binds v6 / v2 satisfies every other check in
+  // the arm (2 shards, shipping budget, retries 0) and still describes a DIFFERENT experiment —
+  // a green reading of the wrong object (硬规则 4c). Measured on the real record: the two
+  // never-launched slices were preflighted under v5 while the document bound v6, and the arm
+  // passed them.
+  const forged = JSON.parse(JSON.stringify(PRIVATE.evidence));
+  forged.campaigns[1].protocol = { ...forged.campaigns[1].protocol, promptVersion: "quay-domain-history-task-prompt/v5", codecVersion: "quay-domain-history-task-codec/compact/v1" };
+  const file = path.join(makeDir("stale-preflight-identity"), "evidence.json");
+  fs.writeFileSync(file, JSON.stringify(forged, null, 2), "utf8");
+  const run = check(["--check", "--evidence", file]);
+  assert.equal(run.exit, 1, "a preflight of an older contract was read as a preflight of this one");
+  const arm = run.document.results.find((result) => result.arm === "plantuml-js/PREFLIGHT");
+  assert.equal(arm.state, "fail", `the stale-identity preflight did not turn its arm red: ${JSON.stringify(arm)}`);
+  assert.equal(arm.code, "PREFLIGHT-INVALID");
+  assert.ok(/quay-domain-history-task-prompt\/v5/.test(arm.detail) && /quay-domain-history-task-prompt\/v6/.test(arm.detail), `the refusal did not name both identities: ${arm.detail}`);
 });

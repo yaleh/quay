@@ -5,24 +5,24 @@
   "goal": "GOAL-932",
   "kind": "small-diagnostic-pilot",
   "statement": "A SMALL diagnostic pilot of the compact answer contract on three declared workspaces. It is NOT the full Q8 corpus and NOT Q9 release acceptance; a pass here admits the separately queued full Q8 stage and nothing more.",
-  "generatedAt": "2026-12-31T00:05:27.005Z",
+  "generatedAt": "2026-12-31T03:30:19.433Z",
   "implementation": {
     "protocol": "compact",
-    "promptVersion": "quay-domain-history-task-prompt/v5",
-    "codecVersion": "quay-domain-history-task-codec/compact/v1",
+    "promptVersion": "quay-domain-history-task-prompt/v6",
+    "codecVersion": "quay-domain-history-task-codec/compact/v2",
     "catalogVersion": "quay-domain-history-reference-catalog/v1",
     "boundary": {
       "file": "packages/quay/src/semantic/domain-history/compact-answer.ts",
-      "landedAt": "2026-12-31T06:57:36+08:00"
+      "landedAt": "2026-12-31T10:53:01+08:00"
     },
     "sources": [
       {
         "file": "packages/quay/src/semantic/domain-history/compact-answer.ts",
-        "sha256": "54a796738f2347e206f4b295281a2d10fd9471a4e9c78c6299ec383295fdf314"
+        "sha256": "fdcfee51b0ef4ca16eb18e52aa8f42f3382db0c7cedc384dae79312add4b2958"
       },
       {
         "file": "packages/quay/src/semantic/domain-history/reference-catalog.ts",
-        "sha256": "6049606872dccf3baacef465ccb6b5c9f3f2944b0ad39a68cd4f5898f2f7614f"
+        "sha256": "ddf560cf91f0c61a93b59b9c73ad4a59e07584634b89e06cbf5803916d7efcff"
       },
       {
         "file": "packages/quay/src/semantic/domain-history/task-prompts.ts",
@@ -30,15 +30,15 @@
       },
       {
         "file": "packages/quay/src/semantic/domain-history/task-codec.ts",
-        "sha256": "23d08a62bbf7c6f184241cb904eb966a4e0713512e2e195042d2263b635b1d12"
+        "sha256": "b6a9c24a2763cdf864e2581bd9fde83402d7f338346557853142a71612c97492"
       },
       {
         "file": "packages/quay/src/semantic/domain-history/task-analyzer.ts",
-        "sha256": "6ab29e001e089c9d85c9176884dc6e8944ce1a08137f699bd890278292aa9fcb"
+        "sha256": "777075135f4a6b23bd77988fc78bdba77dba23253dd477af26f8b64470f61e3d"
       },
       {
         "file": "packages/quay/src/semantic/domain-history/analyzer.ts",
-        "sha256": "284d9e0417918f1e3e4ecfed5de5b29d5259597438ba72bf27fbb8b922acb526"
+        "sha256": "3509a761e34079e0443bcc5b783c960a6d9a86e75ca610122083c486a18a4d3a"
       },
       {
         "file": "packages/quay/src/semantic/domain-history/collection-service.ts",
@@ -58,11 +58,11 @@
       },
       {
         "file": "scripts/analysis/domain-history-compact-pilot-produce.mjs",
-        "sha256": "ff8761fbdd733b74a715478118455299da74e6597ba2e8d7d97833d540516dda"
+        "sha256": "670bb1a6606f3c3d1ed6b89a015001e54d8f09e897f9929258938da4b925265c"
       }
     ],
-    "digest": "a28c6f694c6d565a625b1be0aede9070cc3ad582ed905a7ef34e7566ee747949",
-    "gitHead": "6f95e30986364013133b6eea8bffd802552a365b"
+    "digest": "5d0f63938aee1baf950f7641cc3e3c1c59db5342a0b93360d86810fdf3a01631",
+    "gitHead": "c663d67a197c2efc830a4d9e21531f2d12c29898"
   },
   "scope": {
     "workspaces": [
@@ -149,7 +149,7 @@
       "role": "principal-requested-corpus",
       "note": "the exact unit the Q8 attempt answered with an unfrozen heading; its bodies are Chinese-heading heavy (退出条件 / 裁定记录 / 背景 / 范围 / 非目标)",
       "root": "/home/yale/work/wesep-js",
-      "bundleDir": "/home/yale/work/wesep-js/.quay/domain-history-compact-pilot/wesep-js-2026-12-30T23-48-39-201Z",
+      "bundleDir": "/home/yale/work/wesep-js/.quay/domain-history-compact-pilot/wesep-js-2026-12-31T03-27-50-805Z",
       "failureShape": {
         "kind": "chinese-near-match-heading",
         "observedAs": "a copied section heading (`Rhf`) that matched no frozen heading — the model TRANSCRIBED a citation instead of selecting one",
@@ -173,6 +173,7 @@
         "attempts": [
           {
             "file": "/home/yale/work/wesep-js/.quay/reports/runs/rep-20261230T192641Z-01f85e/analyzer-attempts/task_units_u002-cac5818cc6c1--e2-a1.json",
+            "name": "task_units_u002-cac5818cc6c1--e2-a1.json",
             "execution": 2,
             "attempt": 1,
             "outcome": "refused",
@@ -186,11 +187,11 @@
               "gap-goal003-exit-conditions-section",
               "gap-goal004-cli-scriptability-ac",
               "gap-goal005-demo-e2e-playable-wav-ac"
-            ],
-            "name": "task_units_u002-cac5818cc6c1--e2-a1.json"
+            ]
           },
           {
             "file": "/home/yale/work/wesep-js/.quay/reports/runs/rep-20261230T192641Z-01f85e/analyzer-attempts/task_units_u002-cac5818cc6c1--e2-a2.json",
+            "name": "task_units_u002-cac5818cc6c1--e2-a2.json",
             "execution": 2,
             "attempt": 2,
             "outcome": "refused",
@@ -204,18 +205,17 @@
               "gap-goal003-exit-conditions-section",
               "gap-goal004-cli-scriptability-ac",
               "gap-goal005-demo-e2e-playable-wav-ac"
-            ],
-            "name": "task_units_u002-cac5818cc6c1--e2-a2.json"
+            ]
           }
         ],
         "rawTextHashes": [
           {
-            "file": "task_units_u002-cac5818cc6c1--e2-a1.json",
+            "file": "/home/yale/work/wesep-js/.quay/reports/runs/rep-20261230T192641Z-01f85e/analyzer-attempts/task_units_u002-cac5818cc6c1--e2-a1.json",
             "rawHash": "a6ed9cd63695e6b3502e25b3f31162be1568e51aa1c4f7ce9c14582e4d2502d1",
             "rawChars": 10903
           },
           {
-            "file": "task_units_u002-cac5818cc6c1--e2-a2.json",
+            "file": "/home/yale/work/wesep-js/.quay/reports/runs/rep-20261230T192641Z-01f85e/analyzer-attempts/task_units_u002-cac5818cc6c1--e2-a2.json",
             "rawHash": "a6ed9cd63695e6b3502e25b3f31162be1568e51aa1c4f7ce9c14582e4d2502d1",
             "rawChars": 10903
           }
@@ -494,9 +494,9 @@
         ]
       },
       "snapshot": {
-        "snapshotId": "dh-snap:0c9f16240ee53bc55fee7b02431767c8b30ee239daeb721e510920d04b2339eb",
-        "manifestHash": "68860b6b940ff3317809d0824fed7716c62df72cf60f146e60653f036c346bdb",
-        "frozenAt": "2026-12-30T23:48:38.901Z",
+        "snapshotId": "dh-snap:10a801049d311ef30556ace4edc9d4489da6a2a138465d4f8671de6c7a6534f1",
+        "manifestHash": "d616bcd040a86b674519bf5f35d9e587cadd83274f6bb8f6cc6d85659f3f42a2",
+        "frozenAt": "2026-12-31T03:27:50.490Z",
         "schema": "quay-domain-history-snapshot/v1",
         "tasks": 4,
         "rows": {
@@ -509,7 +509,7 @@
           "mode": "split",
           "carrierState": "ref-authoritative",
           "ref": "develop",
-          "refSha": "b61a0c0193641a0bdd00861fd2baff299fc9c3de",
+          "refSha": "3b65eba5ad40b6cb3190e4119c5d04c831b001e3",
           "reason": null,
           "policy": {
             "mode": "split",
@@ -580,22 +580,22 @@
           ],
           "locatorSurface": "evaluated"
         },
-        "file": "/home/yale/work/wesep-js/.quay/domain-history-compact-pilot/wesep-js-2026-12-30T23-48-39-201Z/snapshot.json",
-        "planFile": "/home/yale/work/wesep-js/.quay/domain-history-compact-pilot/wesep-js-2026-12-30T23-48-39-201Z/plan.json",
-        "handoffFile": "/home/yale/work/wesep-js/.quay/domain-history-compact-pilot/wesep-js-2026-12-30T23-48-39-201Z/handoff.json"
+        "file": "/home/yale/work/wesep-js/.quay/domain-history-compact-pilot/wesep-js-2026-12-31T03-27-50-805Z/snapshot.json",
+        "planFile": "/home/yale/work/wesep-js/.quay/domain-history-compact-pilot/wesep-js-2026-12-31T03-27-50-805Z/plan.json",
+        "handoffFile": "/home/yale/work/wesep-js/.quay/domain-history-compact-pilot/wesep-js-2026-12-31T03-27-50-805Z/handoff.json"
       },
       "approvedInput": {
         "source": "fresh",
-        "installedFile": "/home/yale/work/wesep-js/.quay/reports/snapshots/domain/dh-snap_0c9f16240ee53bc55fee7b02431767c8b30ee239daeb721e510920d04b2339eb.json"
+        "installedFile": "/home/yale/work/wesep-js/.quay/reports/snapshots/domain/dh-snap_10a801049d311ef30556ace4edc9d4489da6a2a138465d4f8671de6c7a6534f1.json"
       },
       "facts": {
         "mode": "factful",
-        "factsHash": "6b7e6f1d3f4a7df97c62122c2418d76b973715924b85e1963da0a831c736f338",
+        "factsHash": "4ab989ef399d3f314cf997bbc2ad8e4221fe3c5a5a019a9797778346a8c5d425",
         "families": [
           {
             "source": "goal",
             "state": "evaluated-nonzero",
-            "records": 21
+            "records": 25
           },
           {
             "source": "commit",
@@ -620,34 +620,35 @@
         ]
       },
       "protocol": {
-        "promptVersion": "quay-domain-history-task-prompt/v5",
-        "codecVersion": "quay-domain-history-task-codec/compact/v1",
+        "promptVersion": "quay-domain-history-task-prompt/v6",
+        "codecVersion": "quay-domain-history-task-codec/compact/v2",
         "producerVersion": "quay-domain-history-producer/v2",
         "catalogVersion": "quay-domain-history-reference-catalog/v1",
         "catalog": [
           {
             "unitId": "u000-cac5818cc6c1",
             "refs": {
-              "tag": "1e3252",
-              "digest": "05224ea550ea3614a3e17095d976aeff1b4dc6349d5f9df9df1393e5f591df77",
+              "tag": "8cdf00",
+              "digest": "6b76834ebb9f228eb049119a31cad50fa01e031e5252d38cfe1730a202137412",
               "tasks": 4,
               "sections": 30,
-              "facts": 18
+              "facts": 17
             }
           }
         ],
         "synthesisCatalog": {
-          "tag": "76f336",
-          "digest": "a5b5950a58036ac498206d7958750ab835e461ba2598777c1538ab6ba652f3c4",
+          "tag": "a7d200",
+          "digest": "66dd148d9bcaadecfae51ea00addd29c48ff8c6c9b252c90db265c90c198ada3",
           "sections": 30
         },
-        "inputHash": "77ec18a27da41c95c2611746ab9ca197075a0823a79b7331073607c2be3bfe0b",
-        "planFingerprint": "991f7d5a9084ef0f8ba6b809c0f07d5233301302765e9823c8015d7d57d01bc5"
+        "inputHash": "3e3a8fa8bd12d1539ec804b9d926e12205fc02b5b8167f783915af547498a1dc",
+        "planFingerprint": "138965be051b3c55ead488aae0d2786f625512fe11a134d9657cd4576699d479"
       },
       "modelConfig": {
         "declaredServedModel": null,
         "declarationSource": "default",
         "namespaceState": "detected",
+        "namespaceBasis": "namespace-resolution",
         "namespace": {
           "servedModel": "unassigned",
           "promptSchema": "quay-task-semantic-extract-prompt/v1",
@@ -704,36 +705,36 @@
             "shardId": "task:units:u000-cac5818cc6c1",
             "kind": "map",
             "level": 0,
-            "promptHash": "fafe28df94bec4fe4696ef85b2fe17b8676717b53653b9b32046694d832a870b",
-            "estimatedInputTokens": 12906,
+            "promptHash": "e83ed3feb146601dc842202caa6cffdda2476a0fed44fd9a4272698d652401a0",
+            "estimatedInputTokens": 12807,
             "estimatedOutputTokens": 4000,
-            "promptChars": 51623
+            "promptChars": 51225
           },
           {
             "shardId": "task:synthesis",
             "kind": "reduce",
             "level": 1,
-            "promptHash": "a583205199093d9958e30959beccb6a822206b2e54abc607bd88fa6b0e33b0b7",
-            "estimatedInputTokens": 16913,
+            "promptHash": "f477e21765df742b747513df18359f30c5eb25636084cfe502374e937be3eff0",
+            "estimatedInputTokens": 17590,
             "estimatedOutputTokens": 4000,
-            "promptChars": 67649
+            "promptChars": 70357
           }
         ],
         "estimateTotals": {
-          "estimatedInputTokens": 37819,
-          "compactPromptTokens": 29819
+          "estimatedInputTokens": 38397,
+          "compactPromptTokens": 30397
         }
       },
       "implementation": {
-        "digest": "119b060e11b5ea3d4af38c41d9a84fdc1b53022408ce4c8a7173d930992518e6",
+        "digest": "5d0f63938aee1baf950f7641cc3e3c1c59db5342a0b93360d86810fdf3a01631",
         "files": [
           {
             "file": "packages/quay/src/semantic/domain-history/compact-answer.ts",
-            "sha256": "54a796738f2347e206f4b295281a2d10fd9471a4e9c78c6299ec383295fdf314"
+            "sha256": "fdcfee51b0ef4ca16eb18e52aa8f42f3382db0c7cedc384dae79312add4b2958"
           },
           {
             "file": "packages/quay/src/semantic/domain-history/reference-catalog.ts",
-            "sha256": "6049606872dccf3baacef465ccb6b5c9f3f2944b0ad39a68cd4f5898f2f7614f"
+            "sha256": "ddf560cf91f0c61a93b59b9c73ad4a59e07584634b89e06cbf5803916d7efcff"
           },
           {
             "file": "packages/quay/src/semantic/domain-history/task-prompts.ts",
@@ -741,15 +742,15 @@
           },
           {
             "file": "packages/quay/src/semantic/domain-history/task-codec.ts",
-            "sha256": "23d08a62bbf7c6f184241cb904eb966a4e0713512e2e195042d2263b635b1d12"
+            "sha256": "b6a9c24a2763cdf864e2581bd9fde83402d7f338346557853142a71612c97492"
           },
           {
             "file": "packages/quay/src/semantic/domain-history/task-analyzer.ts",
-            "sha256": "6ab29e001e089c9d85c9176884dc6e8944ce1a08137f699bd890278292aa9fcb"
+            "sha256": "777075135f4a6b23bd77988fc78bdba77dba23253dd477af26f8b64470f61e3d"
           },
           {
             "file": "packages/quay/src/semantic/domain-history/analyzer.ts",
-            "sha256": "284d9e0417918f1e3e4ecfed5de5b29d5259597438ba72bf27fbb8b922acb526"
+            "sha256": "3509a761e34079e0443bcc5b783c960a6d9a86e75ca610122083c486a18a4d3a"
           },
           {
             "file": "packages/quay/src/semantic/domain-history/collection-service.ts",
@@ -769,12 +770,12 @@
           },
           {
             "file": "scripts/analysis/domain-history-compact-pilot-produce.mjs",
-            "sha256": "3e6e8b70001297ac079f1b5540cecc4367c1928389931eaa31e981bc9bd9b1ec"
+            "sha256": "670bb1a6606f3c3d1ed6b89a015001e54d8f09e897f9929258938da4b925265c"
           }
         ]
       },
-      "gitHead": "6f95e30986364013133b6eea8bffd802552a365b",
-      "startedAt": "2026-12-30T23:48:39.215Z",
+      "gitHead": "c663d67a197c2efc830a4d9e21531f2d12c29898",
+      "startedAt": "2026-12-31T03:27:50.818Z",
       "kind": "preflight",
       "preflight": {
         "modelCalls": 0,
@@ -805,8 +806,8 @@
         "tasksBefore": {
           "state": "evaluated",
           "dir": "/home/yale/work/wesep-js/tasks",
-          "count": 36,
-          "digest": "adaa40ccbb63929d73458f4d54ccc7614d4c0c1a11c97fdc89cf180ba073d00d",
+          "count": 39,
+          "digest": "41988b3e3ad26ef23a6e1572b300238595ebdf8b6dc57a71bb23e34166ef048c",
           "files": {
             "gap-ac006-determinism-session-evidence.md": "731030156ee664116a55069ce0eb8c4313f2b8899d001b29aec2fcb4e6cbbb74",
             "gap-cli-six-error-codes-fail-closed.md": "4a3dccb632db06a2b91e693914f4585e24f13fd547037525d37e77bb10f0e658",
@@ -816,15 +817,18 @@
             "gap-demo-web-boundary.md": "67ebd65c55bac4ceb3a1fb0a77632b7c54c4fd2d4b65e01fbd6b58a2a1436f29",
             "gap-extract-quality-diagnostics.md": "d91d2e465b09fd4269d5bfb1421c0fe98308af439ebcc484c3fde5fa268a302d",
             "gap-goal-001-exit-conditions-section.md": "25b38bee226c5551c8c3a2cf4ff223578289b3136906a0815428cc6ce9a76986",
+            "gap-goal-007-evidence-sufficiency-proposal.md": "5ccae787d4705775973c2013c50fc12392b2dfac7d5c321f1dc4349531c6130c",
             "gap-goal002-deterministic-output-ac.md": "02ed055610dc6d6efe22fda2ff236e5fb9292ec0c4f0f269333f3377825ccb35",
             "gap-goal003-exit-conditions-section.md": "ffce792c6db4d3ffe0325ebd4d0fecf2b7258b8e9afa18967c4a314b4ef4fcc9",
             "gap-goal004-cli-scriptability-ac.md": "05d1b8e4da2ce658bcf1509022891890e557fbdfc9e91a2be4cd1139c7b0467e",
             "gap-goal005-demo-e2e-playable-wav-ac.md": "ef91b9feb3cd1c6f0dd5e6a7eeb0038076bc7e915f5ef4cc2f841fde8687e1b3",
             "gap-goal006-playable-audio-repro-ac.md": "f67d31402211f4af977a4c8e5f59766e4fcd1503117d0f61b1679e9b987c3a32",
-            "gap-oracle-overlap-routing-eval.md": "0d3cf8b935440c4e09b25623c1a7465c215545d81cfac480bdf6a1699209705b",
+            "gap-oracle-overlap-routing-eval.md": "b75c23b15d0510f130fbd66baa00067e58c1e6aade6dadd9c3a8a90033cd799f",
             "gap-p0-p3-evidence-runner.md": "09a3fb7da05c2a234a74dab4191a77f0da53386c785cfe8d3a4eef831a88c4d5",
+            "gap-real-diarization-tse-cascade.md": "cf6003c9171da75cd35d81d577c264df87a690dcb545014ab3e46c9feb03834f",
             "gap-six-fail-closed-error-classes.md": "584614267af9775788f89d558ede6840632436efdaa0990fffd59b7c461e3401",
-            "gap-target-activity-gate-calibration.md": "5d02ae93dd629ee6bcc381f77b33a94c35b67aaebc181b86ee4f7abe0ac13720",
+            "gap-target-activity-gate-calibration.md": "281b79fd0dc6195795e0893adf1c1d824c65f553e77213ca0a1031f6bfedf35f",
+            "gap-tse-candidate-inference-comparison.md": "ce06e5e6a6157da46ade3389e415eed3fa6723bb7e3ce068f09cd663a70c7555",
             "gap-wesep-multireference-embedding-eval.md": "27e7f57f2a100a93daa0368bcbf6be6a991518d385fbaf755fe2dc18af9e38fb",
             "wesep-a1-export-wrapper.md": "d7d9f79de9e10c30b4b0eab3d97cc991f106e2bd06af49891af0753a4d2623ce",
             "wesep-a2-parity-thresholds.md": "d102632724af7acebb8b87b4897ba16ad8a7a90faf4ab94f0e9e937bd8f1ffce",
@@ -849,8 +853,8 @@
         "tasksAfter": {
           "state": "evaluated",
           "dir": "/home/yale/work/wesep-js/tasks",
-          "count": 36,
-          "digest": "adaa40ccbb63929d73458f4d54ccc7614d4c0c1a11c97fdc89cf180ba073d00d",
+          "count": 39,
+          "digest": "41988b3e3ad26ef23a6e1572b300238595ebdf8b6dc57a71bb23e34166ef048c",
           "files": {
             "gap-ac006-determinism-session-evidence.md": "731030156ee664116a55069ce0eb8c4313f2b8899d001b29aec2fcb4e6cbbb74",
             "gap-cli-six-error-codes-fail-closed.md": "4a3dccb632db06a2b91e693914f4585e24f13fd547037525d37e77bb10f0e658",
@@ -860,15 +864,18 @@
             "gap-demo-web-boundary.md": "67ebd65c55bac4ceb3a1fb0a77632b7c54c4fd2d4b65e01fbd6b58a2a1436f29",
             "gap-extract-quality-diagnostics.md": "d91d2e465b09fd4269d5bfb1421c0fe98308af439ebcc484c3fde5fa268a302d",
             "gap-goal-001-exit-conditions-section.md": "25b38bee226c5551c8c3a2cf4ff223578289b3136906a0815428cc6ce9a76986",
+            "gap-goal-007-evidence-sufficiency-proposal.md": "5ccae787d4705775973c2013c50fc12392b2dfac7d5c321f1dc4349531c6130c",
             "gap-goal002-deterministic-output-ac.md": "02ed055610dc6d6efe22fda2ff236e5fb9292ec0c4f0f269333f3377825ccb35",
             "gap-goal003-exit-conditions-section.md": "ffce792c6db4d3ffe0325ebd4d0fecf2b7258b8e9afa18967c4a314b4ef4fcc9",
             "gap-goal004-cli-scriptability-ac.md": "05d1b8e4da2ce658bcf1509022891890e557fbdfc9e91a2be4cd1139c7b0467e",
             "gap-goal005-demo-e2e-playable-wav-ac.md": "ef91b9feb3cd1c6f0dd5e6a7eeb0038076bc7e915f5ef4cc2f841fde8687e1b3",
             "gap-goal006-playable-audio-repro-ac.md": "f67d31402211f4af977a4c8e5f59766e4fcd1503117d0f61b1679e9b987c3a32",
-            "gap-oracle-overlap-routing-eval.md": "0d3cf8b935440c4e09b25623c1a7465c215545d81cfac480bdf6a1699209705b",
+            "gap-oracle-overlap-routing-eval.md": "b75c23b15d0510f130fbd66baa00067e58c1e6aade6dadd9c3a8a90033cd799f",
             "gap-p0-p3-evidence-runner.md": "09a3fb7da05c2a234a74dab4191a77f0da53386c785cfe8d3a4eef831a88c4d5",
+            "gap-real-diarization-tse-cascade.md": "cf6003c9171da75cd35d81d577c264df87a690dcb545014ab3e46c9feb03834f",
             "gap-six-fail-closed-error-classes.md": "584614267af9775788f89d558ede6840632436efdaa0990fffd59b7c461e3401",
-            "gap-target-activity-gate-calibration.md": "5d02ae93dd629ee6bcc381f77b33a94c35b67aaebc181b86ee4f7abe0ac13720",
+            "gap-target-activity-gate-calibration.md": "281b79fd0dc6195795e0893adf1c1d824c65f553e77213ca0a1031f6bfedf35f",
+            "gap-tse-candidate-inference-comparison.md": "ce06e5e6a6157da46ade3389e415eed3fa6723bb7e3ce068f09cd663a70c7555",
             "gap-wesep-multireference-embedding-eval.md": "27e7f57f2a100a93daa0368bcbf6be6a991518d385fbaf755fe2dc18af9e38fb",
             "wesep-a1-export-wrapper.md": "d7d9f79de9e10c30b4b0eab3d97cc991f106e2bd06af49891af0753a4d2623ce",
             "wesep-a2-parity-thresholds.md": "d102632724af7acebb8b87b4897ba16ad8a7a90faf4ab94f0e9e937bd8f1ffce",
@@ -893,8 +900,8 @@
         "goalsBefore": {
           "state": "evaluated",
           "dir": "/home/yale/work/wesep-js/goals",
-          "count": 21,
-          "digest": "cee9fab2d03214e629b63704ff946303a8d229e1675a4ed500728d71a88cbd98",
+          "count": 25,
+          "digest": "d2dec9704eedcba85ada0001c40f07377f530e52a74c4314e1707bae88efed18",
           "files": {
             "AC-001-冻结样本-parity-达标-预注册阈值-参考长度与长输入分桶.md": "8d7b21bb070fc89e1ff1a4e3b776f85d59283bddc7b120303faa6def54ad171a",
             "AC-002-消费方-dry-run-不改变模型排序-8-条跨录音参考.md": "5fd2e0d53dc2960f62e0a676d364f1e7369520672c8d4ac69c146bb33add5be7",
@@ -911,19 +918,23 @@
             "AC-013-cli-可脚本化-info-extract-的-json-stdout-机器可读-threads-实测报告.md": "54aace364629d38ab90d6b8da20d3aaf214f103e5e2a37b2a5bd7f8515117a7e",
             "AC-014-demo-e2e-两段上传的响应体可解码回放-且同一进程-api-info-身份与-metadata-一致.md": "c2cc5cf03d5cabd494734a8432a1af43415f273661078be2826f93e90919a45b",
             "AC-015-静态浏览器-demo-产出可播放-wav-且两次运行可复跑.md": "2dea66c12bc4a52384f7802e18f76d1cbe419c1fffc720732f065b4759f08981",
+            "AC-016-wesep-usef-tse-lauratse-在同一-pilot-真实推理并交付可听输出和可复核比较.md": "e524fc17da930d9a494ed89ded05bcc8539cc33bdf767ad819e4db1dd9f77083",
+            "AC-017-真实-vad-短窗-sv-diarization-活动门完成校准和固定-heldout-评估.md": "824469c05e8cfa68da7bc1a3456539492c74bf27bcdd016bef4e67f7a53a45c9",
+            "AC-018-真实-diarization-与-overlap-检测驱动级联-并与-oracle-和候选-tse-对照.md": "4b9cc5b6084fc528efb00fc86b7045924d22798a3adeb80fe8fc6f53977a34df",
             "GOAL-001-wesep-js-数值对等-硬门-onnx-与-python-推理在冻结样本上波形级一致.md": "0d2248fa32dee3404977d989ea6d0f0b8c2aed654f5850190d9d866b5de40662",
             "GOAL-002-wesep-js-运行时可用-合法模型包确定输出-六类错误-fail-closed-info-返回实测身份.md": "750c824eb2d2c001bc0091d38d5584546d1620369053d641c287afc75499e563",
             "GOAL-003-wesep-js-消费方落地-claudecodeui-voice-input-用本库替换-python-sidecar.md": "eda09599492a273218818ffa27e68b6ddeb8cb2ce053315210f63b3626dfb09e",
             "GOAL-004-wesep-js-自带-node-js-tse-命令行-info-extract-可脚本化-错误-fail-closed.md": "95bc28eb88893842d242eebe17667bfe7e0dd28917eb47dd60234fe996efb617",
             "GOAL-005-wesep-js-自带本地-node-web-demo-上传-mixture-reference-浏览器播放目标音频.md": "74269fc97e20d3db9e87eb03883dc66256f0a0c6466098abaaf8534f0e44dfff",
-            "GOAL-006-wesep-js-浏览器-demo-phase-c-f-onnxruntime-web-独立绑定与独立-parity.md": "1f7a42ff260f20cadad2b31812765cd53b5d16a1175b5a3e99d7811c679e0a31"
+            "GOAL-006-wesep-js-浏览器-demo-phase-c-f-onnxruntime-web-独立绑定与独立-parity.md": "1f7a42ff260f20cadad2b31812765cd53b5d16a1175b5a3e99d7811c679e0a31",
+            "GOAL-007-候选-tse-与真实级联实测-以音频输出和同素材结果决定下一步.md": "f5afd7b2e041f0027c8bd37aab028e0832872cc6ae89b34fd2875db749e31da7"
           }
         },
         "goalsAfter": {
           "state": "evaluated",
           "dir": "/home/yale/work/wesep-js/goals",
-          "count": 21,
-          "digest": "cee9fab2d03214e629b63704ff946303a8d229e1675a4ed500728d71a88cbd98",
+          "count": 25,
+          "digest": "d2dec9704eedcba85ada0001c40f07377f530e52a74c4314e1707bae88efed18",
           "files": {
             "AC-001-冻结样本-parity-达标-预注册阈值-参考长度与长输入分桶.md": "8d7b21bb070fc89e1ff1a4e3b776f85d59283bddc7b120303faa6def54ad171a",
             "AC-002-消费方-dry-run-不改变模型排序-8-条跨录音参考.md": "5fd2e0d53dc2960f62e0a676d364f1e7369520672c8d4ac69c146bb33add5be7",
@@ -940,21 +951,25 @@
             "AC-013-cli-可脚本化-info-extract-的-json-stdout-机器可读-threads-实测报告.md": "54aace364629d38ab90d6b8da20d3aaf214f103e5e2a37b2a5bd7f8515117a7e",
             "AC-014-demo-e2e-两段上传的响应体可解码回放-且同一进程-api-info-身份与-metadata-一致.md": "c2cc5cf03d5cabd494734a8432a1af43415f273661078be2826f93e90919a45b",
             "AC-015-静态浏览器-demo-产出可播放-wav-且两次运行可复跑.md": "2dea66c12bc4a52384f7802e18f76d1cbe419c1fffc720732f065b4759f08981",
+            "AC-016-wesep-usef-tse-lauratse-在同一-pilot-真实推理并交付可听输出和可复核比较.md": "e524fc17da930d9a494ed89ded05bcc8539cc33bdf767ad819e4db1dd9f77083",
+            "AC-017-真实-vad-短窗-sv-diarization-活动门完成校准和固定-heldout-评估.md": "824469c05e8cfa68da7bc1a3456539492c74bf27bcdd016bef4e67f7a53a45c9",
+            "AC-018-真实-diarization-与-overlap-检测驱动级联-并与-oracle-和候选-tse-对照.md": "4b9cc5b6084fc528efb00fc86b7045924d22798a3adeb80fe8fc6f53977a34df",
             "GOAL-001-wesep-js-数值对等-硬门-onnx-与-python-推理在冻结样本上波形级一致.md": "0d2248fa32dee3404977d989ea6d0f0b8c2aed654f5850190d9d866b5de40662",
             "GOAL-002-wesep-js-运行时可用-合法模型包确定输出-六类错误-fail-closed-info-返回实测身份.md": "750c824eb2d2c001bc0091d38d5584546d1620369053d641c287afc75499e563",
             "GOAL-003-wesep-js-消费方落地-claudecodeui-voice-input-用本库替换-python-sidecar.md": "eda09599492a273218818ffa27e68b6ddeb8cb2ce053315210f63b3626dfb09e",
             "GOAL-004-wesep-js-自带-node-js-tse-命令行-info-extract-可脚本化-错误-fail-closed.md": "95bc28eb88893842d242eebe17667bfe7e0dd28917eb47dd60234fe996efb617",
             "GOAL-005-wesep-js-自带本地-node-web-demo-上传-mixture-reference-浏览器播放目标音频.md": "74269fc97e20d3db9e87eb03883dc66256f0a0c6466098abaaf8534f0e44dfff",
-            "GOAL-006-wesep-js-浏览器-demo-phase-c-f-onnxruntime-web-独立绑定与独立-parity.md": "1f7a42ff260f20cadad2b31812765cd53b5d16a1175b5a3e99d7811c679e0a31"
+            "GOAL-006-wesep-js-浏览器-demo-phase-c-f-onnxruntime-web-独立绑定与独立-parity.md": "1f7a42ff260f20cadad2b31812765cd53b5d16a1175b5a3e99d7811c679e0a31",
+            "GOAL-007-候选-tse-与真实级联实测-以音频输出和同素材结果决定下一步.md": "f5afd7b2e041f0027c8bd37aab028e0832872cc6ae89b34fd2875db749e31da7"
           }
         },
         "changedFiles": []
       },
-      "elapsedMs": 663,
+      "elapsedMs": 688,
       "replay": null,
       "preflightSource": "campaign-bundle",
-      "preflightBundleDir": "/home/yale/work/wesep-js/.quay/domain-history-compact-pilot/wesep-js-2026-12-30T23-48-39-201Z",
-      "reviewFile": "/home/yale/work/wesep-js/.quay/domain-history-compact-pilot/wesep-js-2026-12-30T23-48-39-201Z/review.json",
+      "preflightBundleDir": "/home/yale/work/wesep-js/.quay/domain-history-compact-pilot/wesep-js-2026-12-31T03-27-50-805Z",
+      "reviewFile": "/home/yale/work/wesep-js/.quay/domain-history-compact-pilot/wesep-js-2026-12-31T03-27-50-805Z/review.json",
       "review": null
     },
     {
@@ -962,7 +977,7 @@
       "role": "real-small-project",
       "note": "the exact unit the Q8 attempt answered with a mis-placed citation object",
       "root": "/home/yale/work/plantuml-js",
-      "bundleDir": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z",
+      "bundleDir": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z",
       "failureShape": {
         "kind": "evidence-placement",
         "observedAs": "a citation placed at task level instead of under `development.evidence` — the answer SHAPE was wrong, the reading may not have been",
@@ -986,6 +1001,7 @@
         "attempts": [
           {
             "file": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261230T192847Z-a67bc5/analyzer-attempts/task_units_u000-7ce1947e031a--e2-a1.json",
+            "name": "task_units_u000-7ce1947e031a--e2-a1.json",
             "execution": 2,
             "attempt": 1,
             "outcome": "refused",
@@ -999,11 +1015,11 @@
               "M2-002",
               "M3-003",
               "gap-build-clean-dist-and-harness-metrics-path"
-            ],
-            "name": "task_units_u000-7ce1947e031a--e2-a1.json"
+            ]
           },
           {
             "file": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261230T192847Z-a67bc5/analyzer-attempts/task_units_u000-7ce1947e031a--e2-a2.json",
+            "name": "task_units_u000-7ce1947e031a--e2-a2.json",
             "execution": 2,
             "attempt": 2,
             "outcome": "refused",
@@ -1017,18 +1033,17 @@
               "M2-002",
               "M3-003",
               "gap-build-clean-dist-and-harness-metrics-path"
-            ],
-            "name": "task_units_u000-7ce1947e031a--e2-a2.json"
+            ]
           }
         ],
         "rawTextHashes": [
           {
-            "file": "task_units_u000-7ce1947e031a--e2-a1.json",
+            "file": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261230T192847Z-a67bc5/analyzer-attempts/task_units_u000-7ce1947e031a--e2-a1.json",
             "rawHash": "5c71c7f486341c0484b695485ca48f0eb9428746a9598f7f6f248690a55de4f0",
             "rawChars": 7525
           },
           {
-            "file": "task_units_u000-7ce1947e031a--e2-a2.json",
+            "file": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261230T192847Z-a67bc5/analyzer-attempts/task_units_u000-7ce1947e031a--e2-a2.json",
             "rawHash": "5c71c7f486341c0484b695485ca48f0eb9428746a9598f7f6f248690a55de4f0",
             "rawChars": 7525
           }
@@ -1253,9 +1268,9 @@
         "originClaimedHeadings": []
       },
       "snapshot": {
-        "snapshotId": "dh-snap:57a15ee001fccfabb32ef57559245bf30b3116faea414ecb9aa62da4b750baa9",
-        "manifestHash": "86d9d2e9a14eaa59d0e22e0a9936cf8b3ec84c1f4de61c54ea4fa189e1533c44",
-        "frozenAt": "2026-12-30T23:49:24.996Z",
+        "snapshotId": "dh-snap:2dac0cf9e7b1e65986a5627e9bb45069d0937a34f5c2dbb1727f1ee869c17d67",
+        "manifestHash": "4dc0c5e2da8e94f07617b9acc18b2b63ad12614d1a03d727b473e8c69fa2f254",
+        "frozenAt": "2026-12-31T03:14:32.189Z",
         "schema": "quay-domain-history-snapshot/v1",
         "tasks": 4,
         "rows": {
@@ -1339,17 +1354,17 @@
           ],
           "locatorSurface": "evaluated"
         },
-        "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/snapshot.json",
-        "planFile": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/plan.json",
-        "handoffFile": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/handoff.json"
+        "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z/snapshot.json",
+        "planFile": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z/plan.json",
+        "handoffFile": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z/handoff.json"
       },
       "approvedInput": {
         "source": "fresh",
-        "installedFile": "/home/yale/work/plantuml-js/.quay/reports/snapshots/domain/dh-snap_57a15ee001fccfabb32ef57559245bf30b3116faea414ecb9aa62da4b750baa9.json"
+        "installedFile": "/home/yale/work/plantuml-js/.quay/reports/snapshots/domain/dh-snap_2dac0cf9e7b1e65986a5627e9bb45069d0937a34f5c2dbb1727f1ee869c17d67.json"
       },
       "facts": {
         "mode": "factful",
-        "factsHash": "e0ae38c9066599d026d9fcf8258683622cbff76a69fe72ec6f2bdd60063834c5",
+        "factsHash": "6268c1230c47943acd8f4cf4d138851baff13083b6253ecee7c790b0acf3423f",
         "families": [
           {
             "source": "goal",
@@ -1379,16 +1394,16 @@
         ]
       },
       "protocol": {
-        "promptVersion": "quay-domain-history-task-prompt/v5",
-        "codecVersion": "quay-domain-history-task-codec/compact/v1",
+        "promptVersion": "quay-domain-history-task-prompt/v6",
+        "codecVersion": "quay-domain-history-task-codec/compact/v2",
         "producerVersion": "quay-domain-history-producer/v2",
         "catalogVersion": "quay-domain-history-reference-catalog/v1",
         "catalog": [
           {
             "unitId": "u000-7ce1947e031a",
             "refs": {
-              "tag": "497486",
-              "digest": "0a86222e2d43c827018c3c9ef2da41386a3dc6bb27c28c4558243c3d6e29324e",
+              "tag": "43e2b6",
+              "digest": "6f3f1e9af5687df4e12a036df52c1f98cfdff00b2a62ff66f394a5ece1644959",
               "tasks": 4,
               "sections": 16,
               "facts": 26
@@ -1396,12 +1411,12 @@
           }
         ],
         "synthesisCatalog": {
-          "tag": "dac78b",
-          "digest": "445da64451f0eb69b145d1797b33359653c5b497240a80cb65d38a912b0bd5fd",
+          "tag": "6ed41a",
+          "digest": "d07776be5b9378bbb253bec4bed521f7a94e9172b742e289711fab06a3494d10",
           "sections": 16
         },
-        "inputHash": "3768faec23f09ac42d195e2cad4806dc656b497ea98c47edd27b4c488bda77ab",
-        "planFingerprint": "89d7f419450445fbe88ec9179e5a6f4d442cd9586a8c6dc9642a4816d9b6d2bb"
+        "inputHash": "25c849b2bafee79bc9d6e6659204ff8c5df9d829a409627de0368c379c6b7c03",
+        "planFingerprint": "b45a893c67da74873824c66389a06bc15883437b05bd11555306d3677a5e1259"
       },
       "modelConfig": {
         "declaredServedModel": null,
@@ -1464,36 +1479,36 @@
             "shardId": "task:units:u000-7ce1947e031a",
             "kind": "map",
             "level": 0,
-            "promptHash": "cb61d723b3f428a180c2428582f4f80ebf548b945b85b70174a5e55de125624c",
-            "estimatedInputTokens": 12137,
+            "promptHash": "36e414b7ecd85c764baa77cae07ece5272b3c323234ae6cfa885662d8bea63e3",
+            "estimatedInputTokens": 12340,
             "estimatedOutputTokens": 4000,
-            "promptChars": 48548
+            "promptChars": 49357
           },
           {
             "shardId": "task:synthesis",
             "kind": "reduce",
             "level": 1,
-            "promptHash": "fbb0132186fa122834019dd96640d705f96f1a50de627efbafc10cf502e42878",
-            "estimatedInputTokens": 16517,
+            "promptHash": "1c2c685df594c33c3f086e7cc4d03b403914647aa5426417f47d387022341d57",
+            "estimatedInputTokens": 16712,
             "estimatedOutputTokens": 4000,
-            "promptChars": 66066
+            "promptChars": 66846
           }
         ],
         "estimateTotals": {
-          "estimatedInputTokens": 36654,
-          "compactPromptTokens": 28654
+          "estimatedInputTokens": 37052,
+          "compactPromptTokens": 29052
         }
       },
       "implementation": {
-        "digest": "43af11655f1808bdc8b614446d0896dd746ebec7a9f010733a1d2d3b21337683",
+        "digest": "b80f8f9543500d74dc16c0d0812644046c178cb334dc82bd6d1ac7a7e868ecda",
         "files": [
           {
             "file": "packages/quay/src/semantic/domain-history/compact-answer.ts",
-            "sha256": "54a796738f2347e206f4b295281a2d10fd9471a4e9c78c6299ec383295fdf314"
+            "sha256": "fdcfee51b0ef4ca16eb18e52aa8f42f3382db0c7cedc384dae79312add4b2958"
           },
           {
             "file": "packages/quay/src/semantic/domain-history/reference-catalog.ts",
-            "sha256": "6049606872dccf3baacef465ccb6b5c9f3f2944b0ad39a68cd4f5898f2f7614f"
+            "sha256": "ddf560cf91f0c61a93b59b9c73ad4a59e07584634b89e06cbf5803916d7efcff"
           },
           {
             "file": "packages/quay/src/semantic/domain-history/task-prompts.ts",
@@ -1501,15 +1516,15 @@
           },
           {
             "file": "packages/quay/src/semantic/domain-history/task-codec.ts",
-            "sha256": "23d08a62bbf7c6f184241cb904eb966a4e0713512e2e195042d2263b635b1d12"
+            "sha256": "b6a9c24a2763cdf864e2581bd9fde83402d7f338346557853142a71612c97492"
           },
           {
             "file": "packages/quay/src/semantic/domain-history/task-analyzer.ts",
-            "sha256": "6ab29e001e089c9d85c9176884dc6e8944ce1a08137f699bd890278292aa9fcb"
+            "sha256": "777075135f4a6b23bd77988fc78bdba77dba23253dd477af26f8b64470f61e3d"
           },
           {
             "file": "packages/quay/src/semantic/domain-history/analyzer.ts",
-            "sha256": "284d9e0417918f1e3e4ecfed5de5b29d5259597438ba72bf27fbb8b922acb526"
+            "sha256": "3509a761e34079e0443bcc5b783c960a6d9a86e75ca610122083c486a18a4d3a"
           },
           {
             "file": "packages/quay/src/semantic/domain-history/collection-service.ts",
@@ -1529,22 +1544,47 @@
           },
           {
             "file": "scripts/analysis/domain-history-compact-pilot-produce.mjs",
-            "sha256": "6392f9a8e4ca48f236aa41d2b4d943222dbc7337a32e5fee9149103fa5c19d8d"
+            "sha256": "ff8761fbdd733b74a715478118455299da74e6597ba2e8d7d97833d540516dda"
           }
         ]
       },
-      "gitHead": "6f95e30986364013133b6eea8bffd802552a365b",
-      "startedAt": "2026-12-30T23:49:25.405Z",
+      "gitHead": "c663d67a197c2efc830a4d9e21531f2d12c29898",
+      "startedAt": "2026-12-31T03:14:32.629Z",
+      "preflight": {
+        "modelCalls": 0,
+        "evaluated": true,
+        "launchAuthorized": true,
+        "protection": {
+          "budget": {
+            "contextTokens": 60000,
+            "outputReserveTokens": 8000,
+            "callOverheadTokens": 900,
+            "unitOverheadTokens": 0
+          },
+          "limits": {
+            "timeoutMs": 300000,
+            "maxTurns": 2,
+            "concurrency": 4,
+            "retries": 0,
+            "maxWallMs": 1800000,
+            "retryBackoffMs": 1500
+          },
+          "retries": 0,
+          "role": "report-synthesizer",
+          "note": "the shipping planner budget and the declared retries=0 are the protection this plan was ACCEPTED under; collect → freeze → plan ran BEFORE the run was minted"
+        },
+        "note": "THE ZERO-MODEL PREFLIGHT OF THIS CAMPAIGN: the same derive-before-spend reading the `--preflight` mode writes, recorded on the campaign that was then authorized to spend."
+      },
       "kind": "refused-run",
       "run": {
-        "runId": "rep-20261230T234925Z-84fc45",
-        "dir": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261230T234925Z-84fc45",
-        "manifestFile": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261230T234925Z-84fc45/run.json",
-        "manifestSha256": "d88481c1b4e3bb3af75846d60fc393d69216b4033981a9ff4838c7431614f1a0",
+        "runId": "rep-20261231T031432Z-6122a4",
+        "dir": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261231T031432Z-6122a4",
+        "manifestFile": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261231T031432Z-6122a4/run.json",
+        "manifestSha256": "5cb12c9d3124e1590afae4700a2cd31ec66998b924e4837c21cbe04af57b7ceb",
         "phase": "failed",
-        "error": "answer-unknown-ref: unit.tasks[0].development.evidence[3]: reference \"f497486-19\" binds a fact, but an evidence token (`s…`) is required here",
-        "createdAt": "2026-12-30T23:49:25.656Z",
-        "durationMs": 26495,
+        "error": "answer-theme-basis-mismatch: synthesis.themes[1].basis: theme \"gap-defect-layout\" is grouped by label \"gap-defect-layout\" but member \"gap-build-clean-dist-and-harness-metrics-path\" does not carry it",
+        "createdAt": "2026-12-31T03:14:32.909Z",
+        "durationMs": 37880,
         "namespace": {
           "servedModel": "v4.1flash-anthropic",
           "promptSchema": "quay-task-semantic-extract-prompt/v1",
@@ -1582,48 +1622,48 @@
         "cacheIdentity": {
           "kind": "domain-history",
           "schema": "quay-domain-history-report/v2",
-          "codecVersion": "quay-domain-history-task-codec/compact/v1",
-          "promptVersion": "quay-domain-history-task-prompt/v5",
+          "codecVersion": "quay-domain-history-task-codec/compact/v2",
+          "promptVersion": "quay-domain-history-task-prompt/v6",
           "model": "model:report-synthesizer:f63f44ba6e7e9b08",
-          "planFingerprint": "89d7f419450445fbe88ec9179e5a6f4d442cd9586a8c6dc9642a4816d9b6d2bb"
+          "planFingerprint": "b45a893c67da74873824c66389a06bc15883437b05bd11555306d3677a5e1259"
         },
         "cacheability": {
           "cacheable": true,
           "reason": null
         },
         "plan": {
-          "fingerprint": "89d7f419450445fbe88ec9179e5a6f4d442cd9586a8c6dc9642a4816d9b6d2bb",
+          "fingerprint": "b45a893c67da74873824c66389a06bc15883437b05bd11555306d3677a5e1259",
           "budget": {
             "contextTokens": 60000,
             "outputReserveTokens": 8000,
             "callOverheadTokens": 900,
             "unitOverheadTokens": 0
           },
-          "estimatedTokens": 36654,
+          "estimatedTokens": 37052,
           "shards": [
             {
               "shardId": "task:units:u000-7ce1947e031a",
               "kind": "map",
               "level": 0,
-              "inputHash": "3768faec23f09ac42d195e2cad4806dc656b497ea98c47edd27b4c488bda77ab",
-              "promptHash": "cb61d723b3f428a180c2428582f4f80ebf548b945b85b70174a5e55de125624c",
-              "estimatedInputTokens": 12137,
+              "inputHash": "25c849b2bafee79bc9d6e6659204ff8c5df9d829a409627de0368c379c6b7c03",
+              "promptHash": "36e414b7ecd85c764baa77cae07ece5272b3c323234ae6cfa885662d8bea63e3",
+              "estimatedInputTokens": 12340,
               "estimatedOutputTokens": 4000
             },
             {
               "shardId": "task:synthesis",
               "kind": "reduce",
               "level": 1,
-              "inputHash": "3768faec23f09ac42d195e2cad4806dc656b497ea98c47edd27b4c488bda77ab",
-              "promptHash": "fbb0132186fa122834019dd96640d705f96f1a50de627efbafc10cf502e42878",
-              "estimatedInputTokens": 16517,
+              "inputHash": "25c849b2bafee79bc9d6e6659204ff8c5df9d829a409627de0368c379c6b7c03",
+              "promptHash": "1c2c685df594c33c3f086e7cc4d03b403914647aa5426417f47d387022341d57",
+              "estimatedInputTokens": 16712,
               "estimatedOutputTokens": 4000
             }
           ]
         },
         "frozenInput": {
-          "inputHash": "3768faec23f09ac42d195e2cad4806dc656b497ea98c47edd27b4c488bda77ab",
-          "observedThrough": "2026-12-30T23:49:24.996Z",
+          "inputHash": "25c849b2bafee79bc9d6e6659204ff8c5df9d829a409627de0368c379c6b7c03",
+          "observedThrough": "2026-12-31T03:14:32.189Z",
           "rows": [
             {
               "source": "fact:attempt",
@@ -1687,7 +1727,7 @@
             }
           ],
           "source": "domain-snapshot",
-          "manifestHash": "86d9d2e9a14eaa59d0e22e0a9936cf8b3ec84c1f4de61c54ea4fa189e1533c44"
+          "manifestHash": "4dc0c5e2da8e94f07617b9acc18b2b63ad12614d1a03d727b473e8c69fa2f254"
         },
         "progress": {
           "tasks": 4,
@@ -1697,15 +1737,15 @@
           "reduceLevels": 0,
           "claims": 0,
           "sectionsCovered": 0,
-          "modelCalls": 1,
+          "modelCalls": 2,
           "rejectedClaims": 0,
           "reusedShards": 0
         },
         "usage": {
-          "actual": 25766,
-          "estimated": 36654,
+          "actual": 69710,
+          "estimated": 37052,
           "unavailable": false,
-          "reason": "the shared caller port reported 25766 token(s) across 1 invocation(s) and 1 attempt(s)",
+          "reason": "the shared caller port reported 69710 token(s) across 2 invocation(s) and 2 attempt(s)",
           "source": "launcher"
         },
         "provenance": {
@@ -1718,13 +1758,24 @@
         },
         "publication": null,
         "refusal": null,
-        "modelCalls": 1,
+        "modelCalls": 2,
         "modelCallRecords": [
           {
             "callId": "task:units:u000-7ce1947e031a",
             "kind": "map",
             "ok": null,
-            "terminal": "answer-unknown-ref",
+            "terminal": "ok",
+            "attempts": null,
+            "servedModel": "v4.1flash-anthropic",
+            "declaredModel": null,
+            "usage": null,
+            "reused": null
+          },
+          {
+            "callId": "task:synthesis",
+            "kind": "map",
+            "ok": null,
+            "terminal": "answer-theme-basis-mismatch",
             "attempts": null,
             "servedModel": "v4.1flash-anthropic",
             "declaredModel": null,
@@ -1733,42 +1784,71 @@
           }
         ],
         "createdRuns": [
-          "rep-20261230T234925Z-84fc45"
+          "rep-20261231T031432Z-6122a4"
         ]
       },
       "attempts": [
         {
-          "file": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261230T234925Z-84fc45/analyzer-attempts/task_units_u000-7ce1947e031a--e2-a1.json",
-          "sha256": "795107033e9974633c7228c9eb4c348e26347c9ec593938652051d27c64fe954",
-          "shardId": "task:units:u000-7ce1947e031a",
-          "shardKind": "map",
+          "file": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261231T031432Z-6122a4/analyzer-attempts/task_synthesis--e2-a1.json",
+          "sha256": "42835c1c58dcba27874d4b01f5be93b1fa7e259f691d527b8312cf3f64d0aede",
+          "shardId": "task:synthesis",
+          "shardKind": "reduce",
           "execution": 2,
           "attempt": 1,
           "outcome": "refused",
           "terminal": null,
           "transport": "model",
-          "rawHash": "e53c3e91c112d8713f291a2a1bc354d174850e73d8a2d328f7d8308825a1e947",
-          "rawChars": 5380,
+          "rawHash": "c5c7e798882e4d2b0ba5e5c1cdba5eb5a71f45e4da1f02f99ceec7adb47274a3",
+          "rawChars": 3340,
           "refusal": {
-            "code": "answer-unknown-ref",
-            "subject": "unit.tasks[0].development.evidence[3]",
-            "reason": "reference \"f497486-19\" binds a fact, but an evidence token (`s…`) is required here"
+            "code": "answer-theme-basis-mismatch",
+            "subject": "synthesis.themes[1].basis",
+            "reason": "theme \"gap-defect-layout\" is grouped by label \"gap-defect-layout\" but member \"gap-build-clean-dist-and-harness-metrics-path\" does not carry it"
           },
           "usage": {
             "invocations": 1,
-            "actualTokens": 25766,
+            "actualTokens": 45511,
             "reported": true
           },
           "producer": {
             "kind": "domain-history",
             "schema": "quay-domain-history-report/v2",
-            "codecVersion": "quay-domain-history-task-codec/compact/v1",
-            "promptVersion": "quay-domain-history-task-prompt/v5",
+            "codecVersion": "quay-domain-history-task-codec/compact/v2",
+            "promptVersion": "quay-domain-history-task-prompt/v6",
             "model": "model:report-synthesizer:f63f44ba6e7e9b08",
-            "planFingerprint": "89d7f419450445fbe88ec9179e5a6f4d442cd9586a8c6dc9642a4816d9b6d2bb"
+            "planFingerprint": "b45a893c67da74873824c66389a06bc15883437b05bd11555306d3677a5e1259"
           },
-          "startedAt": "2026-12-30T23:49:25.914Z",
-          "endedAt": "2026-12-30T23:49:52.156Z"
+          "startedAt": "2026-12-31T03:15:00.376Z",
+          "endedAt": "2026-12-31T03:15:10.796Z"
+        },
+        {
+          "file": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261231T031432Z-6122a4/analyzer-attempts/task_units_u000-7ce1947e031a--e2-a1.json",
+          "sha256": "3e8f08d8896bd0a72297960f621286db8f4e5208863dcea1758fdddf2dca287f",
+          "shardId": "task:units:u000-7ce1947e031a",
+          "shardKind": "map",
+          "execution": 2,
+          "attempt": 1,
+          "outcome": "accepted",
+          "terminal": null,
+          "transport": "model",
+          "rawHash": "8961eab44586368268af29e0cf78b1290a4cd344b13bf76e7c48f42c22cf3c8f",
+          "rawChars": 7849,
+          "refusal": null,
+          "usage": {
+            "invocations": 1,
+            "actualTokens": 24199,
+            "reported": true
+          },
+          "producer": {
+            "kind": "domain-history",
+            "schema": "quay-domain-history-report/v2",
+            "codecVersion": "quay-domain-history-task-codec/compact/v2",
+            "promptVersion": "quay-domain-history-task-prompt/v6",
+            "model": "model:report-synthesizer:f63f44ba6e7e9b08",
+            "planFingerprint": "b45a893c67da74873824c66389a06bc15883437b05bd11555306d3677a5e1259"
+          },
+          "startedAt": "2026-12-31T03:14:33.198Z",
+          "endedAt": "2026-12-31T03:15:00.373Z"
         }
       ],
       "report": null,
@@ -1780,58 +1860,60 @@
       "commands": [
         {
           "name": "status",
-          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/public-commands/status.json",
-          "sha256": "3eab84e7cfb8288629b3e5caed76c91562306f21be064e0bcb5c63cbf9630232",
+          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z/public-commands/status.json",
+          "sha256": "20696289e7b639f61d13d4fe43471920c32e7fe37d580e674f732a0db7130717",
           "argv": [
             "report",
             "status",
             "--run",
-            "rep-20261230T234925Z-84fc45",
+            "rep-20261231T031432Z-6122a4",
             "--root",
             "/home/yale/work/plantuml-js",
             "--json"
           ],
           "exit": 0,
-          "stdoutSha256": "5dd2e26830d65e492dc6dcfbae0bfef683149b67b82092acbf93e09d4247ee57"
+          "stdoutSha256": "e9aadb940e08841988f4cc0e51b66022481ecf81d554a3d134c398e2128e42b5"
         },
         {
           "name": "show",
-          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/public-commands/show.json",
-          "sha256": "8489f9d21d6a101c4dd91951c91fa72e05722e6629bc01e525f5570c44ac2284",
+          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z/public-commands/show.json",
+          "sha256": "c7d3078aec14ad65ca7b6fac01db15ec71e24a222daa8f641508ff7bfd22e15f",
           "argv": [
             "report",
             "show",
             "--kind",
             "domain-history",
             "--run",
-            "rep-20261230T234925Z-84fc45",
+            "rep-20261231T031432Z-6122a4",
             "--root",
             "/home/yale/work/plantuml-js",
             "--json"
           ],
           "exit": 3,
-          "stdoutSha256": "3b3f66125655f16b2ed639cfd60433701d4457afab3bc70fbcfa7549b12faa8c"
+          "stdoutSha256": "aa4c256a633328e12fd59355ef2099c8c577b58f3538da7b6ff1dfedb7cf0876"
         },
         {
           "name": "validate",
-          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/public-commands/validate.json",
-          "sha256": "9eebaf5e6bfc37cc8f8ec2f503a8f3316f0505df1f5d6942ed23f564f9b31355",
+          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z/public-commands/validate.json",
+          "sha256": "eae06c06b1a636a657320dd639fe6122c16ff216899f455df8245987eab009e5",
           "argv": [
             "report",
             "validate",
+            "--kind",
+            "domain-history",
             "--run",
-            "rep-20261230T234925Z-84fc45",
+            "rep-20261231T031432Z-6122a4",
             "--root",
             "/home/yale/work/plantuml-js",
             "--json"
           ],
           "exit": 3,
-          "stdoutSha256": "43ffb2a40f51390ad242dc0fd830905be5bde20dc7639826afe65624c3383e2a"
+          "stdoutSha256": "d9f61b4df7e5978557f70ee8a83369d856a1206e3117b7c43f7da1a7fb3e059b"
         },
         {
           "name": "query-task",
-          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/public-commands/query-task.json",
-          "sha256": "d51f561f765d53405f65c87fe7c2b95808ea0467abd2758ea50ff23ce0f48834",
+          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z/public-commands/query-task.json",
+          "sha256": "b5c2cc62e43c3bc0b46d87b12087ef6c34a926d316176ea7d9d52c1403010a60",
           "argv": [
             "report",
             "query",
@@ -1841,18 +1923,18 @@
             "task",
             "--all",
             "--run",
-            "rep-20261230T234925Z-84fc45",
+            "rep-20261231T031432Z-6122a4",
             "--root",
             "/home/yale/work/plantuml-js",
             "--json"
           ],
           "exit": 3,
-          "stdoutSha256": "1c3814c22f6aec9a8776f6741e514be8abe3058986f45469f50f9b61ea6f049e"
+          "stdoutSha256": "420f9c71cd38eed97e71eac32ee953728e3421dc50d1cdad10b69ed40d749b7d"
         },
         {
           "name": "query-theme",
-          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/public-commands/query-theme.json",
-          "sha256": "8b4aadac84ee2822535a939b811761e31c852bb2c75b75bc67766fea0df75177",
+          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z/public-commands/query-theme.json",
+          "sha256": "3dc0fa63d0ccbd48422b828d18c9b90e52c46485e0e5d34aff45ebfc757970d8",
           "argv": [
             "report",
             "query",
@@ -1862,18 +1944,18 @@
             "theme",
             "--all",
             "--run",
-            "rep-20261230T234925Z-84fc45",
+            "rep-20261231T031432Z-6122a4",
             "--root",
             "/home/yale/work/plantuml-js",
             "--json"
           ],
           "exit": 3,
-          "stdoutSha256": "1c3814c22f6aec9a8776f6741e514be8abe3058986f45469f50f9b61ea6f049e"
+          "stdoutSha256": "420f9c71cd38eed97e71eac32ee953728e3421dc50d1cdad10b69ed40d749b7d"
         },
         {
           "name": "query-member",
-          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/public-commands/query-member.json",
-          "sha256": "ad527a7d789a3ddcbbdabf15da79d79307a917dcc8c5fac74c4f71b4165d6a76",
+          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z/public-commands/query-member.json",
+          "sha256": "5e2f9cbdca08ca4035e3c1c03d24c1e14c9074e90fe801de8c7d87cab09ce47c",
           "argv": [
             "report",
             "query",
@@ -1883,18 +1965,18 @@
             "member",
             "--all",
             "--run",
-            "rep-20261230T234925Z-84fc45",
+            "rep-20261231T031432Z-6122a4",
             "--root",
             "/home/yale/work/plantuml-js",
             "--json"
           ],
           "exit": 3,
-          "stdoutSha256": "1c3814c22f6aec9a8776f6741e514be8abe3058986f45469f50f9b61ea6f049e"
+          "stdoutSha256": "420f9c71cd38eed97e71eac32ee953728e3421dc50d1cdad10b69ed40d749b7d"
         },
         {
           "name": "query-relation",
-          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/public-commands/query-relation.json",
-          "sha256": "da07d3a241111c50a28e204da6f39ba6296ba30abd3b322609ef7e6d5ff3a9c5",
+          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z/public-commands/query-relation.json",
+          "sha256": "9ac25978363860857a3d44fdc846696b8eb0b41545c35efebd9a282a6a4688e8",
           "argv": [
             "report",
             "query",
@@ -1904,18 +1986,18 @@
             "relation",
             "--all",
             "--run",
-            "rep-20261230T234925Z-84fc45",
+            "rep-20261231T031432Z-6122a4",
             "--root",
             "/home/yale/work/plantuml-js",
             "--json"
           ],
           "exit": 3,
-          "stdoutSha256": "1c3814c22f6aec9a8776f6741e514be8abe3058986f45469f50f9b61ea6f049e"
+          "stdoutSha256": "420f9c71cd38eed97e71eac32ee953728e3421dc50d1cdad10b69ed40d749b7d"
         },
         {
           "name": "query-development",
-          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/public-commands/query-development.json",
-          "sha256": "76249e07b90b6173b948d673f373b6915ac972ec93183b108427a92f8dafeb08",
+          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z/public-commands/query-development.json",
+          "sha256": "264d157195ea33ca1f4a693adedc9ad0352d372fddb190c3382fa43f4b9768c2",
           "argv": [
             "report",
             "query",
@@ -1925,18 +2007,18 @@
             "development",
             "--all",
             "--run",
-            "rep-20261230T234925Z-84fc45",
+            "rep-20261231T031432Z-6122a4",
             "--root",
             "/home/yale/work/plantuml-js",
             "--json"
           ],
           "exit": 3,
-          "stdoutSha256": "1c3814c22f6aec9a8776f6741e514be8abe3058986f45469f50f9b61ea6f049e"
+          "stdoutSha256": "420f9c71cd38eed97e71eac32ee953728e3421dc50d1cdad10b69ed40d749b7d"
         },
         {
           "name": "query-open-item",
-          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/public-commands/query-open-item.json",
-          "sha256": "37b464a3d6541488900b65494d7eeff6469d76420fd4be5026155a25a98380f7",
+          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z/public-commands/query-open-item.json",
+          "sha256": "252e0d57880835eefaca370069eacf9aa22a5b905467cfc192d3d50f99957026",
           "argv": [
             "report",
             "query",
@@ -1946,18 +2028,18 @@
             "open-item",
             "--all",
             "--run",
-            "rep-20261230T234925Z-84fc45",
+            "rep-20261231T031432Z-6122a4",
             "--root",
             "/home/yale/work/plantuml-js",
             "--json"
           ],
           "exit": 3,
-          "stdoutSha256": "1c3814c22f6aec9a8776f6741e514be8abe3058986f45469f50f9b61ea6f049e"
+          "stdoutSha256": "420f9c71cd38eed97e71eac32ee953728e3421dc50d1cdad10b69ed40d749b7d"
         },
         {
           "name": "query-fact",
-          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/public-commands/query-fact.json",
-          "sha256": "57f1288f8c79f4f51096a89d14950720a7777e0272d6585fd65ac622267b8416",
+          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z/public-commands/query-fact.json",
+          "sha256": "595c035d285d1b79edc178a74f038da554177b84ffa9ba145ad22c42ce95cf01",
           "argv": [
             "report",
             "query",
@@ -1967,18 +2049,18 @@
             "fact",
             "--all",
             "--run",
-            "rep-20261230T234925Z-84fc45",
+            "rep-20261231T031432Z-6122a4",
             "--root",
             "/home/yale/work/plantuml-js",
             "--json"
           ],
           "exit": 3,
-          "stdoutSha256": "1c3814c22f6aec9a8776f6741e514be8abe3058986f45469f50f9b61ea6f049e"
+          "stdoutSha256": "420f9c71cd38eed97e71eac32ee953728e3421dc50d1cdad10b69ed40d749b7d"
         },
         {
           "name": "query-evidence",
-          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/public-commands/query-evidence.json",
-          "sha256": "a1c58e53d00223889d19615ad153880e099975a4e15724cbb64913a979157a95",
+          "file": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z/public-commands/query-evidence.json",
+          "sha256": "2de51f554fd971ee13b81077169a5bddfdff614069c0593f42b4fae29592939b",
           "argv": [
             "report",
             "query",
@@ -1988,13 +2070,13 @@
             "evidence",
             "--all",
             "--run",
-            "rep-20261230T234925Z-84fc45",
+            "rep-20261231T031432Z-6122a4",
             "--root",
             "/home/yale/work/plantuml-js",
             "--json"
           ],
           "exit": 3,
-          "stdoutSha256": "1c3814c22f6aec9a8776f6741e514be8abe3058986f45469f50f9b61ea6f049e"
+          "stdoutSha256": "420f9c71cd38eed97e71eac32ee953728e3421dc50d1cdad10b69ed40d749b7d"
         }
       ],
       "queryReadings": {
@@ -2056,26 +2138,52 @@
         }
       },
       "replay": {
-        "attemptsOnDisk": 1,
-        "shardsOnDisk": 0,
-        "replayed": 0,
-        "matching": 0,
+        "attemptsOnDisk": 2,
+        "shardsOnDisk": 1,
+        "replayed": 1,
+        "matching": 1,
         "mismatches": [],
         "refusals": 1,
         "missingCache": [],
         "modelCalls": 0,
         "byShard": [
           {
-            "file": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261230T234925Z-84fc45/analyzer-attempts/task_units_u000-7ce1947e031a--e2-a1.json",
+            "file": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261231T031432Z-6122a4/analyzer-attempts/task_synthesis--e2-a1.json",
+            "name": "task_synthesis--e2-a1.json",
+            "shardId": "task:synthesis",
+            "attempt": 1,
+            "outcome": "refused",
+            "rawHash": "c5c7e798882e4d2b0ba5e5c1cdba5eb5a71f45e4da1f02f99ceec7adb47274a3",
+            "replayed": "refused",
+            "code": "answer-theme-basis-mismatch"
+          },
+          {
+            "file": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261231T031432Z-6122a4/analyzer-attempts/task_units_u000-7ce1947e031a--e2-a1.json",
             "name": "task_units_u000-7ce1947e031a--e2-a1.json",
             "shardId": "task:units:u000-7ce1947e031a",
             "attempt": 1,
-            "outcome": "refused",
-            "rawHash": "e53c3e91c112d8713f291a2a1bc354d174850e73d8a2d328f7d8308825a1e947",
-            "replayed": "refused",
-            "code": "answer-unknown-ref"
+            "outcome": "accepted",
+            "rawHash": "8961eab44586368268af29e0cf78b1290a4cd344b13bf76e7c48f42c22cf3c8f",
+            "replayed": "decoded",
+            "digest": "e7f56524b2faacb21a4f6d3c89b9143b9ab3131b1ccb57a51675f065fde7dc40",
+            "cacheFile": "/home/yale/work/plantuml-js/.quay/reports/analyzers/domain-history/shards/0bf18f191f4547c652129d8e83c6fe9ec86aca0d1f37edae78e65bf9556a4097.json",
+            "storedDigest": "e7f56524b2faacb21a4f6d3c89b9143b9ab3131b1ccb57a51675f065fde7dc40"
           }
-        ]
+        ],
+        "identity": {
+          "recorded": {
+            "promptVersion": "quay-domain-history-task-prompt/v6",
+            "codecVersion": "quay-domain-history-task-codec/compact/v2",
+            "catalogVersion": "quay-domain-history-reference-catalog/v1"
+          },
+          "shipping": {
+            "promptVersion": "quay-domain-history-task-prompt/v6",
+            "codecVersion": "quay-domain-history-task-codec/compact/v2",
+            "catalogVersion": "quay-domain-history-reference-catalog/v1"
+          },
+          "sameIdentity": true,
+          "note": "the replay always runs through the SHIPPING codec; a campaign recorded under an older identity is re-decoded under a contract the model never saw, so its reading is diagnostic and never a paid pass"
+        }
       },
       "citations": {
         "refs": 0,
@@ -2267,77 +2375,36 @@
         "unchanged": true
       },
       "usage": {
-        "actual": 25766,
-        "estimated": 36654,
+        "actual": 69710,
+        "estimated": 37052,
         "unavailable": false,
-        "reason": "the shared caller port reported 25766 token(s) across 1 invocation(s) and 1 attempt(s)",
+        "reason": "the shared caller port reported 69710 token(s) across 2 invocation(s) and 2 attempt(s)",
         "source": "launcher"
       },
-      "elapsedMs": 31052,
-      "preflight": {
-        "modelCalls": 0,
-        "evaluated": true,
-        "launchAuthorized": false,
-        "protection": {
-          "budget": {
-            "contextTokens": 60000,
-            "outputReserveTokens": 8000,
-            "callOverheadTokens": 900,
-            "unitOverheadTokens": 0
-          },
-          "limits": {
-            "timeoutMs": 300000,
-            "maxTurns": 2,
-            "concurrency": 4,
-            "retries": 0,
-            "maxWallMs": 1800000,
-            "retryBackoffMs": 1500
-          },
-          "retries": 0,
-          "role": "report-synthesizer",
-          "note": "the shipping planner budget and the declared retries=0 are the protection this preflight was accepted under"
-        },
-        "note": "THE ZERO-MODEL PREFLIGHT: collect → freeze → plan under the compact protocol. No model call, no run minted, no pointer touched."
-      },
-      "preflightSource": "preflight-bundle",
-      "preflightBundleDir": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-48-39-899Z",
-      "reviewFile": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/review.json",
+      "elapsedMs": 42371,
+      "preflightSource": "campaign-bundle",
+      "preflightBundleDir": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z",
+      "reviewFile": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z/review.json",
       "review": {
         "schema": "quay-domain-history-compact-pilot-review/v1",
-        "reviewedBy": "independent-reviewer:agent-2f9c41-r1",
+        "reviewedBy": "independent-reviewer:agent-v4.1flash-20261231T0327Z",
         "producedBy": "task-worker:gap-domain-history-compact-answer-pilot",
-        "reviewedAt": "2026-12-30T23:55:51.092Z",
-        "method": "Re-derived from three primary sources, not from the producer's readings: (1) the raw model reply in run rep-20261230T234925Z-84fc45 (analyzer-attempts/task_units_u000-7ce1947e031a--e2-a1.json field rawText, whose sha256 I recomputed to the recorded rawHash e53c3e91c112d8713f291a2a1bc354d174850e73d8a2d328f7d8308825a1e947); (2) the shipping code in worktree gap-domain-history-compact-answer-pilot (compact-answer.ts sha256 54a796738f2347e206f4b295281a2d10fd9471a4e9c78c6299ec383295fdf314, reference-catalog.ts 6049606872dccf3baacef465ccb6b5c9f3f2944b0ad39a68cd4f5898f2f7614f, task-prompts.ts 9cbc16c71d1661e769d15a28428a5550515311aa1813e1b6773a86f79c38c53f — the same digests bundle.json declares, and git-clean); (3) a prompt I rebuilt myself with compactUnitPrompt/unitCatalogOf/buildTaskCorpus/planTaskUnits over snapshot.json and inputHash 3768faec23f09ac42d195e2cad4806dc656b497ea98c47edd27b4c488bda77ab — 48548 chars, sha256 cb61d723b3f428a180c2428582f4f80ebf548b945b85b70174a5e55de125624c, which equals the run's recorded promptHash for that shard, so my prompt is byte-identical to what the model was shown. I then re-ran decodeCompactUnitAnswer on the recorded rawText and reproduced the recorded refusal exactly (code, subject and reason). I did not run the model and did not trust bundle.json's recorded readings for any conclusion.",
+        "reviewedAt": "2026-12-31T03:27:43Z",
+        "method": "Independent re-derivation of the paid bytes; zero model/provider calls; nothing written into /data/home/yale/work/quay, the shipping worktree or the plantuml-js workspace (all scratch code in /tmp/reviewer-1798687537/). (1) node:crypto sha256 of the attempt's rawText = c5c7e798882e4d2b0ba5e5c1cdba5eb5a71f45e4da1f02f99ceec7adb47274a3, char-for-char the recorded rawHash, and its length 3340 equals the recorded rawChars. (2) replay.mjs re-implements deriveReplay itself instead of calling it (produce script line 434): buildTaskCorpus(snapshot.json, {basis:'observed', precision:'second', at: frozenAt:'2026-12-31T03:14:32.189Z', interval:null}) -> planTaskUnits -> synthesisCatalogOf/unitCatalogOf -> decodeCompactUnitAnswer on the accepted unit bytes -> decodeCompactSynthesisAnswer, importing the SHIPPING TS modules from worktree /data/home/yale/work/quay-worktrees/gap-domain-history-compact-answer-pilot at HEAD c663d67a197c2efc830a4d9e21531f2d12c29898 (my own sha256sum: compact-answer.ts fdcfee51b0ef4ca16eb18e52aa8f42f3382db0c7cedc384dae79312add4b2958, task-codec.ts b6a9c24a2763cdf864e2581bd9fde83402d7f338346557853142a71612c97492, task-prompts.ts 9cbc16c71d1661e769d15a28428a5550515311aa1813e1b6773a86f79c38c53f, reference-catalog.ts ddf560cf91f0c61a93b59b9c73ad4a59e07584634b89e06cbf5803916d7efcff) under node --experimental-strip-types; the refusal reproduced with an identical code, subject and reason string. (3) The derivation is bound to the producer WITHOUT trusting bundle.json: my independent decode of the accepted unit answer produces payloadDigest e7f56524b2faacb21a4f6d3c89b9143b9ab3131b1ccb57a51675f065fde7dc40, equal to the producer's own cached shard record .quay/reports/analyzers/domain-history/shards/0bf18f191f4547c652129d8e83c6fe9ec86aca0d1f37edae78e65bf9556a4097.json, whose rawText sha256 equals that attempt's rawHash 8961eab44586368268af29e0cf78b1290a4cd344b13bf76e7c48f42c22cf3c8f; and the codec's declaration check accepted the reply's echoed catalogDigest d07776be5b9378bbb253bec4bed521f7a94e9172b742e289711fab06a3494d10, which is the digest my own synthesisCatalogOf computed. (4) labels.mjs printed the frozen rows of all four corpus tasks and confirmed gap-build-clean-dist-and-harness-metrics-path (ref t6ed41a-04) carries [gap, defect, layout] and that the corpus vocabulary is defect/gap/layout/m1/m2/m3/milestone. (5) prompt.mjs rebuilt the actual v6 synthesis prompt the model answered (128843 chars, sha256 28921dad2ba951dcd65ea06cc9ede110e51f372f9b048fba865c80e449b88f3a) and I quoted the basis/label instruction lines from those bytes, not from the source file. (6) summary.mjs ran the localized in-memory controls. bundle.json/preflight.json/plan.json/run.json were only CROSS-CHECKED against my own hashes (bundle.gitHead, bundle.implementation file sha256s and the cached-shard digest all agreed); no recorded reading was taken on trust. The paid attempt file was hashed again after the review and is unchanged (c5c7e798882e4d2b0ba5e5c1cdba5eb5a71f45e4da1f02f99ceec7adb47274a3).",
         "refusalAssessment": {
           "verdict": "correct",
-          "rationale": "The reply is a well-formed compact unit answer: it echoes the right schema/shardId/unitId, its catalogDigest 0a86222e2d43c827018c3c9ef2da41386a3dc6bb27c28c4558243c3d6e29324e is this shard's catalog digest, its corpusDigest is accepted, and it carries 4 task entries and 3 relations, citing 51 tokens (10 t, 18 s, 23 f). All 23 f (fact) tokens sit in tasks[].development.evidence[] at index >= 3 — the model appended the frozen fact addresses that back its reading (gate verdicts, lifecycle transitions, attempts) after its section citations. The first offending token is unit.tasks[0].development.evidence[3] = \"f497486-19\", a real printed catalog entry (kind fact, factId lifecycle-943b64ec4671f2717df1ad20e9e0161b, source event, on task M1-001, i.e. topically the right task). In compact-answer.ts the path is translateCompactUnitPayload -> translateDevelopment -> legacyEvidenceOfTokens -> legacyRefOfToken (line 444): resolveReference returns ok with kind \"fact\", and the code refuses at lines 453-455 because `resolved.value.kind !== \"section\"`. The contract really does forbid what the reply did: the prompt's ANSWER SHAPE spells every evidence slot as \"s<tag>-<nn>\", COMPACT_RULES[1] says to cite evidence only by printed catalog ref tokens and never write a task id, heading or hash in an evidence array, and the legacy evidence path only ever builds section references (evidenceRefOfSection). So the refusal is correct as implemented, at the right subject (0-based index 3 of tasks[0]'s evidence array, which is exactly the 4th element of the reply) and with an accurate reason string; my independent re-run reproduced `answer-unknown-ref` / `unit.tasks[0].development.evidence[3]` / the same reason verbatim. ⛔ This verdict is about the refusal ONLY: it does not vouch for the truth of the reply's readings (see notes).",
-          "codeFaithfulness": "Not faithful. The named code `answer-unknown-ref` is documented in reference-catalog.ts (header, the four-adverse-readings block) as 'the tag IS this catalog's but no such ordinal was ever bound (a typo, or an id the reply invented)' — an UNKNOWN / invented reference. Here the token was bound: it carried this catalog's own tag (497486, so it is neither foreign nor unknown), catalogEntryOf resolved it to a CatalogFactEntry, and its letter `f` agreed with its kind `fact`, so resolveReference returned ok and never produced any refusal. The defect is 'a KNOWN token of the wrong KIND in this slot', a fifth adverse reading that the four-code vocabulary does not own, and it is manufactured at compact-answer.ts:453-455 (`if (resolved.value.kind !== \"section\") return refuseAnalyzer(\"answer-unknown-ref\", subject, ...binds a ${kind}, but an evidence token (`s…`) is required here)`); the mirror slot does the same for task tokens at :436 (`taskIdOfRef`). That is precisely the collapse reference-catalog.ts's own header warns against ('Collapsing them into one 「bad reference」 code would make each of them invisible') and it defeats 硬规则 3b: a reply that cited a real printed fact and a reply that invented an id are reported under the same word, so a reader of the code cannot tell 'the token does not exist' from 'the token exists and is the wrong kind'. The human-readable `reason` IS faithful ('binds a fact, but an evidence token (`s…`) is required here') and the `subject` is exact; only the code word misdescribes the defect, and no distinct code (e.g. a wrong-kind code) exists for the translator to emit.",
-          "promptInvitation": "Yes — the prompt invited exactly the behaviour it then refused. In the prompt I rebuilt, \"f497486-19\" is printed: once in the CATALOG index ({\"ref\": \"f497486-19\", \"kind\": \"fact\", \"source\": \"event\", \"factId\": \"lifecycle-943b64ec…\"}) and again, with 25 siblings, in the FACT FAMILIES block that prints each fact's summary and raw record beside its own \"ref\" token (52 occurrences of f497486-* in the prompt, e.g. 'gate dod=pass on M1-001', 'lifecycle null->todo on M1-001 kind=create'). COMPACT_RULES[2] enumerates the grammar '<t|s|f><tag>-<nn>' and states '`f…` names one frozen fact', and COMPACT_RULES[1] says 'Cite evidence ONLY by the short `ref` tokens printed in the CATALOG' — a fact ref IS such a printed ref. Yet NO answer slot in the compact contract can accept a fact token: every evidence slot is typed \"s<tag>-<nn>\", taskRef/from/to/members are typed \"t<tag>-<nn>\", and the dependency-edge basis takes two t-refs only; neither the unit nor the synthesis answer shape has an f slot, and neither taskIdOfRef nor legacyRefOfToken admits kind 'fact'. So the fact tokens are printed as citable with no legal home, and the model did nothing inventive: it read the gate/lifecycle/attempt facts that justify its reading, found exactly one printed address for each, and placed those 23 addresses in the only citation slot that exists (development.evidence). The prompt/codec pair is therefore in disagreement — a protocol defect (printed token kind with no accepting slot and no instruction that facts are non-citable), not a modelling error. Negative control: I replaced all 23 f tokens with a section token and decodeCompactUnitAnswer then returns ok, so this kind confusion was the reply's only formal defect."
+          "rationale": "I re-ran the shipping validator on the paid bytes and it refuses them for the reason recorded, so the refusal is correct and not a stale or invented reading. The path is compact-answer.ts:790 decodeCompactSynthesisAnswer -> task-codec.ts:880 onward; the branch that fires is task-codec.ts:953-963: `if (basisKind.value === \"label\") { if (basisValue.value === null) ...; for (const member of members) { if (!member.labels.includes(basisValue.value)) return refuseAnalyzer(\"answer-theme-basis-mismatch\", `${at}.basis`, `theme ${JSON.stringify(key.value)} is grouped by label ${JSON.stringify(basisValue.value)} but member ${JSON.stringify(member.taskId)} does not carry it`) } }`. The paid themes[1] sets basis {kind:'label', value:'gap-defect-layout'}; its only member is t6ed41a-04 = gap-build-clean-dist-and-harness-metrics-path, whose frozen row carries ['gap','defect','layout']; the string 'gap-defect-layout' occurs on no frozen row at all — I grepped the live plantuml-js task store as well, and it appears nowhere, so it is a hyphen-join of that one member's three labels, identical to the theme's own `key`. Every upstream check of the answer passed before this branch (schema, shardId, both echoed digests, theme key uniqueness, title/summary, the union rule for `labels` at codec:935-944, and the member-label subset rule at codec:924-932), so the reply is refused on exactly one semantic point and the refusal is the codec's designed behaviour: 'a theme's stated basis (label/edge) is not true of its members' (codec:30, :816). My reproduced triple was code 'answer-theme-basis-mismatch', subject 'synthesis.themes[1].basis', reason 'theme \"gap-defect-layout\" is grouped by label \"gap-defect-layout\" but member \"gap-build-clean-dist-and-harness-metrics-path\" does not carry it' — character-identical to the record, and run.json's phase=error string carries the same text. Code faithfulness: the code family is right, but its wording is one notch off for this instance. It says the theme 'is grouped by label X', presupposing X is a label that merely sits on the wrong members; in fact X is not in the corpus's label vocabulary at all — the root is vocabulary-level, not member-level. No sibling code covers that reading (answer-unlabelled-member is about member labels, codec:921-932; answer-shape-invalid is used only for kind-enum/type failures, codec:945-950), so a dedicated name such as answer-basis-not-a-label would separate 'not a label' from 'a real label missing on a member', the same split that Q8 forced between answer-edge-syntax-invalid and answer-theme-basis-mismatch (codec:966-972). Verdict unchanged: the bytes genuinely violate the shipped contract, and refusing them is correct.",
+          "codeFaithfulness": "answer-theme-basis-mismatch describes the check that actually failed (a label basis must hold of every member) and its message is literally true of the reply, so it is not a misfire. It is nevertheless the weaker of two readings here: the value is not a frozen label anywhere in the corpus, so 'is grouped by label \"gap-defect-layout\"' asserts a label that no frozen row carries, while the more accurate reading is 'basis.value is not a label of this corpus at all'. The vocabulary-level reading has no code of its own; the near-misses are answer-unlabelled-member (member-label vocabulary, codec:921-932) and answer-shape-invalid (kind enum/type only, codec:945-950), neither of which fits. A dedicated answer-basis-not-a-label would keep the two defects apart per 硬规则 3/3b, exactly as answer-edge-syntax-invalid was split out of this code after Q8 (codec:966-972). No other code in the vocabulary is more accurate for the bytes actually submitted."
         },
-        "samples": [
-          {
-            "verdict": "supported",
-            "collection": "refusal",
-            "itemKey": "unit.tasks[0].development.evidence[3]",
-            "evidenceIds": [],
-            "rationale": "Shipping-decoder re-derivation: f497486-19 is a bound, printed fact token and this answer slot requires a section token (`s…`); decodeCompactUnitAnswer reproduces answer-unknown-ref at this exact subject."
-          },
-          {
-            "verdict": "adverse",
-            "collection": "refusal",
-            "itemKey": "unit.tasks[0].development.evidence[3]",
-            "evidenceIds": [],
-            "rationale": "The named code is not faithful: answer-unknown-ref is documented as 'no such ordinal was ever bound', yet this token was bound (tag 497486, kind fact) — compact-answer.ts:454 folds 'known token, wrong kind' into 'unknown token'."
-          },
-          {
-            "verdict": "adverse",
-            "collection": "refusal",
-            "itemKey": "unit.tasks[1].development.evidence[5]",
-            "evidenceIds": [],
-            "rationale": "Not a one-off slip: the same f-in-evidence usage recurs in all four tasks (23 fact tokens, this one f497486-02), all printed in the prompt's FACT FAMILIES block with refs and none accepted by any answer slot — prompt/codec disagreement."
+        "defectAttribution": {
+          "verdict": "model-error",
+          "rationale": "Prompt text the model was given (quoted from the prompt bytes I rebuilt, sha256 28921dad...b88f3a; source lines in compact-answer.ts): ANSWER SHAPE gives `\"key\": \"<stable theme key>\"` and, separately, `\"basis\": { \"kind\": \"label | dependency-edge | none\", \"value\": \"<a label, or one edge written \\\"t...->t...\\\" / \\\"t...→t...\\\", or null>\" }` (compact-answer.ts:354, 359), and the instruction list says 'Each theme names at least one label, and each of its members lists the frozen labels that put it there.' (line 381) and 'If you group a theme by a label or a dependency edge, say so in `basis`; a theme grouped by nothing says {\"kind\":\"none\",\"value\":null}.' (line 382). The model wrote a hyphen-joined compound of three labels — the theme key — into a slot the prompt calls '<a label>'. That is false under any reading: every frozen label is printed as its own string in the header ('labels': ['gap','defect','layout'] for t6ed41a-04), nothing in the prompt invites joining labels or reusing the key, and the key has its own slot. The invocation is identifiable but not licensed: the synthesis prompt prints the accepted unit answer verbatim (units[].answer, compact-answer.ts:317-320) and that unit answer already carried themeKeys ['gap-defect-layout'] for t43e2b6-04, while line 380 orders 'Every relation a unit pass recorded must be carried here UNCHANGED ... The global pass REDUCES the units; it does not rewrite or drop their readings' — so the model inherited the string and re-used it one field over. Causally this is a model slip, not the product gap: the unstated rule did not bind here. The prompt nowhere tells the model that basis.value must be a FROZEN LABEL CARRIED BY EVERY MEMBER — that rule lives ONLY in the codec (task-codec.ts:955-963); the prompt's only per-member label statement is the strictly weaker union rule for the adjacent `labels` field ('<the cluster's labels; each must appear on at least one member>', line 357), which the reply satisfied. But themes[1] has a single member, so all three frozen labels are carried by every member, and the localized control shows basis {kind:'label', value:'gap'} decodes cleanly — the model could have named any one printed label and passed. The product gap is therefore latent, not proximate: it would bite a multi-member theme whose members share only some labels (e.g. 'm1', present on 1 of the 3 milestone tasks, would be refused although it is a genuine frozen label the theme's labels union legitimately contains), and the prompt has no way to express 'grouped by the conjunction of three labels' at all. Minimal clarification, one line in the instruction list and one in the shape: 'A `label` basis names ONE frozen label that is printed on EVERY member of the theme — never the theme key, never a compound or joined name; if the members share several labels, name one of them; if they share none, use {\"kind\":\"none\",\"value\":null}.' and, in the ANSWER SHAPE, `\"value\": \"<ONE frozen label printed on every member — not the theme key, not a compound>\"`. That is a prompt/product fix recommended alongside the model finding; it is not what refused this reply.",
+          "localizedControl": {
+            "changed": "JSON.parse of the paid rawText in memory (the file itself was never written back — re-hashed afterwards, still c5c7e798882e4d2b0ba5e5c1cdba5eb5a71f45e4da1f02f99ceec7adb47274a3), then themes[1].basis replaced, everything else byte-identical, re-serialized and fed to the same decodeCompactSynthesisAnswer with the same corpus, catalog and accepted unit answer. Variant A: basis = {\"kind\":\"none\",\"value\":null}. Variant B: basis = {\"kind\":\"label\",\"value\":\"gap\"} (a frozen label the member genuinely carries). Variant C (negative control): the unchanged value re-serialized through the same round-trip.",
+            "result": "decoded",
+            "variants": "A {none,null} decoded (2 themes, 3 relations, 10 resolved evidence refs); B {label,'gap'} decoded (identical counts); C unchanged value re-serialized still refused with the same code, subject and reason."
           }
-        ],
-        "notes": "READING OF THE RUN: the failure is a token-kind/slot mismatch, not a wrong reading and not the earlier 'evidence placed a level too high' shape. WRONG but honest details: the reply is otherwise contract-conforming (after substituting a section token for every f token the shipping decoder returns ok), so the 26 s/10 t citations it also made were well-formed. WHAT I DID NOT VERIFY: (a) I did not run or re-run the model; only the recorded raw reply was decoded, so I cannot say whether the model would answer the same way again; (b) the reduce/synthesis shard never executed (run phases stopped at 'map', progress.sections=0, modelCalls=1), so the global pass, its catalog (tag dac78b) and its prompt are unexamined; (c) no report was published by this campaign (bundle.report is null, citations.state is 'no-artifact'), so no report collection exists to sample — all three samples are in collection 'refusal' and none claims a report item; (d) I did not re-run verifyDomainHistorySnapshot over snapshot.json's manifest hash — I established only that the prompt built from that snapshot hashes to the run's recorded promptHash (cb61d723…) and that the catalog built from it hashes to the digest the reply echoed (0a86222e…), which makes the prompt/catalog binding reproducible without certifying the snapshot's own integrity; (e) I did not judge whether the model's readings (themes, relations, claimed statuses, currentBoundary text) are TRUE — the substitution test shows formal decodability, never correctness of the analysis; (f) I did not audit the difference between this compact (v5) front-end and the legacy v4 front-end beyond the evidence-slot typing. PRODUCER-READING CAVEATS: bundle.json's failureShape (kind 'evidence-placement', originRefusalCode 'answer-shape-invalid') describes a DIFFERENT, earlier run (originRunId rep-20261230T192847Z-a67bc5) and must not be read as this run's shape; run.json's analyzer.refusal is null even though the attempt recorded a refusal, so the refusal lives in the attempt record (and the run's error string), not in analyzer.refusal; and bundle.json's implementation digest for scripts/analysis/domain-history-compact-pilot-produce.mjs (6392f9a8e4ca48f236aa41d2b4d943222dbc7337a32e5fee9149103fa5c19d8d) does NOT match the file on disk (04a0c9561a15b99a0d4ba3b8fc6c93907cdf517b5ebde13ed65db30a5ded20c7), though the five shipping files I actually relied on do match exactly — that stale entry is why I treated the producer's script as non-authoritative and read the shipping modules directly."
+        }
       }
     },
     {
@@ -2345,7 +2412,7 @@
       "role": "larger-quay-diagnostic-slice",
       "note": "the exact unit the Q8 attempt truncated on — the two longest GOAL-932 cohort tasks",
       "root": "/data/home/yale/work/quay",
-      "bundleDir": "/data/home/yale/work/quay/.quay/domain-history-compact-pilot/quay-2026-12-30T23-48-57-725Z",
+      "bundleDir": "/data/home/yale/work/quay/.quay/domain-history-compact-pilot/quay-2026-12-31T03-28-09-425Z",
       "failureShape": {
         "kind": "unbalanced-json",
         "observedAs": "the reply itself ended before its JSON closed (answer-truncated) on the unit whose tasks carry the longest bodies",
@@ -2364,6 +2431,7 @@
         "attempts": [
           {
             "file": "/data/home/yale/work/quay/.quay/reports/runs/rep-20261230T192314Z-af67f2/analyzer-attempts/task_units_u002-3ea385ed3f5a--e2-a1.json",
+            "name": "task_units_u002-3ea385ed3f5a--e2-a1.json",
             "execution": 2,
             "attempt": 1,
             "outcome": "refused",
@@ -2372,11 +2440,11 @@
             "claimedHeading": null,
             "rawHash": "7b81b43202002abadfbb4fbc52c8758674ebcf713fdc53c5f3da21cbe0e803fe",
             "rawChars": 10798,
-            "taskIds": null,
-            "name": "task_units_u002-3ea385ed3f5a--e2-a1.json"
+            "taskIds": null
           },
           {
             "file": "/data/home/yale/work/quay/.quay/reports/runs/rep-20261230T192314Z-af67f2/analyzer-attempts/task_units_u002-3ea385ed3f5a--e2-a2.json",
+            "name": "task_units_u002-3ea385ed3f5a--e2-a2.json",
             "execution": 2,
             "attempt": 2,
             "outcome": "refused",
@@ -2385,18 +2453,17 @@
             "claimedHeading": null,
             "rawHash": "7b81b43202002abadfbb4fbc52c8758674ebcf713fdc53c5f3da21cbe0e803fe",
             "rawChars": 10798,
-            "taskIds": null,
-            "name": "task_units_u002-3ea385ed3f5a--e2-a2.json"
+            "taskIds": null
           }
         ],
         "rawTextHashes": [
           {
-            "file": "task_units_u002-3ea385ed3f5a--e2-a1.json",
+            "file": "/data/home/yale/work/quay/.quay/reports/runs/rep-20261230T192314Z-af67f2/analyzer-attempts/task_units_u002-3ea385ed3f5a--e2-a1.json",
             "rawHash": "7b81b43202002abadfbb4fbc52c8758674ebcf713fdc53c5f3da21cbe0e803fe",
             "rawChars": 10798
           },
           {
-            "file": "task_units_u002-3ea385ed3f5a--e2-a2.json",
+            "file": "/data/home/yale/work/quay/.quay/reports/runs/rep-20261230T192314Z-af67f2/analyzer-attempts/task_units_u002-3ea385ed3f5a--e2-a2.json",
             "rawHash": "7b81b43202002abadfbb4fbc52c8758674ebcf713fdc53c5f3da21cbe0e803fe",
             "rawChars": 10798
           }
@@ -2605,9 +2672,9 @@
         "originClaimedHeadings": []
       },
       "snapshot": {
-        "snapshotId": "dh-snap:1d24cf1040224d12cda428edd18622a26d016ca36d686446af5a2cba9c733b21",
-        "manifestHash": "0afed83ede3fe11e6f151960a493e8a23cf9740c4f7a06da7d59034858da2d7a",
-        "frozenAt": "2026-12-30T23:48:56.859Z",
+        "snapshotId": "dh-snap:a9b9754f9159508fcfbef29bba9998c71b31363273a1e78f4063bd17b6edc483",
+        "manifestHash": "4f0f09d1c13aa7a44bac93afdce8416bfa265766a231ef9ce2dec20b0a26e7d8",
+        "frozenAt": "2026-12-31T03:28:08.531Z",
         "schema": "quay-domain-history-snapshot/v1",
         "tasks": 2,
         "rows": {
@@ -2618,7 +2685,7 @@
           "mode": "split",
           "carrierState": "ref-authoritative",
           "ref": "develop",
-          "refSha": "6f95e30986364013133b6eea8bffd802552a365b",
+          "refSha": "278d390d00fb1c21e8e44f8be9fff33181886d69",
           "reason": null,
           "policy": {
             "mode": "split",
@@ -2689,17 +2756,17 @@
           ],
           "locatorSurface": "evaluated"
         },
-        "file": "/data/home/yale/work/quay/.quay/domain-history-compact-pilot/quay-2026-12-30T23-48-57-725Z/snapshot.json",
-        "planFile": "/data/home/yale/work/quay/.quay/domain-history-compact-pilot/quay-2026-12-30T23-48-57-725Z/plan.json",
-        "handoffFile": "/data/home/yale/work/quay/.quay/domain-history-compact-pilot/quay-2026-12-30T23-48-57-725Z/handoff.json"
+        "file": "/data/home/yale/work/quay/.quay/domain-history-compact-pilot/quay-2026-12-31T03-28-09-425Z/snapshot.json",
+        "planFile": "/data/home/yale/work/quay/.quay/domain-history-compact-pilot/quay-2026-12-31T03-28-09-425Z/plan.json",
+        "handoffFile": "/data/home/yale/work/quay/.quay/domain-history-compact-pilot/quay-2026-12-31T03-28-09-425Z/handoff.json"
       },
       "approvedInput": {
         "source": "fresh",
-        "installedFile": "/data/home/yale/work/quay/.quay/reports/snapshots/domain/dh-snap_1d24cf1040224d12cda428edd18622a26d016ca36d686446af5a2cba9c733b21.json"
+        "installedFile": "/data/home/yale/work/quay/.quay/reports/snapshots/domain/dh-snap_a9b9754f9159508fcfbef29bba9998c71b31363273a1e78f4063bd17b6edc483.json"
       },
       "facts": {
         "mode": "factful",
-        "factsHash": "1e8325e44626ac096bd1961b54a4875e0193500d0fd819eaf1c4d2a585a44e89",
+        "factsHash": "c9298c78c791c8d8d5e17e90fac8c13d59a5db7569f66ff9c909fad6800d3842",
         "families": [
           {
             "source": "goal",
@@ -2729,16 +2796,16 @@
         ]
       },
       "protocol": {
-        "promptVersion": "quay-domain-history-task-prompt/v5",
-        "codecVersion": "quay-domain-history-task-codec/compact/v1",
+        "promptVersion": "quay-domain-history-task-prompt/v6",
+        "codecVersion": "quay-domain-history-task-codec/compact/v2",
         "producerVersion": "quay-domain-history-producer/v2",
         "catalogVersion": "quay-domain-history-reference-catalog/v1",
         "catalog": [
           {
             "unitId": "u000-3ea385ed3f5a",
             "refs": {
-              "tag": "882213",
-              "digest": "aacb043af6687f7974dcd716d53f8d8eee4c677997108aeb160929921c4a175f",
+              "tag": "d709c8",
+              "digest": "91bbbd8462d05415bd973f859d1e926027d91fa2394dadda90f9f578ea2af671",
               "tasks": 2,
               "sections": 26,
               "facts": 31
@@ -2746,17 +2813,18 @@
           }
         ],
         "synthesisCatalog": {
-          "tag": "745269",
-          "digest": "570a9df5d51c6a97878ba79128f13b8b46ed04a435e4525cfbc9467587a28a6c",
+          "tag": "456977",
+          "digest": "9fb5850e92fadcc83ba16ea27491764b1fc8bf8706e5f95d0c5abe41f5e21088",
           "sections": 26
         },
-        "inputHash": "3821fa490cc94f1fd32dba43010f9d292abc61a66bc118336f9a49fa9987f81a",
-        "planFingerprint": "fa393cb6a49b861d46472cb71990e8b0712867f5f949d42a223217302a0b2f78"
+        "inputHash": "db7b42b6a4fd785360ce177c8dc91341c5a5a7b0ecedd0803ab1ccea24b3ab09",
+        "planFingerprint": "29a49a43c16d8cc98f29bde1771a514a26064aaaef9323ddea35ffc402b4c4ed"
       },
       "modelConfig": {
         "declaredServedModel": "v4.1flash",
         "declarationSource": "declared",
         "namespaceState": "explicit",
+        "namespaceBasis": "workspace-declaration",
         "namespace": {
           "servedModel": "v4.1flash",
           "promptSchema": "quay-task-semantic-extract-prompt/v1",
@@ -2813,36 +2881,36 @@
             "shardId": "task:units:u000-3ea385ed3f5a",
             "kind": "map",
             "level": 0,
-            "promptHash": "58d1c593ab6fdfd5ffb59f91a8fcbc463fcff2ab8dfed8fbd17fc8b9e016eb21",
-            "estimatedInputTokens": 19004,
+            "promptHash": "78fffb5f19ae75503b4f8095b95e8f1eac45714e5e7f0c10e3b850ff3e18c33c",
+            "estimatedInputTokens": 19206,
             "estimatedOutputTokens": 4000,
-            "promptChars": 76015
+            "promptChars": 76824
           },
           {
             "shardId": "task:synthesis",
             "kind": "reduce",
             "level": 1,
-            "promptHash": "1f0d063bc3015ca8f13f2bc013859132b6567eea726d1a8cfc6f54617dc7afa5",
-            "estimatedInputTokens": 25421,
+            "promptHash": "28a83d2d01244350fde4bb43813104d02ac18d2e952d489b1f8b40d137de45c8",
+            "estimatedInputTokens": 25581,
             "estimatedOutputTokens": 4000,
-            "promptChars": 101683
+            "promptChars": 102323
           }
         ],
         "estimateTotals": {
-          "estimatedInputTokens": 52425,
-          "compactPromptTokens": 44425
+          "estimatedInputTokens": 52787,
+          "compactPromptTokens": 44787
         }
       },
       "implementation": {
-        "digest": "119b060e11b5ea3d4af38c41d9a84fdc1b53022408ce4c8a7173d930992518e6",
+        "digest": "5d0f63938aee1baf950f7641cc3e3c1c59db5342a0b93360d86810fdf3a01631",
         "files": [
           {
             "file": "packages/quay/src/semantic/domain-history/compact-answer.ts",
-            "sha256": "54a796738f2347e206f4b295281a2d10fd9471a4e9c78c6299ec383295fdf314"
+            "sha256": "fdcfee51b0ef4ca16eb18e52aa8f42f3382db0c7cedc384dae79312add4b2958"
           },
           {
             "file": "packages/quay/src/semantic/domain-history/reference-catalog.ts",
-            "sha256": "6049606872dccf3baacef465ccb6b5c9f3f2944b0ad39a68cd4f5898f2f7614f"
+            "sha256": "ddf560cf91f0c61a93b59b9c73ad4a59e07584634b89e06cbf5803916d7efcff"
           },
           {
             "file": "packages/quay/src/semantic/domain-history/task-prompts.ts",
@@ -2850,15 +2918,15 @@
           },
           {
             "file": "packages/quay/src/semantic/domain-history/task-codec.ts",
-            "sha256": "23d08a62bbf7c6f184241cb904eb966a4e0713512e2e195042d2263b635b1d12"
+            "sha256": "b6a9c24a2763cdf864e2581bd9fde83402d7f338346557853142a71612c97492"
           },
           {
             "file": "packages/quay/src/semantic/domain-history/task-analyzer.ts",
-            "sha256": "6ab29e001e089c9d85c9176884dc6e8944ce1a08137f699bd890278292aa9fcb"
+            "sha256": "777075135f4a6b23bd77988fc78bdba77dba23253dd477af26f8b64470f61e3d"
           },
           {
             "file": "packages/quay/src/semantic/domain-history/analyzer.ts",
-            "sha256": "284d9e0417918f1e3e4ecfed5de5b29d5259597438ba72bf27fbb8b922acb526"
+            "sha256": "3509a761e34079e0443bcc5b783c960a6d9a86e75ca610122083c486a18a4d3a"
           },
           {
             "file": "packages/quay/src/semantic/domain-history/collection-service.ts",
@@ -2878,12 +2946,12 @@
           },
           {
             "file": "scripts/analysis/domain-history-compact-pilot-produce.mjs",
-            "sha256": "3e6e8b70001297ac079f1b5540cecc4367c1928389931eaa31e981bc9bd9b1ec"
+            "sha256": "670bb1a6606f3c3d1ed6b89a015001e54d8f09e897f9929258938da4b925265c"
           }
         ]
       },
-      "gitHead": "6f95e30986364013133b6eea8bffd802552a365b",
-      "startedAt": "2026-12-30T23:48:57.762Z",
+      "gitHead": "c663d67a197c2efc830a4d9e21531f2d12c29898",
+      "startedAt": "2026-12-31T03:28:09.457Z",
       "kind": "preflight",
       "preflight": {
         "modelCalls": 0,
@@ -2914,8 +2982,8 @@
         "tasksBefore": {
           "state": "evaluated",
           "dir": "/data/home/yale/work/quay/tasks",
-          "count": 3980,
-          "digest": "4884175307fd907824d87447a29096c01d55ecabb744fdfd15d942b0922305f1",
+          "count": 3983,
+          "digest": "e1f378605f80a3a60ab535a0cf3671230c93759f8693bf7ae0ddcc36dba34091",
           "files": {
             "ARCH-M103-001.md": "b39cbd08255bcfb4e37505c98dc5355b6beb9bd8c45a57d0ba55b8d6e42a5fbb",
             "ARCH-M103-002.md": "518f8413f2c02b2a9e6919449a0ca434e2458f9bd255d83d92e6d701ee9c3d99",
@@ -3694,6 +3762,7 @@
             "gap-ac95-webui-15-views.md": "b8d8679a6922ea68dde9acaee73148416711f766e96826817b62eb1e044c9bce",
             "gap-ac96-webui-responsive-two-form.md": "342fd25d278b2a1f78f0ca76f5bc7dc6cd22615ec31bd67f57a12555a6ec2d5e",
             "gap-ac97-webui-zero-cost-gaps.md": "34a34035ba08f38d70b4bcd373334eb677e5a9bc9119e19e896f1bbdff544223",
+            "gap-ac971-carrier-freshness-vs-disposition-ceiling.md": "b82e903f680bff114b36cac24c8396119c2666da78ef59467d2989192ee0e8b7",
             "gap-ac972-throughput-routine-witness-anchor.md": "c87aae1b069f424997a003dc8573f3ff87cc55afa3b7b48625d9db835c75feef",
             "gap-ac978-throughput-round-fact-round-end-only-visibility.md": "19e87a410c012dc8796ab9762a550463601c589deed86136a6aad8da1229fc66",
             "gap-ac978-throughput-round-witness-falsifiability.md": "09c267863dccd5efe235362e3690e79af74b4698ee6651535853acf67ed9fefd",
@@ -4206,7 +4275,8 @@
             "gap-domain-history-authority-aware-snapshot.md": "970325d57077d4408caefd344c1bd5a0a96c7175e63aa34ee8e38b8d4776b457",
             "gap-domain-history-capabilities-example-generated.md": "7456fc821346aaa50da14c526a1e2fa53a74509f97a493b6f13ce78516de702f",
             "gap-domain-history-compact-answer-contract.md": "f39d16f2b0a7ecc29b8cb41b24bd8574063580120e99ebeca26465c2e36fd731",
-            "gap-domain-history-compact-answer-pilot.md": "d0c15fbbff643e637cbe83b42a573dd562239f9c0afdd45666db7e86bcacfc02",
+            "gap-domain-history-compact-answer-pilot.md": "9d164c7b1e0c720e6ffcdb6db6eeb7f18d323eb66b0eb80ff1b60785459e320e",
+            "gap-domain-history-compact-fact-citations.md": "878c2f0b4f97ea118e855f03b7207a98ff4017953d93a43049a7b35b8a8e9b3c",
             "gap-domain-history-contract-capabilities.md": "5dbf931f768cc11c3df607ae62067719c85727e8bde1800a35816e3797df7bfd",
             "gap-domain-history-goal-commit-attempt-facts.md": "703e6098b6f0bc4cf56446fb6eb86f8c11a188bd8cad258a771d0d722a8a2a92",
             "gap-domain-history-identity-legacy-report-compat.md": "2dffb8ed91db7def78037671fa84882abce86d767aa96b5f9b824c0e6eeebc37",
@@ -5190,6 +5260,7 @@
             "gap-meta-scriptstale.md": "19072fb0992c674273b7be1095ee4bb31ec500c29b114a3bba68e70477977024",
             "gap-meta-selectcontradictedachievedcandidates.md": "165eaa019f620815b11e92771c347b0735916f9fd1707075895758e49f5348c7",
             "gap-meta-semantic-round-terminal-invariant.md": "39e02fb74fb7993ffa2b99a73f6eb9df4f1d90873a9545d0bba9c470d73ba154",
+            "gap-meta-shellcannotparse.md": "ae9fe3ebfa76de388389d4e33a904aff183f280887e7d2f0b31e478156566fc9",
             "gap-meta-skipped-nothing-to-propagate.md": "0d7a9bbaafef7a2ba1de64a12416ba2487586b4f67cd30a4e4a8e0bb505b8a61",
             "gap-meta-startkindtask.md": "a2a7c56d09bdca62388d82ba233fed6be504a9a73900f22d15a93035aa2c12ae",
             "gap-meta-stoppedmetafact.md": "cdf50f66256f71eb2c71577b2ec94ca145e75b02441e68fcaef4bf64665bf7a4",
@@ -6902,8 +6973,8 @@
         "tasksAfter": {
           "state": "evaluated",
           "dir": "/data/home/yale/work/quay/tasks",
-          "count": 3980,
-          "digest": "4884175307fd907824d87447a29096c01d55ecabb744fdfd15d942b0922305f1",
+          "count": 3983,
+          "digest": "e1f378605f80a3a60ab535a0cf3671230c93759f8693bf7ae0ddcc36dba34091",
           "files": {
             "ARCH-M103-001.md": "b39cbd08255bcfb4e37505c98dc5355b6beb9bd8c45a57d0ba55b8d6e42a5fbb",
             "ARCH-M103-002.md": "518f8413f2c02b2a9e6919449a0ca434e2458f9bd255d83d92e6d701ee9c3d99",
@@ -7682,6 +7753,7 @@
             "gap-ac95-webui-15-views.md": "b8d8679a6922ea68dde9acaee73148416711f766e96826817b62eb1e044c9bce",
             "gap-ac96-webui-responsive-two-form.md": "342fd25d278b2a1f78f0ca76f5bc7dc6cd22615ec31bd67f57a12555a6ec2d5e",
             "gap-ac97-webui-zero-cost-gaps.md": "34a34035ba08f38d70b4bcd373334eb677e5a9bc9119e19e896f1bbdff544223",
+            "gap-ac971-carrier-freshness-vs-disposition-ceiling.md": "b82e903f680bff114b36cac24c8396119c2666da78ef59467d2989192ee0e8b7",
             "gap-ac972-throughput-routine-witness-anchor.md": "c87aae1b069f424997a003dc8573f3ff87cc55afa3b7b48625d9db835c75feef",
             "gap-ac978-throughput-round-fact-round-end-only-visibility.md": "19e87a410c012dc8796ab9762a550463601c589deed86136a6aad8da1229fc66",
             "gap-ac978-throughput-round-witness-falsifiability.md": "09c267863dccd5efe235362e3690e79af74b4698ee6651535853acf67ed9fefd",
@@ -8194,7 +8266,8 @@
             "gap-domain-history-authority-aware-snapshot.md": "970325d57077d4408caefd344c1bd5a0a96c7175e63aa34ee8e38b8d4776b457",
             "gap-domain-history-capabilities-example-generated.md": "7456fc821346aaa50da14c526a1e2fa53a74509f97a493b6f13ce78516de702f",
             "gap-domain-history-compact-answer-contract.md": "f39d16f2b0a7ecc29b8cb41b24bd8574063580120e99ebeca26465c2e36fd731",
-            "gap-domain-history-compact-answer-pilot.md": "d0c15fbbff643e637cbe83b42a573dd562239f9c0afdd45666db7e86bcacfc02",
+            "gap-domain-history-compact-answer-pilot.md": "9d164c7b1e0c720e6ffcdb6db6eeb7f18d323eb66b0eb80ff1b60785459e320e",
+            "gap-domain-history-compact-fact-citations.md": "878c2f0b4f97ea118e855f03b7207a98ff4017953d93a43049a7b35b8a8e9b3c",
             "gap-domain-history-contract-capabilities.md": "5dbf931f768cc11c3df607ae62067719c85727e8bde1800a35816e3797df7bfd",
             "gap-domain-history-goal-commit-attempt-facts.md": "703e6098b6f0bc4cf56446fb6eb86f8c11a188bd8cad258a771d0d722a8a2a92",
             "gap-domain-history-identity-legacy-report-compat.md": "2dffb8ed91db7def78037671fa84882abce86d767aa96b5f9b824c0e6eeebc37",
@@ -9178,6 +9251,7 @@
             "gap-meta-scriptstale.md": "19072fb0992c674273b7be1095ee4bb31ec500c29b114a3bba68e70477977024",
             "gap-meta-selectcontradictedachievedcandidates.md": "165eaa019f620815b11e92771c347b0735916f9fd1707075895758e49f5348c7",
             "gap-meta-semantic-round-terminal-invariant.md": "39e02fb74fb7993ffa2b99a73f6eb9df4f1d90873a9545d0bba9c470d73ba154",
+            "gap-meta-shellcannotparse.md": "ae9fe3ebfa76de388389d4e33a904aff183f280887e7d2f0b31e478156566fc9",
             "gap-meta-skipped-nothing-to-propagate.md": "0d7a9bbaafef7a2ba1de64a12416ba2487586b4f67cd30a4e4a8e0bb505b8a61",
             "gap-meta-startkindtask.md": "a2a7c56d09bdca62388d82ba233fed6be504a9a73900f22d15a93035aa2c12ae",
             "gap-meta-stoppedmetafact.md": "cdf50f66256f71eb2c71577b2ec94ca145e75b02441e68fcaef4bf64665bf7a4",
@@ -11915,54 +11989,138 @@
         },
         "changedFiles": []
       },
-      "elapsedMs": 17935,
+      "elapsedMs": 18723,
       "replay": null,
       "preflightSource": "campaign-bundle",
-      "preflightBundleDir": "/data/home/yale/work/quay/.quay/domain-history-compact-pilot/quay-2026-12-30T23-48-57-725Z",
-      "reviewFile": "/data/home/yale/work/quay/.quay/domain-history-compact-pilot/quay-2026-12-30T23-48-57-725Z/review.json",
+      "preflightBundleDir": "/data/home/yale/work/quay/.quay/domain-history-compact-pilot/quay-2026-12-31T03-28-09-425Z",
+      "reviewFile": "/data/home/yale/work/quay/.quay/domain-history-compact-pilot/quay-2026-12-31T03-28-09-425Z/review.json",
       "review": null
     }
   ],
+  "history": [
+    {
+      "id": "plantuml-js",
+      "root": "/home/yale/work/plantuml-js",
+      "bundleDir": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z",
+      "runId": "rep-20261230T234925Z-84fc45",
+      "kind": "refused-run",
+      "startedAt": "2026-12-30T23:49:25.405Z",
+      "snapshotFile": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/snapshot.json",
+      "contractIdentity": {
+        "promptVersion": "quay-domain-history-task-prompt/v5",
+        "codecVersion": "quay-domain-history-task-codec/compact/v1",
+        "catalogVersion": "quay-domain-history-reference-catalog/v1"
+      },
+      "currentIdentity": {
+        "promptVersion": "quay-domain-history-task-prompt/v6",
+        "codecVersion": "quay-domain-history-task-codec/compact/v2",
+        "catalogVersion": "quay-domain-history-reference-catalog/v1"
+      },
+      "sameIdentity": false,
+      "countsAsPaidPass": false,
+      "attempts": [
+        {
+          "name": "task_units_u000-7ce1947e031a--e2-a1.json",
+          "file": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261230T234925Z-84fc45/analyzer-attempts/task_units_u000-7ce1947e031a--e2-a1.json",
+          "shardId": "task:units:u000-7ce1947e031a",
+          "rawHash": "e53c3e91c112d8713f291a2a1bc354d174850e73d8a2d328f7d8308825a1e947",
+          "rawSha256": "e53c3e91c112d8713f291a2a1bc354d174850e73d8a2d328f7d8308825a1e947",
+          "rawChars": 5380,
+          "recordedOutcome": "refused",
+          "recordedRefusal": {
+            "code": "answer-unknown-ref",
+            "reason": "reference \"f497486-19\" binds a fact, but an evidence token (`s…`) is required here"
+          }
+        }
+      ],
+      "replayUnderCurrentIdentity": {
+        "identity": {
+          "recorded": {
+            "promptVersion": "quay-domain-history-task-prompt/v5",
+            "codecVersion": "quay-domain-history-task-codec/compact/v1",
+            "catalogVersion": "quay-domain-history-reference-catalog/v1"
+          },
+          "shipping": {
+            "promptVersion": "quay-domain-history-task-prompt/v6",
+            "codecVersion": "quay-domain-history-task-codec/compact/v2",
+            "catalogVersion": "quay-domain-history-reference-catalog/v1"
+          },
+          "sameIdentity": false,
+          "note": "the replay always runs through the SHIPPING codec; a campaign recorded under an older identity is re-decoded under a contract the model never saw, so its reading is diagnostic and never a paid pass"
+        },
+        "replayed": 1,
+        "refusals": 0,
+        "missingCache": [
+          {
+            "shardId": "task:units:u000-7ce1947e031a",
+            "file": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261230T234925Z-84fc45/analyzer-attempts/task_units_u000-7ce1947e031a--e2-a1.json"
+          }
+        ],
+        "byShard": [
+          {
+            "name": "task_units_u000-7ce1947e031a--e2-a1.json",
+            "shardId": "task:units:u000-7ce1947e031a",
+            "replayed": "decoded",
+            "code": null,
+            "digest": "4233e6f373d4eccaa24633b120c01828ba465bcef43b047320f073e327f0b695"
+          }
+        ]
+      },
+      "reviewFile": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-30T23-49-25-390Z/review.json",
+      "review": {
+        "schema": "quay-domain-history-compact-pilot-review/v1",
+        "reviewedBy": "independent-reviewer:agent-2f9c41-r1",
+        "producedBy": "task-worker:gap-domain-history-compact-answer-pilot",
+        "reviewedAt": "2026-12-30T23:55:51.092Z",
+        "method": "Re-derived from three primary sources, not from the producer's readings: (1) the raw model reply in run rep-20261230T234925Z-84fc45 (analyzer-attempts/task_units_u000-7ce1947e031a--e2-a1.json field rawText, whose sha256 I recomputed to the recorded rawHash e53c3e91c112d8713f291a2a1bc354d174850e73d8a2d328f7d8308825a1e947); (2) the shipping code in worktree gap-domain-history-compact-answer-pilot (compact-answer.ts sha256 54a796738f2347e206f4b295281a2d10fd9471a4e9c78c6299ec383295fdf314, reference-catalog.ts 6049606872dccf3baacef465ccb6b5c9f3f2944b0ad39a68cd4f5898f2f7614f, task-prompts.ts 9cbc16c71d1661e769d15a28428a5550515311aa1813e1b6773a86f79c38c53f — the same digests bundle.json declares, and git-clean); (3) a prompt I rebuilt myself with compactUnitPrompt/unitCatalogOf/buildTaskCorpus/planTaskUnits over snapshot.json and inputHash 3768faec23f09ac42d195e2cad4806dc656b497ea98c47edd27b4c488bda77ab — 48548 chars, sha256 cb61d723b3f428a180c2428582f4f80ebf548b945b85b70174a5e55de125624c, which equals the run's recorded promptHash for that shard, so my prompt is byte-identical to what the model was shown. I then re-ran decodeCompactUnitAnswer on the recorded rawText and reproduced the recorded refusal exactly (code, subject and reason). I did not run the model and did not trust bundle.json's recorded readings for any conclusion.",
+        "refusalAssessment": {
+          "verdict": "correct",
+          "rationale": "The reply is a well-formed compact unit answer: it echoes the right schema/shardId/unitId, its catalogDigest 0a86222e2d43c827018c3c9ef2da41386a3dc6bb27c28c4558243c3d6e29324e is this shard's catalog digest, its corpusDigest is accepted, and it carries 4 task entries and 3 relations, citing 51 tokens (10 t, 18 s, 23 f). All 23 f (fact) tokens sit in tasks[].development.evidence[] at index >= 3 — the model appended the frozen fact addresses that back its reading (gate verdicts, lifecycle transitions, attempts) after its section citations. The first offending token is unit.tasks[0].development.evidence[3] = \"f497486-19\", a real printed catalog entry (kind fact, factId lifecycle-943b64ec4671f2717df1ad20e9e0161b, source event, on task M1-001, i.e. topically the right task). In compact-answer.ts the path is translateCompactUnitPayload -> translateDevelopment -> legacyEvidenceOfTokens -> legacyRefOfToken (line 444): resolveReference returns ok with kind \"fact\", and the code refuses at lines 453-455 because `resolved.value.kind !== \"section\"`. The contract really does forbid what the reply did: the prompt's ANSWER SHAPE spells every evidence slot as \"s<tag>-<nn>\", COMPACT_RULES[1] says to cite evidence only by printed catalog ref tokens and never write a task id, heading or hash in an evidence array, and the legacy evidence path only ever builds section references (evidenceRefOfSection). So the refusal is correct as implemented, at the right subject (0-based index 3 of tasks[0]'s evidence array, which is exactly the 4th element of the reply) and with an accurate reason string; my independent re-run reproduced `answer-unknown-ref` / `unit.tasks[0].development.evidence[3]` / the same reason verbatim. ⛔ This verdict is about the refusal ONLY: it does not vouch for the truth of the reply's readings (see notes).",
+          "codeFaithfulness": "Not faithful. The named code `answer-unknown-ref` is documented in reference-catalog.ts (header, the four-adverse-readings block) as 'the tag IS this catalog's but no such ordinal was ever bound (a typo, or an id the reply invented)' — an UNKNOWN / invented reference. Here the token was bound: it carried this catalog's own tag (497486, so it is neither foreign nor unknown), catalogEntryOf resolved it to a CatalogFactEntry, and its letter `f` agreed with its kind `fact`, so resolveReference returned ok and never produced any refusal. The defect is 'a KNOWN token of the wrong KIND in this slot', a fifth adverse reading that the four-code vocabulary does not own, and it is manufactured at compact-answer.ts:453-455 (`if (resolved.value.kind !== \"section\") return refuseAnalyzer(\"answer-unknown-ref\", subject, ...binds a ${kind}, but an evidence token (`s…`) is required here)`); the mirror slot does the same for task tokens at :436 (`taskIdOfRef`). That is precisely the collapse reference-catalog.ts's own header warns against ('Collapsing them into one 「bad reference」 code would make each of them invisible') and it defeats 硬规则 3b: a reply that cited a real printed fact and a reply that invented an id are reported under the same word, so a reader of the code cannot tell 'the token does not exist' from 'the token exists and is the wrong kind'. The human-readable `reason` IS faithful ('binds a fact, but an evidence token (`s…`) is required here') and the `subject` is exact; only the code word misdescribes the defect, and no distinct code (e.g. a wrong-kind code) exists for the translator to emit.",
+          "promptInvitation": "Yes — the prompt invited exactly the behaviour it then refused. In the prompt I rebuilt, \"f497486-19\" is printed: once in the CATALOG index ({\"ref\": \"f497486-19\", \"kind\": \"fact\", \"source\": \"event\", \"factId\": \"lifecycle-943b64ec…\"}) and again, with 25 siblings, in the FACT FAMILIES block that prints each fact's summary and raw record beside its own \"ref\" token (52 occurrences of f497486-* in the prompt, e.g. 'gate dod=pass on M1-001', 'lifecycle null->todo on M1-001 kind=create'). COMPACT_RULES[2] enumerates the grammar '<t|s|f><tag>-<nn>' and states '`f…` names one frozen fact', and COMPACT_RULES[1] says 'Cite evidence ONLY by the short `ref` tokens printed in the CATALOG' — a fact ref IS such a printed ref. Yet NO answer slot in the compact contract can accept a fact token: every evidence slot is typed \"s<tag>-<nn>\", taskRef/from/to/members are typed \"t<tag>-<nn>\", and the dependency-edge basis takes two t-refs only; neither the unit nor the synthesis answer shape has an f slot, and neither taskIdOfRef nor legacyRefOfToken admits kind 'fact'. So the fact tokens are printed as citable with no legal home, and the model did nothing inventive: it read the gate/lifecycle/attempt facts that justify its reading, found exactly one printed address for each, and placed those 23 addresses in the only citation slot that exists (development.evidence). The prompt/codec pair is therefore in disagreement — a protocol defect (printed token kind with no accepting slot and no instruction that facts are non-citable), not a modelling error. Negative control: I replaced all 23 f tokens with a section token and decodeCompactUnitAnswer then returns ok, so this kind confusion was the reply's only formal defect."
+        },
+        "samples": [
+          {
+            "verdict": "supported",
+            "collection": "refusal",
+            "itemKey": "unit.tasks[0].development.evidence[3]",
+            "evidenceIds": [],
+            "rationale": "Shipping-decoder re-derivation: f497486-19 is a bound, printed fact token and this answer slot requires a section token (`s…`); decodeCompactUnitAnswer reproduces answer-unknown-ref at this exact subject."
+          },
+          {
+            "verdict": "adverse",
+            "collection": "refusal",
+            "itemKey": "unit.tasks[0].development.evidence[3]",
+            "evidenceIds": [],
+            "rationale": "The named code is not faithful: answer-unknown-ref is documented as 'no such ordinal was ever bound', yet this token was bound (tag 497486, kind fact) — compact-answer.ts:454 folds 'known token, wrong kind' into 'unknown token'."
+          },
+          {
+            "verdict": "adverse",
+            "collection": "refusal",
+            "itemKey": "unit.tasks[1].development.evidence[5]",
+            "evidenceIds": [],
+            "rationale": "Not a one-off slip: the same f-in-evidence usage recurs in all four tasks (23 fact tokens, this one f497486-02), all printed in the prompt's FACT FAMILIES block with refs and none accepted by any answer slot — prompt/codec disagreement."
+          }
+        ],
+        "notes": "READING OF THE RUN: the failure is a token-kind/slot mismatch, not a wrong reading and not the earlier 'evidence placed a level too high' shape. WRONG but honest details: the reply is otherwise contract-conforming (after substituting a section token for every f token the shipping decoder returns ok), so the 26 s/10 t citations it also made were well-formed. WHAT I DID NOT VERIFY: (a) I did not run or re-run the model; only the recorded raw reply was decoded, so I cannot say whether the model would answer the same way again; (b) the reduce/synthesis shard never executed (run phases stopped at 'map', progress.sections=0, modelCalls=1), so the global pass, its catalog (tag dac78b) and its prompt are unexamined; (c) no report was published by this campaign (bundle.report is null, citations.state is 'no-artifact'), so no report collection exists to sample — all three samples are in collection 'refusal' and none claims a report item; (d) I did not re-run verifyDomainHistorySnapshot over snapshot.json's manifest hash — I established only that the prompt built from that snapshot hashes to the run's recorded promptHash (cb61d723…) and that the catalog built from it hashes to the digest the reply echoed (0a86222e…), which makes the prompt/catalog binding reproducible without certifying the snapshot's own integrity; (e) I did not judge whether the model's readings (themes, relations, claimed statuses, currentBoundary text) are TRUE — the substitution test shows formal decodability, never correctness of the analysis; (f) I did not audit the difference between this compact (v5) front-end and the legacy v4 front-end beyond the evidence-slot typing. PRODUCER-READING CAVEATS: bundle.json's failureShape (kind 'evidence-placement', originRefusalCode 'answer-shape-invalid') describes a DIFFERENT, earlier run (originRunId rep-20261230T192847Z-a67bc5) and must not be read as this run's shape; run.json's analyzer.refusal is null even though the attempt recorded a refusal, so the refusal lives in the attempt record (and the run's error string), not in analyzer.refusal; and bundle.json's implementation digest for scripts/analysis/domain-history-compact-pilot-produce.mjs (6392f9a8e4ca48f236aa41d2b4d943222dbc7337a32e5fee9149103fa5c19d8d) does NOT match the file on disk (04a0c9561a15b99a0d4ba3b8fc6c93907cdf517b5ebde13ed65db30a5ded20c7), though the five shipping files I actually relied on do match exactly — that stale entry is why I treated the producer's script as non-authoritative and read the shipping modules directly."
+      },
+      "statement": "This is the RETAINED historical failure. Its raw reply, its raw hash, its recorded refusal and its independent adverse review are preserved verbatim. The replay beside it runs under the CURRENT (repaired) contract identity and is a NEW diagnostic reading: it does NOT retroactively pass the paid pilot."
+    }
+  ],
   "review": {
-    "reviewedBy": "independent-reviewer:agent-2f9c41-r1",
+    "reviewedBy": "independent-reviewer:agent-v4.1flash-20261231T0327Z",
     "producedBy": "task-worker:gap-domain-history-compact-answer-pilot",
-    "reviewedAt": "2026-12-30T23:55:51.092Z",
-    "method": "Re-derived from three primary sources, not from the producer's readings: (1) the raw model reply in run rep-20261230T234925Z-84fc45 (analyzer-attempts/task_units_u000-7ce1947e031a--e2-a1.json field rawText, whose sha256 I recomputed to the recorded rawHash e53c3e91c112d8713f291a2a1bc354d174850e73d8a2d328f7d8308825a1e947); (2) the shipping code in worktree gap-domain-history-compact-answer-pilot (compact-answer.ts sha256 54a796738f2347e206f4b295281a2d10fd9471a4e9c78c6299ec383295fdf314, reference-catalog.ts 6049606872dccf3baacef465ccb6b5c9f3f2944b0ad39a68cd4f5898f2f7614f, task-prompts.ts 9cbc16c71d1661e769d15a28428a5550515311aa1813e1b6773a86f79c38c53f — the same digests bundle.json declares, and git-clean); (3) a prompt I rebuilt myself with compactUnitPrompt/unitCatalogOf/buildTaskCorpus/planTaskUnits over snapshot.json and inputHash 3768faec23f09ac42d195e2cad4806dc656b497ea98c47edd27b4c488bda77ab — 48548 chars, sha256 cb61d723b3f428a180c2428582f4f80ebf548b945b85b70174a5e55de125624c, which equals the run's recorded promptHash for that shard, so my prompt is byte-identical to what the model was shown. I then re-ran decodeCompactUnitAnswer on the recorded rawText and reproduced the recorded refusal exactly (code, subject and reason). I did not run the model and did not trust bundle.json's recorded readings for any conclusion.",
+    "reviewedAt": "2026-12-31T03:27:43Z",
+    "method": "Independent re-derivation of the paid bytes; zero model/provider calls; nothing written into /data/home/yale/work/quay, the shipping worktree or the plantuml-js workspace (all scratch code in /tmp/reviewer-1798687537/). (1) node:crypto sha256 of the attempt's rawText = c5c7e798882e4d2b0ba5e5c1cdba5eb5a71f45e4da1f02f99ceec7adb47274a3, char-for-char the recorded rawHash, and its length 3340 equals the recorded rawChars. (2) replay.mjs re-implements deriveReplay itself instead of calling it (produce script line 434): buildTaskCorpus(snapshot.json, {basis:'observed', precision:'second', at: frozenAt:'2026-12-31T03:14:32.189Z', interval:null}) -> planTaskUnits -> synthesisCatalogOf/unitCatalogOf -> decodeCompactUnitAnswer on the accepted unit bytes -> decodeCompactSynthesisAnswer, importing the SHIPPING TS modules from worktree /data/home/yale/work/quay-worktrees/gap-domain-history-compact-answer-pilot at HEAD c663d67a197c2efc830a4d9e21531f2d12c29898 (my own sha256sum: compact-answer.ts fdcfee51b0ef4ca16eb18e52aa8f42f3382db0c7cedc384dae79312add4b2958, task-codec.ts b6a9c24a2763cdf864e2581bd9fde83402d7f338346557853142a71612c97492, task-prompts.ts 9cbc16c71d1661e769d15a28428a5550515311aa1813e1b6773a86f79c38c53f, reference-catalog.ts ddf560cf91f0c61a93b59b9c73ad4a59e07584634b89e06cbf5803916d7efcff) under node --experimental-strip-types; the refusal reproduced with an identical code, subject and reason string. (3) The derivation is bound to the producer WITHOUT trusting bundle.json: my independent decode of the accepted unit answer produces payloadDigest e7f56524b2faacb21a4f6d3c89b9143b9ab3131b1ccb57a51675f065fde7dc40, equal to the producer's own cached shard record .quay/reports/analyzers/domain-history/shards/0bf18f191f4547c652129d8e83c6fe9ec86aca0d1f37edae78e65bf9556a4097.json, whose rawText sha256 equals that attempt's rawHash 8961eab44586368268af29e0cf78b1290a4cd344b13bf76e7c48f42c22cf3c8f; and the codec's declaration check accepted the reply's echoed catalogDigest d07776be5b9378bbb253bec4bed521f7a94e9172b742e289711fab06a3494d10, which is the digest my own synthesisCatalogOf computed. (4) labels.mjs printed the frozen rows of all four corpus tasks and confirmed gap-build-clean-dist-and-harness-metrics-path (ref t6ed41a-04) carries [gap, defect, layout] and that the corpus vocabulary is defect/gap/layout/m1/m2/m3/milestone. (5) prompt.mjs rebuilt the actual v6 synthesis prompt the model answered (128843 chars, sha256 28921dad2ba951dcd65ea06cc9ede110e51f372f9b048fba865c80e449b88f3a) and I quoted the basis/label instruction lines from those bytes, not from the source file. (6) summary.mjs ran the localized in-memory controls. bundle.json/preflight.json/plan.json/run.json were only CROSS-CHECKED against my own hashes (bundle.gitHead, bundle.implementation file sha256s and the cached-shard digest all agreed); no recorded reading was taken on trust. The paid attempt file was hashed again after the review and is unchanged (c5c7e798882e4d2b0ba5e5c1cdba5eb5a71f45e4da1f02f99ceec7adb47274a3).",
     "reviewedCampaigns": [
       "plantuml-js"
     ],
-    "samples": [
-      {
-        "campaign": "plantuml-js",
-        "verdict": "supported",
-        "collection": "refusal",
-        "itemKey": "unit.tasks[0].development.evidence[3]",
-        "evidenceIds": [],
-        "rationale": "Shipping-decoder re-derivation: f497486-19 is a bound, printed fact token and this answer slot requires a section token (`s…`); decodeCompactUnitAnswer reproduces answer-unknown-ref at this exact subject."
-      },
-      {
-        "campaign": "plantuml-js",
-        "verdict": "adverse",
-        "collection": "refusal",
-        "itemKey": "unit.tasks[0].development.evidence[3]",
-        "evidenceIds": [],
-        "rationale": "The named code is not faithful: answer-unknown-ref is documented as 'no such ordinal was ever bound', yet this token was bound (tag 497486, kind fact) — compact-answer.ts:454 folds 'known token, wrong kind' into 'unknown token'."
-      },
-      {
-        "campaign": "plantuml-js",
-        "verdict": "adverse",
-        "collection": "refusal",
-        "itemKey": "unit.tasks[1].development.evidence[5]",
-        "evidenceIds": [],
-        "rationale": "Not a one-off slip: the same f-in-evidence usage recurs in all four tasks (23 fact tokens, this one f497486-02), all printed in the prompt's FACT FAMILIES block with refs and none accepted by any answer slot — prompt/codec disagreement."
-      }
-    ],
+    "samples": [],
     "refusalAssessments": {
       "plantuml-js": {
         "verdict": "correct",
-        "rationale": "The reply is a well-formed compact unit answer: it echoes the right schema/shardId/unitId, its catalogDigest 0a86222e2d43c827018c3c9ef2da41386a3dc6bb27c28c4558243c3d6e29324e is this shard's catalog digest, its corpusDigest is accepted, and it carries 4 task entries and 3 relations, citing 51 tokens (10 t, 18 s, 23 f). All 23 f (fact) tokens sit in tasks[].development.evidence[] at index >= 3 — the model appended the frozen fact addresses that back its reading (gate verdicts, lifecycle transitions, attempts) after its section citations. The first offending token is unit.tasks[0].development.evidence[3] = \"f497486-19\", a real printed catalog entry (kind fact, factId lifecycle-943b64ec4671f2717df1ad20e9e0161b, source event, on task M1-001, i.e. topically the right task). In compact-answer.ts the path is translateCompactUnitPayload -> translateDevelopment -> legacyEvidenceOfTokens -> legacyRefOfToken (line 444): resolveReference returns ok with kind \"fact\", and the code refuses at lines 453-455 because `resolved.value.kind !== \"section\"`. The contract really does forbid what the reply did: the prompt's ANSWER SHAPE spells every evidence slot as \"s<tag>-<nn>\", COMPACT_RULES[1] says to cite evidence only by printed catalog ref tokens and never write a task id, heading or hash in an evidence array, and the legacy evidence path only ever builds section references (evidenceRefOfSection). So the refusal is correct as implemented, at the right subject (0-based index 3 of tasks[0]'s evidence array, which is exactly the 4th element of the reply) and with an accurate reason string; my independent re-run reproduced `answer-unknown-ref` / `unit.tasks[0].development.evidence[3]` / the same reason verbatim. ⛔ This verdict is about the refusal ONLY: it does not vouch for the truth of the reply's readings (see notes).",
-        "codeFaithfulness": "Not faithful. The named code `answer-unknown-ref` is documented in reference-catalog.ts (header, the four-adverse-readings block) as 'the tag IS this catalog's but no such ordinal was ever bound (a typo, or an id the reply invented)' — an UNKNOWN / invented reference. Here the token was bound: it carried this catalog's own tag (497486, so it is neither foreign nor unknown), catalogEntryOf resolved it to a CatalogFactEntry, and its letter `f` agreed with its kind `fact`, so resolveReference returned ok and never produced any refusal. The defect is 'a KNOWN token of the wrong KIND in this slot', a fifth adverse reading that the four-code vocabulary does not own, and it is manufactured at compact-answer.ts:453-455 (`if (resolved.value.kind !== \"section\") return refuseAnalyzer(\"answer-unknown-ref\", subject, ...binds a ${kind}, but an evidence token (`s…`) is required here)`); the mirror slot does the same for task tokens at :436 (`taskIdOfRef`). That is precisely the collapse reference-catalog.ts's own header warns against ('Collapsing them into one 「bad reference」 code would make each of them invisible') and it defeats 硬规则 3b: a reply that cited a real printed fact and a reply that invented an id are reported under the same word, so a reader of the code cannot tell 'the token does not exist' from 'the token exists and is the wrong kind'. The human-readable `reason` IS faithful ('binds a fact, but an evidence token (`s…`) is required here') and the `subject` is exact; only the code word misdescribes the defect, and no distinct code (e.g. a wrong-kind code) exists for the translator to emit.",
-        "promptInvitation": "Yes — the prompt invited exactly the behaviour it then refused. In the prompt I rebuilt, \"f497486-19\" is printed: once in the CATALOG index ({\"ref\": \"f497486-19\", \"kind\": \"fact\", \"source\": \"event\", \"factId\": \"lifecycle-943b64ec…\"}) and again, with 25 siblings, in the FACT FAMILIES block that prints each fact's summary and raw record beside its own \"ref\" token (52 occurrences of f497486-* in the prompt, e.g. 'gate dod=pass on M1-001', 'lifecycle null->todo on M1-001 kind=create'). COMPACT_RULES[2] enumerates the grammar '<t|s|f><tag>-<nn>' and states '`f…` names one frozen fact', and COMPACT_RULES[1] says 'Cite evidence ONLY by the short `ref` tokens printed in the CATALOG' — a fact ref IS such a printed ref. Yet NO answer slot in the compact contract can accept a fact token: every evidence slot is typed \"s<tag>-<nn>\", taskRef/from/to/members are typed \"t<tag>-<nn>\", and the dependency-edge basis takes two t-refs only; neither the unit nor the synthesis answer shape has an f slot, and neither taskIdOfRef nor legacyRefOfToken admits kind 'fact'. So the fact tokens are printed as citable with no legal home, and the model did nothing inventive: it read the gate/lifecycle/attempt facts that justify its reading, found exactly one printed address for each, and placed those 23 addresses in the only citation slot that exists (development.evidence). The prompt/codec pair is therefore in disagreement — a protocol defect (printed token kind with no accepting slot and no instruction that facts are non-citable), not a modelling error. Negative control: I replaced all 23 f tokens with a section token and decodeCompactUnitAnswer then returns ok, so this kind confusion was the reply's only formal defect."
+        "rationale": "I re-ran the shipping validator on the paid bytes and it refuses them for the reason recorded, so the refusal is correct and not a stale or invented reading. The path is compact-answer.ts:790 decodeCompactSynthesisAnswer -> task-codec.ts:880 onward; the branch that fires is task-codec.ts:953-963: `if (basisKind.value === \"label\") { if (basisValue.value === null) ...; for (const member of members) { if (!member.labels.includes(basisValue.value)) return refuseAnalyzer(\"answer-theme-basis-mismatch\", `${at}.basis`, `theme ${JSON.stringify(key.value)} is grouped by label ${JSON.stringify(basisValue.value)} but member ${JSON.stringify(member.taskId)} does not carry it`) } }`. The paid themes[1] sets basis {kind:'label', value:'gap-defect-layout'}; its only member is t6ed41a-04 = gap-build-clean-dist-and-harness-metrics-path, whose frozen row carries ['gap','defect','layout']; the string 'gap-defect-layout' occurs on no frozen row at all — I grepped the live plantuml-js task store as well, and it appears nowhere, so it is a hyphen-join of that one member's three labels, identical to the theme's own `key`. Every upstream check of the answer passed before this branch (schema, shardId, both echoed digests, theme key uniqueness, title/summary, the union rule for `labels` at codec:935-944, and the member-label subset rule at codec:924-932), so the reply is refused on exactly one semantic point and the refusal is the codec's designed behaviour: 'a theme's stated basis (label/edge) is not true of its members' (codec:30, :816). My reproduced triple was code 'answer-theme-basis-mismatch', subject 'synthesis.themes[1].basis', reason 'theme \"gap-defect-layout\" is grouped by label \"gap-defect-layout\" but member \"gap-build-clean-dist-and-harness-metrics-path\" does not carry it' — character-identical to the record, and run.json's phase=error string carries the same text. Code faithfulness: the code family is right, but its wording is one notch off for this instance. It says the theme 'is grouped by label X', presupposing X is a label that merely sits on the wrong members; in fact X is not in the corpus's label vocabulary at all — the root is vocabulary-level, not member-level. No sibling code covers that reading (answer-unlabelled-member is about member labels, codec:921-932; answer-shape-invalid is used only for kind-enum/type failures, codec:945-950), so a dedicated name such as answer-basis-not-a-label would separate 'not a label' from 'a real label missing on a member', the same split that Q8 forced between answer-edge-syntax-invalid and answer-theme-basis-mismatch (codec:966-972). Verdict unchanged: the bytes genuinely violate the shipped contract, and refusing them is correct.",
+        "codeFaithfulness": "answer-theme-basis-mismatch describes the check that actually failed (a label basis must hold of every member) and its message is literally true of the reply, so it is not a misfire. It is nevertheless the weaker of two readings here: the value is not a frozen label anywhere in the corpus, so 'is grouped by label \"gap-defect-layout\"' asserts a label that no frozen row carries, while the more accurate reading is 'basis.value is not a label of this corpus at all'. The vocabulary-level reading has no code of its own; the near-misses are answer-unlabelled-member (member-label vocabulary, codec:921-932) and answer-shape-invalid (kind enum/type only, codec:945-950), neither of which fits. A dedicated answer-basis-not-a-label would keep the two defects apart per 硬规则 3/3b, exactly as answer-edge-syntax-invalid was split out of this code after Q8 (codec:966-972). No other code in the vocabulary is more accurate for the bytes actually submitted."
       }
     }
   },

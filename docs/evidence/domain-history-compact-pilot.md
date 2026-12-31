@@ -1,10 +1,12 @@
 # The compact answer contract's bounded real-model pilot — RESULT: **FAILED / unfinished**
 
-Status: **pilot failed on its first declared workspace; the campaign was stopped by its own rule.**
+Status: **two paid campaigns spent; the product repair WORKS on the unit shard and the pilot still
+did not publish.** The second campaign's unit answer was ACCEPTED (17 fact citations verified against
+the frozen bytes); its synthesis answer was REFUSED on a different, model-side defect.
 Criterion: `node scripts/analysis/domain-history-compact-pilot.mjs --check` → **exit 1**
 (`26 pass / 3 fail / 16 not-evaluated`).
 Producer: `node scripts/analysis/domain-history-compact-pilot-produce.mjs --launch`.
-Witness: `bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs` (14/14).
+Witness: `bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs` (16/16).
 Task: `tasks/gap-domain-history-compact-answer-pilot.md` (GOAL-932 / AC-1108).
 Machine-readable half: `docs/evidence/domain-history-compact-pilot.json`.
 
@@ -15,125 +17,194 @@ Machine-readable half: `docs/evidence/domain-history-compact-pilot.json`.
 
 ## 1. What was run
 
-| workspace | failure shape (the unit's own) | preflight | paid run | published |
+| workspace | failure shape (the unit's own) | preflight | paid runs | published |
 |---|---|---|---|---|
-| `wesep-js` | copied CJK heading (`Rhf`) — `answer-missing-ref` | 2 shards, ~29.8k tokens | **not launched** | — |
-| `plantuml-js` | citation placed at task level — `answer-shape-invalid` | 2 shards, ~28.6k tokens | **1 call, `rep-20261230T234925Z-84fc45`** | **no — refused** |
-| `quay` | document did not close — `answer-truncated` | 2 shards, ~44.4k tokens | **not launched** | — |
+| `wesep-js` | copied CJK heading (`Rhf`) — `answer-missing-ref` | 2 shards, ~30.4k tokens (re-preflighted 2026-12-31T03:27Z under v6/v2) | **never launched** | — |
+| `plantuml-js` | citation placed at task level — `answer-shape-invalid` | 2 shards | **run #1** `rep-20261230T234925Z-84fc45` (1 call) — refused; **run #2** `rep-20261231T031432Z-6122a4` (2 calls) — unit accepted, synthesis refused | **no** |
+| `quay` | document did not close — `answer-truncated` | 2 shards, ~44.8k tokens (re-preflighted 2026-12-31T03:28Z under v6/v2) | **never launched** | — |
 
-Each slice is the RETAINED rejected unit's own task ids (re-derived from the rejected reply's own
-bytes, and re-checked against the retained origin snapshot: the four `wesep-js` and two `quay` rows
-hash identically to the origin freeze). The declared design is **one unit + one synthesis per
-workspace**; the shipping planner derived exactly those two shards, under the **shipping budget**
-(60k / 8k — never widened) and **`retries: 0`**.
+Each slice is the RETAINED rejected unit's own task ids. The declared design is **one unit + one
+synthesis per workspace**, under the **shipping budget** (60k / 8k — never widened) and
+**`retries: 0`**. Run #2 was launched under the task's Plan 9 relaunch rule (`--relaunch-reason`,
+used once, for one concrete reason: the fact-token evidence mismatch repaired by
+`gap-domain-history-compact-fact-citations`, prompt `v6` / codec `compact/v2`), on the **previously
+refused `plantuml-js` slice first**. It cost **2 calls / 69 710 actual tokens** through the workspace's
+own resolved producer (`model:report-synthesizer:f63f44ba6e7e9b08`, `claude-fjdac` /
+`v4.1flash-anthropic`), no cache hit.
 
-**The campaign stopped after the first required failure** — the pilot's own rule ("stop the campaign
-on a required failure instead of blindly consuming the remaining pilot calls"). The other two
-workspaces remain *preflighted only*; their arms read NOT-EVALUATED, not 「passed」.
+**The campaign stopped by its own rule** after run #2's required failure. `wesep-js` and `quay`
+remain preflighted-only (their arms read NOT-EVALUATED, ⛔ not pass); **no third campaign was
+started** (Plan 9: a genuine failure is not a reason to buy the same failure again).
 
-## 2. What the one paid run found
+## 2. What the second paid run found — the repair works, a different defect remains
 
-The model produced a **well-formed compact answer** — right schema, right `shardId`/`unitId`, the
-shard's own `catalogDigest`, four task entries, three relations — and cited **51 tokens**: 10 task
-tokens, 18 section tokens, **23 fact tokens**. Every fact token sat in a
-`tasks[].development.evidence[]` array, appended as the mechanical backing of its reading
-(gate verdicts, lifecycle transitions, attempts).
+**2a. The repaired contract ACCEPTED a real reply carrying fact citations.** The unit shard
+(`task:units:u000-7ce1947e031a`) was decoded through the shipping codec with the corpus and catalog
+REBUILT from the frozen snapshot, and came out `accepted`. Its reply cites **17 `f…` fact tokens, all
+distinct** (plus 21 `s…` occurrences over 12 distinct sections and 10 `t…` occurrences over 4 distinct
+tasks — re-counted in this round from the retained raw reply, zero model calls). Acceptance is not a
+hash check on a document: the codec resolved
+every one of those fact tokens to its frozen fact and verified `rawHash = sha256(frozen raw)`. That
+is exactly the behaviour run #1 was refused for — the repair reaches the real defect.
 
-The shipping validator refused it:
+**2b. The synthesis shard was refused, and the refusal is CORRECT.** The model's synthesis reply is
+well formed (right schema, right `shardId`, right `corpusDigest`/`catalogDigest`, both themes carry
+the frozen labels verbatim) except one claim:
 
 ```
-answer-unknown-ref: unit.tasks[0].development.evidence[3]:
-  reference "f497486-19" binds a fact, but an evidence token (`s…`) is required here
+answer-theme-basis-mismatch: synthesis.themes[1].basis:
+  theme "gap-defect-layout" is grouped by label "gap-defect-layout"
+  but member "gap-build-clean-dist-and-harness-metrics-path" does not carry it
 ```
 
-Three findings, each re-derived (not asserted) — by the criterion and independently by a reviewer
-that did not produce the run:
+The frozen row's labels are `["gap","defect","layout"]`. The string `gap-defect-layout` **appears
+nowhere in the corpus and nowhere in the synthesis prompt** (the prompt prints each task's labels as
+a JSON array). The model reused its own compound theme *key* as the `basis.value` — a claim about the
+corpus that the corpus does not support. A basis that no member carries is a fabricated grouping, so
+the validator was right to refuse it, and its code names the right thing.
 
-1. **The refusal is CORRECT** under the shipped contract: `translateCompactUnitPayload →
-   translateDevelopment → legacyEvidenceOfTokens → legacyRefOfToken` (`compact-answer.ts:453`)
-   requires `kind === "section"` in every evidence slot.
-2. **The prompt invited exactly this.** `f497486-19` is printed in the unit prompt's CATALOG index
-   **and** beside its own row in the FACT FAMILIES block, and the prompt's rule 2 says *"cite
-   evidence ONLY by the short `ref` tokens printed in the CATALOG"* while rule 3 explains that
-   `f…` names a fact. **No slot in the unit *or* the synthesis answer shape accepts an `f` token.**
-   The prompt printed citable tokens with no legal home; the model's use was systematic (all four
-   tasks), not a slip.
-3. **The refusal code is unfaithful.** `answer-unknown-ref` is documented as *「no such ordinal was
-   ever bound (a typo, or an id the reply invented)」*; here the token carried **this catalog's own
-   tag** and resolved to a fact. "Known token, wrong kind" is folded into "unknown token" — the
-   four-code refusal vocabulary (`reference-catalog.ts`) exists precisely to keep those apart
-   (硬规则 3, 3b).
+**2c. It is a narrow, model-side slip with ONE latent prompt gap — re-derived, not asserted.** The
+independent reviewer (§4) localised it with an in-memory control over the unchanged paid bytes: with
+`themes[1].basis` set to `{"kind":"none","value":null}` (**A**) or to `{"kind":"label","value":"gap"}`
+— a label the member genuinely carries (**B**) — the reply **decodes** (2 themes, 3 relations, 10
+resolved evidence refs); the value re-serialised unchanged (**C**) is still refused with the same code.
+So exactly one field obstructs, and no other defect sits behind it.
 
-Why the offline regression did not catch it: the compact contract's fixture corpus
-(`plugin/test/fixtures/domain-history-compact-answer.json`) carries **no facts**, so the
-"facts printed, evidence citations selected" path was never exercised offline.
+The model put its own compound theme *key* into a slot the prompt calls "<a label>": false under any
+reading, since every frozen label is printed as its own string and `gap-defect-layout` occurs on no
+frozen row. The attribution is therefore **model-error, not a product defect** — but the prompt does
+carry a **latent** gap: it never says that a `label` basis must be ONE frozen label carried by EVERY
+member (that rule lives only in `task-codec.ts:953-963`), and it has no idiom at all for "grouped by
+the conjunction of three labels". The gap did not cause this refusal (variant B passes); it would
+bite a multi-member theme whose members share only some labels — e.g. `m1`, a genuine frozen label
+present on 1 of the 3 milestone tasks, would be refused. The reviewer's minimal fix is one instruction
+line plus one shape line (see §7). A contract change, which this pilot may not make: its `## Touches`
+reach only the pilot's own scripts, its witness and this evidence.
 
-## 3. The independent review (not the generating worker)
+## 3. The retained historical failure, replayed under both identities (Plan 8)
 
-`reviewedBy: independent-reviewer:agent-2f9c41-r1` — a fresh-context reviewer that rebuilt the unit
-prompt from the frozen snapshot (48 548 chars, sha256 `cb61d723…` = the run's recorded `promptHash`),
-re-ran the shipping decoder on the recorded `rawText`, and re-derived the verdict:
+The first paid run is preserved verbatim — it is **not** rewritten and **not** retroactively passed
+(`docs/evidence/domain-history-compact-pilot.json` → `history[0]`):
 
-* `refusalAssessment.verdict = "correct"`, with the code path and the kind check quoted;
-* `codeFaithfulness`: the code word misdescribes the defect (see finding 3);
-* `promptInvitation`: the used tokens were printed and no slot could accept them;
-* samples: **1 supported** (the refusal itself) and **2 adverse** (code-name infidelity; systematic
-  prompt/codec disagreement).
+| | |
+|---|---|
+| run | `rep-20261230T234925Z-84fc45`, 1 call, 25 766 tokens |
+| contract identity **recorded then** | prompt `quay-domain-history-task-prompt/v5`, codec `…/compact/v1` |
+| recorded failure | `answer-unknown-ref` on `f497486-19` (a KNOWN fact token in a section-only slot) |
+| raw reply | retained byte for byte; its recorded `rawHash` still equals `sha256(rawText)` |
+| independent adverse review | preserved (`independent-reviewer:agent-2f9c41-r1`) |
+| contract identity **now** | prompt `…/v6`, codec `…/compact/v2` |
+| **replay under the current identity** | **decodes** (`replayed: "decoded"`, no refusal) |
+| counted as a paid pass? | ⛔ **`countsAsPaidPass: false`** — a repaired replay is a NEW diagnostic reading |
 
-The adverse samples are why `plantuml-js/SEMANTIC-REVIEW` is a named failure rather than a pass.
+The two identities are recorded side by side because they answer different questions: the historical
+reading says *what the model did under v5*; the repaired replay says *the same unchanged bytes reach
+the present contract*. Neither one is a published pilot reading.
 
-## 4. What the criterion's verdict says, arm by arm
+## 4. The independent review (not the generating worker)
+
+`independent-reviewer:agent-v4.1flash-20261231T0327Z` (producer `task-worker:gap-domain-history-compact-answer-pilot`),
+recorded 2026-12-31T03:27:43Z in the campaign bundle's `review.json`; folded into
+`docs/evidence/domain-history-compact-pilot.json` → `campaigns[1].review` and `review`, and judged by
+the criterion's `REVIEW` arm. It re-derived everything from primary bytes and trusted no recorded
+reading: sha256 of the raw reply re-hashed to the recorded `rawHash`; `deriveReplay` re-implemented
+from scratch over the frozen snapshot; the shipping decoders imported from this worktree at
+`c663d67a…`; the v6 synthesis prompt rebuilt (128 843 chars, `sha256 28921dad…`) so the quoted
+instruction lines are the bytes the model actually saw; its own decode of the accepted **unit** reply
+produces `payloadDigest e7f56524…`, equal to the producer's own cached shard record. Verdict:
+
+| | |
+|---|---|
+| refusal correct? | **correct** — reproduced character-identically (`task-codec.ts:953-963`) |
+| code faithful? | yes, but the weaker of two readings: the value is **not a label anywhere in the corpus**, not "a label on the wrong members"; a dedicated `answer-basis-not-a-label` would keep those apart (硬规则 3/3b), mirroring the Q8 split of `answer-edge-syntax-invalid` |
+| attribution | **model-error** (prompt gap latent, not proximate — see §2c) |
+| localized control | only `themes[1].basis` blocks: `none/null` **decodes**, `"gap"` **decodes**, unchanged value still refused |
+| paid bytes | untouched — re-hashed after review, unchanged (`c5c7e798…74a3`) |
+
+⛔ The review **does not** make the pilot a pass: a correct refusal of a required shard is still a
+required failure, and the criterion keeps it red (§5).
+
+## 5. What the criterion's verdict says, arm by arm
 
 ```
 FAIL   26 pass / 3 fail / 16 not-evaluated
 ```
 
-* `PASS` — implementation binding, scope (three distinct declared shapes), every workspace's
-  zero-model `PREFLIGHT` (2 derived shards, shipping budget, retries 0), `plantuml-js/RUN` (real
-  model transport, 1 call, 25 766 actual tokens, resolved producer `model:report-synthesizer:f63f44…`,
-  `claude-fjdac` / `v4.1flash-anthropic`, no cache hit), `POSTDATE` (after the contract's landing
-  commit), every workspace's `SHAPE` (the retained origin bytes exhibit the declared defect),
-  `REPLAY` (the raw reply re-decodes/refuses identically under a catalog REBUILT from the frozen
-  snapshot), `SOURCE-STORE` (no task/goal file written), `PRESERVED-OTHER-KIND-LATEST`, `REVIEW`,
-  `LIMITATIONS`, and all eight `FORGE-*` controls (each forgery is caught by its own detector).
+* `PASS` — evidence shape, implementation binding (11 sources hash to the recorded digest; contract
+  `…/v6` + `…/compact/v2`; boundary `2026-12-31T10:53:01+08:00`), scope (three distinct declared
+  shapes, 6 declared logical shards, retries 0, shipping budget), every workspace's zero-model
+  `PREFLIGHT` (2 derived shards each), every workspace's `SHAPE` (the retained origin bytes exhibit
+  the declared defect), `plantuml-js/RUN` (real model transport, 2 calls, 2 ledger entries, 69 710
+  tokens, resolved producer, retries 0, no cache hit), `POSTDATE`, `REPLAY` (the accepted reply
+  re-decodes to its stored payload digest and the refused one re-derives its recorded code, under a
+  catalog REBUILT from the frozen snapshot), `SOURCE-STORE`, `PRESERVED-OTHER-KIND-LATEST`,
+  `LIMITATIONS`, `REVIEW` (the independent judgement of §4 is now on disk), and all eight `FORGE-*`
+  self-controls.
 * `FAIL plantuml-js/COMMANDS` — the run did not publish: `report status` reads `failed`,
   `report validate --kind domain-history` reads `evaluated:false`.
-* `FAIL plantuml-js/SEMANTIC-REVIEW` — the campaign is not published; the reviewer nevertheless
-  re-derived its refusal as correct, and recorded two adverse samples.
-* `FAIL REQUIRED-ARMS` — **0/3 workspaces published.** This is the CRUX of the result: one call was
-  spent, and nothing was published. 「the run was made」 is not 「the pilot passed」.
+* `FAIL plantuml-js/SEMANTIC-REVIEW` — the reviewer re-derived the refusal as **CORRECT**, so the arm
+  reports `CAMPAIGN-NOT-PUBLISHED`: a refused shard is a required failure, ⛔ not a semantic pass.
+* `FAIL REQUIRED-ARMS` — **0/3 published**. The crux: the repair is demonstrated, the pilot is not.
 * `NOT-EVALUATED` (16) — the two unlaunched workspaces and every reading that depends on a published
-  artifact. ⛔ None of them is recorded as a pass (硬规则 3b).
+  artifact. ⛔ None is recorded as a pass (硬规则 3b).
 
-## 5. What this does and does not admit
+**TWO criterion defects were found and fixed here (neither is a pilot result):**
 
-* **Admits nothing.** A failed pilot does not admit the separately queued FULL Q8 stage; that
-  stage's declared dependency on this one is exactly the mechanism that keeps a paid corpus run
-  from launching on top of a contract the model cannot answer.
-* **Does not change Q8 or Q9.** This pilot neither relaxes nor rewrites the full-corpus evaluation
-  or release acceptance, and it did not touch any source project's task/goal store (every campaign
-  records an empty write set, and the other kind's `latest.json` is byte-identical before/after).
+**(i) a false-always arm.** The `PREFLIGHT` arm demanded
+`launchAuthorized === false` of *every* preflight, while the producer writes `true` on the zero-model
+preflight embedded in a paid campaign (it is the reading that authorized that spend) and `false` only
+on a plan-only bundle. The arm was therefore **false-always for every real campaign** — no pilot
+could ever pass it — and the private fixture encoded the same impossible value, so the witness could
+not see it (硬规则 4 推论三 / 4c). The arm now judges by KIND, the fixture carries the shape the
+producer really writes, and a new regression test (test 15) fails if a campaign's preflight denies
+the spend it authorized.
+
+**(ii) a preflight that could describe a different experiment.** Plan 9 asks for a *fresh* zero-model
+preflight of the **current** source. Measured on the real record: `wesep-js` and `quay` carried
+preflights taken under prompt `v5` / codec `…/compact/v1` — i.e. **before** the fact-citation repair —
+while this document binds `v6` / `…/compact/v2`, and the `PREFLIGHT` arm passed both anyway. Every
+other check in that arm (2 shards, shipping budget, `retries:0`) is satisfied by a stale preflight,
+so the arm was a green reading of the *wrong object* (硬规则 4c: the judgement named a quantity that
+a layer between production and reading had silently replaced). The arm now requires the campaign's
+declared `promptVersion`/`codecVersion`/`catalogVersion` to equal the document's implementation
+identity, regression test **16** forges a v5 preflight and requires a named red, and the two stale
+preflights were **re-taken** at zero model cost (`wesep-js` `03:27:50Z`, `quay` `03:28:09Z`, both
+under `v6`/`v2`). ⛔ This changed no paid reading: refreshed preflights are plan-only bundles, and the
+`plantuml-js` campaign — the one that spent money — was **not** re-preflighted.
+
+## 6. What this does and does not admit
+
+* **Admits nothing.** A failed pilot does not admit the separately queued FULL Q8 stage.
+* **Does not change Q8 or Q9.** No task or goal store in the three source projects was changed
+  (every campaign records an empty write set; the other kind's `latest.json` is byte-identical
+  before/after).
 * **Does not change the contract.** No prompt, codec, catalog, profile, provider or model was
-  modified by this task; its `## Touches` reach only the pilot's own scripts, its checker witness
-  and this evidence.
+  modified by this task.
+* **Does not spend again.** A fresh worker rechecks this campaign; `--launch` refuses without a new
+  `--relaunch-reason`, and Plan 9 forbids a third campaign on a genuine failure.
 
-## 6. The next experiment this result asks for (NOT performed here)
+## 7. The next experiment this result asks for (NOT performed here)
 
-One of these, decided by the contract's owner, then a **re-run of this same pilot**:
+The remaining blocker is **one prompt clarification**, not a model capability. The independent
+reviewer's exact recommendation (re-derived from the prompt bytes the model actually saw, §4):
 
-1. **Make fact tokens legal where the model wants them** — accept `f…` in evidence slots by
-   translating a fact ref into a frozen-span citation (or a distinct `factEvidence` field), judged
-   by the shipping decoder; or
-2. **Stop printing fact tokens the answer may not cite** — print facts without `f…` refs (or only in
-   the shards whose answer shape accepts them), and say so in the prompt rules; and
-3. **Fix the code word** — a wrong-kind citation deserves its own name (e.g.
-   `answer-ref-kind-mismatch`), not `answer-unknown-ref`; and
-4. **Give the offline suite a fact-bearing fixture**, so 「facts printed + tokens selected」 is
-   exercised without a paid run.
+1. **instruction list** — "A `label` basis names ONE frozen label that is printed on EVERY member of
+   the theme — never the theme key, never a compound or joined name; if the members share several
+   labels, name one of them; if they share none, use `{"kind":"none","value":null}`.";
+2. **ANSWER SHAPE** — `"value": "<ONE frozen label printed on every member — not the theme key, not a
+   compound>"`;
+3. **offline fixtures** — a theme-basis fixture carrying that shape **and** the multi-member case the
+   gap is latent for (members sharing only some labels), so the next paid run is not the first time
+   the rule is exercised;
+4. *(optional, same reading)* split `answer-basis-not-a-label` out of `answer-theme-basis-mismatch`,
+   the way Q8 split `answer-edge-syntax-invalid` out of it (硬规则 3/3b).
 
-Until then, the pilot's honest state is **unfinished / needs-human**.
+That is a contract-owner change (prompt bytes are a cache axis: `…/v6` → `…/v7`; a new refusal code is
+a codec change). **After** it lands, the honest next step is one more run of this same declared pilot
+under a **new** `--relaunch-reason` naming that change, again starting with the `plantuml-js` slice —
+not a whole-corpus run. Until then the pilot's state is **unfinished / needs-human**.
 
-## 7. Reproduce (all zero-model except the paid run)
+## 8. Reproduce (all zero-model except the paid run)
 
 ```bash
 # the criterion over the recorded evidence (read-only, no model call, writes nothing)
@@ -145,6 +216,10 @@ bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs
 # the zero-model preflight of the three declared slices (no run, no pointer touched)
 node --experimental-strip-types scripts/analysis/domain-history-compact-pilot-produce.mjs --preflight
 
-# the paid act (⛔ refuses to buy a second campaign without --relaunch-reason)
+# the paid act (⛔ refuses to buy another campaign without a NEW --relaunch-reason)
 node --experimental-strip-types scripts/analysis/domain-history-compact-pilot-produce.mjs --launch --only plantuml-js
+
+# the evidence document (bundles + reviewer records + the preserved history; launches nothing)
+node --experimental-strip-types scripts/analysis/domain-history-compact-pilot-produce.mjs --assemble \
+  --out docs/evidence/domain-history-compact-pilot.json
 ```

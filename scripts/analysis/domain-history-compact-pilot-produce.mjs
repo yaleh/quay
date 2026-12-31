@@ -431,7 +431,7 @@ function originReading(spec) {
 /** Re-decode EVERY retained raw reply through the SHIPPING compact codec and compare the result
  *  with the run's own SHARD CACHE payload digest. ⛔ Zero model calls, zero writes; the catalog is
  *  REBUILT from the frozen snapshot so a drifted mapping shows up as a mismatch rather than a pass. */
-function deriveReplay({ root, snapshot, inputHash, planFingerprint, attempts }) {
+function deriveReplay({ root, snapshot, inputHash, planFingerprint, attempts, contractIdentity = null }) {
   const corpus = TP.buildTaskCorpus(snapshot, { basis: "observed", precision: "second", at: snapshot.frozenAt ?? null, interval: null });
   const units = TP.planTaskUnits(corpus.tasks.map((task) => task.taskId));
   const synthesisCatalog = CA.synthesisCatalogOf(corpus, inputHash);
@@ -500,7 +500,113 @@ function deriveReplay({ root, snapshot, inputHash, planFingerprint, attempts }) 
     else replay.mismatches.push({ shardId, file: attempt.file, stored: cached.digest, replayed: replayedDigest });
     replay.byShard.push(entry);
   }
+  // ── WHICH CONTRACT IDENTITY DID THIS REPLAY RUN UNDER? ────────────────────────────────────
+  // The replay ALWAYS runs through the code that is on disk NOW. When the campaign was recorded
+  // under an OLDER identity (the retained paid pilot was: prompt v5 / codec compact/v1), the same
+  // bytes decode under a contract the model never saw — Plan 8 of this task. That is a NEW
+  // DIAGNOSTIC READING (it can show the repair reaches the recorded defect). It is ⛔ never a
+  // retroactive paid pass, and the recording keeps BOTH identities side by side.
+  const shipping = shippingIdentity();
+  const recorded = contractIdentity === null
+    ? null
+    : { promptVersion: contractIdentity.promptVersion ?? null, codecVersion: contractIdentity.codecVersion ?? null, catalogVersion: contractIdentity.catalogVersion ?? null };
+  replay.identity = {
+    recorded,
+    shipping,
+    sameIdentity: recorded !== null && recorded.promptVersion === shipping.promptVersion && recorded.codecVersion === shipping.codecVersion,
+    note: "the replay always runs through the SHIPPING codec; a campaign recorded under an older identity is re-decoded under a contract the model never saw, so its reading is diagnostic and never a paid pass",
+  };
   return replay;
+}
+
+/** The contract identity the code on disk speaks — read from the shipping modules, never a constant. */
+function shippingIdentity() {
+  return {
+    promptVersion: CA.COMPACT_PROMPT_VERSION,
+    codecVersion: CA.COMPACT_CODEC_VERSION,
+    catalogVersion: CA.COMPACT_CATALOG_SCHEMA_VERSION,
+  };
+}
+
+// ── PRESERVED HISTORY: a prior paid campaign survives the repair ────────────────────────────
+/** Plan 8 of this task: before paying again, the RETAINED failure is replayed under EXPLICIT
+ *  historical and repaired contract identities. The historical reading (its raw reply, its raw
+ *  hash, its recorded refusal, its independent adverse review) is preserved verbatim; the repaired
+ *  replay is recorded as a NEW diagnostic reading and is flagged `countsAsPaidPass: false` so no
+ *  reader can mistake it for a retroactive pass. */
+function preservedHistory(specs) {
+  const out = [];
+  for (const spec of specs) {
+    const launches = listBundles(spec.root).filter((entry) => entry.kind === "campaign");
+    // launches[0] is the workspace's CURRENT campaign; everything older is history.
+    for (const entry of launches.slice(1)) {
+      const bundle = entry.bundle;
+      const current = shippingIdentity();
+      const recordedIdentity = {
+        promptVersion: bundle.protocol?.promptVersion ?? null,
+        codecVersion: bundle.protocol?.codecVersion ?? null,
+        catalogVersion: bundle.protocol?.catalogVersion ?? null,
+      };
+      const attempts = (Array.isArray(bundle.attempts) ? bundle.attempts : []).map((attempt) => {
+        const file = String(attempt.file ?? "");
+        const record = file !== "" && fs.existsSync(file) ? readJson(file) : null;
+        return {
+          name: path.basename(file),
+          file,
+          shardId: attempt.shardId ?? null,
+          rawHash: attempt.rawHash ?? null,
+          // RE-DERIVED from the bytes on disk, ⛔ never copied from the older record.
+          rawSha256: record === null ? null : sha256(String(record.rawText ?? "")),
+          rawChars: attempt.rawChars ?? null,
+          recordedOutcome: attempt.outcome ?? null,
+          recordedRefusal: attempt.refusal === null || attempt.refusal === undefined ? null : { code: attempt.refusal.code ?? null, reason: attempt.refusal.reason ?? null },
+        };
+      });
+      let replay = null;
+      const snapshotFile = bundle.snapshot?.file ?? null;
+      if (snapshotFile !== null && fs.existsSync(snapshotFile) && Array.isArray(bundle.attempts) && bundle.attempts.length > 0) {
+        try {
+          const derived = deriveReplay({
+            root: spec.root,
+            snapshot: readJson(snapshotFile),
+            inputHash: bundle.protocol?.inputHash ?? null,
+            planFingerprint: bundle.protocol?.planFingerprint ?? null,
+            attempts: bundle.attempts,
+            contractIdentity: bundle.protocol ?? null,
+          });
+          replay = {
+            identity: derived.identity,
+            replayed: derived.replayed,
+            refusals: derived.refusals,
+            missingCache: derived.missingCache ?? [],
+            byShard: (derived.byShard ?? []).map((shard) => ({ name: shard.name, shardId: shard.shardId, replayed: shard.replayed, code: shard.code ?? null, digest: shard.digest ?? null })),
+          };
+        } catch (e) {
+          replay = { error: `the repaired replay could not be derived: ${(e && e.message) || String(e)}` };
+        }
+      }
+      const reviewFile = path.join(entry.dir, "review.json");
+      out.push({
+        id: spec.id,
+        root: spec.root,
+        bundleDir: entry.dir,
+        runId: bundle.run?.runId ?? null,
+        kind: bundle.kind ?? null,
+        startedAt: bundle.startedAt ?? null,
+        snapshotFile,
+        contractIdentity: recordedIdentity,
+        currentIdentity: current,
+        sameIdentity: recordedIdentity.promptVersion === current.promptVersion && recordedIdentity.codecVersion === current.codecVersion,
+        countsAsPaidPass: false,
+        attempts,
+        replayUnderCurrentIdentity: replay,
+        reviewFile,
+        review: fs.existsSync(reviewFile) ? readJson(reviewFile) : null,
+        statement: "This is the RETAINED historical failure. Its raw reply, its raw hash, its recorded refusal and its independent adverse review are preserved verbatim. The replay beside it runs under the CURRENT (repaired) contract identity and is a NEW diagnostic reading: it does NOT retroactively pass the paid pilot.",
+      });
+    }
+  }
+  return out;
 }
 
 // ── ONE CAMPAIGN ────────────────────────────────────────────────────────────────────────────
@@ -814,7 +920,7 @@ async function campaign(spec, { launch }) {
   // The stored answer this is compared against is the RUN'S SHARD CACHE record (`payload`+`digest`),
   // ⛔ never the attempt carrier's own document digest: those are two different readings, and only
   // the shard cache holds the payload the run actually published.
-  const replay = deriveReplay({ root, snapshot, inputHash, planFingerprint: planned.fingerprint, attempts });
+  const replay = deriveReplay({ root, snapshot, inputHash, planFingerprint: planned.fingerprint, attempts, contractIdentity: base.protocol });
 
   // ── citation + coverage readings, from the SHIPPING readers ───────────────────────────────
   const citations = (() => {
@@ -984,6 +1090,7 @@ function assemble(specs) {
           inputHash: found.bundle.protocol?.inputHash ?? null,
           planFingerprint: found.bundle.protocol?.planFingerprint ?? null,
           attempts: found.bundle.attempts,
+          contractIdentity: found.bundle.protocol ?? null,
         });
       } catch (e) {
         replay = { error: `replay could not be re-derived at assembly: ${(e && e.message) || String(e)}` };
@@ -1063,6 +1170,11 @@ function assemble(specs) {
       note: "one unit plus its synthesis per workspace is a six-logical-call DIAGNOSTIC, not a global cap and not a quality threshold",
     },
     campaigns,
+    // ── THE PRESERVED HISTORICAL FAILURE (Plan 8) ─────────────────────────────────────────
+    // Every PAID campaign this workspace carries that is no longer its current one. Its raw reply,
+    // hash, recorded refusal and independent adverse review survive; its replay under the CURRENT
+    // identity is a new diagnostic reading, flagged so it can never be read as a retroactive pass.
+    history: preservedHistory(specs),
     review: documentReview,
     preservedOtherKindLatest: { file: campaigns.find((entry) => entry.claimsLatest !== undefined)?.claimsLatest?.file ?? null, readings: pointerReadings, unchanged: pointerReadings.length > 0 ? pointerUnchanged : null },
     result: {

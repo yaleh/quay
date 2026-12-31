@@ -568,7 +568,22 @@ for (const campaign of campaignsOf(evidence ?? {})) {
     if (pre === null) problems.push("the campaign records no zero-model preflight");
     else {
       if (pre.modelCalls !== 0) problems.push(`preflight.modelCalls reads ${JSON.stringify(pre.modelCalls)} — the preflight costs zero model calls`);
-      if (pre.launchAuthorized !== false) problems.push("the preflight does not record itself as an unauthorized launch (it must be a plan, not a run)");
+      // ── WHICH `launchAuthorized` IS THE HONEST ONE? ──────────────────────────────────────
+      // It depends on WHAT KIND of bundle carries the record, and the two must not be judged by one
+      // constant. A STANDALONE preflight writes `false` (it authorized nothing: it is a plan). The
+      // preflight EMBEDDED in a campaign writes `true` — it is the same zero-model reading, taken
+      // before the spend, that then AUTHORIZED that spend (`produce.mjs` writes exactly these two).
+      // Requiring `false` of a launched campaign was a FALSE-ALWAYS reading: every real campaign
+      // failed this arm no matter how well the pilot went (硬规则 4 推论三 / 4c — the private fixture
+      // encoded the impossible `false` too, so the witness could not see it).
+      const expectedLaunchAuthorized = campaign.kind !== "preflight";
+      if (pre.launchAuthorized !== expectedLaunchAuthorized) {
+        problems.push(
+          expectedLaunchAuthorized
+            ? `the campaign's preflight reads launchAuthorized=${JSON.stringify(pre.launchAuthorized)}; a campaign's own preflight is the zero-model reading that AUTHORIZED this spend, so it must read true (a false here would say no preflight preceded the run)`
+            : `the standalone preflight reads launchAuthorized=${JSON.stringify(pre.launchAuthorized)}; a plan-only bundle authorized nothing and must read false`,
+        );
+      }
       const protection = pre.protection ?? {};
       if (protection.retries !== 0) problems.push(`preflight.protection.retries reads ${JSON.stringify(protection.retries)}`);
       for (const key of ["contextTokens", "outputReserveTokens", "callOverheadTokens", "unitOverheadTokens"]) {
@@ -583,6 +598,25 @@ for (const campaign of campaignsOf(evidence ?? {})) {
       const estimates = Array.isArray(campaign.declaredDesign?.estimates) ? campaign.declaredDesign.estimates : [];
       if (estimates.length !== derived.shardIds.length) problems.push(`the preflight carries ${estimates.length} estimate(s) for ${derived.shardIds.length} shard(s)`);
       for (const estimate of estimates) if (!(estimate.estimatedInputTokens > 0)) problems.push(`the estimate for ${estimate.shardId} is not a positive input estimate`);
+      // ── THE PREFLIGHT MUST SPEAK THE CONTRACT THIS DOCUMENT BINDS ─────────────────────────
+      // Plan 9 asks for a FRESH ZERO-MODEL preflight of the CURRENT source. A preflight recorded
+      // under an OLDER contract identity is a reading of a prompt/codec the model will never see:
+      // it can satisfy every other check in this arm (2 shards, shipping budget, retries=0) and
+      // still describe a DIFFERENT experiment. That is 硬规则 4c — the quantity has to survive
+      // every layer between its production and its reading — and its failure mode is not "wrong
+      // number" but "a green reading of the wrong object" (⚠️ 2026-12-31: the two never-launched
+      // slices were preflighted under prompt v5 / codec compact/v1 while this document bound
+      // v6 / v2, and this arm passed them anyway).
+      const impl = evidence?.implementation ?? null;
+      if (impl !== null && campaign.protocol !== null && campaign.protocol !== undefined) {
+        for (const [field, mismatchName] of [["promptVersion", "prompt"], ["codecVersion", "codec"], ["catalogVersion", "catalog"]]) {
+          const mine = campaign.protocol[field];
+          const bound = impl[field];
+          if (typeof bound === "string" && typeof mine === "string" && mine !== bound) {
+            problems.push(`the preflight was taken under ${mismatchName} ${JSON.stringify(mine)}, but this document binds ${JSON.stringify(bound)} — a preflight of an older contract cannot preflight this one (re-run the zero-model preflight)`);
+          }
+        }
+      }
     }
     // the budget problem detector (forged independently by --forge budget-drift)
     const budgetIssue = budgetProblem(campaign);
