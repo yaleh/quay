@@ -96,7 +96,18 @@ import { verifyFactEntry } from "./fact-evidence.ts";
  *  `answer-unlabelled-member`). ⛔ No judgement changed; only the example and the rules now say what
  *  the codec already enforced. The version moves because the prompt BYTES moved: a shard cached
  *  under v7 must not be served as a reading of v8 (硬规则 3b). */
-export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v8";
+/** v9 (task gap-domain-history-synthesis-units-printed-in-v4-citation-form): the GLOBAL pass's
+ *  `units[].answer` block no longer prints each unit's decoded answer VERBATIM — every citation in it
+ *  is projected onto the token THIS prompt's catalog binds for that (task, heading) / fact. The old
+ *  block printed v4 evidence objects (`{"locator":{…},"spans":[{"excerptHash":…}]}`) while the rules
+ *  demanded the `s…`/`f…` tokens the prompt printed and the synthesis instruction demanded each unit's
+ *  relations be carried unchanged INCLUDING their evidence — so 「carry it unchanged」 was
+ *  UNSATISFIABLE as printed, and Q8's round-10 run copied the spelling the prompt taught and was
+ *  refused `answer-unknown-ref` on a `taskId#hash` it had been shown (rep-20261231T135329Z-4e0ce0,
+ *  attempts 1 and 2). ⛔ No judgement changed: the decoder still accepts only tokens and still
+ *  refuses a `taskId#hash`. The version moves because the prompt BYTES moved — a shard cached under
+ *  v8 must not be served as a reading of v9 (硬规则 3b). */
+export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v9";
 
 /** The answer schemas a v5 reply declares. Distinct from the v4 schema strings on purpose: a reply
  *  that declares v4 in a v5 slot is `answer-contract-mismatch`, not a shape error to be patched.
@@ -318,6 +329,144 @@ function printFactsForUnit(corpus: TaskCorpus, unit: TaskUnit, catalog: Referenc
   };
 }
 
+// ── PROJECTION: a unit answer's citations are PRINTED AS TOKENS ──────────────────────────
+//
+// ── THE DEFECT THIS BLOCK REPLACES (task
+//    gap-domain-history-synthesis-units-printed-in-v4-citation-form) ────────────────────────────
+// The GLOBAL prompt prints each unit's DECODED answer so the reduce can carry the unit's readings
+// unchanged. It used to print that answer VERBATIM, and a decoded answer's evidence is a v4 object:
+//
+//   {"evidenceId":"ev:…","locator":{"source":"task","ref":"<taskId>","selector":"<heading>"},
+//    "spans":[{"excerptHash":"…"}],…}
+//
+// while the SAME prompt's rules demand citations be the `s…`/`f…` tokens it printed, and its
+// synthesis instruction demands each unit's relations be carried unchanged INCLUDING their evidence.
+// ⇒ 「carry it unchanged」 was unsatisfiable as printed: the model either re-reads the answer (and
+// breaks the rule) or copies it (and is refused). Q8's round 10 (`rep-20261231T135329Z-4e0ce0`)
+// measured exactly that — attempt 2 copied `gap-domain-history-shared-report-runtime#4801-f42d03385cd3`
+// out of this very block and was refused `answer-unknown-ref`. The ids and hashes were REAL; the
+// prompt taught a spelling the codec forbids.
+//
+// ── WHAT IT DOES NOW, AND WHY IT IS NOT A JUDGEMENT CHANGE ───────────────────────────────────
+// Every evidence reference in `units[].answer` is resolved back to the object it names and printed as
+// the token THIS catalog bound for that object — the same `taskRefFor`-style projection `taskRefs`
+// one field above already performs, over the same catalog, with no second mapping table. The printed
+// answer is therefore the SAME reading in the ONE spelling the decoder accepts: 「carry it unchanged」
+// becomes both satisfiable and the only correct action.
+// ⛔ The decoder is untouched — it still accepts only tokens and still refuses a `taskId#hash`.
+// ⛔ An answer whose citation this catalog binds NO token for is a NAMED refusal
+// (`answer-unit-evidence-unprintable`) at prompt-build time; a silent fallback to the v4 form would
+// re-introduce the very spelling this block exists to remove.
+
+/** Is this object the DECODED `EvidenceRef` shape the shipping codec builds (`{locator, spans}`)?
+ *  Read BY POSITION (硬规则 2): the answer's evidence arrays carry exactly this shape, and nothing
+ *  else in a decoded answer does — a heading or a token that merely MENTIONS `locator` is not one. */
+function isDecodedEvidenceRef(value: unknown): boolean {
+  return isPlainRecord(value) && isPlainRecord(value.locator) && Array.isArray(value.spans);
+}
+
+/** The catalog token THIS prompt printed for one decoded evidence reference, or a refusal that says
+ *  why it cannot be printed.
+ *
+ *  A section reference names its occurrence by (taskId, heading, excerptHash) — the SAME triple the
+ *  shipping codec re-derives (`evidenceRefOfSection`), so repeated headings stay distinguishable. A
+ *  fact reference names its object by (source family, factId, rawHash). ⛔ Exactly ONE entry must
+ *  match: 「two candidate tokens」 is not a token, and picking the first would print a citation of
+ *  something else. */
+function catalogTokenOfEvidence(
+  catalog: ReferenceCatalog,
+  evidence: unknown,
+  subject: string,
+): AnalyzerOk<string> | AnalyzerRefusal {
+  const ref = evidence as { locator: Record<string, unknown>; spans: unknown[] };
+  const source = typeof ref.locator.source === "string" ? ref.locator.source : "";
+  const named = typeof ref.locator.ref === "string" ? ref.locator.ref : "";
+  const selector = typeof ref.locator.selector === "string" ? ref.locator.selector : null;
+  const span = ref.spans.length > 0 && isPlainRecord(ref.spans[0]) ? ref.spans[0] : null;
+  const excerptHash = span !== null && typeof span.excerptHash === "string" ? span.excerptHash : null;
+  const rawHash = span !== null && typeof span.rawHash === "string" ? span.rawHash : null;
+  const matches: string[] = source === "task"
+    ? catalog.sections
+      .filter((entry) => entry.taskId === named && entry.heading === selector && (excerptHash === null || entry.excerptHash === excerptHash))
+      .map((entry) => entry.ref)
+    : catalog.facts
+      .filter((entry) => entry.source === source && entry.factId === named && (rawHash === null || entry.rawHash === rawHash))
+      .map((entry) => entry.ref);
+  if (matches.length === 1) return { ok: true, value: matches[0] };
+  const what = source === "task"
+    ? `section ${JSON.stringify(selector)} of task ${JSON.stringify(named)} (excerptHash ${JSON.stringify(excerptHash)})`
+    : `${JSON.stringify(source)} fact ${JSON.stringify(named)} (rawHash ${JSON.stringify(rawHash)})`;
+  if (matches.length === 0) {
+    return refuseAnalyzer(
+      "answer-unit-evidence-unprintable",
+      subject,
+      `the unit answer cites ${what}, and the catalog this prompt prints binds NO token for it — projecting the citation is impossible, and printing it in the v4 form would teach the spelling the codec refuses (a fact the family's print limit kept off the page is the ordinary cause; ⛔ 「no token」 is not 「no citation」)`,
+    );
+  }
+  return refuseAnalyzer(
+    "answer-unit-evidence-unprintable",
+    subject,
+    `the unit answer cites ${what} and the catalog binds ${matches.length} tokens for it (${matches.join(", ")}) — a citation that resolves to several tokens names no object, so there is no honest spelling to print`,
+  );
+}
+
+/** Project ONE value of a decoded unit answer: every evidence reference becomes the catalog token
+ *  this prompt printed for it, everything else is carried through unchanged.
+ *
+ *  The walk is STRUCTURAL rather than a list of known evidence paths (`development.evidence`,
+ *  `openItems[].evidence`, `relations[].evidence`): a second list of paths would go stale the moment
+ *  the answer shape gained a citation slot, and the failure would be silent (the new slot printed in
+ *  the v4 form the rules refuse). ⛔ Nothing is dropped or re-ordered: an array keeps its length. */
+function projectUnitAnswerValue(
+  catalog: ReferenceCatalog,
+  value: unknown,
+  subject: string,
+): AnalyzerOk<unknown> | AnalyzerRefusal {
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    for (const [index, entry] of value.entries()) {
+      const projected = projectUnitAnswerValue(catalog, entry, `${subject}[${index}]`);
+      if (isAnalyzerRefusal(projected)) return projected;
+      out.push(projected.value);
+    }
+    return { ok: true, value: out };
+  }
+  if (!isPlainRecord(value)) return { ok: true, value };
+  if (isDecodedEvidenceRef(value)) return catalogTokenOfEvidence(catalog, value, subject);
+  const out: Json = {};
+  for (const [key, entry] of Object.entries(value)) {
+    const projected = projectUnitAnswerValue(catalog, entry, `${subject}.${key}`);
+    if (isAnalyzerRefusal(projected)) return projected;
+    out[key] = projected.value;
+  }
+  return { ok: true, value: out };
+}
+
+/** One `units[]` block entry: the SAME unit, with its answer's citations printed as tokens. `null`
+ *  (a unit that has not been answered yet) stays `null` — ⛔ 「not answered」 is not 「an empty answer」. */
+function projectUnitAnswer(catalog: ReferenceCatalog, unit: SynthesisUnitInput): AnalyzerOk<unknown> | AnalyzerRefusal {
+  const answer = unit.answer === null || unit.answer === undefined
+    ? { ok: true as const, value: null }
+    : projectUnitAnswerValue(catalog, unit.answer, `units[${unit.unitId}].answer`);
+  if (isAnalyzerRefusal(answer)) return answer;
+  return { ok: true, value: answer.value };
+}
+
+/** The named refusal a prompt BUILD failed with, as an exception.
+ *
+ *  The message is `code: subject: reason` — the shape the runtime already throws at its own
+ *  request-building seam (`report-service.ts`, `requestEnvelopeProblem`), so a caller that surfaces
+ *  the failure as text still names the reading instead of printing an anonymous Error. The typed
+ *  `refusal` is carried for a caller that can propagate a value; ⛔ this is never a silent fallback. */
+export class CompactSynthesisPromptRefusal extends Error {
+  readonly refusal: AnalyzerRefusal;
+  constructor(refusal: AnalyzerRefusal) {
+    super(`${refusal.code}: ${refusal.subject}: ${refusal.reason}`);
+    this.name = "CompactSynthesisPromptRefusal";
+    this.refusal = refusal;
+  }
+}
+
 // ── the GLOBAL prompt ─────────────────────────────────────────────────────────────────────
 
 export interface CompactSynthesisPromptInput {
@@ -327,13 +476,18 @@ export interface CompactSynthesisPromptInput {
   factInstructions?: readonly string[];
 }
 
-export function compactSynthesisPrompt(input: CompactSynthesisPromptInput): string {
+/** The GLOBAL prompt, or a NAMED refusal when a unit answer cites an object this prompt's catalog
+ *  cannot print (see the projection block above). The value form exists so the refusal is a READING
+ *  and not an exception wherever a caller can propagate it. */
+export function compactSynthesisPromptResult(input: CompactSynthesisPromptInput): AnalyzerOk<string> | AnalyzerRefusal {
   const catalog = synthesisCatalogOf(input.corpus, input.inputHash);
   const tasks = [...input.corpus.tasks].sort((a, b) => (a.taskId < b.taskId ? -1 : a.taskId > b.taskId ? 1 : 0));
-  const units = [...input.units]
-    .slice()
-    .sort((a, b) => (a.unitId < b.unitId ? -1 : a.unitId > b.unitId ? 1 : 0))
-    .map((unit) => ({ unitId: unit.unitId, taskRefs: unit.taskIds.map((taskId) => taskRefFor(catalog, taskId)), answer: unit.answer === null || unit.answer === undefined ? null : unit.answer }));
+  const units: unknown[] = [];
+  for (const unit of [...input.units].slice().sort((a, b) => (a.unitId < b.unitId ? -1 : a.unitId > b.unitId ? 1 : 0))) {
+    const projected = projectUnitAnswer(catalog, unit);
+    if (isAnalyzerRefusal(projected)) return projected;
+    units.push({ unitId: unit.unitId, taskRefs: unit.taskIds.map((taskId) => taskRefFor(catalog, taskId)), answer: projected.value });
+  }
   const facts = synthesisFactMaterial(input.corpus);
   const header = {
     prompt: COMPACT_PROMPT_VERSION,
@@ -342,6 +496,12 @@ export function compactSynthesisPrompt(input: CompactSynthesisPromptInput): stri
     shardId: TASK_SYNTHESIS_SHARD_ID,
     inputHash: input.inputHash,
     workspaceScope: input.corpus.scope,
+    // ── THE DIGEST BINDS THE READINGS, NOT THE PRINT FORMAT ──────────────────────────────────────
+    // `input.units` — the DECODED answers — even though the block below prints their projections.
+    // The binding must name the material the reply is JUDGED against (`checkSynthesisPayload` /
+    // `checkSynthesisReduce` re-derive it from the same decoded answers), and a token's meaning is
+    // the frozen object it names: a digest over the printed spelling would bind the reply to a
+    // FORMAT and would make every stored synthesis reply undecodable after a presentation change.
     corpusDigest: corpusDigestOf(tasks.map(promptTaskOf), false, input.units, facts),
     catalogDigest: catalog.digest,
     catalog: catalogIndexOf(catalog),
@@ -385,7 +545,7 @@ export function compactSynthesisPrompt(input: CompactSynthesisPromptInput): stri
       evidence: ["s<tag>-<nn>", "s<tag>-<nn>"],
     }],
   };
-  return [
+  const prompt = [
     JSON.stringify(header, null, 2),
     "",
     "INSTRUCTIONS",
@@ -421,6 +581,16 @@ export function compactSynthesisPrompt(input: CompactSynthesisPromptInput): stri
     JSON.stringify(answer, null, 2),
     "",
   ].join("\n");
+  return { ok: true, value: prompt };
+}
+
+/** The GLOBAL prompt's shipping entry. Same bytes as {@link compactSynthesisPromptResult}; a refusal
+ *  is THROWN as {@link CompactSynthesisPromptRefusal} because a prompt builder has no refusal-shaped
+ *  return, and returning a prompt anyway would print the v4 spelling this contract removes. */
+export function compactSynthesisPrompt(input: CompactSynthesisPromptInput): string {
+  const built = compactSynthesisPromptResult(input);
+  if (isAnalyzerRefusal(built)) throw new CompactSynthesisPromptRefusal(built);
+  return built.value;
 }
 
 function taskRefFor(catalog: ReferenceCatalog, taskId: string): string | null {
