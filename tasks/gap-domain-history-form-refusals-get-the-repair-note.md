@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-form-refusals-get-the-repair-note
 title: "domain-history: 形状类拒绝要拿到修复注记，不是字节相同的盲重问"
-status: todo
+status: ready
 labels:
   - gap
   - defect
