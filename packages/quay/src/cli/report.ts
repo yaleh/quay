@@ -52,7 +52,8 @@ import {
 import type { PlannerBudget } from "../report/report-planner.ts";
 import { DEFAULT_MODEL_LIMITS, REPORT_MODEL_ROLE, type ReportModelLimits } from "../report/report-model-call.ts";
 import type { SynthesisPlan } from "../report/run-store/types.ts";
-import { executeReportRun, defaultAnalyzerAdapters, domainSnapshotProtection, prepareReportRun, resumeReportRun, type ExecuteRunResult } from "../report/report-service.ts";
+import { executeReportRun, defaultAnalyzerAdapters, domainSnapshotProtection, parseAnswerProtocol, prepareReportRun, resumeReportRun, type ExecuteRunResult } from "../report/report-service.ts";
+import type { AnalyzerAnswerProtocol } from "../semantic/domain-history/analyzer.ts";
 import {
   createAnalyzerAdapterRegistry,
   createDomainReplayAnalyzer,
@@ -151,6 +152,16 @@ export async function runDomainReportPlan(
   }
   const budgetParsed = parseBudgetFlags(flags);
   if (budgetParsed.error) return { document: null, stdout: "", reason: budgetParsed.error, exitCode: 2 };
+  // ── WHICH ANSWER CONTRACT THE PLAN IS DERIVED UNDER ─────────────────────────────────────────
+  // The PLAN is where the protocol is decided: its shard hashes move with it, so `report run` can
+  // only execute the contract this plan was built by (a compact decode over a v4-shaped plan is
+  // refused by name at prepare). An unreadable value is usage, ⛔ never a silent v4.
+  let planProtocol: AnalyzerAnswerProtocol | null;
+  try {
+    planProtocol = parseAnswerProtocol(str(flags, "answer-protocol"), "--answer-protocol");
+  } catch (e) {
+    return { document: null, stdout: "", reason: `report plan --kind domain-history: ${(e as Error).message}`, exitCode: 2 };
+  }
   const rootArg = typeof flags.root === "string" ? flags.root : undefined;
   const taskOnly = flags["no-facts"] === true;
   let document: Record<string, unknown> | null = null;
@@ -176,6 +187,7 @@ export async function runDomainReportPlan(
         tasksDir,
         ...(taskOnly ? { facts: false } : {}),
         budget: budgetParsed.budget,
+        ...(planProtocol === null ? {} : { answerProtocol: planProtocol }),
       });
       if (!prepared.ok) {
         // `strict:false` tsconfig: a boolean discriminant does not narrow the union (the same cast
@@ -207,6 +219,9 @@ export async function runDomainReportPlan(
         factFamilies: prepared.factFamilies,
         factsMode: prepared.facts === null ? "task-only" : "factful",
         factsHash: prepared.facts?.factsHash ?? null,
+        // WHICH CONTRACT this plan was derived under, read off the adapter that built it — the
+        // reader must be able to tell a compact plan from a v4 one WITHOUT re-deriving it.
+        producer: accepted.identity,
         plan: {
           fingerprint: prepared.plan.fingerprint,
           shards: prepared.plan.shards.length,
@@ -410,8 +425,15 @@ export function analyzerAdaptersFromEnv(env: NodeJS.ProcessEnv = process.env): A
 }
 
 /** `report run --execute-run <id>`: the detached child (and a useful capture form). No store read —
- *  the FROZEN snapshot is the only input. */
-export async function executeDetachedRun(root: string, runId: string, budget: Partial<PlannerBudget>): Promise<ExecuteRunResult> {
+ *  the FROZEN snapshot is the only input. `answerProtocol` is the caller's EXPECTATION (the detached
+ *  child is spawned with the same flag the parent persisted): the manifest's own record stays
+ *  authoritative, and a disagreement is a named refusal rather than a silent reshuffle. */
+export async function executeDetachedRun(
+  root: string,
+  runId: string,
+  budget: Partial<PlannerBudget>,
+  answerProtocol: AnalyzerAnswerProtocol | null = null,
+): Promise<ExecuteRunResult> {
   const read = readRun(root, runId);
   if (read.state !== "ok" || !read.run) {
     return {
@@ -422,7 +444,13 @@ export async function executeDetachedRun(root: string, runId: string, budget: Pa
     };
   }
   const adapters = analyzerAdaptersFromEnv();
-  return executeReportRun({ root, runId, budget, ...(adapters ? { analyzerAdapters: adapters } : {}) });
+  return executeReportRun({
+    root,
+    runId,
+    budget,
+    ...(adapters ? { analyzerAdapters: adapters } : {}),
+    ...(answerProtocol === null ? {} : { answerProtocol }),
+  });
 }
 
 /** `report run --kind domain-history --domain-handoff <file>`: the APPROVED authority-aware artifact
@@ -482,6 +510,17 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
     return { runId: resumeRun ?? executeRun ?? "", phase: "usage", reportId: null, error: refreshParsed.error, cancelled: false, stdout: "", exitCode: 2 };
   }
   const wantJson = flags.json === true || flags.format === "json";
+  // ── WHICH ANSWER CONTRACT THE CALLER EXPECTS (`--answer-protocol v4|compact`) ───────────────
+  // A CHECK on every entry, never an override: `prepare` BUILDS the plan under it, and an
+  // `--execute-run`/`--resume` that names a different contract than the accepted run recorded is a
+  // NAMED refusal. An unreadable value is usage (exit 2), ⛔ never a silent v4 — that would spend a
+  // paid run on a typo.
+  let answerProtocol: AnalyzerAnswerProtocol | null;
+  try {
+    answerProtocol = parseAnswerProtocol(str(flags, "answer-protocol"), "--answer-protocol");
+  } catch (e) {
+    return { runId: resumeRun ?? executeRun ?? "", phase: "usage", reportId: null, error: `report run: ${(e as Error).message}`, cancelled: false, stdout: "", exitCode: 2 };
+  }
   // ── THE RECOVERY ENTRY (`report run --resume <runId>`) ────────────────────────────────────
   // Its success semantics: THIS call resumed the run and terminalised it. ⛔ 「already succeeded」
   // is NOT exit 0 — a terminal run is never resumed, and a green reading there would make the
@@ -497,6 +536,7 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
         budget: budgetParsed.budget,
         ...(refreshParsed.value !== null ? { refreshIntervalMinutes: refreshParsed.value } : {}),
         ...(resumeAdapters ? { analyzerAdapters: resumeAdapters } : {}),
+        ...(answerProtocol === null ? {} : { answerProtocol }),
       });
     } catch (e) {
       return { runId: resumeRun, phase: "failed", reportId: null, error: `report run --resume: ${(e as Error).message}`, cancelled: false, stdout: "", exitCode: 1 };
@@ -516,7 +556,7 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
   }
   if (executeRun) {
     const root = executionRoot(flags);
-    const result = await executeDetachedRun(root, executeRun, budgetParsed.budget);
+    const result = await executeDetachedRun(root, executeRun, budgetParsed.budget, answerProtocol);
     const status = buildRunStatus(root, executeRun);
     const stdout = wantJson ? JSON.stringify({ command: "report run", executed: true, status }, null, 2) + "\n" : `report run ${executeRun}: ${result.run?.phase ?? "unknown"}\n`;
     return {
@@ -605,6 +645,10 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
         // analyzer never receives one (`handoff-kind-mismatch`), so this flag cannot silently change
         // what a default run reads.
         ...(handoff !== null ? { domainHandoff: handoff } : {}),
+        // ── WHICH ANSWER CONTRACT THE PLAN IS BUILT UNDER ─────────────────────────────────────
+        // Recorded on the manifest, which is what every execution reads back. ⛔ Not defaulted here:
+        // an absent flag must leave the field absent so a default run's carrier is unchanged.
+        ...(answerProtocol === null ? {} : { answerProtocol }),
         });
       } catch (e) {
         // A NAMED analyzer refusal at prepare time: no run is minted, so nothing downstream can read
@@ -645,6 +689,9 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
     ] as Array<[string, keyof PlannerBudget]>) {
       if (typeof budgetParsed.budget[field] === "number") argv.push(`--${key}`, String(budgetParsed.budget[field]));
     }
+    // The child is handed the SAME contract the parent just recorded, so the flag is a statement of
+    // what was accepted (and not a second decision): the manifest stays authoritative either way.
+    if (answerProtocol !== null) argv.push("--answer-protocol", answerProtocol);
     const child = spawn(process.execPath, argv, { detached: true, stdio: ["ignore", fd, fd], cwd: root });
     child.unref();
     fs.closeSync(fd);
@@ -663,6 +710,8 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
       runId: ready.runId,
       budget: budgetParsed.budget,
       ...(adaptersFromEnv ? { analyzerAdapters: adaptersFromEnv } : {}),
+      // The caller's expectation, CHECKED against the accepted run (⛔ never an override).
+      ...(answerProtocol === null ? {} : { answerProtocol }),
     });
   } catch (e) {
     return { runId: ready.runId, phase: "failed", reportId: null, error: `report run: ${(e as Error).message}`, cancelled: false, stdout: "", exitCode: 1 };
@@ -1301,14 +1350,22 @@ export async function handleReport({ sub, flags }: CliCtx) {
       "  preview   [--warmup-run <id>] [--workspace <name|path>] [--list] [--show] [--revision <id>]\n" +
       "            [--no-write] [--root <ws>] [--provider <id>] [--json]\n" +
       "  plan      [--root <ws>] [--provider <id>] [--model <namespace>] [--summary] [--rebuild] [--json]\n" +
-      "            [--kind <analysis-kind>] [--out <file>] [--no-facts]   (--kind domain-history: the\n" +
-      "            ZERO-MODEL factful generation plan written as the handoff `run` consumes; --no-facts\n" +
-      "            is the explicit task-only mode)\n" +
+      "            [--kind <analysis-kind>] [--out <file>] [--no-facts] [--answer-protocol v4|compact]\n" +
+      "            (--kind domain-history: the ZERO-MODEL factful generation plan written as the\n" +
+      "            handoff `run` consumes; --no-facts is the explicit task-only mode; --answer-protocol\n" +
+      "            decides WHICH answer contract the plan's shard hashes are built under)\n" +
       "  run       [--root <ws>] [--provider <id>] [--model <ns>] [--prompt-schema <id>] [--kind <analysis-kind>]\n" +
       "            [--context-tokens N] [--output-reserve-tokens N] [--detach] [--json]\n" +
       "            [--no-model-synthesis] [--model-timeout-ms N] [--model-max-wall-ms N]\n" +
       "            [--model-concurrency N] [--model-retries N] [--model-max-turns N]\n" +
+      "            [--answer-protocol v4|compact]\n" +
       "            [--resume <runId>] [--refresh-interval-minutes N]   (resume a non-terminal run)\n" +
+      "  --answer-protocol v4|compact  WHICH ANSWER CONTRACT the run speaks (default v4). Absent keeps\n" +
+      "         today's bytes exactly; `compact` moves the prompt, the codec and the recorded identity\n" +
+      "         TOGETHER. The PLAN must be built under the same contract as the run it feeds\n" +
+      "         (`report plan --answer-protocol compact` => `report run --answer-protocol compact`), and\n" +
+      "         an execution that names a contract other than the accepted run's is refused by name\n" +
+      "         (answer-protocol-mismatch).\n" +
       "  namespace: --model names the EXTRACTION namespace (the cache key), not the synthesis model.\n" +
       "  --kind names the ANALYSIS kind (default report-claims). A kind this runtime ships no executable\n" +
       "         adapter for is refused by name: it is never downgraded to the claims analyzer.\n" +

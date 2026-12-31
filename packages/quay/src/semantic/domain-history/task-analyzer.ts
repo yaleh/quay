@@ -458,6 +458,11 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
     ...(answerProtocol === "compact" ? { repairRequest: repairOf } : {}),
     codecVersion: answerProtocol === "compact" ? TASK_DOMAIN_CODEC_VERSION_COMPACT : TASK_DOMAIN_CODEC_VERSION,
     promptVersion: answerProtocol === "compact" ? TASK_DOMAIN_PROMPT_VERSION_COMPACT : TASK_DOMAIN_PROMPT_VERSION,
+    // THE DECLARED AXIS, on the adapter object itself: consumers read WHICH contract this generator
+    // speaks instead of comparing `promptVersion` against a constant (which made a lower layer import
+    // the task-layer compact module and broke the domain layering, and which would silently read
+    // 「v4」 for any future contract that shares a prompt version).
+    answerProtocol: answerProtocol === "compact" ? "compact" : "v4",
     implementation: transportMode,
     transport: transportMode === "model"
       ? {
@@ -1100,9 +1105,16 @@ export const TASK_DOMAIN_ANALYZER_FACTORY = {
     // shard-cache model axis is the launcher/model this run will really use (⛔ never a shared
     // `model:unstated`). An omitted value leaves the adapter's own NAMED unresolved identity.
     const modelIdentity = typeof options?.modelIdentity === "string" && options.modelIdentity.trim() !== "" ? options.modelIdentity : null;
+    // ── WHICH ANSWER CONTRACT (task gap-domain-history-compact-protocol-unreachable-on-run-path) ──
+    // The runtime's protocol axis reaches the SHIPPING constructor here. ⛔ `"v4"`/absent is passed as
+    // NOTHING (the constructor's own default), so the pre-change bytes, schemas and cache axes are
+    // untouched; only an explicit `"compact"` moves the prompt, the codec and the two version axes
+    // together. Without this line the compact protocol shipped but no run could ever reach it.
+    const answerProtocol = options?.answerProtocol === "compact" ? "compact" : null;
     const built = createTaskDomainAnalyzer({
       snapshot: artifact as DomainHistorySnapshot,
       transport: "model",
+      ...(answerProtocol === null ? {} : { answerProtocol }),
       ...(modelIdentity === null ? {} : { modelIdentity }),
     });
     if (isAnalyzerRefusal(built)) return built;

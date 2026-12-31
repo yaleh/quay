@@ -236,7 +236,12 @@ export type AnalyzerRefusalCode =
   //    REBUILD the exact repair prompt instead of trusting the payload. A lineage that no longer
   //    rebuilds (the adapter cannot construct it, or the rebuilt bytes differ) is this NAMED
   //    refusal — ⛔ never a silent cache hit (硬规则 3b: 「读不懂」 ≠ 「合格」).
-  | "repair-lineage-unrebuildable";
+  | "repair-lineage-unrebuildable"
+  // ── THE PROTOCOL AXIS ON THE RUN PATH (task
+  //    gap-domain-history-compact-protocol-unreachable-on-run-path). A caller named an answer
+  //    contract this runtime cannot speak. ⛔ Without this code the only options were 「silently v4」
+  //    (a typo becomes a paid run of the wrong contract) — the reading must be its own refusal.
+  | "answer-protocol-unknown";
 
 export interface AnalyzerRefusal {
   ok: false;
@@ -432,6 +437,13 @@ export interface AnalyzerAdapter {
   readonly producerVersion: string;
   readonly codecVersion: string;
   readonly promptVersion: string;
+  /** The DECLARED answer contract this generator speaks (task
+   *  gap-domain-history-compact-protocol-unreachable-on-run-path). ⛔ A reader must take this field
+   *  rather than infer the protocol from `promptVersion`: a version string is a different axis that
+   *  can move for reasons unrelated to the contract, and 「inferred from a string」 is how a plan gets
+   *  recorded under a contract it was not built for. It is optional so an adapter built before this
+   *  axis existed still type-checks — its absence MEANS `v4`, exactly as the options default does. */
+  readonly answerProtocol?: AnalyzerAnswerProtocol;
   readonly implementation: AnalyzerImplementation;
   /** What the shard answers are carried by. `replay` ⇔ recorded answers ⇒ zero model calls. */
   readonly transport: { mode: AnalyzerTransportMode; reason: string };
@@ -498,6 +510,13 @@ export interface AnalyzerAdapterFactory {
 }
 
 /**
+ * The closed set of ANSWER CONTRACTS a per-run generator may be asked to speak (two values, never a
+ * boolean: 「v4」 and 「compact」 are two DIFFERENT reply shapes with two different cache axes, and a
+ * boolean would make 「absent」 indistinguishable from 「v4」 at every seam that reads it).
+ */
+export type AnalyzerAnswerProtocol = "v4" | "compact";
+
+/**
  * WHAT THE RUNTIME KNOWS ABOUT THIS RUN'S PRODUCER, handed to a PER-RUN factory.
  *
  * A factory-built generator carries no caller of its own: the runtime supplies the configured role's
@@ -510,6 +529,20 @@ export interface AnalyzerAdapterFactory {
  */
 export interface AnalyzerFactoryRunOptions {
   modelIdentity?: string | null;
+  /**
+   * WHICH ANSWER CONTRACT this run's generator must speak (task
+   * gap-domain-history-compact-protocol-unreachable-on-run-path).
+   *
+   *   `"v4"`      (the ABSENT default) — the legacy contract every recorded artifact, replayed reply
+   *               and stored cache shard in this workspace was produced under.
+   *   `"compact"` — the v5 contract (frozen reference catalog + token selection).
+   *
+   * ⛔ An OPTIONAL axis, not a replacement: `undefined` must stay byte-for-byte the v4 behaviour,
+   * because the default's bytes are what the whole existing store replays under. The same axis is
+   * refused BY NAME when a run's PERSISTED protocol and the one requested at execute time disagree —
+   * ⛔ a compact decode over a v4-shaped plan is a lie, never a preference.
+   */
+  answerProtocol?: AnalyzerAnswerProtocol;
 }
 
 export function createAnalyzerAdapterRegistry(): AnalyzerAdapterRegistry {
