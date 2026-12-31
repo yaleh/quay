@@ -1,7 +1,7 @@
 ---
 id: gap-progress-path-independent-reference
 title: R2 独立隐藏参考：合法动作、阻塞事实及评分规则与候选隔离
-status: ready
+status: done
 labels:
   - gap
 parent: null
