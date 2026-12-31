@@ -166,3 +166,11 @@ FAIL — 1 uncovered citation(s)
 
 - L_D import-graph-check: files=876 edges=2930 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 retiredShimHits=0 gateLayerViolations=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` 在合并 develop 后的本 worktree 实测 ⇒ PASS / exit 0）
 - 本改动新增一个脚本、并在既有 domain-history 同层模块上改类型与选择函数，未新增/移动模块或跨层依赖边；上面是本轮实跑读数，不是转述。
+
+## Blocker
+
+**2026-12-31T16:40:38.802Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 109 sites > baseline 108 — fix the new one (process.exitCode), do NOT raise the baseline: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/stdout-pipe-exit-guard.test.mjs,plugin/test/stdout-pipe-exit-guard.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：bbe395bd-212a-4326-a9b3-a29e753e55cd
