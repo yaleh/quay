@@ -303,5 +303,59 @@
       "singleLabelTheme": { "key": "milestone", "labels": ["milestone"], "basis": { "kind": "label", "value": "milestone" } },
       "multiLabelTheme": { "key": "gap-defect-layout", "labels": ["gap", "defect", "layout"], "basis": { "kind": "label", "value": "gap-defect-layout" } }
     }
+  },
+  "duplicateHeadingWitness": {
+    "note": "A corpus that really repeats ONE heading THREE times in one body (task gap-domain-history-duplicate-heading-addressability). The shared corpus above has NO repeated heading, so without this witness an addressability repair could not be told from a resolver that still answers every token of a heading with its FIRST occurrence. ⛔ Synthetic on purpose: three DISTINCT excerpts under `## Needs-Human`, so each occurrence has its own hash and a citation can name exactly one of them.",
+    "taskId": "dup-heading-addressability",
+    "heading": "Needs-Human",
+    "occurrences": 3,
+    "tasks": [
+      {
+        "id": "dup-heading-addressability",
+        "title": "a body that repeats one heading three times",
+        "status": "ready",
+        "labels": ["gap", "domain-history"],
+        "dependsOn": [],
+        "goalAc": "AC-1104",
+        "body": "## Proposal\na body that really repeats one heading three times, so 「which occurrence」 cannot be answered by the heading alone.\n\n## Needs-Human\nthe first stop: the store cannot be read from here.\n\n## Plan\nthe body is frozen once and the spans are the identity.\n\n## Needs-Human\nthe second stop: an owner must choose which authority wins.\n\n## Acceptance Criteria\n- [ ] one frozen witness.\n\n## Needs-Human\nthe third stop: the release token was never minted.\n"
+      }
+    ]
+  },
+  "realDuplicateHeading": {
+    "note": "The REAL frozen corpus of Q8 round 7 (`rep-20261231T064200Z-3d03c9`) carries a task with TWO `## Needs-Human` sections. The catalog prints TWO tokens for them; before the repair only the FIRST re-derived and the second read `answer-ref-reassigned` — a false claim that the mapping had changed after the prompt was printed. `required:false` means a machine that does not hold this snapshot reports the arm NOT-EVALUATED instead of pretending it ran (硬规则 3b). ⛔ Nothing here is written: the snapshot is only READ.",
+    "required": false,
+    "snapshotFile": "/data/home/yale/work/quay/.quay/domain-history-evaluation/quay-cohort-2026-12-31T06-41-59-964Z/snapshot.json",
+    "snapshotId": "dh-snap:697fc0e93146c8b8fee8d1bdbc6a073fb094794a9cd0f8dd307544de28f6cd5a",
+    "inputHash": "4a99bfca56796983e0ae1805bad5c9e6c24c304c6825a8eb360a591355e1ee19",
+    "shardId": "task:units:u001-cc5d78e8cf07",
+    "catalogDigest": "4fc963aa211490d62871718b8766c0cbf2845de8d81fc99e786745bd3de2840a",
+    "promptSha256": "821406aab2d6b45ba25b26a63592606a22a1c6e1984e10bd6f1c93e56e55d12b",
+    "taskId": "gap-domain-history-real-project-evaluation",
+    "heading": "Needs-Human",
+    "occurrences": [
+      { "ref": "s688440-27", "start": 34510, "end": 34754, "excerptHash": "1f8ef5e0349c8430aab34d15f768a618f690ca0ce96ade63fbac33acaf4507b4" },
+      { "ref": "s688440-29", "start": 36433, "end": 39023, "excerptHash": "b41d411d0c430d93a9d9516ef873b924e5024d9bb759cced30a3dfe4aece429f" }
+    ]
+  },
+  "round7Refusal": {
+    "note": "The RETAINED refusal of Q8 round 7: the reply cites `s688440-29` (the SECOND `## Needs-Human` occurrence) and the shipping resolver refused it as `answer-ref-reassigned`. ⛔ Not regenerated, not edited, not a paid pass: the replay below decodes the ORIGINAL raw bytes with ZERO model calls and is labelled REPLAY wherever it is reported. `required:false` means a machine that does not hold the originals reports NOT-EVALUATED (硬规则 3b).",
+    "required": false,
+    "runId": "rep-20261231T064200Z-3d03c9",
+    "replyFile": "/data/home/yale/work/quay/.quay/reports/runs/rep-20261231T064200Z-3d03c9/analyzer-attempts/task_units_u001-cc5d78e8cf07--e2-a1.json",
+    "snapshotFile": "/data/home/yale/work/quay/.quay/domain-history-evaluation/quay-cohort-2026-12-31T06-41-59-964Z/snapshot.json",
+    "shardId": "task:units:u001-cc5d78e8cf07",
+    "inputHash": "4a99bfca56796983e0ae1805bad5c9e6c24c304c6825a8eb360a591355e1ee19",
+    "rawTextSha256": "23a6ef21b5e55368b7090e4640501f0e00e4de8172b08a5b7f20dfc8ef40943c",
+    "rawChars": 12172,
+    "catalogDigest": "4fc963aa211490d62871718b8766c0cbf2845de8d81fc99e786745bd3de2840a",
+    "promptSha256": "821406aab2d6b45ba25b26a63592606a22a1c6e1984e10bd6f1c93e56e55d12b",
+    "citedToken": "s688440-29",
+    "citedSpan": [36433, 39023],
+    "citedTaskIndex": 2,
+    "originalRefusal": {
+      "code": "answer-ref-reassigned",
+      "subject": "unit.tasks[2].development.evidence[3]",
+      "reason": "catalog token \"s688440-29\" no longer re-derives: the corpus section carries hash 1f8ef5e0349c… and span 34510..34754 — the mapping was changed after the prompt was printed"
+    }
   }
 }

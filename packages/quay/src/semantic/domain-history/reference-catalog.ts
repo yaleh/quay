@@ -148,6 +148,16 @@ function citableSections(task: CorpusTask): CorpusSection[] {
   return task.sections.filter((section) => typeof section.excerptHash === "string" && section.excerptHash !== "");
 }
 
+/** A section's frozen span, normalized exactly the way {@link CatalogSectionEntry} stores it. ONE
+ *  normalization, so 「the span the catalog bound」 and 「the span the corpus carries」 are compared
+ *  as the same shape instead of one of them silently being `undefined`. */
+function frozenSpanOf(section: CorpusSection): { start: number; end: number } {
+  return {
+    start: typeof section.start === "number" ? section.start : 0,
+    end: typeof section.end === "number" ? section.end : 0,
+  };
+}
+
 function sectionBinding(taskId: string, section: CorpusSection): Record<string, unknown> {
   return {
     kind: "section",
@@ -406,6 +416,17 @@ export function resolveReference(
  * skips: after the token resolves, the object it names must still be the object the corpus froze —
  * same task, same heading, same excerpt hash, same span. If it is not, the citation would point at
  * bytes that are not the ones the reply was asked about (`answer-ref-reassigned`).
+ *
+ * ── THE OCCURRENCE, NOT THE HEADING (task gap-domain-history-duplicate-heading-addressability) ──
+ * The frozen corpus really carries REPEATED headings — `gap-domain-history-real-project-evaluation`
+ * has two `## Needs-Human` sections. The catalog prints ONE TOKEN PER OCCURRENCE, each bound to its
+ * own span and excerpt hash, so 「which section does this token name」 must be answered by the
+ * binding the token CARRIES. A `find(candidate => candidate.heading === entry.heading)` returns the
+ * FIRST occurrence for every token of that heading, so the 2nd..Nth occurrence could never re-derive
+ * and were reported as `answer-ref-reassigned` — a false claim that the mapping changed after the
+ * prompt was printed (Q8 round 7, shard `task:units:u001-cc5d78e8cf07`, token `s688440-29`).
+ * ⛔ Nor is 「SOME section with that heading exists」 enough: the token is verified against the
+ * span AND the excerpt hash it was bound to, so a genuinely drifted occurrence still refuses.
  */
 export function verifySectionEntry(
   entry: CatalogSectionEntry,
@@ -420,22 +441,29 @@ export function verifySectionEntry(
       `catalog token ${JSON.stringify(entry.ref)} names task ${JSON.stringify(entry.taskId)}, which the corpus in hand does not carry`,
     );
   }
-  const section = task.sections.find((candidate) => candidate.heading === entry.heading);
-  if (section === undefined) {
+  const occurrences = task.sections.filter((candidate) => candidate.heading === entry.heading);
+  if (occurrences.length === 0) {
     return refuseAnalyzer(
       "answer-ref-reassigned",
       subject,
       `catalog token ${JSON.stringify(entry.ref)} names section ${JSON.stringify(entry.heading)} of ${JSON.stringify(entry.taskId)}, but that heading is not in the corpus in hand`,
     );
   }
-  const sameHash = section.excerptHash === entry.excerptHash;
-  const sameSpan = (typeof section.start === "number" ? section.start : 0) === entry.start
-    && (typeof section.end === "number" ? section.end : 0) === entry.end;
-  if (!sameHash || !sameSpan) {
+  const section = occurrences.find((candidate) => {
+    const span = frozenSpanOf(candidate);
+    return span.start === entry.start && span.end === entry.end && candidate.excerptHash === entry.excerptHash;
+  });
+  if (section === undefined) {
+    const carry = occurrences
+      .map((candidate) => {
+        const span = frozenSpanOf(candidate);
+        return `${span.start}..${span.end}/${String(candidate.excerptHash).slice(0, 12)}…`;
+      })
+      .join(", ");
     return refuseAnalyzer(
       "answer-ref-reassigned",
       subject,
-      `catalog token ${JSON.stringify(entry.ref)} no longer re-derives: the corpus section carries ${sameHash ? "the same hash" : `hash ${String(section.excerptHash).slice(0, 12)}…`} and ${sameSpan ? "the same span" : `span ${String(section.start)}..${String(section.end)}`} — the mapping was changed after the prompt was printed`,
+      `catalog token ${JSON.stringify(entry.ref)} no longer re-derives: the corpus carries ${occurrences.length} occurrence(s) of ${JSON.stringify(entry.heading)} (${carry}) and none is the bound span ${entry.start}..${entry.end}/hash ${String(entry.excerptHash).slice(0, 12)}… — the mapping was changed after the prompt was printed`,
     );
   }
   return { ok: true, value: { task, section } };
