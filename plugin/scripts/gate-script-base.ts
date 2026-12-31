@@ -1184,19 +1184,28 @@ export function requireArg(value: any, name: string): void {
 }
 
 // ── makeCliFail ─────────────────────────────────────────────────────────────────────────────────────
-// Build the per-script `fail` closure shared by the record-writer CLIs (per-task-suite-record.ts and
-// pre-verified-round-record.ts used to carry byte-identical copies; .quay/routine-findings.jsonl
-// finding `fail-helper`, routine `semantic-dedup-scan`). It is NOT `emitFail` — that is the verdict
-// emitter (exit 1, `{status, ok, message}`); this is the usage/environment-error reporter:
+// Build the per-script `fail` reporter shared by the CLI scripts. It is NOT `emitFail` — that is the
+// verdict emitter (exit 1, `{status, ok, message}`); this is the usage/environment-error reporter:
 //   · --json mode   prints `{ ok: false, error: msg }` to stdout;
 //   · human mode    prints `<prefix>: <msg>` to stderr;
-//   · returns 2     (the caller owns whether to exit, same as the pre-extraction closure did).
-// `prefix` is the only per-script variation (the log prefix); `asJson` is captured once at call time.
-export function makeCliFail(prefix: string, asJson: boolean): (msg: string) => number {
+//   · returns `exitCode` (default 2) — the caller owns whether to exit, same as the pre-extraction
+//     closures did; a script whose local `fail(): never` must keep narrowing writes
+//     `process.exit(cliFail(msg))`.
+// `prefix` and `exitCode` are the only per-script variation; `asJson` is captured once at call time.
+//
+// Callers, wave 1 (.quay/routine-findings.jsonl finding `fail-helper`): per-task-suite-record.ts and
+// pre-verified-round-record.ts — they `return fail(...)` and never exit, so the default 2 is their
+// return value.
+// Callers, wave 2 (finding `fail-stderr-exit-x3`): archguard-runner.ts (`fail` fails closed with 1,
+// `usage` reports with 2), obligation-ledger.ts (2), resolve-quay-cli.ts (per call: 64) — each used to
+// carry its own `<prefix>: ${msg}` write + `process.exit(code)` closure.
+// plugin/test/gate-script-base.test.mjs ratchets that shape to zero, so a NEW copy reds the suite
+// instead of quietly re-growing the family.
+export function makeCliFail(prefix: string, asJson: boolean, exitCode: number = 2): (msg: string) => number {
   return (msg: string) => {
     if (asJson) console.log(JSON.stringify({ ok: false, error: msg }));
     else console.error(`${prefix}: ${msg}`);
-    return 2;
+    return exitCode;
   };
 }
 
