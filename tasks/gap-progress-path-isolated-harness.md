@@ -1,7 +1,7 @@
 ---
 id: gap-progress-path-isolated-harness
 title: R4 隔离回放与反事实工装：输入截断、权限边界和副作用隔离可验证
-status: todo
+status: ready
 labels:
   - gap
 parent: null
