@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-bounded-view-claims
 title: 'domain-history: 不得从有界视角下"语料里没有"或精确计数的断言'
-status: needs-human
+status: ready
 labels:
   - gap
   - defect

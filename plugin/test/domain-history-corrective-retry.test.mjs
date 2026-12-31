@@ -23,9 +23,14 @@
 //                          classification — the Q8 attempt that cost 159,288 tokens this way).
 //  4b ARM FORM           a malformed reply IS still re-asked byte-identically (its re-emission can
 //                          genuinely differ) — the negative control that the change did not widen.
+//  4b3 ARM SHAPE-INVALID a FIELD of the right type but the WRONG SHAPE (prose where the contract
+//                          declares an array of citations) is REPAIRED with the reference note —
+//                          witness for task gap-domain-history-form-refusals-get-the-repair-note:
+//                          a naked blind re-ask of this defect reproduced wesep's `u009` byte for
+//                          byte (28,542 tokens, twice, both refused `answer-shape-invalid`).
 //  4c ARM FIDELITY       a `answer-relation-drift` refusal is REPAIRED: attempt 2 carries the
 //                          fidelity note, copies the unit's own printed relation, and publishes.
-//  5 TABLE                 the refusal families are ONE table: exactly eight codes are repairable,
+//  5 TABLE                 the refusal families are ONE table: exactly nine codes are repairable,
 //                          every enumerated factual code is not, each repairable code has an
 //                          EXPLICIT note kind, and an UNLISTED code is neither (fail-closed).
 //  6 NOTE-BOUNDED          the note is deterministic for one (refusal, catalog), carries no frozen
@@ -650,9 +655,9 @@ test("4c ARM FIDELITY: a drifted relation is repaired — attempt 2 copies the u
   assert.equal(result.run.phase, "succeeded", `the repaired run did not publish: ${result.error ?? ""}`);
 });
 
-// ══ 5. THE TABLE: EXACTLY TEN REPAIRABLE CODES, EACH WITH ITS OWN NOTE KIND, ELSE FAIL CLOSED ══
+// ══ 5. THE TABLE: EXACTLY NINE REPAIRABLE CODES, EACH WITH ITS OWN NOTE KIND, ELSE FAIL CLOSED ══
 
-test("5 the refusal families are ONE table: ten repairable codes, each with a note kind", () => {
+test("5 the refusal families are ONE table: nine repairable codes, each with a note kind", () => {
   const expected = [
     "answer-unknown-ref",
     "answer-foreign-ref",
@@ -666,9 +671,6 @@ test("5 the refusal families are ONE table: ten repairable codes, each with a no
     "answer-shape-invalid",
     "answer-relation-drift",
     "answer-omitted-relation",
-    // INTERNAL CONSISTENCY of the reply itself (the v10 probe refused on it): the code compares a
-    // theme's labels against that theme's own members, so the correction needs no corpus fact.
-    "answer-theme-basis-mismatch",
   ].sort();
   assert.deepEqual([...RR.REPAIRABLE_REFUSAL_CODES].sort(), expected, "the repairable family moved");
   assert.equal(Object.keys(RR.REFUSAL_REPAIR_TABLE).length, expected.length + RR.NON_REPAIRABLE_REFUSAL_CODES.length);
@@ -683,8 +685,7 @@ test("5 the refusal families are ONE table: ten repairable codes, each with a no
   for (const code of ["answer-relation-drift", "answer-omitted-relation"]) {
     assert.equal(RR.repairNoteKind(code), "fidelity", `${code} must take the fidelity note`);
   }
-  assert.equal(RR.repairNoteKind("answer-theme-basis-mismatch"), "internal", "a self-inconsistency must take the INTERNAL note");
-  for (const code of expected.filter((entry) => !["answer-relation-drift", "answer-omitted-relation", "answer-theme-basis-mismatch"].includes(entry))) {
+  for (const code of expected.filter((entry) => !["answer-relation-drift", "answer-omitted-relation"].includes(entry))) {
     assert.equal(RR.repairNoteKind(code), "reference", `${code} must take the reference note`);
   }
   // THE SECOND, INDEPENDENT DECISION: a blind re-ask is worth its cost only for a FORM defect.

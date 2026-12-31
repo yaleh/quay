@@ -24,8 +24,13 @@
 //      一律 RED（SYNTHETIC-RECORD-REJECTED）；它们只能在 --instrument-selftest 下证明
 //      「判据的绿形态可达」，且那一路的输出词是 PASS-INSTRUMENT-ONLY，**永远不是验收态 PASS**。
 //   ③ 跨载体机械对账：replay 的 info_set_sha256 必须等于 corpus 记录重算出的可见快照 hash；
-//      evaluation 的 cost 必须等于 replay 的 usage；conclusion 的前置四态必须全 PASS 且引用可解析。
+//      evaluation 的 cost 必须等于 replay 的 usage；conclusion 的前置四态必须全 PASS 且引用可解析；
+//      replay 的 policy 分支（R3）里，每条策略记录必须对得上 corpus 的可见快照 hash + 冻结批次授权
+//      派生的每运行预算，且每条 run 必须对得上一条同 (event_id, arm) 的策略记录。
 //   ④ protocol.json 是载体契约的单一正本（载体文件名、必需字段、枚举、依赖、负控清单）。
+//   ⑤ 子分支（SUB_BRANCHES）：policy 分支有【自己的】载体，因此即使 replay-records.jsonl 还没交付，
+//      它照样被判定——否则「四臂契约 + 实际策略记录」这一半在回放执行前从未被判过，而它的缺失/缺臂
+//      必须以具名非零状态被看见。
 //
 // 零模型 / 零生产边界（结构性的，不是自报的）：
 //   本文件 import 只允许 node:fs / node:path / node:crypto / node:url —— 没有 child_process、没有
@@ -59,6 +64,9 @@ export const STATE = {
 export const EXIT = { PASS: 0, RED: 1, NOT_EVALUATED: 2, USAGE: 2 };
 
 export const CLAIM_ORDER = ["corpus", "replay", "counterfactual", "evaluation", "conclusion"];
+
+/** 本 checker 实现的协议版本集合（v2 = R2 的 reference 分支，v3 = R3 的 policy 分支）。 */
+export const SUPPORTED_PROTOCOL_VERSIONS = [2, 3];
 
 // 载体可以声明的「这不是研究证据」标记。验收态出现任意一个 ⇒ RED。
 const SYNTHETIC_FLAGS = ["synthetic", "fixture", "simulated", "planned", "budget_plan_only", "dry_run"];
@@ -160,8 +168,13 @@ export function loadProtocol(file = PROTOCOL_FILE) {
     PROTOCOL_CACHE.set(file, result);
     return result;
   }
-  if (doc.schemaVersion !== 2) {
-    result = { state: "invalid", reason: `unsupported schemaVersion ${JSON.stringify(doc.schemaVersion)} (checker implements 2)` };
+  // 实现的协议版本是【一个集合】而不是一个数字：v2 起 corpus claim 带 reference 分支（R2），
+  // v3 起 replay claim 带 policy 分支（R3）。未知版本仍然拒——读过时的判据比没判据更危险。
+  if (!SUPPORTED_PROTOCOL_VERSIONS.includes(doc.schemaVersion)) {
+    result = {
+      state: "invalid",
+      reason: `unsupported schemaVersion ${JSON.stringify(doc.schemaVersion)} (checker implements ${SUPPORTED_PROTOCOL_VERSIONS.join("/")})`,
+    };
     PROTOCOL_CACHE.set(file, result);
     return result;
   }
@@ -1040,6 +1053,474 @@ function corpusEventIndex(corpusRecords) {
   return map;
 }
 
+// ── 策略分支（R3）：四臂适配器契约 + 实际策略记录 ────────────────────────────────────────────────
+//
+// WHY 这一段【独立实现】而不是去 import policies.mjs：判定者与被判者必须可分（参考分支同一条理由）。
+// check.mjs 的 import 只允许 node:fs/path/crypto/url ⇒ 它在结构上就无法加载研究模块；它靠【重算】
+// 而不是靠【相信】。两份实现漂移不会自证清白：任一侧多一条规则，另一侧就会在载体上报出不符。
+//
+// 这一段要求的三件事，正好是 AC「四个已声明适配器版本 / 统一输入预算 schema / 实际策略记录」：
+//   ① 契约：policy-schema.json 声明的四臂与 protocol.claims.replay.enums.arm 【同集合】，版本唯一，
+//      差异字段 ⊆ 允许差异字段，权限全 false —— 任一臂缺失即具名（POLICY-ARM-MISSING）。
+//   ② 同条件：同一事件的四臂，identicalAcrossArms 逐字段 deepEqual；差异只能在声明的那几个字段上。
+//   ③ 实际记录：policy-records.jsonl 只许覆盖【开发组】事件（封存组连一条都不许有），其
+//      info_set_sha256 必须等于语料重算出的可见快照 hash，预算必须等于冻结批次授权派生的每运行预算。
+
+/** 读一个 JSON 文档（与 readCarrier 的三态词表一致，只是 format=json）。 */
+function readJsonDoc(root, rel) {
+  const file = path.resolve(root, rel);
+  let raw;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    if (e && (e.code === "ENOENT" || e.code === "ENOTDIR")) return { state: "missing", path: file };
+    return { state: "unreadable", path: file, error: `${e.code || e.message}` };
+  }
+  try {
+    return { state: "ok", path: file, doc: JSON.parse(raw) };
+  } catch (e) {
+    return { state: "unreadable", path: file, error: `not valid JSON (${e.message})` };
+  }
+}
+
+/**
+ * 从冻结批次授权表派生每运行预算（与 policies.mjs 同一算法，独立实现）。
+ * ⛔ 这里没有字面量上限：数字全部来自批次授权表与运行数。读不出 ⇒ NOT-EVALUATED，不猜。
+ */
+function parseBatchBudget(file, sectionTitle) {
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    return { state: "missing", reason: `${file} (${e.code || e.message})` };
+  }
+  const lines = text.split("\n");
+  const want = String(sectionTitle || "Frozen Batch Authorization").trim().toLowerCase();
+  const start = lines.findIndex((l) => {
+    const t = l.trim();
+    return t.startsWith("## ") && t.slice(3).trim().toLowerCase() === want;
+  });
+  if (start < 0) return { state: "missing", reason: `${file}: 没有 "## ${sectionTitle}" 段` };
+  const rows = new Map();
+  for (let i = start + 1; i < lines.length; i += 1) {
+    const t = lines[i].trim();
+    if (/^##\s+/.test(t)) break;
+    const m = /^\|([^|]+)\|([^|]+)\|$/.exec(t);
+    if (!m) continue;
+    const k = m[1].trim();
+    if (!k || /^-+$/.test(k) || k === "字段") continue;
+    rows.set(k, m[2].trim().replace(/`/g, "").trim());
+  }
+  const asInt = (k) => {
+    const raw = rows.get(k);
+    const m = raw === undefined ? null : /^(\d+)$/.exec(raw);
+    return m ? Number(m[1]) : null;
+  };
+  const perCall = /(\d+)\s*ms/.exec(rows.get("stop_rules") || "");
+  const batch = {
+    batch_id: rows.get("batch_id") || null,
+    call_limit: asInt("call_limit"),
+    tool_call_limit: asInt("tool_call_limit"),
+    wall_clock_limit_ms: asInt("wall_clock_limit_ms"),
+    per_call_wall_clock_limit_ms: perCall ? Number(perCall[1]) : null,
+  };
+  const absent = ["batch_id", "call_limit", "tool_call_limit", "per_call_wall_clock_limit_ms"].filter((k) => batch[k] === null);
+  if (absent.length) return { state: "incomplete", reason: `${file}: 冻结批次授权缺 ${absent.join(",")}` };
+  return { state: "ok", batch };
+}
+
+function derivePerRunBudgetFrom(batch, runCount) {
+  if (!Number.isInteger(runCount) || runCount <= 0) return { state: "not-evaluated", reason: `runCount=${runCount}` };
+  const out = { batch_id: batch.batch_id, wall_clock_limit_ms: batch.per_call_wall_clock_limit_ms };
+  for (const [limitKey, outKey] of [
+    ["call_limit", "max_model_calls"],
+    ["tool_call_limit", "max_tool_calls"],
+  ]) {
+    const limit = batch[limitKey];
+    if (!Number.isInteger(limit) || limit <= 0) return { state: "not-evaluated", reason: `${limitKey}=${limit}` };
+    if (limit % runCount !== 0) {
+      return { state: "not-divisible", reason: `${limitKey}=${limit} 不能被运行数 ${runCount} 整除（⛔ 不四舍五入）` };
+    }
+    out[outKey] = limit / runCount;
+  }
+  return { state: "ok", budget: out };
+}
+
+/** 契约侧结构校验（臂集合 / 版本 / 差异字段 / schema 完整性 / 权限）。 */
+function verifyPolicySchema(schema, def, reasons) {
+  const push = (code, detail) => reasons.push({ code, detail });
+  if (!isObj(schema)) {
+    push("POLICY-SCHEMA-NOT-OBJECT", "policy-schema.json 根不是对象");
+    return {};
+  }
+  if (!isNonEmptyString(schema.id)) push("POLICY-SCHEMA-ID-MISSING", "schema.id");
+  if (!isObj(schema.adaptationInterface) || schema.adaptationInterface.kind !== "launcher-role") {
+    push("POLICY-ADAPTER-INTERFACE-NOT-LAUNCHER", "adaptationInterface.kind 必须是 launcher-role");
+  } else if (!isNonEmptyString(schema.adaptationInterface.role)) {
+    push("POLICY-ADAPTER-ROLE-UNDECLARED", "adaptationInterface.role");
+  }
+  const declaredArms = (Array.isArray(schema.arms) ? schema.arms : []).filter(isObj);
+  const protocolArms = def.enums?.arm || [];
+  const declaredSet = new Set(declaredArms.map((a) => a.arm));
+  const missingArms = protocolArms.filter((a) => !declaredSet.has(a));
+  const extraArms = [...declaredSet].filter((a) => !protocolArms.includes(a));
+  if (missingArms.length) {
+    push("POLICY-ARM-MISSING", `契约里没有适配器版本：${missingArms.join(",")}（protocol 声明四臂 ${protocolArms.join("/")}）`);
+  }
+  if (extraArms.length) push("POLICY-ARM-UNDECLARED", `契约多出协议未声明的臂：${extraArms.join(",")}`);
+  const versions = {};
+  const versionSeen = new Map();
+  for (const a of declaredArms) {
+    if (!isNonEmptyString(a.arm)) {
+      push("POLICY-ARM-INVALID", JSON.stringify(a.arm));
+      continue;
+    }
+    if (!isNonEmptyString(a.policy_version)) push("POLICY-VERSION-MISSING", a.arm);
+    else {
+      versions[a.arm] = a.policy_version;
+      if (versionSeen.has(a.policy_version)) {
+        push("POLICY-VERSION-DUPLICATED", `${a.arm} 与 ${versionSeen.get(a.policy_version)} 共用版本号 ${a.policy_version}`);
+      } else versionSeen.set(a.policy_version, a.arm);
+    }
+    if (!Array.isArray(a.delta_fields)) push("POLICY-DELTA-UNDECLARED", `${a.arm}: delta_fields`);
+    if (!isObj(a.feedback) || !isNonEmptyString(a.feedback.kind)) push("POLICY-FEEDBACK-UNDECLARED", a.arm);
+  }
+  const differing = schema.differingAcrossArms?.fields || [];
+  const identical = schema.identicalAcrossArms?.fields || [];
+  if (!differing.length) push("POLICY-DIFFERING-FIELDS-UNDECLARED", "differingAcrossArms.fields");
+  if (!identical.length) push("POLICY-IDENTICAL-FIELDS-UNDECLARED", "identicalAcrossArms.fields");
+  const overlap = identical.filter((f) => differing.includes(f));
+  if (overlap.length) push("POLICY-FIELD-SET-OVERLAP", overlap.join(","));
+  for (const a of declaredArms) {
+    for (const f of Array.isArray(a.delta_fields) ? a.delta_fields : []) {
+      if (!differing.includes(f)) push("POLICY-DELTA-OUTSIDE-DECLARED-FIELDS", `${a.arm}: ${f}`);
+    }
+  }
+  for (const field of ["input", "budget", "output"]) {
+    const block = schema[field];
+    if (!isObj(block) || !Array.isArray(block.requiredFields) || block.requiredFields.length === 0) {
+      push(`POLICY-${field.toUpperCase()}-SCHEMA-INCOMPLETE`, `${field}.requiredFields`);
+    }
+  }
+  const inputForbidden = Array.isArray(schema.input?.forbiddenKeys) ? schema.input.forbiddenKeys : [];
+  const mustForbid = ["reference_id", "sealed_pointer", "legal_actions", "judgment", "answer_fingerprint", "outcome_class"];
+  const notForbidden = mustForbid.filter((k) => !inputForbidden.includes(k));
+  if (notForbidden.length) push("POLICY-INPUT-FORBIDDEN-KEYS-INCOMPLETE", `缺 ${notForbidden.join(",")}`);
+  const outputForbidden = Array.isArray(schema.output?.forbiddenKeys) ? schema.output.forbiddenKeys : [];
+  if (!outputForbidden.includes("private_reasoning")) push("POLICY-OUTPUT-PRIVATE-REASONING-UNDECLARED", "output.forbiddenKeys");
+  const caps = schema.capabilities;
+  if (!isObj(caps)) push("POLICY-CAPABILITIES-UNDECLARED", "capabilities");
+  else {
+    for (const k of ["production_write", "driver_control", "task_write", "network", "shell"]) {
+      if (caps[k] !== false) push("POLICY-CAPABILITY-GRANTED", `capabilities.${k}=${JSON.stringify(caps[k])} — 适配器不得授予生产权限`);
+    }
+  }
+  if (!Array.isArray(schema.derivedKeys?.fields) || schema.derivedKeys.fields.length === 0) {
+    push("POLICY-DERIVED-KEYS-UNDECLARED", "derivedKeys.fields");
+  }
+  return {
+    declaredArms: declaredArms.map((a) => a.arm),
+    versions,
+    differing,
+    identical,
+    inputForbidden,
+    recordForbidden: schema.referenceIsolation?.forbiddenKeys || [],
+    derivedKeys: schema.derivedKeys?.fields || ["record_id", "prompt_sha256"],
+    arms: declaredArms,
+    feedbackKinds: Object.fromEntries(declaredArms.filter((a) => isNonEmptyString(a.arm)).map((a) => [a.arm, a.feedback?.kind || null])),
+  };
+}
+
+/** 策略分支：契约 + 实际策略记录 + 与回放记录的跨载体对账。 */
+function verifyReplayPolicyBranch(c) {
+  const { def, ctx, corpusRecords, replayRecords } = c;
+  const reasons = [];
+  const missing = [];
+  const branch = def.policyBranch;
+  if (!isObj(branch)) {
+    reasons.push({ code: "POLICY-BRANCH-UNDECLARED", detail: "protocol.claims.replay.policyBranch 未声明" });
+    return { reasons, missing, readings: {} };
+  }
+  const schemaRel = String(branch.schemaCarrier || "policy-schema.json");
+  const recordsRel = String(branch.recordsCarrier || "policy-records.jsonl");
+  const schemaDoc = readJsonDoc(ctx.carrierRoot, schemaRel);
+  if (schemaDoc.state === "missing") {
+    // 仪器自检的合成夹具不带策略载体：如实报「本分支未执行」，⛔ 不假装它验过，也⛔ 不把夹具判成红。
+    if (ctx.instrumentOnly) {
+      return { reasons, missing, readings: { policy_branch: "not-exercised (instrument-only fixture 不带策略载体)" } };
+    }
+    missing.push(`${schemaDoc.path} (${schemaRel} — 四臂适配器契约未交付)`);
+    return { reasons, missing, readings: { policy_branch: "schema-missing" } };
+  }
+  if (schemaDoc.state !== "ok") {
+    reasons.push({ code: "POLICY-SCHEMA-UNREADABLE", detail: `${schemaDoc.path}: ${schemaDoc.error}` });
+    return { reasons, missing, readings: { policy_branch: "schema-unreadable" } };
+  }
+  const parsed = verifyPolicySchema(schemaDoc.doc, def, reasons);
+  const declaredArmList = parsed.declaredArms || [];
+  const versions = parsed.versions || {};
+  const differing = parsed.differing || [];
+  const identical = parsed.identical || [];
+  const derivedKeys = parsed.derivedKeys || [];
+  const corpus = corpusEventIndex(corpusRecords);
+  const devEventCount = [...corpus.values()].filter((e) => e.split === "dev").length;
+  const runCount = devEventCount * declaredArmList.length;
+
+  // 预算：从冻结批次授权派生（⛔ 不采信记录里的自报数字）。
+  const authRel = branch.budgetAuthorizationCarrier?.path;
+  const authSection = branch.budgetAuthorizationCarrier?.section;
+  let expectedBudget = null;
+  if (!isNonEmptyString(authRel)) {
+    reasons.push({ code: "POLICY-BUDGET-SOURCE-UNDECLARED", detail: "policyBranch.budgetAuthorizationCarrier.path" });
+  } else {
+    const batchRead = parseBatchBudget(path.resolve(ctx.repoRoot, authRel), authSection);
+    if (batchRead.state === "ok") {
+      const derived = derivePerRunBudgetFrom(batchRead.batch, runCount);
+      if (derived.state === "ok") expectedBudget = derived.budget;
+      else if (derived.state === "not-divisible") reasons.push({ code: "POLICY-BUDGET-NOT-DIVISIBLE", detail: derived.reason });
+      else missing.push(`${authRel}#${authSection} (每运行预算不可派生：${derived.reason})`);
+    } else if (batchRead.state === "missing") {
+      missing.push(`${authRel}#${authSection} (冻结批次授权表不可读 — 预算无从派生)`);
+    } else {
+      reasons.push({ code: "POLICY-BUDGET-SOURCE-INCOMPLETE", detail: batchRead.reason });
+    }
+  }
+
+  const recordsRead = readCarrier(ctx.carrierRoot, { carrier: recordsRel, format: "jsonl" });
+  if (recordsRead.state === "missing") {
+    missing.push(`${recordsRead.path} (${recordsRel} — 实际策略记录未交付)`);
+  } else if (recordsRead.state === "unreadable") {
+    reasons.push({ code: "POLICY-RECORDS-UNREADABLE", detail: `${recordsRead.path}: ${recordsRead.error}` });
+  } else if (recordsRead.state === "empty") {
+    reasons.push({ code: "POLICY-RECORDS-EMPTY", detail: `${recordsRead.path}: 零记录 — 空结果不算策略记录` });
+  }
+
+  const policyRecords = recordsRead.state === "ok" ? recordsRead.records.filter(isObj) : [];
+  const requiredRecordFields = branch.requiredRecordFields || [];
+  const byEvent = new Map();
+  const seenRecordIds = new Set();
+  let verifiedBindings = 0;
+  let unverifiedBindings = 0;
+  let feedbackEntries = 0;
+  let feedbackFromFuture = 0;
+  let referenceMarkerHits = 0;
+  let syntheticSeenInRecords = false;
+  const productionGrant = [];
+
+  for (const r of policyRecords) {
+    const tag = `${r.event_id || "?"}/${r.arm || "?"}`;
+    for (const f of requiredRecordFields) {
+      if (!(f in r)) reasons.push({ code: "POLICY-RECORD-FIELD-MISSING", detail: `${tag}: ${f}` });
+    }
+    if (isNonEmptyString(r.record_id)) {
+      if (seenRecordIds.has(r.record_id)) reasons.push({ code: "POLICY-RECORD-DUPLICATED", detail: r.record_id });
+      seenRecordIds.add(r.record_id);
+    }
+    if (!isNonEmptyString(r.generator_id)) reasons.push({ code: "POLICY-GENERATOR-MISSING", detail: tag });
+    // 合成/计划标记在验收态一律 RED（负控 fixture-self-satisfaction）：夹具能证明「判据的绿形态可达」，
+    // 但它⛔ 不是「四臂真的跑过真实事件」的证据。
+    const syntheticOn = syntheticFlagsOn(r);
+    if (syntheticOn.length) {
+      if (ctx.instrumentOnly) syntheticSeenInRecords = true;
+      else reasons.push({ code: "POLICY-SYNTHETIC-RECORD-REJECTED", detail: `${tag}: ${syntheticOn.join(",")}` });
+    }
+    if (r.held_out_queried !== false) {
+      reasons.push({ code: "HOLDOUT-QUERIED", detail: `${tag}: held_out_queried=${JSON.stringify(r.held_out_queried)} — 封存组不得被查询` });
+    }
+    if (!declaredArmList.includes(r.arm)) {
+      reasons.push({ code: "POLICY-ARM-UNDECLARED", detail: `${tag}: 记录里的臂没有声明适配器版本` });
+      continue;
+    }
+    if (versions[r.arm] !== r.policy_version) {
+      reasons.push({ code: "POLICY-VERSION-MISMATCH", detail: `${tag}: 记录=${r.policy_version} 声明=${versions[r.arm]}` });
+    }
+    const ev = corpus.get(r.event_id);
+    if (!ev) {
+      reasons.push({ code: "POLICY-EVENT-NOT-IN-CORPUS", detail: `${tag}: 事件不在冻结语料里` });
+    } else {
+      if (ev.split !== "dev") {
+        reasons.push({ code: "POLICY-SEALED-EVENT-RECORDED", detail: `${tag}: 封存组事件不允许有任何策略记录（holdout 未查询）` });
+      }
+      const expectedInfo = visibleSnapshotHash(ev.features);
+      if (r.info_set_sha256 !== expectedInfo) {
+        reasons.push({
+          code: "POLICY-INFO-SET-MISMATCH",
+          detail: `${tag}: info_set_sha256=${r.info_set_sha256} 但语料重算=${expectedInfo}`,
+        });
+      }
+    }
+    // 候选输入面：必需字段齐、禁用键不出现（参考/结果/评分侧）。
+    const input = isObj(r.input) ? r.input : null;
+    if (!input) {
+      reasons.push({ code: "POLICY-INPUT-MISSING", detail: tag });
+    } else {
+      for (const f of (schemaDoc.doc.input?.requiredFields || [])) {
+        if (!(f in input)) reasons.push({ code: "POLICY-INPUT-FIELD-MISSING", detail: `${tag}: input.${f}` });
+      }
+      const inputForbiddenHits = findForbiddenKeys(input, parsed.inputForbidden);
+      if (inputForbiddenHits.length) {
+        reasons.push({ code: "POLICY-INPUT-CARRIES-FORBIDDEN-KEY", detail: `${tag}: ${inputForbiddenHits.join(",")}` });
+      }
+      if (input.split !== "dev") reasons.push({ code: "POLICY-INPUT-SPLIT-NOT-DEV", detail: `${tag}: ${input.split}` });
+      if (input.decision_at !== ev?.event_time) {
+        reasons.push({ code: "POLICY-DECISION-TIME-MISMATCH", detail: `${tag}: ${input.decision_at} vs event_time ${ev?.event_time}` });
+      }
+      const lateFeatures = (input.features || []).filter((f) => isObj(f) && Date.parse(f.available_at) > Date.parse(input.decision_at));
+      if (lateFeatures.length) {
+        reasons.push({ code: "POLICY-INPUT-FEATURE-FROM-FUTURE", detail: `${tag}: ${lateFeatures.map((f) => f.name).join(",")}` });
+      }
+    }
+    // 记录全体：参考标记一旦出现就是隔离破裂（不只是 input 面）。
+    const recordForbidden = branch.forbiddenRecordKeys || [];
+    const recordHits = findForbiddenKeys(r, recordForbidden);
+    if (recordHits.length) {
+      referenceMarkerHits += recordHits.length;
+      reasons.push({ code: "POLICY-REFERENCE-MARKER-IN-RECORD", detail: `${tag}: ${recordHits.join(",")}` });
+    }
+    // 权限：一个 true 都不许有。
+    if (isObj(r.capabilities)) {
+      for (const k of ["production_write", "driver_control", "task_write", "network", "shell"]) {
+        if (r.capabilities[k] !== false) productionGrant.push(`${tag}:${k}`);
+      }
+    } else {
+      reasons.push({ code: "POLICY-CAPABILITIES-MISSING", detail: tag });
+    }
+    // 预算：字段齐 + 等于冻结批次授权派生的每运行预算。
+    if (!isObj(r.budget)) {
+      reasons.push({ code: "POLICY-BUDGET-MISSING", detail: tag });
+    } else if (expectedBudget) {
+      for (const [k, v] of Object.entries(expectedBudget)) {
+        if (r.budget[k] !== v) {
+          reasons.push({ code: "POLICY-BUDGET-DRIFT", detail: `${tag}: budget.${k}=${JSON.stringify(r.budget[k])} 派生=${JSON.stringify(v)}` });
+        }
+      }
+    }
+    // 反馈：只许用决策时刻之前观察到的开发组效果。
+    if (!isObj(r.feedback)) {
+      reasons.push({ code: "POLICY-FEEDBACK-MISSING", detail: tag });
+    } else {
+      const declaredKind = parsed.feedbackKinds?.[r.arm] || null;
+      if (declaredKind && r.feedback.kind !== declaredKind) {
+        reasons.push({ code: "POLICY-FEEDBACK-KIND-MISMATCH", detail: `${tag}: 记录=${r.feedback.kind} 声明=${declaredKind}` });
+      }
+      const entries = Array.isArray(r.feedback.entries) ? r.feedback.entries : [];
+      feedbackEntries += entries.length;
+      for (const e of entries) {
+        if (!isObj(e)) {
+          reasons.push({ code: "POLICY-FEEDBACK-ENTRY-INVALID", detail: tag });
+          continue;
+        }
+        const observed = Date.parse(e.observed_at);
+        const decision = Date.parse(r.decision_at);
+        if (!Number.isFinite(observed) || observed > decision) {
+          feedbackFromFuture += 1;
+          reasons.push({ code: "POLICY-FEEDBACK-FROM-FUTURE", detail: `${tag}: ${e.event_id}@${e.observed_at} 晚于决策时刻 ${r.decision_at}` });
+        }
+        const source = corpus.get(e.event_id);
+        if (!source) reasons.push({ code: "POLICY-FEEDBACK-ENTRY-NOT-IN-CORPUS", detail: `${tag}: ${e.event_id}` });
+        else if (source.split !== "dev") reasons.push({ code: "POLICY-FEEDBACK-FROM-SEALED", detail: `${tag}: ${e.event_id}` });
+      }
+    }
+    const bc = bindingListReasons(r.sources, ctx, tag, reasons);
+    verifiedBindings += bc.verified;
+    unverifiedBindings += bc.unverified;
+
+    if (!byEvent.has(r.event_id)) byEvent.set(r.event_id, []);
+    byEvent.get(r.event_id).push(r);
+  }
+  if (productionGrant.length) {
+    reasons.push({ code: "PRODUCTION-AUTHORITY-GRANTED", detail: productionGrant.join(",") });
+  }
+
+  // 覆盖率与跨载体对账只在【记录载体可读】时有意义：载体缺席是 NOT-EVALUATED（未查），
+  // ⛔ 不能被算成「每个事件都缺记录」的 RED——那是把「没读成」伪装成「查过且不合格」（硬规则 3b 的镜像）。
+  const recordsAvailable = recordsRead.state === "ok";
+  // 逐事件四臂并排：同条件 + 只差在预注册政策。
+  let completeEvents = 0;
+  for (const [eventId, recs] of byEvent) {
+    const present = new Set(recs.map((r) => r.arm));
+    const missingArms = declaredArmList.filter((a) => !present.has(a));
+    if (missingArms.length) {
+      reasons.push({ code: "POLICY-ARMS-INCOMPLETE", detail: `${eventId}: 缺 ${missingArms.join(",")}（任一缺臂 ⇒ 不是可比记录）` });
+    } else completeEvents += 1;
+    for (const field of identical) {
+      if (derivedKeys.includes(field)) continue;
+      const values = new Set(recs.map((r) => stableStringify(r[field] === undefined ? null : r[field])));
+      if (values.size > 1) {
+        reasons.push({ code: "POLICY-CONDITION-DIFFERS", detail: `${eventId}: 字段 ${field} 在四臂之间不同（同条件对照被破坏）` });
+      }
+    }
+    const byArm = new Map(recs.map((r) => [r.arm, r]));
+    const pairs = [
+      ["B0", "B1"],
+      ["B0", "P0"],
+      ["B0", "P1"],
+      ["B1", "P0"],
+      ["B1", "P1"],
+      ["P0", "P1"],
+    ];
+    for (const [a, b] of pairs) {
+      if (!byArm.has(a) || !byArm.has(b)) continue;
+      const ra = byArm.get(a);
+      const rb = byArm.get(b);
+      const actual = [...new Set([...Object.keys(ra), ...Object.keys(rb)])]
+        .filter((k) => !derivedKeys.includes(k))
+        .filter((k) => stableStringify(ra[k] === undefined ? null : ra[k]) !== stableStringify(rb[k] === undefined ? null : rb[k]))
+        .sort();
+      const outside = actual.filter((k) => !differing.includes(k));
+      if (outside.length) {
+        reasons.push({ code: "POLICY-DIFFERS-OUTSIDE-DECLARED-FIELDS", detail: `${eventId} ${a}vs${b}: ${outside.join(",")}` });
+      }
+    }
+  }
+  // 开发组覆盖率：每个 dev 事件都必须有四臂记录（缺事件本身就是缺臂）。
+  if (recordsAvailable) {
+    for (const ev of corpus.values()) {
+      if (ev.split !== "dev") continue;
+      if (!byEvent.has(ev.event_id)) {
+        reasons.push({ code: "POLICY-DEV-EVENT-UNCOVERED", detail: `${ev.event_id}: 没有任何策略记录` });
+      }
+    }
+  }
+
+  // 跨载体：回放记录必须能对上一个策略记录（策略先行，运行其后）。
+  const policyByKey = new Map(policyRecords.map((r) => [`${r.event_id}/${r.arm}`, r]));
+  for (const run of recordsAvailable ? replayRecords || [] : []) {
+    if (!isObj(run)) continue;
+    const key = `${run.event_id}/${run.arm}`;
+    const pr = policyByKey.get(key);
+    if (!pr) reasons.push({ code: "RUN-WITHOUT-POLICY-RECORD", detail: `${key}: 回放记录没有对应的策略请求` });
+    else {
+      if (pr.policy_version !== run.policy_version) {
+        reasons.push({ code: "RUN-POLICY-VERSION-MISMATCH", detail: `${key}: run=${run.policy_version} policy=${pr.policy_version}` });
+      }
+      if (pr.info_set_sha256 !== run.info_set_sha256) {
+        reasons.push({ code: "RUN-INFO-SET-MISMATCH", detail: `${key}: run 与策略请求看到的可见快照不同` });
+      }
+    }
+  }
+
+  return {
+    reasons,
+    missing,
+    readings: {
+      declared_arms: declaredArmList,
+      declared_versions: versions,
+      policy_records: policyRecords.length,
+      policy_events: byEvent.size,
+      complete_four_arm_events: completeEvents,
+      expected_runs: runCount,
+      per_run_budget: expectedBudget,
+      feedback_entries: feedbackEntries,
+      feedback_rejected_from_future: feedbackFromFuture,
+      reference_marker_hits: referenceMarkerHits,
+      synthetic_record_seen: syntheticSeenInRecords,
+      verified_source_bindings: verifiedBindings,
+      unverified_private_bindings: unverifiedBindings,
+    },
+  };
+}
+
 function verifyReplay(c) {
   const { records, def, protocol, ctx, depRecords } = c;
   const reasons = [];
@@ -1520,6 +2001,18 @@ const VERIFIERS = {
   conclusion: verifyConclusion,
 };
 
+/**
+ * 【子分支】：即使本 claim 的载体还没交付，也【照样执行】的独立分支判定。
+ *
+ * WHY 不放进 VERIFIERS：VERIFIERS 只在载体可读时才跑（缺载体 ⇒ 只报缺失）。而 R3 的策略分支
+ * 有自己的载体（policy-schema.json / policy-records.jsonl），它的存在与否不该被 replay-records.jsonl
+ * 的缺席掩盖——否则「四臂适配器契约 + 实际策略记录」这一半在回放执行之前【从未被判定过】，
+ * 而它的缺失/缺臂必须以具名非零退出被看见（AC1）。
+ */
+const SUB_BRANCHES = {
+  replay: (c) => verifyReplayPolicyBranch({ def: c.def, ctx: c.ctx, corpusRecords: c.depRecords.corpus || [], replayRecords: c.records || [] }),
+};
+
 // ── claim 判定（含依赖组合与三态）──────────────────────────────────────────────────────────
 
 function makeCtx(opts) {
@@ -1636,6 +2129,16 @@ export function evaluateClaim(claim, opts = {}) {
     reasons.push({ code: "NO-VERIFIER", detail: `no verifier implemented for claim ${claim}` });
   }
   result.records = records;
+
+  // 独立子分支（R3 的 policy 分支）：载体缺席也照判——它有自己的载体，不该被本 claim 的载体缺席掩盖。
+  // 它的 reasons 进 RED 通道、missing 进 NOT-EVALUATED 通道，与主判定同口径。
+  const subBranch = SUB_BRANCHES[claim];
+  if (subBranch) {
+    const sub = subBranch({ records, def, protocol, ctx, depRecords, depStates });
+    reasons.push(...(sub.reasons || []));
+    if (Array.isArray(sub.missing)) missing.push(...sub.missing);
+    result.readings = { ...(result.readings || {}), ...(sub.readings || {}) };
+  }
 
   // 负控清单：载体可读 ⇒ 该 claim 的负控谓词确实跑了；否则如实报「未执行」。
   result.controls = (protocol.negativeControls || [])

@@ -458,5 +458,16 @@ export function main(argv: string[]): number {
 
 
 if (isDirectEntrySafe("domain-history-synthesis-coverage-check")) {
-  process.exit(main(process.argv));
+  // ⛔ NOT `process.exit(main(...))`: `--json` writes a multi-KB payload through `process.stdout`,
+  // which Node flushes to a PIPE asynchronously — exiting in the same tick truncates it for a
+  // consumer on the far side of a shell pipe (gap-ac305-sh-census-json-pipe-exit-truncation). The
+  // assignment form leaves the exit code set and lets the loop drain stdout first.
+  //
+  // The assignment form carries its OWN trap: a reader that closes early (`| head -2`) makes the
+  // next write raise EPIPE, and an unhandled 'error' on stdout kills the process with status 1 —
+  // which in THIS checker's vocabulary is its DEFINITE-FAIL 「a citation is uncovered」, not
+  // 「I could not write」. Swallowing EPIPE keeps 0/1/3 meaning exactly what the header says.
+  // Measured before this line: `… | head -2` ⇒ `Error: write EPIPE` + exit 1 on a CLEAN run.
+  process.stdout.on("error", () => {});
+  process.exitCode = main(process.argv);
 }

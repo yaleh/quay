@@ -2398,7 +2398,7 @@ test("能力闸 AC8(生产面) — 本仓库真 goals 树零误报：这把闸�
   assert.deepEqual(flagged, [], `${flagged.length} 条现存判据被误判为非只读 —— 这把闸在生产上会开始拒绝真判据`);
 });
 
-test("能力闸 AC8生产面 fixture 双臂 — achieved 的未交付载体照旧报红 / draft 提案不计入（防无差别放行）", () => {
+test("能力闸 AC8生产面 fixture 三臂 — achieved/active 的未交付载体照旧报红 / draft 提案不计入（防无差别放行）", () => {
   // A fixture goals/ tree so the SAME fold above runs on known inputs: the production assertion
   // "零误报" is worthless unless the scan it runs can still flag a real refusal.
   const root = tmpDir("cap-ac8-population");
@@ -2433,10 +2433,23 @@ test("能力闸 AC8生产面 fixture 双臂 — achieved 的未交付载体照�
     acFile("AC-973", "draft", "GOAL-972", "node tools/writer.mjs"),
     "utf8",
   );
+  // (d) ACTIVE + 未交付载体 —— **承诺态的边界就在 draft→active 这一步**（本臂的来由是一次真实的生产
+  // 基线红，⛔ 不是补空位）：`AC-1122`（GOAL-933）15:30:06Z 由 goal-driver 从 draft 激活为 active，
+  // 而它点名的载体 `scripts/analysis/goal-exit-closure.mjs` 17:41:15Z 才随 `gap-goal933-exit-closure-
+  // guard-counts-itself` 落地 develop ⇒ 中间 ~70 分钟 develop 基线的这条测试就是红的（红轮记录
+  // `.quay/develop-red-set.json` reds[0] = 本文件 / 本条判据，`uncertifiable-executed-artifact`），
+  // 并被机械立成 `gap-develop-baseline-fix-20261231t1655z`。那次红是**真阳性**：只要 AC-1122 还是
+  // active，goal gate 每一轮都会因能力闸拒绝它 ⇒ 该 goal 推不动。所以这里钉住的是「豁免只到 draft 为止」：
+  // 谁若为了消掉这样一条红而把豁免放宽到 active，本臂立刻变红。
+  fs.writeFileSync(
+    path.join(goalsDir, "AC-974-active-absent.md"),
+    acFile("AC-974", "active", "GOAL-971", "node --test plugin/test/absent-active.test.mjs"),
+    "utf8",
+  );
 
   const { fileCount, criteriaJudged, flagged } = scanGoalsTreeCapabilityRefusals(goalsDir);
-  assert.equal(fileCount, 5, "五条 fixture 记录必须都被扫描到");
-  assert.equal(criteriaJudged, 3, "三条 criterion 必须都被判定 —— 否则「不计入」可能只是没看（空转，硬规则 4）");
+  assert.equal(fileCount, 6, "六条 fixture 记录必须都被扫描到");
+  assert.equal(criteriaJudged, 4, "四条 criterion 必须都被判定 —— 否则「不计入」可能只是没看（空转，硬规则 4）");
   const byFile = new Map(flagged.map((f) => [f.file, f]));
   // (a) ACHIEVED +未交付载体 ⇒ 仍被 flagged（正臂：这把闸没有变成无差别放行）。
   assert.ok(byFile.has("AC-971-achieved-absent.md"), `achieved AC 的未交付载体必须仍被 reported:\n${JSON.stringify(flagged)}`);
@@ -2446,7 +2459,10 @@ test("能力闸 AC8生产面 fixture 双臂 — achieved 的未交付载体照�
   // (c) 防无差别放行：draft + 一个 DECLARED capability ⇒ 仍被 flagged（豁免只覆盖「载体未交付」，不是 draft 全免）。
   assert.ok(byFile.has("AC-973-draft-declared.md"), `draft 上的真能力声明必须仍被 reported:\n${JSON.stringify(flagged)}`);
   assert.deepEqual(byFile.get("AC-973-draft-declared.md").reasons.map((r) => r.rule), ["declared-real-infra-artifact"]);
-  assert.equal(flagged.length, 2, `恰好两条被 flagged（achieved 未交付 + draft 声明），实测 ${JSON.stringify(flagged)}`);
+  // (d) ACTIVE（= draft 的下一步、已经承诺）⇒ 与 achieved 同侧：未交付载体照旧被 flagged。
+  assert.ok(byFile.has("AC-974-active-absent.md"), `active AC 的未交付载体必须仍被 reported（豁免止于 draft）:\n${JSON.stringify(flagged)}`);
+  assert.deepEqual(byFile.get("AC-974-active-absent.md").reasons.map((r) => r.rule), ["uncertifiable-executed-artifact"]);
+  assert.equal(flagged.length, 3, `恰好三条被 flagged（achieved 未交付 + draft 声明 + active 未交付），实测 ${JSON.stringify(flagged)}`);
 });
 
 // ══════════════════════════════════════════════════════════════════════════════════════════════════
