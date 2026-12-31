@@ -47,7 +47,7 @@ Set the leaf boundary before the consumer count grows: contract.ts is a pure int
 ### 1. 复核：立案读数与本次实测一致
 
 同一仪器、同一参数（archguard CLI `analyze -s packages/quay/src --lang typescript --no-cache` + `query --package-stats`），
-本 worktree scope `82035d53`，generatedAt `2026-12-31T15:03:11Z`，2622 entities / 9052 relations / 27 包：
+本 worktree scope `82035d53`，2622 entities / 9052 relations / 27 包：
 
 - `semantic/domain-history` = **418 entities / 17 files** —— 与立案读数逐字一致，且仍是全 scope **最大**包
   （其后 `core` 352 / `(root)` 326 / `semantic/graph` 254）。
@@ -76,10 +76,10 @@ finding 的 AC 是「size-only `archguard_detect_god_packages` 不再列出 `sem
 
 `semantic/graph` 里已经有 `semantic/graph/contract/graph-contract.ts` —— 就是本 finding 要的形状。本次实测：
 
-| 包 | entities | files |
-|---|---|---|
-| `semantic/graph` | **254** | 10 |
-| `semantic/graph/contract` | 32 | 1 |
+| 包 | entities | files | 是否被 size-only 列出 |
+|---|---|---|---|
+| `semantic/graph` | **254** | 10 | **是**（`tooManyEntities`） |
+| `semantic/graph/contract` | 32 | 1 | 否（< 50） |
 
 即「把 contract 搬进 contract/」**已经发生过**；其结果是子包 32 < 50 干净、而**父包 254 ≥ 50 仍被列出**。
 同一现象已另有一条 routine finding 在账上（`god-package-semantic-graph-split-did-not-disperse`，
@@ -139,24 +139,33 @@ finding 的 AC 是「size-only `archguard_detect_god_packages` 不再列出 `sem
 
 ```
 node /data/home/yale/work/archguard/dist/cli/index.js analyze -s packages/quay/src --lang typescript \
-  --format json --work-dir .archguard-measure --no-cache
-node /data/home/yale/work/archguard/dist/cli/index.js query --arch-dir .archguard-measure --scope 82035d53 \
+  --format json --work-dir .archguard --no-cache
+node /data/home/yale/work/archguard/dist/cli/index.js query --arch-dir .archguard --scope 82035d53 \
   --package-stats 3 --package-stats-sort-by entityCount --format json
-node /data/home/yale/work/archguard/dist/cli/index.js query --arch-dir .archguard-measure --scope 82035d53 \
+node /data/home/yale/work/archguard/dist/cli/index.js query --arch-dir .archguard --scope 82035d53 \
   --cycles --output-scope package --format json
 node --test packages/quay/test/domain-history-layering.test.mjs
 node --test packages/quay/test/directory-cycle.test.mjs
 ```
-（`.archguard-measure` 是本轮的 scratch 工作目录，不入库；scope key 由 sources 的 **realpath** 决定，
-换 worktree 会得到另一个 key，故 key 只在本 worktree 内有效 —— 这是仪器的已知行为，不是读数差异。）
+
+**成员判定 = 探针规范指定的 size-only 调用**
+（`archguard_detect_god_packages({scope, minFanIn:0, minFanOut:0})`，`minFiles=20` / `minEntities=50` 用仪器缺省）。
+本轮实测（scope `82035d53`，`evaluated=true`，15/27 个包被列出）：
+
+- `semantic/domain-history`：17 files / 418 entities，`reasons: ["tooManyEntities"]` —— **只有实体一维触发**，文件维度未触发；
+- `semantic/graph`：10 files / 254 entities，`reasons: ["tooManyEntities"]` —— **仍被列出**（§3 的活体先例）；
+- `semantic/graph/contract`：**不在列表内**（32 entities < 50）—— 即子包干净、父包不消散。
+
+（scope key 由 sources 的 **realpath** 决定，换 worktree 会得到另一个 key，故 key 只在本 worktree 内有效 ——
+这是仪器的已知行为，不是读数差异；`.archguard/` 已 gitignore，不入库。）
 
 ## Residual Disposition
 
 - **主体**：`package:packages/quay/src/semantic/domain-history`
 - **处置**：`accepted-residual` —— 保留为一个内聚域，**不做目录搬迁、不做指标切包**。
-- **依据（可复核）**：size-only 成员由**直接实体数**单一维度触发（17 files < minFiles=20）；
-  下限 50 ⇒ 需移走 369/418（88%）实体才可能脱列；`contract.ts` 单文件 60 > 50，纯搬文件到不了；
-  本仓库同形状先例 `semantic/graph/contract` 已证明父包不消散（254 仍被列出）。
+- **依据（可复核）**：size-only 成员由**直接实体数**单一维度触发（17 files < minFiles=20）；下限 50 ⇒
+  需移走 369/418（88%）实体才可能脱列；`contract.ts` 单文件 60 > 50，纯搬文件到不了；本仓库同形状先例
+  `semantic/graph/contract` 已证明父包不消散（254 仍被列出）。
 - **结构性前提已被执行守卫钉住**：`domain-history-layering.test.mjs`（8/8）+ `directory-cycle.test.mjs`（13/13）。
 - **重新评估的触发条件（写下来，供下一次复核直接套用，而不是重新推一遍）**：
   当且仅当出现**值承载**的拆分理由（某个子域可独立演进 / 可独立消费 / 有独立测试面）时才重开；
