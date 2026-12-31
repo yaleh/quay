@@ -1,12 +1,14 @@
 # The domain-history answer contract — the v5 short-reference protocol
 
-Status: **shipped** (`quay-domain-history-task-prompt/v7`, `…-task-codec/compact/v3`,
+Status: **shipped** (`quay-domain-history-task-prompt/v8`, `…-task-codec/compact/v3`,
 `quay-domain-history-reference-catalog/v1`).
 Criterion: `node scripts/analysis/domain-history-compact-answer.mjs --check`.
 Witness: `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs`.
 Task: `tasks/gap-domain-history-compact-answer-contract.md` (GOAL-932 / AC-1104);
 the multi-label basis repair: `tasks/gap-domain-history-compact-theme-basis-idiom.md`;
-the one bounded corrective retry (§6b): `tasks/gap-domain-history-corrective-retry-on-refusal.md`.
+the one bounded corrective retry (§6b): `tasks/gap-domain-history-corrective-retry-on-refusal.md`;
+the synthesis ANSWER SHAPE repair (v7 → v8, §5c):
+`tasks/gap-domain-history-synthesis-shape-teaches-unrefusable-spelling.md`.
 
 This document is the READABLE half of the contract. The executable half is the codec; where the two
 disagree, **the codec is the authority** — a document that drifts from it is a defect, not a spec.
@@ -237,11 +239,39 @@ Replayed offline against the repaired decoder, the unchanged paid bytes still re
 
 ---
 
+## 5c. The ANSWER SHAPE must not teach a spelling the codec refuses
+
+The same defect as §5b, one layer down: not a missing idiom, but an **example that contradicts the
+validator**. The GLOBAL pass's `ANSWER SHAPE` block used to print two placeholders a model copies
+faithfully, both of which the codec then refuses:
+
+| placeholder (v7) | what the codec actually requires | refusal |
+|---|---|---|
+| `relations[].note: "<what this relation means in your reading>"` | the `note` carried from the unit answer, **byte for byte** | `answer-relation-drift` |
+| `members[].labels: "<that member's ORIGINAL labels for this theme>"` | a **SUBSET** of that task's frozen `labels`, at least one | `answer-unlabelled-member` |
+
+v8 rewrites both placeholders and states the two rules explicitly. **No judgement moved**: the same
+codec, the same refusals, the same truth condition — a reply that still re-words a carried relation,
+or still assigns a label the frozen row does not carry, is refused exactly as before. What changed is
+that obeying the example and obeying the prose are now the same act.
+
+Two measured witnesses, both refused by the OLD prompt:
+
+- `rep-20261231T102225Z-52c050` (Q8 round 9): the synthesis re-worded unit `u002`'s relation note and
+  re-cited it with gate facts instead of the unit's sections → `answer-relation-drift`.
+- the retained `wesep-js` evaluation: a theme member claimed `gap:goal-ac-evidence-carrier` while its
+  frozen row carries `["gap"]` → `answer-unlabelled-member`.
+
+The version moved to `…/v8` because the prompt BYTES moved; a shard cached under v7 is not a reading
+of v8 (硬规则 3b), so it must not be served as one.
+
+---
+
 ## 6. Version axes
 
-| axis | v4 | v5 (fact-citation repair → multi-label basis repair) |
+| axis | v4 | v5 (fact-citation repair → multi-label basis repair → synthesis-shape repair) |
 |---|---|---|
-| prompt | `quay-domain-history-task-prompt/v4` | `quay-domain-history-task-prompt/v7` |
+| prompt | `quay-domain-history-task-prompt/v4` | `quay-domain-history-task-prompt/v8` |
 | codec | `quay-domain-history-task-codec/v2` | `quay-domain-history-task-codec/compact/v3` |
 | unit answer schema | `…task-unit-answer/v1` | `…task-unit-answer/compact/v1` |
 | synthesis schema | `…task-synthesis/v1` | `…task-synthesis/compact/v1` |

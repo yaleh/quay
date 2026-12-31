@@ -89,7 +89,14 @@ import { verifyFactEntry } from "./fact-evidence.ts";
  *  grouped by several labels — the paid pilot's `themes[1]` invented the hyphen-join of its own
  *  `labels` array — and the rule below now says which spelling is legal. ⛔ It does not relax any
  *  truth condition: a label basis still has to be carried by EVERY member. */
-export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v7";
+/** v8 (task gap-domain-history-synthesis-shape-teaches-unrefusable-spelling): the GLOBAL pass's
+ *  ANSWER SHAPE no longer teaches two spellings the codec refuses — a relation `note` re-worded
+ *  「in your reading」 (the validator compares it byte for byte: `answer-relation-drift`) and a
+ *  member's `labels` assigned 「for this theme」 (the validator requires a SUBSET of the frozen row:
+ *  `answer-unlabelled-member`). ⛔ No judgement changed; only the example and the rules now say what
+ *  the codec already enforced. The version moves because the prompt BYTES moved: a shard cached
+ *  under v7 must not be served as a reading of v8 (硬规则 3b). */
+export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v8";
 
 /** The answer schemas a v5 reply declares. Distinct from the v4 schema strings on purpose: a reply
  *  that declares v4 in a v5 slot is `answer-contract-mismatch`, not a shape error to be patched.
@@ -364,7 +371,7 @@ export function compactSynthesisPrompt(input: CompactSynthesisPromptInput): stri
       title: "<the theme's name>",
       summary: "<one or two sentences>",
       labels: ["<the cluster's labels; each must appear on at least one member>"],
-      members: [{ taskRef: "t<tag>-<nn>", labels: ["<that member's ORIGINAL labels for this theme>"] }],
+      members: [{ taskRef: "t<tag>-<nn>", labels: ["<a SUBSET of that task's frozen labels printed above — at least one, ⛔ never a label the row does not carry, ⛔ never the theme key>"] }],
       basis: { kind: "label | dependency-edge | none", value: "<ONE label that every member carries (⛔ never several labels joined together), or one edge written \"t…->t…\" / \"t…→t…\", or null>" },
       evidence: ["s<tag>-<nn>", "f<tag>-<nn>"],
     }],
@@ -374,7 +381,7 @@ export function compactSynthesisPrompt(input: CompactSynthesisPromptInput): stri
       from: "t<tag>-<nn> | <theme key>",
       to: "t<tag>-<nn> | <theme key>",
       labels: ["<source labels on the relation, may be empty>"],
-      note: "<what this relation means in your reading>",
+      note: "<the unit's own `note` for this relation, copied VERBATIM — ⛔ never a new reading of your own>",
       evidence: ["s<tag>-<nn>", "s<tag>-<nn>"],
     }],
   };
@@ -387,7 +394,19 @@ export function compactSynthesisPrompt(input: CompactSynthesisPromptInput): stri
     ...(input.factInstructions ?? []).map((rule) => `- ${rule}`),
     "- This is the GLOBAL pass over the units listed above: a relation whose two endpoints sit in DIFFERENT units is exactly what this pass exists to record.",
     "- Every relation a unit pass recorded must be carried here UNCHANGED — same kind, direction, from, to, note and evidence tokens. The global pass REDUCES the units; ⛔ it does not rewrite or drop their readings.",
-    "- Each theme names at least one label, and each of its members lists the frozen labels that put it there.",
+    // ── THE SHAPE MUST NOT TEACH A SPELLING THE VALIDATOR REFUSES ────────────────────────────────
+    // (task gap-domain-history-synthesis-shape-teaches-unrefusable-spelling). Both rules below state
+    // constraints the codec ALREADY enforces; they add no leniency. They exist because the shape
+    // block used to invite the opposite of what the validator demands, and a reply that follows the
+    // example more closely than the prose is refused for obeying the example:
+    //   · `note` was 「what this relation means in your reading」 while `checkSynthesisReduce` compares
+    //     the note BYTE FOR BYTE against the unit's (task-codec.ts — `answer-relation-drift`). Q8's
+    //     round-9 synthesis did exactly that and was refused (rep-20261231T102225Z-52c050).
+    //   · a member's `labels` read 「that member's ORIGINAL labels for this theme」 while the codec
+    //     requires a SUBSET of the frozen row's own labels (`answer-unlabelled-member`). wesep-js was
+    //     refused for assigning a theme label to a row that does not carry it.
+    "- A relation's `note` and `evidence` are COPIED from the unit answer that recorded it — ⛔ not a new reading, ⛔ not a better citation: this pass may ADD relations of its own, but a relation it carries keeps the unit's own wording and the unit's own tokens.",
+    "- A member's `labels` are a SUBSET of that task's frozen `labels` printed in the task rows above, and at least one: ⛔ never a label the row does not carry, and ⛔ never the theme key. The theme's own `labels` array is what names the grouping; a member's array is what the row reads.",
     // ── HOW A CLUSTER'S BASIS IS SPELLED (task gap-domain-history-compact-theme-basis-idiom) ──────
     // The paid pilot's `themes[1]` was grouped by THREE labels (["gap","defect","layout"]) and had no
     // legal spelling for that: a `label` basis under-stated it and `none` denied it, so the reply
