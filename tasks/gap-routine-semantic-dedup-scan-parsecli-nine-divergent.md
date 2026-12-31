@@ -112,7 +112,9 @@ concept_key 若要复发，必须先把这条测试改红。
 - **① 目录环**（`packages/quay/test/directory-cycle.test.mjs` arm 1 与 arm 5 红）：`graph-projection.ts` 原先
   `import { parseFlags } from "../../cli/flags.ts"`。这条 `semantic/graph → cli` 边合上了 `packages/quay/src`
   下 **14 个目录的 SCC**（该测试的 shrink-only 白名单已付清为 `[]` ⇒ 任何 SCC 都算未知）。文件级
-  `import-graph-check` 看不到它（没有任何一对文件成环），只有目录级仪器能红 —— 这正是两把尺子量不同东西。
+  `import-graph-check` 看不到它（没有任何一对文件成环），只有目录级仪器能红 —— 这正是两把尺子量不同东西
+  （也解释了为什么 `--verify-run` 的 scoped 选集会漏掉它：`directory-cycle.test.mjs` 不是本任务 Touches 的
+  import 邻居）。
 - **② 契约面**（`plugin/test/pec-cockpit-handoff.test.mjs` 的 AC 臂）：上一轮把 flag 表写成裸名（`"root"`），
   而 `scripts/analysis/pec-010-handoff.mjs` 的 `contract-surface` 臂是**按位置**读 `"--root"` / `"--view"`
   两个字面量是否仍在该文件的代码位置 ⇒ 改成裸名等于把一个对外契约锚点从代码里抹掉。
@@ -131,16 +133,32 @@ concept_key 若要复发，必须先把这条测试改红。
   `cli/flags.ts`（那条边正是闭合目录环的边）；`flags.test.mjs` 除要求 re-export 存在，还禁止
   `export function parseFlags` 回来（第二份定义才是重复）。
 
-复核实跑（本工作树，真跑不是读代码）：
+**复核实跑（本工作树，真跑不是读代码）**
 
 - `--test packages/quay/test/directory-cycle.test.mjs` → tests 13 / pass 13 / fail 0
 - `--test plugin/test/pec-cockpit-handoff.test.mjs` → tests 12 / pass 12 / fail 0
 - `--test plugin/test/gate-script-base-adoption.test.mjs` → tests 41 / pass 41 / fail 0
 - `--test packages/quay/test/flags.test.mjs` → tests 3 / pass 3 / fail 0
+- `--test packages/quay/test/domain-layer.test.mjs packages/quay/test/domain-history-layering.test.mjs
+  plugin/test/import-graph-check.test.mjs` → tests 48 / pass 48 / fail 0（kernel 边界 + 分层 + 文件级图三把尺子）
+- `--test packages/quay/test/cli.test.mjs` → 1 self-checking arm, pass 1 / fail 0（「All QN-033 bin/quay.js
+  CLI dispatch tests passed」）；`--test packages/quay/test/gate.test.mjs` → tests 26 / pass 26 / fail 0
 - 四条 usage 通道仍 fail-closed（exit 2）：`--bogus` → `unknown argument "--bogus"`；`stray` →
   `unknown argument "stray"`；`--json stray` → `--json requires no value`；`--limit`（缺值）→
-  `--limit requires a value`。
-- L_D import-graph-check: valueSccs=0, typeSccs=0, reverseEdges=0, kernelViolations=0, files=873, edges=2915
+  `--limit requires a value`
+- 真产品面冒烟：`quay --version` → `0.40.0-dev`；`quay task list --status ready` 正常出表（eager `parseFlags`
+  面 + bag 解析，即 re-export 后最容易被打破的那条路径）
+- `fan-in-ts-typecheck-gate.ts --task … --worktree … --merge-target develop` → **GREEN / ADMITTED**
+  （Touches 覆盖 1 个 new/moved `.ts`；`for d in packages/*/; do npx tsc --noEmit -p "$d"; done` 通过）
+- `bash scripts/test.sh --for-task … --allow-thin` → **tests 248 / pass 248 / fail 0，exit 0**
+  （首跑 exit 3 = `PREBUILT_DIST_STALE`：源比 dist 新 ⇒ 按脚本提示重建 dist 后重跑；⛔ exit 3 不算绿）
+- `worker-driver --verify-run` → classification=green, mustFix=[], baselineRed=[], baselineAvailable=true
+  —— 读数口径先说清：它跑的是**同一条 `--for-task` scoped 命令**，⛔ 不是全量 suite；全量 suite 由 driver 的
+  机械 fan-in 跑（本任务上一轮正是被全量 suite 里的全局不变量抓住的，见 §6①）
+- `registry-bare-filename-scan.ts --check --root <worktree>` → PASS（exit 0，dead set 0 命中）
+- `anti-drift-touches-check.ts --task … --worktree … --merge-target develop` → **OK**：13 个实际改动文件
+  全在声明的 14 条 Touches 内
+- L_D import-graph-check: valueSccs=0, typeSccs=0, reverseEdges=0, kernelViolations=0, files=873, edges=2917
 
 ## Touches
 - `plugin/scripts/carrier-retention.ts`
