@@ -26,6 +26,12 @@
 //      census could NOT see) fails ③ just as a `sha256Hex` one would.
 //   ④ THE ALIASES STILL HASH — the five modules that keep an exported name read back the SAME digest
 //      as the leaf (the conversion must not change a single hash; callers key on-disk objects by it).
+//   ⑤ THE SECOND CONVERSION (`sha256File`, finding `sha256file-inline-x3` /
+//      `semantic-dedup-scan-1798717507069`, 2026-12-31): four declarations named `sha256File` existed
+//      and only `stage-receipt.ts` delegated; the other three RE-INLINED the digest body. Now every
+//      call site reads the leaf, all four return the same digest for the same bytes, and the
+//      `string | null` arm survives ONLY at its caller (`codebuddy-probe-lib.ts`) as a thin
+//      try/catch — the leaf itself still throws on an unreadable file.
 //
 // Run: node --no-warnings --experimental-strip-types --test plugin/test/sha256-single-home-census.test.mjs
 
@@ -38,20 +44,25 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { census, verdictOf, scanSource, selftest, LEAF_PATHS } from "../scripts/sha256-single-home-census.ts";
-import { sha256OfString, sha256OfBuffer, sha256Hex as leafSha256Hex } from "../scripts/sha256.ts";
+import { sha256OfString, sha256OfBuffer, sha256Hex as leafSha256Hex, sha256File as leafSha256File } from "../scripts/sha256.ts";
 // The module names below are the ACTUAL public surfaces the conversion kept alive.
 import { sha256Hex as registrySha256Hex } from "../scripts/outer-cron-registry.ts";
 import { sha256Hex as schedulerSha256Hex } from "../scripts/suite-scheduler.ts";
 import { sha256Hex as dispatchProfileSha256Hex } from "../scripts/dispatch-gap-profile.ts";
 import { sha256Hex as execProfileSha256Hex } from "../scripts/execution-throughput-profile.ts";
-import { sha256String } from "../scripts/build-evidence-manifest.ts";
+import { sha256String, sha256File as manifestSha256File } from "../scripts/build-evidence-manifest.ts";
+import { sha256File as stageReceiptSha256File } from "../scripts/stage-receipt.ts";
+import { sha256File as probeLibSha256File } from "../scripts/codebuddy-probe-lib.ts";
+import { createHash } from "node:crypto";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..", "..");
 const SCANNER = path.join(REPO_ROOT, "plugin", "scripts", "sha256-single-home-census.ts");
 const NODE_FLAGS = ["--no-warnings", "--experimental-strip-types"];
 
-/** The eight modules the census's first red run named (5 × `sha256Hex` + 3 renamed copies). */
+/** The eight modules the census's first red run named (5 × `sha256Hex` + 3 renamed copies), plus the
+ *  four `sha256File` call sites of finding `sha256file-inline-x3` (2026-12-31); every one of them must
+ *  read the leaf and re-declare no digest body. */
 const CONVERTED = [
   "plugin/scripts/outer-cron-registry.ts",
   "plugin/scripts/suite-scheduler.ts",
@@ -61,6 +72,9 @@ const CONVERTED = [
   "plugin/scripts/build-evidence-manifest.ts",
   "plugin/scripts/codebuddy-skill-delivery-probe.ts",
   "plugin/scripts/open-semantic-discovery-routine.ts",
+  "plugin/scripts/stage-receipt.ts",
+  "plugin/scripts/codebuddy-probe-lib.ts",
+  "plugin/scripts/worker-fan-in.ts",
 ];
 
 const _tmpDirs = [];
@@ -136,15 +150,18 @@ test("① the real tree has ZERO pass-through sha256 wrappers outside the two le
 test("①b the excluded chains are REPORTED, not silently dropped", () => {
   const result = census(REPO_ROOT);
   const names = result.outOfPopulation.map((h) => `${h.file}#${h.name}`).sort();
-  // File hashing (no leaf offers sha256OfFile) and composed-key derivation are a DIFFERENT
-  // responsibility — out of population BY PREDICATE, and listed so the exclusion is auditable.
+  // A file-content chain is a DIFFERENT responsibility from a pass-through wrapper, and it is listed
+  // so the exclusion is auditable. (Until finding `sha256file-inline-x3` this arm used
+  // `worker-fan-in.ts#sha256File` as its example; that declaration now delegates to the leaf, so the
+  // example moved to a site the conversion did not touch — the arm still has to read a real row.)
   assert.ok(
     names.includes("plugin/scripts/suite-fs-trace.ts#contentHash"),
     `a file-content hash must be listed out-of-population; got ${JSON.stringify(names)}`,
   );
+  // …and the conversion is visible from the SAME reading: no `sha256File` remains a chain of its own.
   assert.ok(
-    names.includes("plugin/scripts/worker-fan-in.ts#sha256File"),
-    `a file-content hash must be listed out-of-population; got ${JSON.stringify(names)}`,
+    !names.some((n) => n.endsWith("#sha256File")),
+    `the converted sha256File declarations must no longer be reported as raw chains; got ${JSON.stringify(names)}`,
   );
   assert.ok(
     result.outOfPopulation.every((h) => h.reason.length > 10),
@@ -270,4 +287,34 @@ test("④ the kept export names read the SAME digest as the leaf", () => {
     expected,
     "a Buffer of the same UTF-8 bytes hashes identically — the arms the conversion merged",
   );
+});
+
+// ── ⑤ the sha256File conversion (finding `sha256file-inline-x3`, 2026-12-31) ────────────────────
+
+test("⑤ every sha256File call site reads the leaf, and the digests are unchanged", () => {
+  const dir = tmpDir("sha256file-conversion-");
+  const file = path.join(dir, "material.bin");
+  const bytes = Buffer.from([0x00, 0x01, 0xfe, 0xff, 0x0a, 0x41]); // non-UTF-8 bytes: a byte-wise hash
+  fs.writeFileSync(file, bytes);
+
+  // EXTERNAL TRUTH, not a recomputation through the code under test: the digest of those bytes,
+  // computed here from the file the OS actually returns.
+  const external = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  assert.match(external, /^[0-9a-f]{64}$/);
+
+  for (const [name, fn] of [
+    ["sha256.ts#sha256File", leafSha256File],
+    ["stage-receipt.ts#sha256File", stageReceiptSha256File],
+    ["build-evidence-manifest.ts#sha256File", manifestSha256File],
+    ["codebuddy-probe-lib.ts#sha256File", probeLibSha256File],
+  ]) {
+    assert.equal(fn(file), external, `${name} must read the leaf's digest (the conversion must not re-key anything)`);
+  }
+
+  // The NULL ARM stays at the caller (the finding's own `Requested action`): the leaf THROWS on an
+  // unreadable file, while `codebuddy-probe-lib` folds that into `null` — three-valued, not a pass.
+  const missing = path.join(dir, "absent.bin");
+  assert.throws(() => leafSha256File(missing), /ENOENT/, "the leaf is a plain file hash — it must not swallow a missing file");
+  assert.equal(probeLibSha256File(missing), null, "the probe lib's null arm is the caller-side try/catch, and it must still hold");
+  assert.equal(probeLibSha256File(file), external, "…while a readable file still reads the same digest");
 });

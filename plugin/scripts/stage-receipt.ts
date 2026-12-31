@@ -40,7 +40,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
 import { createSelftest, parseJsonArg, git, gitLastCommitForPath, deriveBaseCommit, serializeSortedJson, printJsonCompact, codedError } from "./gate-script-base.ts";
-import { sha256OfString, sha256OfBuffer } from "./sha256.ts";
+import { sha256OfString, sha256OfBuffer, sha256File } from "./sha256.ts";
 import {
   SCHEMA_VERSION as A1_SCHEMA_VERSION,
   VALID_STAGES,
@@ -200,15 +200,11 @@ export interface MigratePrepareLedgerResult {
 
 // ── sha256 helpers ───────────────────────────────────────────────────────────────────────────────────
 // The bodies live ONCE, in ./sha256.ts (semantic-dedup-scan finding `B1`, runId
-// `semantic-dedup-scan-1793491958069`). The names stay exported because finding-backpropagate.ts
-// re-exports `sha256OfString`; the re-export is a delegation, not a second implementation.
+// `semantic-dedup-scan-1793491958069`; the file form added by finding `sha256file-inline-x3`, runId
+// `semantic-dedup-scan-1798717507069`). The names stay exported because finding-backpropagate.ts and
+// workflow-journal.ts address them; the re-export is a delegation, not a second implementation.
 
-export { sha256OfString, sha256OfBuffer };
-
-export function sha256File(filePath: string): string {
-  const buf = fs.readFileSync(filePath);
-  return sha256OfBuffer(buf);
-}
+export { sha256OfString, sha256OfBuffer, sha256File };
 
 // ── Deterministic canonical serialization (A1 emitEvent sorted-copy precedent) ──────────────────────
 

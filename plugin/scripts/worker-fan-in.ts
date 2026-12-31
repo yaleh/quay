@@ -34,7 +34,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { parse as parseYaml } from "yaml";
 import {
@@ -89,6 +89,10 @@ import type { NotEvaluatedChecker } from "./full-suite-runner-types.ts";
 import { SUITE_LOG_NOT_RUN_PREFIX, SUITE_LOG_RUN_START_PREFIX, SUITE_LOG_INCOMPLETE_PREFIX, SUITE_LOG_PLAN_PREFIX } from "./full-suite-runner.ts";
 import { buildPreVerifiedRoundRecord, appendPreVerifiedRound } from "./pre-verified-round-record.ts";
 import { splitTaskFile, statusFromFrontmatter, patchStatusField, commitTaskFile } from "./task-ops.ts";
+// 预构建 dist 清单里每个文件的散列 —— 单一实现在 `./sha256.ts`（例程 `semantic-dedup-scan` finding
+// `sha256file-inline-x3`，runId `semantic-dedup-scan-1798717507069`：本文件曾自内联
+// `createHash('sha256').update(fs.readFileSync(f)).digest('hex')`）。
+import { sha256File } from "./sha256.ts";
 // gap-fanin-validated-candidate-outside-global-lock: the LOCK-OUTSIDE verification record. The
 // pre-landing gates + suite run against a candidate built from an explicitly recorded base SHA; the
 // record is what the lock-inside CAS (ff-merge.ts) authorizes a landing from. ⛔ The ledger read side
@@ -4139,10 +4143,6 @@ interface PrebuiltDistManifest {
   treeSha: string;
   builtAt: string;
   files: Record<string, { size: number; sha256: string }>;
-}
-
-function sha256File(file: string): string {
-  return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 
 /** 列出 worktree 内四个 dist 目录下的全部文件（repo-relative），目录缺省 = 空。 */

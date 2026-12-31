@@ -35,6 +35,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { sha256File as sha256FileOfLeaf, sha256OfString } from './sha256.ts';
 
 export type Verdict = 'passed' | 'failed' | 'not-evaluated';
 
@@ -383,7 +384,7 @@ export function fingerprintPaths(paths: string[]): Record<string, FileFingerprin
     let error: string | null = null;
     if (st.size <= HASH_SIZE_LIMIT) {
       try {
-        sha256 = crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+        sha256 = sha256FileOfLeaf(p);
       } catch (err) {
         error = String((err as NodeJS.ErrnoException).code ?? (err as Error).message);
       }
@@ -746,9 +747,14 @@ export function truncate(text: string, max: number): string {
   return t.length <= max ? t : `${t.slice(0, max)}… (${t.length} bytes total)`;
 }
 
+/** `string | null` file digest — the NULL ARM is this module's own contract, not the leaf's.
+ *  `sha256File` in `./sha256.ts` is the ONE file body (routine `semantic-dedup-scan` finding
+ *  `sha256file-inline-x3`, runId `semantic-dedup-scan-1798717507069`) and THROWS on an unreadable
+ *  file, so this stays a THIN try/catch wrapper: the probes must record "unreadable" as `null`
+ *  rather than fold a missing reading into a digest (硬规则 3b). */
 export function sha256File(file: string): string | null {
   try {
-    return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    return sha256FileOfLeaf(file);
   } catch {
     return null;
   }
@@ -890,7 +896,7 @@ export function buildSkillPackage(dir: string, spec: SkillPackageSpec): SkillPac
       continue;
     }
     fs.writeFileSync(target, text);
-    skillFiles.push({ name: skill.name, path: target, bytes: Buffer.byteLength(text), sha256: crypto.createHash('sha256').update(text).digest('hex'), missing: false });
+    skillFiles.push({ name: skill.name, path: target, bytes: Buffer.byteLength(text), sha256: sha256OfString(text), missing: false });
     skillEntries.push(`./skills/${skill.name}`);
   }
   const manifest: Record<string, unknown> = {
