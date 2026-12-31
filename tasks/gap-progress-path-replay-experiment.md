@@ -65,7 +65,7 @@ goal_ac: AC-1118
 2026-12-31 用户授权 R5 (gap-progress-path-replay-experiment) 的付费模型调用冻结批次。
 model=v4.1flash; call_limit=16; tool_call_limit=160; wall_clock_limit_ms=7200000.
 call_limit 推导 = 4 个 dev 事件 × 4 臂 (protocol claims.replay.requiresAllArmsPerEvent)，非估值。
-wall 推导 = 16 × 本仓实测 per-call p90 414s ≈ 1.8h，round to 2h.
+wall 推导 = 16 × 本仓实测 per-call p90 414s ≈ 1.8h，round to 2h。
 stop_rules: 单次调用超 900000ms 即停; 任一臂连续失败 2 次即停。
 retry_rules: 每调用最多重试 2 次 (同 .quay/config.yml model_retries)。
 policy_versions: B0/B1/P0/P1 (R3 gap-progress-path-policy-adapters)。
