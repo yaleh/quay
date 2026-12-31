@@ -126,3 +126,54 @@ full Q8 and not Q9; the failed pilot does NOT admit the subsequent paid stage.
 The human asked to inspect the pilot and advance development, emphasizing “我相信现在阻塞在非常无谓的细节上。真正推进开发！” The earlier explicit compact-contract → offline regression → bounded pilot → full Q8 → Q9 route is retained. This re-authoring chooses the product correction rather than asking the human to arbitrate ordinary implementation choices: enable real frozen fact citations, truthful wrong-kind diagnostics and fact-bearing offline witnesses. It does not claim that failed pilot acceptance passed or authorize changed model/provider/configuration.
 
 <!-- dedup-ref --> gap-domain-history-compact-fact-citations is the focused offline source owner and a hard dependency alongside the original gap-domain-history-compact-answer-contract. The prior Needs-Human list of options remains a historical diagnosis; the new selected action is recorded here. Returning this pilot to todo is NEEDS-REAUTHOR for that implementation-bound new campaign, not direct ready recovery or an immediate paid launch. Original pilot raw bytes, source/producer bindings, adverse independent review, all AC/DoD wording/checkboxes, original Plan and history are preserved. The existing driver may proceed only after the repair is done and the new zero-model preflight holds. Full Q8 and Q9 task definitions/dependencies are not changed by this transaction.
+
+## Round record — 2026-12-31T03:32Z: AC 逐条重验（⛔ AC1/AC2 仍未满足，按 Plan 6 落停派记录）
+
+本轮**没有**发起任何模型调用。第二次付费 campaign（`rep-20261231T031432Z-6122a4`，2 calls / 69 710
+tokens，unit 通过 / synthesis 被拒）是**已发生**的事实；本轮只做零模型复核、补齐记录、修正判据。
+
+| AC | 实测读数（本轮复跑） | 判定 |
+|---|---|---|
+| AC1 | `node scripts/analysis/domain-history-compact-pilot.mjs --check` → **exit 1**（`26 pass / 3 fail / 16 not-evaluated`，`REQUIRED-ARMS 0/3 published`） | ⛔ 未满足（真实证据缺口） |
+| AC2 | 同上：`plantuml-js/COMMANDS` FAIL（`report status`=`failed`、`validate` `evaluated:false`）；`plantuml-js/SEMANTIC-REVIEW` FAIL（独立评审复算：拒绝**正确** ⇒ 拒收即必需失败） | ⛔ 未满足 |
+| AC3 | `bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs` → **16/16 pass, 0 fail** | ✅ 已满足（此前已勾，本轮再验） |
+
+**⛔ 一个 AC 也没勾**：AC1/AC2 的缺口不是「忘了打勾」，而是三次付费运行里两次被拒、另两个 workspace
+从未运行。把复选框勾上就是伪造证据（硬规则 2/3b）。
+
+### 本轮真正补上的是**记录完整性**与**判据的两个盲点**
+
+1. **独立评审落盘**。上一轮把「独立评审」写进了 md §4，但 `review.json` **从未写进 campaign bundle**
+   ⇒ 判据的 `REVIEW` 与 `plantuml-js/SEMANTIC-REVIEW` 两臂一直读 NOT-EVALUATED/缺席。本轮由
+   `independent-reviewer:agent-v4.1flash-20261231T0327Z`（≠ 生成 worker、≠ 出这条回复的模型）从
+   **原始字节**重算：`sha256(rawText)`=记录的 `rawHash`；重实现 `deriveReplay` 后运回**同一**
+   code/subject/reason；重建的 v6 prompt（128 843 chars，`28921dad…`）逐字引用模型看到的指令行。
+   判决：拒绝 **correct**（model-error），且**内存对照**证明只有 `themes[1].basis` 一处阻碍——
+   `{"kind":"none","value":null}` 与 `{"kind":"label","value":"gap"}` 都**能解码**，原值不变仍被拒。
+   ⛔ 这**不**把 pilot 变成通过：被拒的必需 shard 仍是必需失败。
+2. **判据 (i)：一条恒假臂。** `PREFLIGHT` 臂要求每个 preflight `launchAuthorized === false`，而生产者在
+   付费 campaign 内嵌的 preflight 上写 `true`（它就是授权这笔花费的零模型读数）⇒ 任何真实 campaign
+   都不可能通过该臂；私有 fixture 也编码了同一个不可能值，见证因此看不见它（硬规则 4 推论三/4c）。
+   已改为**按 kind 判定**，并加回归测试 15。
+3. **判据 (ii)：一条已绿但量错的臂。** `wesep-js` / `quay` 的 preflight 是在 `prompt v5 / codec
+   compact/v1`（**修复之前**）下取的，而文档绑定 `v6 / compact/v2`，`PREFLIGHT` 臂却照样 PASS——
+   其余检查（2 shards、shipping budget、`retries:0`）对旧 preflight 全部成立。已加**身份相等**要求
+   （差异具名），加回归测试 16，并在**零模型成本**下重取这两个 preflight（`03:27:50Z` / `03:28:09Z`，
+   均 v6/v2）。⛔ 没有重取 `plantuml-js`（那是花过钱的那一个）。
+
+覆盖写入面：`docs/evidence/domain-history-compact-pilot.{json,md}`（重跑 `--assemble`）+
+`scripts/analysis/domain-history-compact-pilot.mjs` + `plugin/test/domain-history-compact-pilot-checker.test.mjs`
+——全部在 `## Touches` 内；`anti-drift-touches-check` 已过。
+
+## Needs-Human
+
+**执行 2026-12-31T03:32:34Z — 停派终止（小 pilot 第二次付费仍未发布；续做需先裁「basis 澄清」，⛔ 不是再派一个 worker）**
+
+- 阻碍原因：AC1 要求**三个** workspace 各有一次**成功**的付费运行，本轮实测只有 **0/3 published**（`--check` exit 1，`26 pass / 3 fail / 16 not-evaluated`）。第二次付费 campaign 的 synthesis 被 `answer-theme-basis-mismatch` 拒绝，独立评审复算该拒绝**正确**；`wesep-js`/`quay` 按 Plan 9「只在 plantuml 成功后继续」的规则**从未启动**。⇒ 缺口是**契约澄清**，不是执行遗漏，而本任务的 `## Touches` 与 DoD 明令**不得**在本任务内改 prompt/codec/catalog/profile/model，也明令**不得**一次失败后再花第二次钱买同一个失败（`retries=0`；`--launch` 无新 `--relaunch-reason` 即拒启；Plan 9 禁止自动开第三次 campaign）。
+- 需要的裁定（一次即可，两项）：①按 `docs/evidence/domain-history-compact-pilot.md` §7 落 **prompt `v6`→`v7`** 的一行规则 + 一行 shape（`label` basis = **每个 member 都打印的那一个** frozen label，⛔ 不是 theme key、不是连字符复合名；多标签时**任选其一**，无共有标签则 `{"kind":"none","value":null}`），并补一个 **fact/theme-bearing 离线 fixture**（含**多 member 部分共享**的潜在形态）；②（可同时）把 `answer-basis-not-a-label` 从 `answer-theme-basis-mismatch` 分出，与 Q8 分 `answer-edge-syntax-invalid` 同源。裁完由契约 owner 实现、落地后，用**新的** `--relaunch-reason`（点名这次改动）重跑同一 pilot，仍从 `plantuml-js` 起。
+- 失败步/判词：`--check` exit 1 / `REQUIRED-ARMS 0/3 published` / `answer-theme-basis-mismatch: synthesis.themes[1].basis`（拒绝经独立复算为正确，属 model-error，prompt 缺口为**潜在**而非近因）。
+- run_id：wk-prod-anchor
+- session_id：ea0e7c41-3340-43bf-aa69-4051e24cc30c（上一次）；本轮 worker：ad9ab6
+- 复现（全部零模型）：`node scripts/analysis/domain-history-compact-pilot.mjs --check` ·
+  `bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs` ·
+  `node scripts/analysis/domain-history-compact-pilot-produce.mjs --assemble --out /tmp/x.json`
