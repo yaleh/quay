@@ -26,8 +26,15 @@ goal_ac: AC-1117
 ## DoD
 独立参考的实际记录、来源及访问隔离证明已经存在并可由 corpus claim 重算；评分规则允许合法动作集合和公开分歧，不把缺乏参考误记成正确。不得将测试夹具中的参考当成实际研究参考。
 
+- L_G archguard: cycles=0（实验目录新增 2 个 pure-node 文件与 1 个测试，无 packages/ 改动）
+
 ## Touches
 - experiments/progress-path-repair/reference.mjs (new)
 - experiments/progress-path-repair/reference.jsonl (new)
+- experiments/progress-path-repair/sealed-reference.jsonl (new)
+- experiments/progress-path-repair/reference-access-proof.json (new)
+- experiments/progress-path-repair/check.mjs
+- experiments/progress-path-repair/protocol.json
 - plugin/test/progress-path-reference.test.mjs (new)
+- plugin/test/progress-path-repair.test.mjs
 - tasks/gap-progress-path-independent-reference.md
