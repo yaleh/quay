@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-corrective-retry-on-refusal
 title: One bounded corrective retry per shard for reference/format refusals
-status: ready
+status: done
 labels:
   - gap
   - defect
