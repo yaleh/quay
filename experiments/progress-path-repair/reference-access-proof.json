@@ -1,0 +1,32 @@
+{
+  "proof_id": "reference-access-proof-v1",
+  "schemaVersion": 2,
+  "produced_by": "experiments/progress-path-repair/reference.mjs --build --write",
+  "reference": {
+    "path": "experiments/progress-path-repair/reference.jsonl",
+    "sha256": "9615004d73932a2400ed391f1237a4d7c8a4d5adef0a4c6ba1806835028dab01",
+    "records": 7
+  },
+  "sealed": {
+    "path": "experiments/progress-path-repair/sealed-reference.jsonl",
+    "sha256": "28916067b1914d6c4ffac9b486e5c09a04473157acb08b3a4a6e2c6850d18646",
+    "records": 3
+  },
+  "candidate_inputs": [
+    {
+      "path": "experiments/progress-path-repair/corpus.jsonl",
+      "sha256": "707f065932daf1db415627dbaffc7c0965792a0da0a6033a0376f0a9aa2e6c9a"
+    }
+  ],
+  "isolation": {
+    "mode": "carrier-allowlist",
+    "reference_in_candidate_inputs": false,
+    "sealed_in_candidate_inputs": false,
+    "leak_scan": {
+      "markers_checked": "reference_id / sealed_pointer / legal_actions / judgment / dissent / …（见 check.mjs REFERENCE_MARKER_KEYS）, hits: 0"
+    },
+    "honest_limit": "流程隔离，不是密码学保密：本仓任何读者都能打开 reference.jsonl（与 holdout.sealed 同一口径）。这份证明只主张：候选输入集合（corpus.jsonl）的字节里没有参考载体，且三类字节的摘要当场对得上。"
+  },
+  "generator_id": "worker:gap-progress-path-independent-reference",
+  "checked_at": "2026-12-31T15:53:13.738Z"
+}
