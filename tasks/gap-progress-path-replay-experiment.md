@@ -55,3 +55,20 @@ goal_ac: AC-1118
 - wall 推导 = 16 × 本仓实测 per-call p90 414s ≈ 1.8h，向上取 2h。
 - 一次批准 = 一个冻结批次边界，⛔ 不是逐样本请示；不得在看过 sealed 留出集结果后调参重跑。
 - **授权不等于完成**：R5 的 AC 仍需要真实运行记录，授权本身不构成任何 AC 证据。
+
+### 已批准文本（approval_binding 的原文）
+
+复核方法：把下面 fenced block 内的文本（**含各行原有换行，末尾带一个换行**）原样落盘后 `sha256sum`，应等于 `f53152028d8fd74a2581b03a722f67e47597982ad6ab4a35290465e0e1f7c222`。
+
+````
+```
+2026-12-31 用户授权 R5 (gap-progress-path-replay-experiment) 的付费模型调用冻结批次。
+model=v4.1flash; call_limit=16; tool_call_limit=160; wall_clock_limit_ms=7200000.
+call_limit 推导 = 4 个 dev 事件 × 4 臂 (protocol claims.replay.requiresAllArmsPerEvent)，非估值。
+wall 推导 = 16 × 本仓实测 per-call p90 414s ≈ 1.8h，round to 2h.
+stop_rules: 单次调用超 900000ms 即停; 任一臂连续失败 2 次即停。
+retry_rules: 每调用最多重试 2 次 (同 .quay/config.yml model_retries)。
+policy_versions: B0/B1/P0/P1 (R3 gap-progress-path-policy-adapters)。
+边界: 一次批准 = 一个冻结批次，不是逐样本请示；不得在看过 sealed 留出集结果后调参重跑。
+```
+````
