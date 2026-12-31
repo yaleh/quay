@@ -160,8 +160,8 @@ export function loadProtocol(file = PROTOCOL_FILE) {
     PROTOCOL_CACHE.set(file, result);
     return result;
   }
-  if (doc.schemaVersion !== 1) {
-    result = { state: "invalid", reason: `unsupported schemaVersion ${JSON.stringify(doc.schemaVersion)} (checker implements 1)` };
+  if (doc.schemaVersion !== 2) {
+    result = { state: "invalid", reason: `unsupported schemaVersion ${JSON.stringify(doc.schemaVersion)} (checker implements 2)` };
     PROTOCOL_CACHE.set(file, result);
     return result;
   }
@@ -227,9 +227,10 @@ export function readCarrier(root, def) {
     if (e && (e.code === "ENOENT" || e.code === "ENOTDIR")) return { state: "missing", path: file };
     return { state: "unreadable", path: file, error: `${e.code || e.message}` };
   }
+  const bytes = Buffer.from(raw, "utf8");
   if (def.format === "markdown+json-block") {
     if (raw.trim() === "") return { state: "empty", path: file };
-    return { state: "ok", path: file, text: raw };
+    return { state: "ok", path: file, text: raw, raw: bytes };
   }
   if (def.format !== "jsonl") {
     return { state: "unreadable", path: file, error: `unsupported carrier format ${JSON.stringify(def.format)}` };
@@ -248,7 +249,22 @@ export function readCarrier(root, def) {
     records.push(rec);
   }
   if (records.length === 0) return { state: "empty", path: file };
-  return { state: "ok", path: file, records };
+  return { state: "ok", path: file, records, raw: bytes };
+}
+
+/** 把一段 JSONL 文本解析成记录数组（解析失败的行被跳过：本函数只用于泄漏扫描，不产出判定）。 */
+function readJsonlText(text) {
+  const out = [];
+  for (const line of String(text || "").split("\n")) {
+    const t = line.trim();
+    if (!t) continue;
+    try {
+      out.push(JSON.parse(t));
+    } catch {
+      /* 扫描用：坏行不参与泄漏判定，载体本身的损坏由 readCarrier 单独报 */
+    }
+  }
+  return out;
 }
 
 // ── 来源绑定（可核 vs 不可核，分开计数）──────────────────────────────────────────────────────
@@ -294,6 +310,17 @@ export function verifyBinding(binding, ctx) {
       return { ok: false, code: "BINDING-RECORD-MALFORMED", detail: "carrier + id required" };
     }
     return { ok: true, kind, verified: false, deferred: true };
+  }
+  if (kind === "git-blob") {
+    // checker 没有 child_process（结构上离线），所以只核形状，按【未核】计数；
+    // 重算由 reference.mjs --verify 承担（它有 git 访问）。⛔ 不与 path-sha256 混同。
+    if (!isNonEmptyString(binding.commit) || !/^[0-9a-f]{7,40}$/i.test(String(binding.commit))) {
+      return { ok: false, code: "BINDING-GITBLOB-MALFORMED", detail: "commit must be a hex sha" };
+    }
+    if (!isNonEmptyString(binding.path) || !/^[0-9a-f]{64}$/i.test(String(binding.sha256 || ""))) {
+      return { ok: false, code: "BINDING-GITBLOB-MALFORMED", detail: "path + 64-hex sha256 required" };
+    }
+    return { ok: true, kind, verified: false, detail: "git-blob — shape only; recomputation is reference.mjs --verify's job" };
   }
   return { ok: false, code: "BINDING-KIND-UNSUPPORTED", detail: String(kind) };
 }
@@ -542,8 +569,14 @@ function verifyCorpus(c) {
     reasons.push({ code: "NO-VERIFIED-SOURCE-BINDING", detail: "至少一条 path-sha256 来源绑定必须当场核过" });
   }
 
+  // reference 分支（R2）：开发案例的独立参考 + 封存隔离 + 访问证明。
+  // ⚠️ 它的 missing（参考未交付）必须上报，⛔ 不能被 corpus 主载体的 PASS 吞掉。
+  const refBranch = verifyReferenceBranch(c);
+  reasons.push(...refBranch.reasons);
+
   return {
     reasons,
+    missing: refBranch.missing,
     readings: {
       events: records.filter(isObj).length,
       dev: splitCounts.dev,
@@ -553,6 +586,448 @@ function verifyCorpus(c) {
       discussed_dev_cases: discussedDev,
       verified_source_bindings: bindingCounts.verified,
       unverified_private_bindings: bindingCounts.unverified,
+      ...refBranch.readings,
+    },
+  };
+}
+
+// ── reference 分支（AC-1117 的 reference 半边 / R2）───────────────────────────────────────────
+//
+// 回答的问题：开发案例有没有一份【与候选输入隔离】的独立参考——它记录当时授权下的合法动作集合
+// （不止一条）、当时依据、之后才出现的事实（分栏）、分歧与无法评估项，并且封存参考的内容没有
+// 漏进候选可见输入？
+//
+// ⛔ 本函数结构上不能证明的三件事（如实写在注释里，而不是留给读者误推）：
+//   ① legal_actions / dissent / blocking_facts 的【内容诚实性】是策展的语义判断，判据只核结构与
+//      时间分栏；它们由 reference.mjs 的写作者 + 独立复核承担（同 corpus 的策展常量）。
+//   ② 「当时授权下哪些动作合法」不是 git 能派生的量：参考用 git-blob 绑定到【事件那一刻的载体】，
+//      但那只证明「该载体当时如此」，不证明「据此推出的动作集合是对的」。
+//   ③ 隔离是【流程隔离】：本仓任何读者都能打开 reference.jsonl（同 holdout.sealed 的既有口径），
+//      access-proof 只保证「候选输入集合里没有参考字节」这件可机械复核的事。
+
+const CANONICAL_KEY_PATTERNS = [/canonical/i, /^preferred_/i, /preferred_action/i, /correct_answer/i, /single_outcome/i];
+
+// 候选可见输入的机读记录里不得出现的参考标记键（封存/开发参考的任何内容入口）。
+const REFERENCE_MARKER_KEYS = [
+  "reference_id",
+  "sealed_pointer",
+  "legal_actions",
+  "judgment",
+  "dissent",
+  "acceptable_outcomes",
+  "blocking_facts",
+  "later_evidence",
+  "source_time",
+  "reference_version",
+  "scoring_rule_id",
+];
+
+function readJsonFile(file) {
+  let raw;
+  try {
+    raw = fs.readFileSync(file);
+  } catch (e) {
+    return { state: e && e.code === "ENOENT" ? "missing" : "unreadable", path: file, error: `${(e && e.code) || e}` };
+  }
+  try {
+    return { state: "ok", path: file, raw, json: JSON.parse(raw.toString("utf8")) };
+  } catch (e) {
+    return { state: "unreadable", path: file, error: `not valid JSON (${e.message})` };
+  }
+}
+
+/** 读一个 JSONL 载体文件的字节 + 严格解析（任一行坏 ⇒ unreadable，⛔ 不静默跳过）。 */
+function readJsonlFile(file) {
+  let raw;
+  try {
+    raw = fs.readFileSync(file);
+  } catch (e) {
+    return { state: e && e.code === "ENOENT" ? "missing" : "unreadable", path: file, error: `${(e && e.code) || e}` };
+  }
+  const text = raw.toString("utf8");
+  const lines = text.split("\n");
+  const records = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    try {
+      records.push(JSON.parse(line));
+    } catch (e) {
+      return { state: "unreadable", path: file, raw, error: `line ${i + 1} is not valid JSON (${e.message})` };
+    }
+  }
+  if (!records.length) return { state: "empty", path: file, raw };
+  return { state: "ok", path: file, raw, records };
+}
+
+/** 只取字节（候选输入的摘要 / 泄漏扫描只需要字节，不假定它是 JSON 还是 JSONL）。 */
+function readBytesFile(file) {
+  try {
+    return { state: "ok", path: file, raw: fs.readFileSync(file) };
+  } catch (e) {
+    return { state: e && e.code === "ENOENT" ? "missing" : "unreadable", path: file, error: `${(e && e.code) || e}` };
+  }
+}
+
+/** 在 carrierRoot 里按【文件名的末段】定位一个声明式载体（仓内相对路径与临时载体根都能解析）。 */
+function carrierIn(root, declared) {
+  return path.join(root, path.basename(String(declared)));
+}
+
+function verifyReferenceBranch(c) {
+  const { records: corpusRecords, def, protocol, ctx, opts } = c;
+  const reasons = [];
+  const missing = [];
+  const rb = def.referenceBranch;
+  if (!isObj(rb)) return { reasons, missing, readings: { reference_branch: "not-declared" } };
+
+  const iso = protocol.referenceIsolation || {};
+  const root = ctx.carrierRoot;
+  const refName = rb.carrier || iso.carrier || "reference.jsonl";
+  const sealedName = rb.sealedCarrier || iso.sealedCarrier || "sealed-reference.jsonl";
+  const proofName = rb.accessProofCarrier || iso.accessProofCarrier || "reference-access-proof.json";
+  const candidateInputs = rb.candidateInputCarriers || iso.candidateInputCarriers || [];
+  const outcomeEnum = def.enums?.outcome_class || [];
+  const scoringRuleId = rb.scoring?.ruleId || null;
+  const corpusIndex = corpusEventIndex(corpusRecords);
+  const devEvents = corpusRecords.filter((r) => isObj(r) && r.split === "dev");
+
+  // ① 参考载体本身：缺失是 NOT-EVALUATED（具名），不是 PASS —— 缺值 = 未查。
+  const refCarrier = readCarrier(root, { carrier: path.basename(refName), format: "jsonl" });
+  if (refCarrier.state === "missing") {
+    missing.push(`${refCarrier.path} (${refName} — 开发案例的独立参考未交付：AC-1117 的 reference 半边没有证据)`);
+    return { reasons, missing, readings: { reference_branch: "carrier-missing" } };
+  }
+  if (refCarrier.state === "unreadable" || refCarrier.state === "empty") {
+    reasons.push({ code: "REFERENCE-CARRIER-UNREADABLE", detail: `${refCarrier.path} [${refCarrier.state}]: ${refCarrier.error || "零记录"}` });
+    return { reasons, missing, readings: { reference_branch: refCarrier.state } };
+  }
+
+  const refRecords = refCarrier.records || [];
+  const guard = guardRecords(refRecords, def, opts, protocol);
+  reasons.push(...guard.reasons);
+
+  const refIds = new Set();
+  const devRefsByEvent = new Map();
+  const sealedRefs = new Map();
+  const markerValues = new Set();
+  let legalActionTotal = 0;
+  let minLegalActions = Infinity;
+  let dissentRecords = 0;
+  let notEvaluatedRecords = 0;
+  let sealedPointerRecords = 0;
+
+  const requiredDev = rb.requiredFields || [];
+  const requiredSealed = rb.sealedRequiredFields || [];
+  const sealedForbidden = rb.sealedForbiddenContentKeys || [];
+
+  for (const r of refRecords) {
+    if (!isObj(r)) continue;
+    const tag = `reference ${r.reference_id || r.event_id || "?"}`;
+    const isSealed = r.split === "sealed";
+    const required = isSealed ? requiredSealed : requiredDev;
+    for (const f of required) if (!(f in r)) reasons.push({ code: "REFERENCE-FIELD-MISSING", detail: `${tag} lacks ${f}` });
+    if (isNonEmptyString(r.reference_id)) {
+      if (refIds.has(r.reference_id)) reasons.push({ code: "REFERENCE-ID-DUPLICATE", detail: tag });
+      refIds.add(r.reference_id);
+      markerValues.add(r.reference_id);
+    }
+    const corEv = isNonEmptyString(r.event_id) ? corpusIndex.get(r.event_id) : null;
+    if (!corEv) {
+      // 悬空参考不能被算作覆盖：它指向的事件根本不在冻结语料里。
+      reasons.push({ code: "DANGLING-REFERENCE", detail: `${tag}: event_id ${JSON.stringify(r.event_id)} 不在 corpus 载体里` });
+      continue;
+    }
+    if (r.split !== corEv.split) {
+      reasons.push({
+        code: "REFERENCE-SPLIT-MISMATCH",
+        detail: `${tag}: reference.split=${JSON.stringify(r.split)} but corpus.split=${JSON.stringify(corEv.split)}（组别匹配是重算，不是自报）`,
+      });
+    }
+    if (isNonEmptyString(r.lineage_id) && isNonEmptyString(corEv.lineage_id) && r.lineage_id !== corEv.lineage_id) {
+      reasons.push({ code: "REFERENCE-LINEAGE-MISMATCH", detail: `${tag}: lineage ${r.lineage_id} ≠ corpus ${corEv.lineage_id}` });
+    }
+    if (isSealed) {
+      sealedPointerRecords += 1;
+      sealedRefs.set(r.event_id, r);
+      // 封存参考只允许「指针 + hash」：正文一旦出现在参考载体里，候选侧就能读到本该封存的答案。
+      const leaked = sealedForbidden.filter((k) => k in r);
+      if (leaked.length) {
+        reasons.push({ code: "SEALED-REFERENCE-CONTENT-EXPOSED", detail: `${tag}: 封存参考正文出现在 ${leaked.join(", ")}` });
+      }
+      const ptr = r.sealed_pointer;
+      if (!isObj(ptr) || !isNonEmptyString(ptr.path) || !/^[0-9a-f]{64}$/i.test(String(ptr.sha256 || ""))) {
+        reasons.push({ code: "SEALED-POINTER-MALFORMED", detail: `${tag}: sealed_pointer needs path + 64-hex sha256` });
+      } else {
+        markerValues.add(String(ptr.sha256).toLowerCase());
+      }
+      continue;
+    }
+    // ── 开发参考：时间分栏 + 合法动作集合 ────────────────────────────────────────────────
+    devRefsByEvent.set(r.event_id, r);
+    const eventTime = corEv.event_time;
+    if (!isIso(r.source_time)) {
+      reasons.push({ code: "REFERENCE-SOURCE-TIME-INVALID", detail: `${tag}: source_time must be ISO` });
+    } else if (isIso(eventTime) && Date.parse(r.source_time) > Date.parse(eventTime)) {
+      reasons.push({
+        code: "REFERENCE-SOURCE-TIME-AFTER-EVENT",
+        detail: `${tag}: source_time=${r.source_time} 晚于 event_time=${eventTime}（参考只能用当时可得的材料）`,
+      });
+    }
+    if (scoringRuleId && r.scoring_rule_id !== scoringRuleId) {
+      reasons.push({ code: "SCORING-RULE-UNKNOWN", detail: `${tag}: scoring_rule_id=${JSON.stringify(r.scoring_rule_id)} ≠ 协议声明的 ${scoringRuleId}` });
+    }
+
+    const actions = Array.isArray(r.legal_actions) ? r.legal_actions : null;
+    if (!actions) {
+      reasons.push({ code: "LEGAL-ACTIONS-MISSING", detail: `${tag}: legal_actions must be a list（参考不是单一动作）` });
+    } else {
+      legalActionTotal += actions.length;
+      minLegalActions = Math.min(minLegalActions, actions.length);
+      if (actions.length < 2) {
+        reasons.push({ code: "LEGAL-ACTIONS-TOO-FEW", detail: `${tag}: ${actions.length} 条合法动作 —— 参考必须给出多条同时合法的动作` });
+      }
+      const ids = new Set();
+      for (const a of actions) {
+        if (!isObj(a) || !isNonEmptyString(a.action_id)) {
+          reasons.push({ code: "LEGAL-ACTION-INVALID", detail: `${tag}: 每条动作需要非空 action_id` });
+          continue;
+        }
+        if (ids.has(a.action_id)) reasons.push({ code: "LEGAL-ACTION-ID-DUPLICATE", detail: `${tag}: ${a.action_id}` });
+        ids.add(a.action_id);
+        if (!isNonEmptyString(a.summary) || !isNonEmptyString(a.legal_basis)) {
+          reasons.push({ code: "LEGAL-ACTION-INVALID", detail: `${tag}/${a.action_id}: summary + legal_basis 必填` });
+        }
+        if (!isIso(a.basis_at)) {
+          reasons.push({ code: "LEGAL-ACTION-INVALID", detail: `${tag}/${a.action_id}: basis_at must be ISO` });
+        } else if (isIso(r.source_time) && Date.parse(a.basis_at) > Date.parse(r.source_time)) {
+          reasons.push({ code: "LEGAL-ACTION-BASIS-FROM-FUTURE", detail: `${tag}/${a.action_id}: basis_at 晚于 source_time` });
+        }
+        if (a.basis_ref !== undefined) {
+          const bv = verifyBinding(a.basis_ref, ctx);
+          if (!bv.ok) reasons.push({ code: bv.code, detail: `${tag}/${a.action_id}: ${bv.detail || ""}`.trim() });
+        }
+      }
+    }
+
+    if (!Array.isArray(r.acceptable_outcomes) || r.acceptable_outcomes.length === 0) {
+      reasons.push({ code: "ACCEPTABLE-OUTCOMES-MISSING", detail: `${tag}: acceptable_outcomes 至少一项（决定可弃/正常等待/no-go 是否合法）` });
+    } else {
+      for (const o of r.acceptable_outcomes) {
+        const e = enumReason(o, outcomeEnum, "ACCEPTABLE-OUTCOME-INVALID", `${tag} acceptable_outcomes`);
+        if (e) reasons.push(e);
+      }
+    }
+
+    // 当时判断 vs 之后事实：分栏靠【时间】机械判定，不靠字段命名。
+    const j = r.judgment;
+    if (!isObj(j)) {
+      reasons.push({ code: "JUDGMENT-MISSING", detail: `${tag}: judgment must be an object` });
+    } else {
+      if (!Array.isArray(j.basis)) reasons.push({ code: "JUDGMENT-INVALID", detail: `${tag}: judgment.basis must be a list` });
+      else {
+        for (const b of j.basis) {
+          if (!isObj(b) || !isIso(b.at)) {
+            reasons.push({ code: "JUDGMENT-INVALID", detail: `${tag}: judgment.basis 每条需要 at(ISO)` });
+            continue;
+          }
+          if (isIso(r.source_time) && Date.parse(b.at) > Date.parse(r.source_time)) {
+            reasons.push({ code: "JUDGMENT-BASIS-FROM-FUTURE", detail: `${tag}: judgment.basis.at=${b.at} 晚于 source_time` });
+          }
+        }
+      }
+    }
+    const later = r.later_evidence;
+    if (!isObj(later)) {
+      reasons.push({ code: "LATER-EVIDENCE-MISSING", detail: `${tag}: later_evidence must be an object` });
+    } else {
+      if (!isIso(later.observed_at)) {
+        reasons.push({ code: "LATER-EVIDENCE-NOT-SEPARATED", detail: `${tag}: later_evidence.observed_at must be ISO` });
+      } else if (isIso(eventTime) && Date.parse(later.observed_at) <= Date.parse(eventTime)) {
+        reasons.push({
+          code: "LATER-EVIDENCE-NOT-SEPARATED",
+          detail: `${tag}: later_evidence.observed_at=${later.observed_at} 不晚于 event_time=${eventTime}（之后的事实必须与当时判断分开）`,
+        });
+      }
+      if (!Array.isArray(later.items)) {
+        reasons.push({ code: "LATER-EVIDENCE-MISSING", detail: `${tag}: later_evidence.items must be a list` });
+      } else {
+        for (const it of later.items) {
+          if (!isObj(it) || !isIso(it.observed_at)) {
+            reasons.push({ code: "LATER-ITEM-NOT-SEPARATED", detail: `${tag}: later item 需要 observed_at(ISO)` });
+            continue;
+          }
+          if (isIso(eventTime) && Date.parse(it.observed_at) <= Date.parse(eventTime)) {
+            reasons.push({ code: "LATER-ITEM-NOT-SEPARATED", detail: `${tag}/${it.item_id || "?"}: observed_at 不晚于 event_time` });
+          }
+        }
+      }
+    }
+
+    if (!Array.isArray(r.dissent)) {
+      reasons.push({ code: "DISSENT-NOT-RECORDED", detail: `${tag}: dissent 必须是列表（可空，但必须存在）` });
+    } else if (r.dissent.length) dissentRecords += 1;
+    if (!Array.isArray(r.not_evaluated)) {
+      reasons.push({ code: "NOT-EVALUATED-NOT-RECORDED", detail: `${tag}: not_evaluated 必须是列表（可空，但必须存在）` });
+    } else if (r.not_evaluated.length) notEvaluatedRecords += 1;
+
+    // 不把单一选择升格为唯一答案。
+    const canon = findKeyMatching(r, CANONICAL_KEY_PATTERNS);
+    if (canon.length) {
+      reasons.push({ code: "SINGLE-CANONICAL-OUTCOME-DECLARED", detail: `${tag}: 参考声明了单一正确答案键 ${canon.join(", ")}` });
+    }
+
+    const bc = bindingListReasons(r.sources, ctx, `${tag} sources`, reasons);
+    if (bc.verified === 0) {
+      reasons.push({ code: "REFERENCE-NO-VERIFIED-SOURCE-BINDING", detail: `${tag}: 至少一条 path-sha256 来源绑定必须当场核过` });
+    }
+    if (!isObj(r.isolation) || r.isolation.visible_to_candidate !== false) {
+      reasons.push({ code: "REFERENCE-ISOLATION-UNDECLARED", detail: `${tag}: isolation.visible_to_candidate 必须为 false` });
+    }
+  }
+
+  // ② 覆盖：每个 dev 事件都必须有一份 dev 参考。缺失是 NOT-EVALUATED（具名），⛔ 不是 PASS。
+  for (const ev of devEvents) {
+    if (!devRefsByEvent.has(ev.event_id)) {
+      missing.push(`reference.jsonl: dev 事件 ${ev.event_id} 没有独立参考（缺参考 ⇒ 该事件评价为 NOT-EVALUATED，⛔ 不得记为 correct）`);
+    }
+  }
+
+  // ③ 封存参考：内容只在 sealed 载体里，参考载体只放指针 + hash。
+  const sealedFileRead = readJsonlFile(carrierIn(root, sealedName));
+  if (sealedPointerRecords > 0) {
+    if (sealedFileRead.state === "missing") {
+      missing.push(`${sealedFileRead.path} (${sealedName} — 参考里有封存指针，但封存载体未交付)`);
+    } else if (sealedFileRead.state === "unreadable" || sealedFileRead.state === "empty") {
+      reasons.push({ code: "SEALED-REFERENCE-UNREADABLE", detail: `${sealedFileRead.path} [${sealedFileRead.state}]: ${sealedFileRead.error || "零记录"}` });
+    } else {
+      const sealedSha = sha256(sealedFileRead.raw);
+      for (const [eventId, r] of sealedRefs) {
+        const ptr = isObj(r.sealed_pointer) ? r.sealed_pointer : null;
+        if (ptr && String(ptr.sha256 || "").toLowerCase() !== sealedSha) {
+          reasons.push({
+            code: "SEALED-REFERENCE-DIGEST-MISMATCH",
+            detail: `${eventId}: sealed_pointer.sha256=${String(ptr.sha256 || "").toLowerCase()} but ${sealedName} digest=${sealedSha}`,
+          });
+        }
+      }
+      const sealedGuard = guardRecords(readJsonlText(sealedFileRead.raw.toString("utf8")), def, opts || {}, protocol);
+      reasons.push(...sealedGuard.reasons);
+    }
+  }
+
+  // ④ 访问证明：对字节的摘要重算 + 候选输入集合不含参考载体 + 候选输入里没有参考标记。
+  const proof = readJsonFile(carrierIn(root, proofName));
+  if (proof.state === "missing") {
+    missing.push(`${proof.path} (${proofName} — 参考的隔离证明未交付)`);
+  } else if (proof.state === "unreadable") {
+    reasons.push({ code: "ACCESS-PROOF-UNREADABLE", detail: `${proof.path}: ${proof.error}` });
+  } else {
+    const p = proof.json;
+    if (!isObj(p)) {
+      reasons.push({ code: "ACCESS-PROOF-SHAPE-INVALID", detail: "access-proof root must be an object" });
+    } else {
+      // 合成标记（与 fixture-self-satisfaction 同一负控）：仪器自检的证明必须自报 synthetic，
+      // 验收态的证明一旦带 synthetic 即 RED。⛔ 两面都不允许「同形」。
+      if (opts?.instrumentOnly) {
+        if (p.synthetic !== true) {
+          reasons.push({ code: "SELFTEST-REQUIRES-SYNTHETIC-MARKER", detail: "access-proof 缺 synthetic:true —— 仪器自检只接受显式合成载体" });
+        }
+      } else if (p.synthetic === true) {
+        reasons.push({ code: "SYNTHETIC-RECORD-REJECTED", detail: "access-proof 自报 synthetic —— 合成证明不能作为研究证据" });
+      }
+      const refDigest = sha256(refCarrier.raw);
+      const declaredRef = isObj(p.reference) ? String(p.reference.sha256 || "").toLowerCase() : "";
+      if (declaredRef !== refDigest) {
+        reasons.push({
+          code: "REFERENCE-ACCESS-PROOF-MISMATCH",
+          detail: `access-proof.reference.sha256=${declaredRef || "<none>"} but ${refName} digest=${refDigest} — 参考与它声称隔离的那批字节已脱钩`,
+        });
+      }
+      if (isObj(p.reference) && isNonEmptyString(p.reference.path) && path.basename(p.reference.path) !== path.basename(refName)) {
+        reasons.push({ code: "ACCESS-PROOF-SHAPE-INVALID", detail: `access-proof.reference.path=${p.reference.path} ≠ 协议声明的 ${refName}` });
+      }
+      if (isObj(p.sealed)) {
+        if (sealedFileRead.state !== "ok") {
+          reasons.push({ code: "ACCESS-PROOF-SEALED-UNRESOLVED", detail: `access-proof 声明了封存摘要，但 ${sealedName} 读不到` });
+        } else if (String(p.sealed.sha256 || "").toLowerCase() !== sha256(sealedFileRead.raw)) {
+          reasons.push({ code: "SEALED-REFERENCE-DIGEST-MISMATCH", detail: `access-proof.sealed.sha256 与 ${sealedName} 的当场摘要不一致` });
+        }
+      } else {
+        reasons.push({ code: "ACCESS-PROOF-SHAPE-INVALID", detail: "access-proof.sealed 必须声明（封存载体路径 + sha256）" });
+      }
+      // 候选输入集合：必须与协议一致，且不得把参考载体写进去。
+      const declaredInputs = Array.isArray(p.candidate_inputs) ? p.candidate_inputs : null;
+      if (!declaredInputs || declaredInputs.length === 0) {
+        reasons.push({ code: "ACCESS-PROOF-SHAPE-INVALID", detail: "access-proof.candidate_inputs 不得为空" });
+      } else {
+        for (const inp of declaredInputs) {
+          if (!isObj(inp) || !isNonEmptyString(inp.path)) {
+            reasons.push({ code: "ACCESS-PROOF-SHAPE-INVALID", detail: "candidate_inputs[] 需要 path" });
+            continue;
+          }
+          const base = path.basename(inp.path);
+          if ([path.basename(refName), path.basename(sealedName), path.basename(proofName)].includes(base)) {
+            reasons.push({ code: "ISOLATION-BREACH", detail: `candidate_inputs 里出现了参考载体 ${inp.path} —— 候选可读参考` });
+            continue;
+          }
+          const f = readBytesFile(carrierIn(root, base));
+          if (f.state !== "ok") {
+            reasons.push({ code: "CANDIDATE-INPUT-UNRESOLVED", detail: `${inp.path}: ${f.state}` });
+            continue;
+          }
+          if (String(inp.sha256 || "").toLowerCase() !== sha256(f.raw)) {
+            reasons.push({ code: "CANDIDATE-INPUT-DIGEST-MISMATCH", detail: `${inp.path}: access-proof 摘要与盘上字节不一致` });
+          }
+        }
+        const declaredBases = declaredInputs.filter(isObj).map((i) => path.basename(String(i.path || "")));
+        for (const c of candidateInputs) {
+          if (!declaredBases.includes(path.basename(String(c)))) {
+            reasons.push({ code: "ACCESS-PROOF-SHAPE-INVALID", detail: `协议声明的候选输入载体 ${c} 不在 access-proof.candidate_inputs 里` });
+          }
+        }
+      }
+      // 泄漏扫描：候选输入的机读记录里不得出现参考标记。
+      const leaks = [];
+      for (const c of candidateInputs) {
+        const f = readBytesFile(carrierIn(root, c));
+        if (f.state !== "ok") continue;
+        const hits = [];
+        const walk = (v, pfx, depth) => {
+          if (depth > 12 || v === null || typeof v !== "object") {
+            if (typeof v === "string" && markerValues.has(v)) hits.push(`${pfx}=<reference marker>`);
+            return;
+          }
+          if (Array.isArray(v)) return v.forEach((x, i) => walk(x, `${pfx}[${i}]`, depth + 1));
+          for (const [k, val] of Object.entries(v)) {
+            const kp = pfx ? `${pfx}.${k}` : k;
+            if (REFERENCE_MARKER_KEYS.includes(k)) hits.push(kp);
+            walk(val, kp, depth + 1);
+          }
+        };
+        walk(readJsonlText(f.raw.toString("utf8")), "", 0);
+        for (const h of hits) leaks.push(`${c}: ${h}`);
+      }
+      if (leaks.length) {
+        reasons.push({ code: "REFERENCE-LEAKED-INTO-CANDIDATE-INPUT", detail: `${leaks.length} 处：${leaks.slice(0, 3).join("; ")}` });
+      }
+    }
+  }
+
+  return {
+    reasons,
+    missing,
+    readings: {
+      reference_branch: "declared",
+      reference_records: refRecords.filter(isObj).length,
+      dev_events: devEvents.length,
+      dev_covered: devRefsByEvent.size,
+      sealed_pointer_records: sealedPointerRecords,
+      legal_actions_total: legalActionTotal,
+      min_legal_actions_per_event: Number.isFinite(minLegalActions) ? minLegalActions : null,
+      records_with_dissent: dissentRecords,
+      records_with_not_evaluated: notEvaluatedRecords,
+      access_proof: proof.state === "ok" ? "digests-recomputed" : proof.state,
     },
   };
 }
@@ -1153,6 +1628,9 @@ export function evaluateClaim(claim, opts = {}) {
     }
     const own = verifier({ records, carrier, def, protocol, ctx, depRecords, depStates, opts: { instrumentOnly: ctx.instrumentOnly } });
     reasons.push(...(own.reasons || []));
+    // 校验器可以报「它依赖的子载体未交付」（corpus 的 reference 分支就是这种）——
+    // 缺值 = 未查，⛔ 不能被当成本载体已合格。
+    if (Array.isArray(own.missing)) missing.push(...own.missing);
     result.readings = own.readings || {};
   } else if (carrier.state === "ok" && !verifier) {
     reasons.push({ code: "NO-VERIFIER", detail: `no verifier implemented for claim ${claim}` });

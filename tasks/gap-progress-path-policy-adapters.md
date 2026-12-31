@@ -1,7 +1,7 @@
 ---
 id: gap-progress-path-policy-adapters
 title: R3 四臂策略适配器：现有机制、checklist、路径修复与效果反馈
-status: todo
+status: ready
 labels:
   - gap
 parent: null
@@ -11,6 +11,7 @@ extra:
 depends_on:
   - gap-progress-path-research-protocol
   - gap-progress-path-temporal-corpus
+lands_after:
   - gap-progress-path-independent-reference
 goal_ac: AC-1118
 ---
@@ -31,5 +32,12 @@ goal_ac: AC-1118
 ## Touches
 - experiments/progress-path-repair/policies.mjs (new)
 - experiments/progress-path-repair/policy-schema.json (new)
+- experiments/progress-path-repair/policy-records.jsonl (new)
+- experiments/progress-path-repair/check.mjs
+- experiments/progress-path-repair/protocol.json
+- experiments/progress-path-repair/reference.jsonl
+- experiments/progress-path-repair/sealed-reference.jsonl
+- experiments/progress-path-repair/reference-access-proof.json
 - plugin/test/progress-path-policies.test.mjs (new)
+- .quay/suite-bucket-reattribution.jsonl
 - tasks/gap-progress-path-policy-adapters.md

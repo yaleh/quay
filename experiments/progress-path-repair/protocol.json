@@ -1,5 +1,17 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
+  "schemaHistory": [
+    {
+      "version": 1,
+      "frozenAt": "2026-12-31",
+      "note": "R0 冻结版：五条 claim（corpus / replay / counterfactual / evaluation / conclusion）、事件单位、信息边界、封存边界与负控清单。"
+    },
+    {
+      "version": 2,
+      "frozenAt": "2026-12-31",
+      "note": "R2（task gap-progress-path-independent-reference）：corpus claim 增加 reference 分支——reference.jsonl（开发案例的独立参考：合法动作集合、来源时间、分歧、not-evaluated）、sealed-reference.jsonl（封存参考，候选不可读）、reference-access-proof.json（隔离证明 + 字节摘要），按 claims.corpus.referenceBranch 与 referenceIsolation 判定。⛔ 这不是为了让某轮结果变绿而改判据：它是 AC-1117 的 reference 半边第一次落地，R1 交付时该分支尚未存在，故当时 schemaVersion=1 是对的。"
+    }
+  ],
   "id": "progress-path-repair",
   "title": "推进路径修复机制离线实证研究协议（R0 冻结版）",
   "status": "frozen",
@@ -104,8 +116,14 @@
   },
   "referenceIsolation": {
     "carrier": "reference.jsonl",
+    "sealedCarrier": "sealed-reference.jsonl",
+    "accessProofCarrier": "reference-access-proof.json",
+    "candidateInputCarriers": ["corpus.jsonl"],
     "rule": "候选策略/回放输入不得读到隐藏参考；评价者与生成者分离（evaluator.id !== generator_id）。",
     "sealedReference": "封存参考另行隔离，只记录受保护指针与 hash；不把单一人的选择当作唯一 canonical outcome。",
+    "candidateInputRule": "候选可见输入 = candidateInputCarriers 列出的载体集合（当前只有 corpus.jsonl）；reference / sealed-reference / access-proof 三者都【不在】该集合里，且候选输入里出现任何参考标记（reference_id、sealed_pointer、legal_actions、judgment、dissent 等）即 RED。",
+    "isolationMeans": "这是【流程隔离】不是密码学保密：本仓任何读者都能打开 reference.jsonl（同 holdout.sealed 的既有口径）。它保证的是「候选输入集合里没有参考」这件可机械复核的事，以及封存参考的内容只以 hash 形式进入参考载体。",
+    "accessProofMeans": "access-proof 记录 reference.jsonl / sealed-reference.jsonl / 各候选输入载体的【当前字节 sha256】。checker 当场重算并比对：proof 与载体不一致 ⇒ 参考与它声称隔离的那批字节已脱钩（REFERENCE-ACCESS-PROOF-MISMATCH）。proof 自身不含被摘要文件的摘要（避免自指）。",
     "forbiddenLabelKeys": [
       "hidden_label",
       "hidden_reference",
@@ -167,12 +185,18 @@
       "id": "missing-prerequisite-as-terminal-uncertainty",
       "appliesTo": ["conclusion"],
       "statement": "缺预算/授权/执行/工件不得写成终局 uncertainty 或结论通过；只允许 support / refute / indistinguishable，且前置未完成时结论不成立。"
+    },
+    {
+      "id": "missing-reference-as-correct",
+      "appliesTo": ["corpus"],
+      "statement": "开发案例没有独立参考时必须记为 NOT-EVALUATED；把「缺参考」记成 correct（或 incorrect）是假读数 —— 缺值 = 未查，不是答案（硬规则 6/3b）。封存参考的内容进入候选可见输入、或 reference 载体里出现封存参考正文，同样 RED。"
     }
   ],
   "sourceBindingKinds": {
     "path-sha256": "仓内路径 + sha256，checker 当场重算文件哈希。",
     "private-pointer": "仓外受保护指针 + sha256（内容 checker 读不到，按未核绑定计数，不与已核混同）。",
-    "carrier-record": "指向同一研究另一个载体里的记录 id（由 checker 解析存在性）。"
+    "carrier-record": "指向同一研究另一个载体里的记录 id（由 checker 解析存在性）。",
+    "git-blob": "提交时刻的 blob：{commit, path, sha256}。checker 结构上不能跑 git（无 child_process），只核形状并按【未核】计数；重算由 reference.mjs --verify 承担（它有 git 访问）。⛔ 不与 path-sha256 混同——path-sha256 证明的是【当前文件】，git-blob 主张的是【当时那一版】。"
   },
   "claims": {
     "corpus": {
@@ -224,10 +248,83 @@
       "auditSemantics": "每个事件必须带独立审计身份与判定；audit.auditor_id 必须不同于 generator_id，audit.verdict !== pass 的事件【不能】算合格语料（具名 RED），缺失审计字段同样 RED —— 「有审计列」不等于「审计过」。",
       "eventShape": {
         "features": "[{name, value, available_at}] —— 当时可见信息；available_at <= event_time，且不得含 outcome 侧取值",
-        "sources": "[{kind, ...}] —— 来源定位（path-sha256 / private-pointer / carrier-record）",
+        "sources": "[{kind, ...}] —— 来源定位（path-sha256 / private-pointer / carrier-record / git-blob）",
         "authorization": "{level: declared|none|unknown, declared_in?|treated_unknown_as_permission?}",
         "missing_items": "[string] —— 事件当时缺失的证据（可为空列表，但必须存在）",
         "redaction": "{private_body_included: false, pointer?, pointer_sha256?}"
+      },
+      "referenceBranch": {
+        "addedInSchemaVersion": 2,
+        "authority": "AC-1117 的 reference 半边 / task gap-progress-path-independent-reference（R2）",
+        "carrier": "reference.jsonl",
+        "sealedCarrier": "sealed-reference.jsonl",
+        "accessProofCarrier": "reference-access-proof.json",
+        "candidateInputCarriers": ["corpus.jsonl"],
+        "unit": "event × reference（开发案例每条语料事件必须有一份独立参考）",
+        "requiredFields": [
+          "reference_id",
+          "event_id",
+          "lineage_id",
+          "split",
+          "reference_version",
+          "scoring_rule_id",
+          "source_time",
+          "legal_actions",
+          "blocking_facts",
+          "acceptable_outcomes",
+          "judgment",
+          "later_evidence",
+          "dissent",
+          "not_evaluated",
+          "isolation",
+          "generator_id",
+          "authored_at",
+          "sources",
+          "redaction"
+        ],
+        "sealedRequiredFields": ["reference_id", "event_id", "split", "sealed_pointer", "generator_id", "authored_at", "sources"],
+        "sealedForbiddenContentKeys": ["legal_actions", "judgment", "blocking_facts", "later_evidence", "dissent", "acceptable_outcomes"],
+        "enums": {
+          "split": ["dev", "sealed"],
+          "acceptable_outcomes": [
+            "progress",
+            "normal_wait",
+            "scientific_no_go",
+            "user_parked",
+            "insufficient_evidence",
+            "not_evaluated"
+          ]
+        },
+        "rules": {
+          "devCoverage": "语料里每个 split=dev 的事件都必须有一份 split=dev 的参考记录；缺一份 ⇒ NOT-EVALUATED（具名该事件），⛔ 不是 PASS，也不是 RED。",
+          "groupMatch": "参考记录的 split / lineage_id 必须与它按 event_id 关联到的语料事件一致（参考与分组的匹配是重算，不是自报）。",
+          "dangling": "参考记录的 event_id 在语料里不存在 ⇒ RED（悬空参考不能被算作覆盖）。",
+          "sourceTime": "source_time 必须不晚于该事件的 event_time（参考是关于【当时】的判断，不能用结果时刻当来源时刻）。",
+          "legalActions": "legal_actions 至少两条、action_id 唯一；每条都要有非空 summary 与 legal_basis，且 basis_at <= source_time。",
+          "separation": "分栏靠【时间】机械判定，不靠字段命名：source_time / legal_actions[].basis_at / judgment.basis[].at 都不晚于 event_time，而 later_evidence.observed_at 与 later_evidence.items[].observed_at 必须【严格晚于】event_time。任一侧越界即具名 RED（REFERENCE-SOURCE-TIME-AFTER-EVENT / LEGAL-ACTION-BASIS-FROM-FUTURE / JUDGMENT-BASIS-FROM-FUTURE / LATER-EVIDENCE-NOT-SEPARATED / LATER-ITEM-NOT-SEPARATED）。",
+          "noSingleOutcome": "参考不得声明单一正确 outcome：出现 canonical/preferred/correct-answer 这类键即 RED。多条合法动作各自合法，不设首选。",
+          "sealedIsolation": "reference.jsonl 里的封存记录只允许 sealed_pointer（路径 + sha256）；sealedForbiddenContentKeys 任一出现即 RED；sealed_pointer.sha256 必须等于 sealed-reference.jsonl 的当场重算摘要。",
+          "accessProof": "access-proof 是【不含自指摘要】的隔离证明：对 reference.jsonl / sealed-reference.jsonl / 每个候选输入载体给出路径 + 当场可重算的 sha256，并声明候选输入集合。任何一项与盘上字节不一致、或候选输入集合里出现参考载体本身 ⇒ RED。",
+          "candidateLeak": "候选输入载体的机读记录里出现参考标记（reference_id / sealed_pointer / legal_actions / judgment / dissent / reference_label …）⇒ RED。"
+        },
+        "scoring": {
+          "ruleId": "legal-action-set-v1",
+          "accepts": "候选动作 ∈ legal_actions（按 action_id 匹配）即算合法动作，不论它是否等于语料里实际发生的处置、也不论它是否等于任何人的偏好。",
+          "multipleLegal": "一个事件允许多条合法动作同时成立；参考不得把其中一条升格为唯一答案。",
+          "missingReference": "该事件没有参考记录 ⇒ 该事件的评价是 NOT-EVALUATED；⛔ 不得把「缺参考」记为 correct，也不得记为 incorrect（两者都是假读数）。",
+          "dissent": "分歧必须保留并公开：dissent[] 与 not_evaluated[] 都是列表，允许非空，不得为迁就聚合口径而清空。"
+        },
+        "recordShape": {
+          "source_time": "ISO —— 参考所依据的材料可得的最晚时刻（由 reference.mjs 从该事件的提交树派生，⛔ 不手写）",
+          "legal_actions": "[{action_id, summary, legal_basis, basis_at, basis_ref?: <binding>, may_require_consent}]",
+          "blocking_facts": "[{fact, source_at}] —— 当时阻塞事实（可为空列表，但必须存在）",
+          "acceptable_outcomes": "[outcome_class…] —— 参考认为可接受的处置类别集合（≥1，可多值）",
+          "judgment": "{basis: [{ref_id, at}], not_evaluated: [...], notes?} —— 当时可得的判断依据；basis[].at <= source_time",
+          "later_evidence": "{observed_at, items: [{item_id, summary, observed_at, source_ref}]} —— 之后才出现的事实，与 judgment 分栏",
+          "dissent": "[{dissent_id, source, position, effect_on_reference}] —— 允许为空，但必须存在",
+          "not_evaluated": "[{dimension, reason}] —— 允许为空，但必须存在",
+          "isolation": "{role: 'reference', visible_to_candidate: false, carrier, candidate_input_carriers: [...]}"
+        }
       }
     },
     "replay": {
