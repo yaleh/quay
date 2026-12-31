@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-compact-answer-pilot
 title: Bounded real-model pilot for compact domain answers before full Q8
-status: ready
+status: done
 labels:
   - gap
   - domain-history
@@ -166,14 +166,6 @@ full Q8 and not Q9; the failed pilot does NOT admit the subsequent paid stage.
   cannot take the value it forbids is not a measurement).
 - **Spend:** 6 model calls this campaign (3 workspaces × 1 unit + 1 synthesis), `retries: 0`, budget
   never widened. No source task/goal store in any of the three projects was changed.
-
-## Blocker
-
-**2026-12-31T00:13:17.581Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 1/6，剩余未勾 5）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-- session_id：ea0e7c41-3340-43bf-aa69-4051e24cc30c
 
 ## Needs-Human
 
