@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-compact-protocol-unreachable-on-run-path
 title: "domain-history: compact 契约已造好但运行路径无法选中它"
-status: needs-human
+status: ready
 labels:
   - gap
   - defect
