@@ -257,3 +257,26 @@ Whole 3,985-task store NOT launched: `plan-unbuildable: the shard needs 2562232 
 - 保留（⛔ 不删）：分支、worktree、四个语料的冻结快照（含本轮 06:39 零模型 preflight）、每个拒绝的 raw bytes 与 retained attempts、`docs/evidence/domain-history-real-evaluation.md` §11。
 
 - 该轴仍暗,理由:第七轮只改 scripts/analysis/ 下的 checker 与 producer、plugin/test 的见证文件和证据文档（新增一个只读判据臂与一个零模型记录模式），未改动 packages/ 任何源文件，因此没有新增包依赖边或重复实现可供 L_D/L_G 测量；本轮发现的重复 heading 缺陷是 packages/ 内的既有缺陷，按 Touches 边界不修，不影响本任务的架构读数。
+
+## Round 8 (2026-12-31, eighth worker round): the two unattributed refusals become CHECKS — disposition unchanged
+
+The dispatch again read 「续做只需验证并勾选 AC」. AC1–AC3 still cannot be ticked: `--check` honestly exits 1 and its only failing arm is still `REQUIRED-ARMS`. **No model call was made and no evidence was regenerated this round.**
+
+Round 7's own record admits the limitation: the assertion detector did not parse the compact `catalog token` / `answer-unknown-ref` shapes, so `REFUSAL-ATTRIBUTION` reported not-evaluated for those refusals. This round closed it:
+
+- `domain-history-refusal-attribution.mjs` gained a `catalog-token` assertion kind and reads both refusal shapes; the verdict is derived against a catalog **rebuilt from the same frozen rows** (shipping `CA.unitCatalogOf` + `RC.verifySectionEntry`) and handed in by the criterion — never read back off the record.
+- The cause is compared by **mechanism class**, so an ambiguous lookup and a parse/separator defect cannot pass as each other.
+- A token is called the model's invention **only when the rebuild printed a sibling under the same tag**; a tag the rebuild never reproduced is `CATALOG-TAG-ABSENT` (not-evaluated). A zero count is a reading only once the predicate fired on a known-present sample.
+
+| arm | round 7 | round 8 |
+|---|---|---|
+| `quay-cohort` `answer-ref-reassigned` (`s688440-29`) | NOT-EVALUATED | **PASS — validator-defect** (ambiguous by-heading lookup) |
+| `plantuml-js` `answer-unknown-ref` (`sf41e72-32`) | NOT-EVALUATED | **PASS — model-error** (id never printed) |
+
+Criterion: `144 pass / 1 fail / 5 not-evaluated` → **`146 pass / 1 fail / 3 not-evaluated`**, exit still `1`. The same refusal shape now yields **opposite** verdicts from the corpus alone — the detector discriminates rather than rubber-stamps. The remaining not-evaluated are the two reply-**shape** refusals (`answer-shape-invalid`, `answer-truncated`, which need the raw reply bytes this module deliberately does not read) and `CONTROL-CITATION-MISMATCH` (nothing published).
+
+Witness: `bash scripts/test.sh plugin/test/domain-history-evaluation-checker.test.mjs` → **18/18 pass** (tests 17–18 added: an addressed token under a duplicated heading ⇒ validator-defect; an unprinted token with a printed sibling ⇒ model-error; a missed tag ⇒ not-evaluated; a present-but-unresolvable unique heading ⇒ not-evaluated).
+
+**AC/DoD disposition, unchanged and re-verified one by one**: AC1 / AC2 / AC3 — **not satisfied** (`--check` exits 1; a refused run is not a published evaluation). AC4 — **satisfied** (18/18 through `scripts/test.sh`). DoD1 / DoD2 — **not satisfied**. DoD3 — **satisfied**.
+
+**Resume prerequisites unchanged** (round 7's three options): (i) fix the duplicate-heading addressability defect in `packages/quay/src/semantic/domain-history/reference-catalog.ts` — still present at `task.sections.find(...)`, **still no owner task**, and `packages/**` is outside this task's Touches; (ii) the configured model must stop minting out-of-catalog ids, or the answer contract simplified further; (iii) the owner re-scopes AC1–AC3. **Disposition: still park `needs-human`.**
