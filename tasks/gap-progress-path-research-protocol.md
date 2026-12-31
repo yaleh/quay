@@ -1,7 +1,7 @@
 ---
 id: gap-progress-path-research-protocol
 title: R0 协议与判据入口：推进路径研究可冻结、可 red-first 且零模型预检
-status: ready
+status: done
 labels:
   - gap
 parent: null

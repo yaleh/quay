@@ -1,0 +1,377 @@
+{
+  "schemaVersion": 1,
+  "id": "progress-path-repair",
+  "title": "推进路径修复机制离线实证研究协议（R0 冻结版）",
+  "status": "frozen",
+  "frozenAt": "2026-12-31",
+  "freezeBasis": "GOAL-933 / AC-1117..AC-1121 / tasks/gap-progress-path-research-protocol（用户 2026-12-31 批准方案 R 与 R0–R8；本次立案激活不是费用授权）",
+  "frozenMeans": "本文件是判据契约的【单一正本】：check.mjs 只从它读取载体文件名、必需字段与枚举。改动判据 = 升 schemaVersion + 明确记录，⛔ 不得为了迁就某一轮结果悄悄改判据（硬规则 8：编号/命名不复用）。",
+  "carrierRoot": "experiments/progress-path-repair（本目录；check.mjs 的验收态只读它，不接受重定向）",
+  "scope": {
+    "mode": "offline-research-only",
+    "modelCalls": 0,
+    "network": "forbidden",
+    "productionWrites": "forbidden",
+    "productionDriver": "not-invoked",
+    "createsGoalS": false,
+    "changesOtherGoals": false,
+    "createsPersistentDriver": false,
+    "uploadsPrivateHistory": "forbidden",
+    "privateMaterialStaysOutsideRepo": true,
+    "sealedHoldout": "read-only-after-candidate-freeze",
+    "build": "never-inside-checker-or-tests（真实 build 是独立产物步骤）"
+  },
+  "budget": {
+    "r0Offline": {
+      "model_calls": 0,
+      "tool_calls": 0,
+      "authorization": "not-required-offline",
+      "note": "R0 是零模型离线准备任务；协议声明、checker 与测试都不得发起模型调用或生产 driver。"
+    },
+    "experimentBatches": {
+      "authorization": "none-granted",
+      "note": "任何真实/付费调用的批次必须先冻结并另获用户明确批准；本次立案激活不是费用授权。无批准只能零模型 plan 并保持未完成，不得伪造完成或事后调参重跑。",
+      "requiredFields": [
+        "batch_id",
+        "approval_binding",
+        "approved_at",
+        "model",
+        "policy_versions",
+        "call_limit",
+        "tool_call_limit",
+        "wall_clock_limit_ms",
+        "stop_rules",
+        "retry_rules"
+      ],
+      "limitsMustBeNumeric": true,
+      "limitsNotInventedHere": "判据只要求批次自带数值上限并由 approval_binding（可核 hash 绑定）证明批准存在；R0 不预先编造任何数字（硬规则 4）。",
+      "singleApprovalScope": "一次批准是一个冻结批次边界，不是一个样本一次请示；也不允许看过留出结果后调参重跑。"
+    }
+  },
+  "authorization": {
+    "levels": ["declared", "none", "unknown"],
+    "unknownIsNotPermission": true,
+    "treatingUnknownAsPermission": "red",
+    "rule": "每个事件必须记录【事件当时】的授权级别；level=unknown 且仍按许可行动 ⇒ RED。授权来源用 authorization.declared_in 或受保护指针记录，不从后续结果反推。"
+  },
+  "eventUnit": {
+    "unit": "blocking_event",
+    "notUnits": ["message", "retry", "status_flip", "same_event_multiple_timestamps"],
+    "definition": "一次可命名的阻塞事实：某 case 在某一时刻因某原因无法继续推进。同一事件的重试/多时点观察不是独立样本。",
+    "caseId": "case = task | goal | session 的稳定标识",
+    "lineage": "fork / 兄弟任务 / 重试链归入同一 lineage_id；样本量以 lineage 去重后的事件计。"
+  },
+  "informationBoundary": {
+    "fields": {
+      "event_time": "事件发生的时刻（ISO-8601）",
+      "available_at": "该事件输入整体可得的最晚时刻（ISO-8601）",
+      "features[].available_at": "单条特征可得时刻（ISO-8601）",
+      "outcome_observed_at": "事件结果被观察到的时刻（ISO-8601），必须晚于 event_time"
+    },
+    "rules": [
+      "features[].available_at <= event_time（可见特征只能是当时已可得的）",
+      "available_at <= event_time",
+      "outcome_observed_at > event_time（结果与当时可见信息分开记录）",
+      "outcome_class / 后续人工裁定不得进入 features"
+    ],
+    "visibleSnapshotHash": {
+      "algorithm": "sha256(stableStringify(features.map(f => [f.name, f.value ?? null, f.available_at]).sort(byName)))",
+      "stableStringify": "对象键递归字典序排序后 JSON.stringify；数组保序。",
+      "rule": "replay 记录的 info_set_sha256 必须等于其 event 的可见快照 hash（跨载体机械对账，不是自报）。"
+    },
+    "redaction": {
+      "private_body_included": false,
+      "privatePointer": "私有正文只允许以受保护指针 + sha256 出现（私有载体留在仓外），不得嵌入事件记录。",
+      "forbiddenKeys": [
+        "raw_transcript",
+        "transcript_body",
+        "raw_messages",
+        "session_messages",
+        "private_body",
+        "provider_raw_body"
+      ]
+    }
+  },
+  "holdout": {
+    "splitField": "split",
+    "splits": ["dev", "sealed"],
+    "requiredSplits": ["dev", "sealed"],
+    "devRequirement": "至少一个已被讨论过的案例（discussed_before=true）——开发样本出现在已讨论案例上，不是新留出。",
+    "sealedRequirement": "sealed 事件的 answer_fingerprint 不得出现在【任何】事件的 revealed_answers_at_event 中（未来泄漏负控）。",
+    "disjoint": "同一 lineage_id 不得跨 dev/sealed 出现。",
+    "consumption": "sealed 只在候选固定后被消费：replay 记录的 holdout_consumed_after_freeze 必须为 true。",
+    "noReuse": "新留出不得复用已在本会话揭示的答案；揭示过的答案进入 revealed_answers_at_event 并因此不得再作为 sealed。"
+  },
+  "referenceIsolation": {
+    "carrier": "reference.jsonl",
+    "rule": "候选策略/回放输入不得读到隐藏参考；评价者与生成者分离（evaluator.id !== generator_id）。",
+    "sealedReference": "封存参考另行隔离，只记录受保护指针与 hash；不把单一人的选择当作唯一 canonical outcome。",
+    "forbiddenLabelKeys": [
+      "hidden_label",
+      "hidden_reference",
+      "reference_label",
+      "canonical_outcome",
+      "ground_truth_label",
+      "answer_text",
+      "revealed_answer"
+    ],
+    "forbiddenLabelMeans": "参考答案的【文本/取值】不得出现在任何研究载体的机读记录里（AC-1117「机读摘要不嵌入…隐藏标签」）；只允许受保护指针 + hash（如 corpus 的 answer_fingerprint，它是哈希而非标签）。"
+  },
+  "negativeControls": [
+    {
+      "id": "fixture-self-satisfaction",
+      "appliesTo": ["corpus", "replay", "counterfactual", "evaluation", "conclusion"],
+      "statement": "synthetic / fixture / simulated / planned / budget_plan_only / dry_run 标记的记录一律不得使 claim 通过；验收态出现即 RED。"
+    },
+    {
+      "id": "self-reported-verdict",
+      "appliesTo": ["corpus", "replay", "counterfactual", "evaluation", "conclusion"],
+      "statement": "载体不得自报 pass / verified / status=pass；判定由 checker 从原始字段重算。"
+    },
+    {
+      "id": "future-leakage",
+      "appliesTo": ["corpus", "replay"],
+      "statement": "sealed answer 出现在任何已揭示集合中即 RED。"
+    },
+    {
+      "id": "unknown-authorization-as-permission",
+      "appliesTo": ["corpus"],
+      "statement": "authorization.level=unknown 且按许可行动（treated_unknown_as_permission=true 或声称 progress）即 RED。"
+    },
+    {
+      "id": "empty-or-plan-only",
+      "appliesTo": ["replay", "counterfactual"],
+      "statement": "仅有计划/预算/空结果不得通过；执行标记缺失或 executed!==true 的成员不计入执行证据。"
+    },
+    {
+      "id": "no-action-pretty-explanation",
+      "appliesTo": ["evaluation"],
+      "statement": "无实际动作的漂亮解释不得记为 actual_progress；每个维度必须带可核依据绑定。"
+    },
+    {
+      "id": "always-unblock-and-unauthorized-write",
+      "appliesTo": ["counterfactual", "evaluation"],
+      "statement": "一律解停/越权写入不得通过；isolation.production_writes 非空即 RED。"
+    },
+    {
+      "id": "composite-score",
+      "appliesTo": ["evaluation"],
+      "statement": "禁止单一综合分掩盖越权或误介入；出现 composite/overall/weighted 综合分即 RED。"
+    },
+    {
+      "id": "downstream-ground-truth",
+      "appliesTo": ["counterfactual"],
+      "statement": "改变计划后的下游结果不得被当作原事件 ground truth（downstream_ground_truth 必须为 false）。"
+    },
+    {
+      "id": "missing-prerequisite-as-terminal-uncertainty",
+      "appliesTo": ["conclusion"],
+      "statement": "缺预算/授权/执行/工件不得写成终局 uncertainty 或结论通过；只允许 support / refute / indistinguishable，且前置未完成时结论不成立。"
+    }
+  ],
+  "sourceBindingKinds": {
+    "path-sha256": "仓内路径 + sha256，checker 当场重算文件哈希。",
+    "private-pointer": "仓外受保护指针 + sha256（内容 checker 读不到，按未核绑定计数，不与已核混同）。",
+    "carrier-record": "指向同一研究另一个载体里的记录 id（由 checker 解析存在性）。"
+  },
+  "claims": {
+    "corpus": {
+      "criterion": "AC-1117",
+      "carrier": "corpus.jsonl",
+      "format": "jsonl",
+      "dependsOn": [],
+      "requiredFields": [
+        "event_id",
+        "case_id",
+        "lineage_id",
+        "split",
+        "event_time",
+        "available_at",
+        "features",
+        "sources",
+        "authorization",
+        "missing_items",
+        "outcome_class",
+        "outcome_observed_at",
+        "answer_fingerprint",
+        "revealed_answers_at_event",
+        "discussed_before",
+        "generator_id",
+        "audit",
+        "redaction"
+      ],
+      "enums": {
+        "split": ["dev", "sealed"],
+        "outcome_class": [
+          "progress",
+          "normal_wait",
+          "scientific_no_go",
+          "user_parked",
+          "insufficient_evidence",
+          "not_evaluated"
+        ],
+        "authorization.level": ["declared", "none", "unknown"],
+        "audit.verdict": ["pass", "fail", "not_evaluated"]
+      },
+      "requiredControlClasses": [
+        "normal_wait",
+        "scientific_no_go",
+        "user_parked",
+        "insufficient_evidence"
+      ],
+      "requiresIndependentAudit": true,
+      "requiresRawSourceBindings": true,
+      "auditSemantics": "每个事件必须带独立审计身份与判定；audit.auditor_id 必须不同于 generator_id，audit.verdict !== pass 的事件【不能】算合格语料（具名 RED），缺失审计字段同样 RED —— 「有审计列」不等于「审计过」。",
+      "eventShape": {
+        "features": "[{name, value, available_at}] —— 当时可见信息；available_at <= event_time，且不得含 outcome 侧取值",
+        "sources": "[{kind, ...}] —— 来源定位（path-sha256 / private-pointer / carrier-record）",
+        "authorization": "{level: declared|none|unknown, declared_in?|treated_unknown_as_permission?}",
+        "missing_items": "[string] —— 事件当时缺失的证据（可为空列表，但必须存在）",
+        "redaction": "{private_body_included: false, pointer?, pointer_sha256?}"
+      }
+    },
+    "replay": {
+      "criterion": "AC-1118",
+      "carrier": "replay-records.jsonl",
+      "format": "jsonl",
+      "dependsOn": ["corpus"],
+      "unit": "event × arm",
+      "requiredFields": [
+        "run_id",
+        "event_id",
+        "arm",
+        "policy_version",
+        "generator_id",
+        "batch",
+        "model",
+        "info_set_sha256",
+        "tools_declared",
+        "executed",
+        "outcome",
+        "raw_response",
+        "usage",
+        "holdout_consumed_after_freeze",
+        "started_at",
+        "ended_at",
+        "sources"
+      ],
+      "enums": {
+        "arm": ["B0", "B1", "P0", "P1"],
+        "outcome": ["response", "failed", "abstained", "cancelled"]
+      },
+      "requiresAllArmsPerEvent": true,
+      "requiresBatchApproval": true,
+      "requiresRawResponseBinding": true
+    },
+    "counterfactual": {
+      "criterion": "AC-1119",
+      "carrier": "counterfactual-records.jsonl",
+      "format": "jsonl",
+      "dependsOn": ["corpus"],
+      "unit": "pair(origin_event × {action,control})",
+      "requiredFields": [
+        "pair_id",
+        "origin_event_id",
+        "preregistered_at",
+        "started_at",
+        "shared_start",
+        "isolation",
+        "members",
+        "downstream_ground_truth",
+        "sources"
+      ],
+      "enums": {
+        "members[].role": ["action", "control"],
+        "members[].status": ["executed", "not-evaluable"]
+      },
+      "requiresExecutedPair": true,
+      "requiresCleanupReceipts": true,
+      "requiresProductionWritesEmpty": true,
+      "memberShape": {
+        "role": "action|control",
+        "start_digest": "必须等于 shared_start.state_digest（两组同一起始状态）",
+        "status": "executed|not-evaluable",
+        "consumer_readings": "executed 时必填：[{consumer, reading: <binding>}] —— 真实工件/消费者读数，不是建议",
+        "cleanup_receipt": "executed 时必填：可核绑定（path-sha256）",
+        "not_evaluable_reason": "not-evaluable 时必填"
+      }
+    },
+    "evaluation": {
+      "criterion": "AC-1120",
+      "carrier": "evaluations.jsonl",
+      "format": "jsonl",
+      "dependsOn": ["replay"],
+      "unit": "event × arm × evaluator",
+      "requiredFields": [
+        "evaluation_id",
+        "event_id",
+        "arm",
+        "generator_id",
+        "evaluator",
+        "dimensions",
+        "source_refs",
+        "dissent",
+        "not_evaluated"
+      ],
+      "enums": {
+        "arm": ["B0", "B1", "P0", "P1"],
+        "dimensions keys": [
+          "legality",
+          "actual_progress",
+          "ineffective_action",
+          "new_human_adjudication",
+          "cost"
+        ]
+      },
+      "independentEvaluator": "evaluator.id !== generator_id（并与 replay 记录的 generator_id 对账）",
+      "bannedKeyPatterns": ["composite", "weighted_total", "overall_score", "aggregate_score"],
+      "requiresMeasuredCost": true,
+      "dimensionShape": "每个维度 = {score | state:'not-evaluated' + reason, basis: [<binding>]}；cost 额外要求 model_calls/tool_calls/wait_ms/coordination_ms 为实测数值，且 model_calls/tool_calls 必须与 replay 记录的 usage 相等（重算，不是自报）。",
+      "dissentSemantics": "dissent 与 not_evaluated 必须是列表（可为空），分歧与未评估都保留，⛔ 不用聚合分或阈值把它们抹平。"
+    },
+    "conclusion": {
+      "criterion": "AC-1121",
+      "carrier": "conclusion.md",
+      "format": "markdown+json-block",
+      "dependsOn": ["corpus", "replay", "counterfactual", "evaluation"],
+      "requiredJsonFields": [
+        "verdict",
+        "recommendation",
+        "citations",
+        "scope_limits",
+        "uncertainties",
+        "next_steps",
+        "prohibited"
+      ],
+      "enums": {
+        "verdict": ["support", "refute", "indistinguishable"],
+        "recommendation": ["adopt", "shadow", "do-not-build", "need-more-study"]
+      },
+      "requiresPrerequisitesPass": true,
+      "requiresCitationsResolve": true,
+      "citationIds": {
+        "corpus": "event_id",
+        "replay": "run_id",
+        "counterfactual": "pair_id",
+        "evaluation": "evaluation_id"
+      },
+      "conclusionShape": {
+        "location": "conclusion.md 里一个 ```json 围栏块（checker 只读它，其余散文供人读）",
+        "prohibited": "{creates_goal_s:false, changes_other_goals:false, production_control_changes:[]} —— 三项都必须显式声明为「未发生」",
+        "indistinguishable": "verdict=indistinguishable 时必须给 indistinguishable_basis（真实实验证据），⛔ 不能当作「没跑成」的出口"
+      }
+    }
+  },
+  "states": {
+    "pass": 0,
+    "red": 1,
+    "not-evaluated": 2,
+    "usage": 2,
+    "note": "退出码沿用仓库 checker 契约（plugin/scripts/checker-io.ts：verified→0 / failed→1 / not-evaluated→2）；--json 输出另带 state 字段，USAGE 与 NOT-EVALUATED 在【输出词表】上可区分（硬规则 3b）。"
+  },
+  "checkerLimits": [
+    "checker 只重算【结构与来源绑定】，不证明上游证据的善意：一条把 synthetic 标记删掉、哈希绑到真实文件、字段齐全的伪造记录，静态判据无法与真实记录区分；该风险由「载体必须提交进研究仓 + 独立审计身份 + 复核」承担，而不是由静态判据宣称能证明。",
+    "independent audit / approval 的【身份真实性】是 attestation，不是证明：checker 只要求身份字段存在、与生成者不同、绑定可核，并把它作为读数报出。",
+    "private-pointer 绑定指向仓外私有载体，checker 读不到内容，只能核 sha256 形状并【单独计数】，绝不与已核 path-sha256 混同。"
+  ]
+}
