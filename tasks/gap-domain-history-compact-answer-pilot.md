@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-compact-answer-pilot
 title: Bounded real-model pilot for compact domain answers before full Q8
-status: needs-human
+status: todo
 labels:
   - gap
   - domain-history
@@ -15,6 +15,7 @@ extra:
     scripts/analysis/domain-history-compact-pilot.mjs --check
 depends_on:
   - gap-domain-history-compact-answer-contract
+  - gap-domain-history-compact-fact-citations
 goal_ac: AC-1108
 ---
 ## Proposal
@@ -31,6 +32,10 @@ After the simplified answer contract has actually landed with offline regression
 4. Replay all recorded answers offline under their declared contract. Compare final report items/citations against the frozen input and have an INDEPENDENT reviewer (not the generating worker) record supported/adverse/unresolved sample decisions. Check source-label versus generated-theme separation, exact cited statements, dependency truth/direction and the compact ID-to-span mapping. A valid JSON or hash-only report does not establish semantic support. If a reference is unsupported, malformed or misbound, keep the pilot failed/unfinished with raw evidence; no post-hoc correction of model claims and no refusal-as-success terminal.
 5. Own scripts/analysis/domain-history-compact-pilot.mjs --check, a read-only authentic-evidence checker. The producer is a separate default-no-launch script and tests never invoke a real model. The checker requires postimplementation real public runs for the declared small slices, correct model/plan/cost provenance, genuine published/validated artifacts, complete raw replay and independent review. Preserve campaign state so a worker retry can recheck/replay existing evidence without starting new paid calls; a failed paid campaign is NOT automatically relaunched by a fresh worker. Named synthetic/checker controls must not themselves satisfy real-run acceptance.
 6. Record a reproducible bounded pilot result and its exact limitations. Passing this pilot admits the separately queued FULL Q8 stage, not full corpus quality or release readiness. If it fails, leave unfinished/needs-human with the specific reply/transport/contract issue, retain raw records, and propose the next experiment rather than swapping model or rewriting acceptance. No task or goal store in the three source projects is changed.
+7. Focused product repair, not another human design choice (2026-12-31): the first paid pilot exposed a prompt/codec mismatch, not an unknown model capability. The chosen fix supports the frozen fact tokens already printed as evidence, preserves their real source/span/hash and task association, distinguishes known wrong-kind from genuinely unknown refs, and adds fact-bearing unit+synthesis/offline coverage. Keep this task's original real-run AC/DoD unchanged; do not delete fact inputs or bless the failed report. The concrete implementation owner is a hard same-store dependency, not code to be changed inside this pilot.
+8. Before paying again, reconcile this retained pilot branch with that actual landed repair and replay the ORIGINAL retained raw answer offline under explicit historical/repaired contract identities. Preserve the historical failure, raw SHA and independent adverse review; a repaired replay is a new diagnostic reading, NOT a retroactive paid pass. Verify valid fact citations in the unchanged reply reach their frozen bytes and wrong-kind/foreign/unknown/corrupt/wrong-task controls still fail. If another genuine reply defect is exposed after the original product defect is removed, diagnose it offline first where possible rather than buying an identical failure.
+9. Re-use the same declared three failure-bearing small slices as the baseline, with fresh zero-model current-source, fact coverage, producer/config, request/catalog/codec and accepted envelope preflight. If source drift requires an explicit new snapshot, record the differences, do not silently change the diagnostic. The already-authorized next campaign has a concrete relaunch reason: fix the known fact-token evidence mismatch; it is NOT a generic worker retry. Use the existing --relaunch-reason safeguard once, retain retries=0 and the original one-unit-plus-synthesis design per workspace. Test the previously refused plantuml slice first; proceed to the two unlaunched slices only if it succeeds, stopping on any genuine failure without automatically starting a third campaign. Do not change model/provider/profile or widen budgets to buy a pass. Worker continuation reads/replays campaign state and makes no new payment absent this new implementation-bound decision.
+10. After actual report publication, public validate/query/evidence and complete raw replay, obtain INDEPENDENT per-item semantic review. Only genuine successful readings can satisfy the original AC1/AC2 and DoD; no checkbox is ticked by recovery or by a green offline repair. A passed pilot allows existing Q8/Q9 dependencies to progress; no additional readiness task or unchanged-code adjudication loop is introduced for this repaired detail.
 
 ## Acceptance Criteria
 
@@ -115,3 +120,9 @@ full Q8 and not Q9; the failed pilot does NOT admit the subsequent paid stage.
 - 失败步/判词：上面 Blocker 的「续做只需验证并勾选 AC」是 AC 预检（`acShortCircuitVerdict`）的**通用措辞**，在本题属误判——缺口是真实证据缺口，不是「忘了打勾」。本轮（2026-12-31T00:17Z）复核的读数：分支 2 提交、与 develop 无分叉（`rev-list --count develop..HEAD`=2 / `HEAD..develop`=0）；AC3 的 `bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs` = **14/14 pass**（先在 worktree 重建 dist：`PREBUILT_DIST_STALE` 是 worktree 复制件的 mtime 现象，⛔ 不是本任务缺陷，也不是「测试红」）；`bash scripts/test.sh --for-task gap-domain-history-compact-answer-pilot --allow-thin` = **exit 0**；`anti-drift-touches-check` OK（5 个实际文件全在声明 Touches 内）；`registry-bare-filename-scan` PASS。⛔ 本轮**没有**发起任何模型调用（campaign 状态原样保留，可零成本复查/重放）。
 - run_id：wk-prod-anchor
 - 上一轮 session_id：ea0e7c41-3340-43bf-aa69-4051e24cc30c
+
+## Product-defect follow-through under the authorized development route — 2026-12-31
+
+The human asked to inspect the pilot and advance development, emphasizing “我相信现在阻塞在非常无谓的细节上。真正推进开发！” The earlier explicit compact-contract → offline regression → bounded pilot → full Q8 → Q9 route is retained. This re-authoring chooses the product correction rather than asking the human to arbitrate ordinary implementation choices: enable real frozen fact citations, truthful wrong-kind diagnostics and fact-bearing offline witnesses. It does not claim that failed pilot acceptance passed or authorize changed model/provider/configuration.
+
+<!-- dedup-ref --> gap-domain-history-compact-fact-citations is the focused offline source owner and a hard dependency alongside the original gap-domain-history-compact-answer-contract. The prior Needs-Human list of options remains a historical diagnosis; the new selected action is recorded here. Returning this pilot to todo is NEEDS-REAUTHOR for that implementation-bound new campaign, not direct ready recovery or an immediate paid launch. Original pilot raw bytes, source/producer bindings, adverse independent review, all AC/DoD wording/checkboxes, original Plan and history are preserved. The existing driver may proceed only after the repair is done and the new zero-model preflight holds. Full Q8 and Q9 task definitions/dependencies are not changed by this transaction.
