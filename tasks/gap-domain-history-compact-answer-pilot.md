@@ -247,3 +247,43 @@ prompt/codec** —— 于是它只能停在「等人」。本轮把那条裁定�
 - 失败步/判词：AC 未全勾（checked 1/6，剩余未勾 5）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
 - session_id：1114c823-11b8-46dc-bd03-f2aa8ddbc482
+
+## Relaunch handoff — the contract repair this pilot was blocked on has LANDED
+
+`gap-domain-history-compact-theme-basis-idiom` (this task's hard same-store dependency, the one its
+`## Needs-Human` above says 「修复落地后本任务自动可派」) landed the **multi-label basis idiom**. The
+campaign's refusal #2 was CORRECT and stays recorded; what was missing was a legal spelling, and the
+contract now prints one in BOTH the prompt and the codec.
+
+| axis | refused campaign (`rep-20261231T031432Z-6122a4`) | after the repair |
+|---|---|---|
+| prompt | `quay-domain-history-task-prompt/v6` | `quay-domain-history-task-prompt/v7` |
+| codec | `quay-domain-history-task-codec/compact/v2` | `quay-domain-history-task-codec/compact/v3` |
+| catalog | `quay-domain-history-reference-catalog/v1` | **unchanged** (the material did not move) |
+
+**`--relaunch-reason` — exact text (names the change and its identity; `--launch` requires ≥12 chars):**
+
+```
+contract repair gap-domain-history-compact-theme-basis-idiom landed: prompt v7 now declares the legal
+basis idiom for a multi-label theme — a label basis names ONE label that every member carries, and a
+cluster no single label covers says {"kind":"none","value":null} with its already-verified `labels`
+array carrying the grouping — and codec compact/v3 reads a label basis as three named outcomes
+(answer-basis-not-a-label / answer-basis-partial-label / answer-theme-basis-mismatch); the refused
+synthesis reply of rep-20261231T031432Z-6122a4 was replayed offline and still re-derives its recorded
+answer-theme-basis-mismatch from unchanged bytes, so this campaign measures the model rather than a
+rule the model could not state
+```
+
+**Mechanical consequences — ⛔ none of them re-opens this pilot's acceptance:**
+
+1. **The recorded campaign stays refused.** Its bytes, `rawHash`, the independent review and the
+   `26 pass / 3 fail / 16 not-evaluated` reading are byte-unchanged (sha256 before/after quoted in the
+   repair task's `## Evidence`). A replay is labelled a REPLAY and is ⛔ never a retroactive paid pass.
+2. **A NEW zero-model preflight is MANDATORY**, and it must be taken under `v7` + `compact/v3`: the
+   pilot's own PREFLIGHT arm rejects a preflight recorded under an older prompt/codec than the document
+   binds, and every preflight currently in the bundle is `v6` / `compact/v2`. The shard cache cannot
+   serve those either (identity is a cache axis: a v6 shard is absent under v7, not a hit).
+3. `--launch` still refuses without *this* `--relaunch-reason` (an existing campaign bundle is named),
+   and Plan 9 still forbids an automatic third campaign.
+4. This handoff ticks, relaxes and completes **nothing** here. It changes no AC/DoD wording, no
+   evidence, no verdict; it does not complete Q8, Q9 or GOAL-932.
