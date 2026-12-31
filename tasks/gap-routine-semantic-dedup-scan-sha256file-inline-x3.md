@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-sha256file-inline-x3
 title: "semantic-dedup-scan: Three of four sha256File implementations re-inline
   the createHash('sha256').update(fs.readFileSync(f)).digest('hex') body that
   plugin/scripts/sha256.ts already"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
