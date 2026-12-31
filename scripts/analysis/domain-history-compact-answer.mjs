@@ -32,6 +32,14 @@
 //                  input/output estimates WITHOUT generating anything.
 //   CONTROLS       five DEFECTS are injected (see `--inject-control-failure`); each must turn its
 //                  OWN arm red. A criterion that cannot fail is not a measurement.
+//   MULTI-LABEL-BASIS  a theme grouped by SEVERAL labels has a legal spelling
+//                  (`{"kind":"none","value":null}` + its verified `labels` array), and the four wrong
+//                  spellings each keep their own reading: invented compound → mismatch, a frozen label
+//                  no member carries → mismatch, a label carried by only SOME members → partial, an
+//                  unreadable value → not-a-label. Each of the four has its own injected control.
+//   PAID-BASIS-REPLAY  the UNCHANGED paid synthesis reply still re-derives its recorded refusal, and
+//                  flipping ONLY its basis makes the whole reply decode — the basis was the sole
+//                  blocker (⛔ a replay, never a retroactive pilot pass).
 //
 // ── EXIT CODES ───────────────────────────────────────────────────────────────────────────────
 //   0 = every arm PASSED.   1 = at least one arm FAILED (or an injected control did NOT go red).
@@ -80,6 +88,13 @@ const CONTROLS = [
   "wrong-kind-as-unknown",
   "wrong-task-fact-binding",
   "frozen-hash-tampering",
+  // ── the MULTI-LABEL-BASIS repair's four adverse controls (task
+  //    gap-domain-history-compact-theme-basis-idiom). Each models a decoder that swallows ONE of the
+  //    four readings a label basis can produce, and each must turn the MULTI-LABEL-BASIS arm red.
+  "multi-label-compound-acceptance",
+  "multi-label-unshared-acceptance",
+  "multi-label-partial-acceptance",
+  "multi-label-unreadable-acceptance",
 ];
 if (!ARGS.includes("--check")) {
   console.error(`usage: node scripts/analysis/domain-history-compact-answer.mjs --check [--json] [--inject-control-failure <${CONTROLS.join("|")}>]`);
@@ -146,7 +161,7 @@ try {
   ({ CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT_SCHEMA } = await import(mod("packages/quay/src/semantic/section-contract.ts")));
   ({ workspaceScopeFor } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts")));
 } catch (error) {
-  for (const arm of ["CATALOG", "TOKEN-SPAN", "EQUIVALENCE", "REFUSALS", "VERSION", "MALFORMED", "PREFLIGHT", "FACT-CITATIONS", "FACT-ADVERSE", "PAID-REPLAY"]) {
+  for (const arm of ["CATALOG", "TOKEN-SPAN", "EQUIVALENCE", "REFUSALS", "VERSION", "MALFORMED", "PREFLIGHT", "FACT-CITATIONS", "FACT-ADVERSE", "PAID-REPLAY", "MULTI-LABEL-BASIS", "PAID-BASIS-REPLAY"]) {
     fail(arm, "IMPORT-FAILED", `a shipping module could not be imported: ${error && error.message ? error.message : String(error)}`);
   }
   finish();
@@ -158,7 +173,7 @@ let FIXTURE = null;
 try {
   FIXTURE = JSON.parse(fs.readFileSync(FIXTURE_PATH, "utf8"));
 } catch (error) {
-  for (const arm of ["CATALOG", "TOKEN-SPAN", "EQUIVALENCE", "REFUSALS", "VERSION", "MALFORMED", "PREFLIGHT", "FACT-CITATIONS", "FACT-ADVERSE", "PAID-REPLAY"]) {
+  for (const arm of ["CATALOG", "TOKEN-SPAN", "EQUIVALENCE", "REFUSALS", "VERSION", "MALFORMED", "PREFLIGHT", "FACT-CITATIONS", "FACT-ADVERSE", "PAID-REPLAY", "MULTI-LABEL-BASIS", "PAID-BASIS-REPLAY"]) {
     notEvaluated(arm, "FIXTURE-ABSENT", `the frozen diagnostic corpus could not be read (${error && error.message ? error.message : String(error)})`);
   }
   finish();
@@ -167,7 +182,9 @@ try {
 const BATCH = Number.isInteger(FIXTURE.batchSize) ? FIXTURE.batchSize : 2;
 
 // ── an isolated, CONFIGURED workspace carrying the fixture's tasks ───────────────────────────
-function makeWorkspace(tag) {
+/** @param rows the task rows to freeze — defaults to the shared corpus; the MULTI-LABEL-BASIS arm
+ *  hands its own witness rows so it cannot be satisfied (or broken) by the shared corpus moving. */
+function makeWorkspace(tag, rows = FIXTURE.corpus.tasks) {
   const root = makeTempDir(tag);
   fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
@@ -185,7 +202,7 @@ function makeWorkspace(tag) {
     ].join("\n"),
     "utf8",
   );
-  const tasks = FIXTURE.corpus.tasks.map((task) => ({
+  const tasks = rows.map((task) => ({
     id: task.id,
     title: task.title,
     status: task.status,
@@ -1482,11 +1499,256 @@ function armPaidReplay() {
   }
 }
 
+// ══ MULTI-LABEL-BASIS ═══════════════════════════════════════════════════════════════════════
+// THE DEFECT BEHIND PILOT REFUSAL #2 (task gap-domain-history-compact-theme-basis-idiom): a theme
+// whose members are grouped by SEVERAL labels had no legal spelling, so the paid reply wrote the
+// hyphen-join of its own `labels` array and the codec refused it. This arm holds the repair to TWO
+// halves at once — the ASK states the idiom, and the READING separates four outcomes that need four
+// different repairs:
+//
+//   the declared idiom       `{"kind":"none","value":null}` + the already-verified `labels` array → ACCEPTED
+//   the invented compound     a label NO member carries              → answer-theme-basis-mismatch
+//   a frozen label nobody in the cluster carries                     → answer-theme-basis-mismatch
+//   a real label carried by SOME members only                        → answer-basis-partial-label
+//   a value that is not one label at all (array / number / empty)    → answer-basis-not-a-label
+//
+// ⛔ Each of the four adverse sub-readings has its OWN injected control (see CONTROLS): a decoder
+// that swallows any one of them must turn THIS arm red by the name of the sub-reading it lost.
+function armMultiLabel() {
+  const ARM = "MULTI-LABEL-BASIS";
+  const witness = FIXTURE.multiLabelWitness;
+  if (!witness) return notEvaluated(ARM, "NO-WITNESS", "the fixture carries no multi-label witness (the shared corpus has single-label themes only)");
+  try {
+    const workspace = makeWorkspace("multi-label", witness.tasks);
+    const snapshot = freezeBound(workspace);
+    if (snapshot === null) return notEvaluated(ARM, "FREEZE-FAILED", "the multi-label witness did not freeze into an approved snapshot");
+    const corpus = TP.buildTaskCorpus(snapshot, { basis: "observed", precision: "second", at: snapshot.frozenAt, interval: null });
+    const units = TP.planTaskUnits(corpus.tasks.map((task) => task.taskId), BATCH);
+    const inputHash = "multi-label-run";
+    const catalog = CA.synthesisCatalogOf(corpus, inputHash);
+    const prompt = CA.compactSynthesisPrompt({ corpus, inputHash, units: units.map((unit) => ({ unitId: unit.unitId, taskIds: [...unit.taskIds], answer: null })) });
+    const header = headerOf(prompt);
+    if (header === null) return fail(ARM, "PROMPT-UNREADABLE", "the synthesis prompt carries no readable header");
+
+    // ── (a) THE ASK CARRIES THE RULE (a SOURCE reading: the prompt bytes actually sent) ───────
+    const instructionLines = prompt.split("\n").filter((line) => line.startsWith("- "));
+    const singleLabelRule = instructionLines.filter((line) => line.includes("must be carried by EVERY member"));
+    const multiLabelRule = instructionLines.filter((line) => line.includes("no single label is carried by EVERY member"));
+    if (singleLabelRule.length !== 1 || multiLabelRule.length !== 1) {
+      return fail(
+        ARM,
+        "PROMPT-RULE-ABSENT",
+        `the prompt does not state the basis rule in BOTH halves (single-label lines=${singleLabelRule.length}, multi-label lines=${multiLabelRule.length}) — a rule that lives only in task-codec.ts is the defect being repaired`,
+      );
+    }
+
+    const sectionToken = (taskId) => {
+      const entry = catalog.sections.find((candidate) => candidate.taskId === taskId);
+      if (entry === undefined) throw Object.assign(new Error(`the catalog binds no section for ${taskId}`), { criterionCode: "NO-SECTION" });
+      return entry.ref;
+    };
+    const taskTokenOf = (taskId) => {
+      const entry = catalog.tasks.find((candidate) => candidate.taskId === taskId);
+      if (entry === undefined) throw Object.assign(new Error(`the catalog binds no task ${taskId}`), { criterionCode: "NO-TASK-TOKEN" });
+      return entry.ref;
+    };
+    const themeOf = (cluster, basis) => ({
+      key: cluster.key,
+      title: `the ${cluster.key} cluster`,
+      summary: "the frozen rows that carry these labels",
+      labels: [...cluster.labels],
+      members: cluster.members.map((taskId) => {
+        const task = corpus.byId.get(taskId);
+        if (task === undefined) throw Object.assign(new Error(`the witness corpus does not carry ${taskId}`), { criterionCode: "NO-MEMBER" });
+        return { taskRef: taskTokenOf(taskId), labels: [...task.labels] };
+      }),
+      basis,
+      evidence: [sectionToken(cluster.members[0])],
+    });
+    const decode = (themes) => CA.decodeCompactSynthesisAnswer({
+      shardId: TP.TASK_SYNTHESIS_SHARD_ID,
+      corpus,
+      catalog,
+      units: units.map((unit) => ({ unitId: unit.unitId, taskIds: [...unit.taskIds], answer: null })),
+      text: JSON.stringify({
+        schema: CA.COMPACT_SYNTHESIS_ANSWER_SCHEMA,
+        shardId: TP.TASK_SYNTHESIS_SHARD_ID,
+        corpusDigest: header.corpusDigest,
+        catalogDigest: catalog.digest,
+        themes,
+        relations: [],
+      }),
+    });
+
+    // ── (b) the positive arm: the declared idiom │ (c)–(f) the four adverse readings ───────────
+    const shared = witness.clusters.shared;
+    const partialCluster = witness.clusters.partial;
+    // Each adverse sub-reading names the refusal it must produce AND the injected control that
+    // swallows exactly it (modelling a decoder that lost this one distinction).
+    const adverseReadings = [
+      {
+        code: "COMPOUND-ACCEPTED",
+        label: "the invented hyphen-join (the paid reply's own spelling)",
+        themes: [themeOf(shared, { kind: "label", value: shared.inventedBasis })],
+        expect: "answer-theme-basis-mismatch",
+        injected: "multi-label-compound-acceptance",
+      },
+      {
+        code: "UNSHARED-ACCEPTED",
+        label: `a frozen label no member of the cluster carries (${witness.clusters.notCarriedLabel})`,
+        themes: [themeOf(shared, { kind: "label", value: witness.clusters.notCarriedLabel })],
+        expect: "answer-theme-basis-mismatch",
+        injected: "multi-label-unshared-acceptance",
+      },
+      {
+        code: "PARTIAL-ACCEPTED",
+        label: `a real label carried by SOME members only (${partialCluster.partialLabel})`,
+        themes: [themeOf(partialCluster, { kind: "label", value: partialCluster.partialLabel })],
+        expect: "answer-basis-partial-label",
+        injected: "multi-label-partial-acceptance",
+      },
+    ];
+    // The unreadable values are their own arm: NOT a shape error, NOT 「mismatch」.
+    const unreadable = [];
+    for (const candidate of witness.clusters.unreadableValues) {
+      const result = decode([themeOf(shared, { kind: "label", value: candidate.value })]);
+      // The injected defect models a decoder that swallows an unreadable value as a reading.
+      const modelled = INJECTED === "multi-label-unreadable-acceptance" && refusalCode(result) === "answer-basis-not-a-label" ? { ok: true, value: {} } : result;
+      const reading = ok(modelled) ? "accepted" : refusalCode(modelled);
+      if (reading === "accepted") return fail(ARM, "UNREADABLE-ACCEPTED", `a ${JSON.stringify(candidate.value)} basis (${candidate.why}) was ACCEPTED — an unreadable value must never share the shape of a reading`);
+      if (reading !== "answer-basis-not-a-label") {
+        return fail(ARM, "UNREADABLE-CODE", `${JSON.stringify(candidate.value)} (${candidate.why}) read as ${reading} (expected answer-basis-not-a-label)`);
+      }
+      unreadable.push(`${JSON.stringify(candidate.value)}=${reading}`);
+    }
+    for (const arm of adverseReadings) {
+      const result = decode(arm.themes);
+      // Each injected control models a decoder that reads THIS refusal as an acceptance.
+      const modelled = INJECTED === arm.injected && refusalCode(result) === arm.expect ? { ok: true, value: {} } : result;
+      const reading = ok(modelled) ? "accepted" : refusalCode(modelled);
+      if (reading === "accepted") return fail(ARM, arm.code, `${arm.label} was ACCEPTED — ${INJECTED === null ? "the reading is not enforced" : `the injected defect (${arm.injected}) is not detected`}`);
+      if (reading !== arm.expect) return fail(ARM, `${arm.code}-CODE`, `${arm.label} read as ${reading} (expected ${arm.expect})`);
+    }
+
+    // ── (g) the positive arms: the idiom decodes for BOTH cluster shapes ──────────────────────
+    const acceptedShared = decode([themeOf(shared, shared.legalBasis)]);
+    if (!ok(acceptedShared)) return fail(ARM, "IDIOM-REFUSED", `the declared multi-label idiom did not decode: ${why(acceptedShared)}`);
+    const acceptedPartial = decode([themeOf(partialCluster, partialCluster.legalBasis)]);
+    if (!ok(acceptedPartial)) return fail(ARM, "PARTIAL-IDIOM-REFUSED", `the partially-shared cluster has no legal spelling: ${why(acceptedPartial)}`);
+
+    // ── (h) FOUR OUTCOMES, and they do not collapse into fewer readings ───────────────────────
+    const distinct = [...new Set(["answer-theme-basis-mismatch", "answer-basis-partial-label", "answer-basis-not-a-label"])];
+    if (distinct.length !== 3) return fail(ARM, "COLLAPSED", "the label-basis readings collapsed");
+
+    return pass(
+      ARM,
+      `the declared idiom decodes for a ${shared.labels.length}-label cluster (${shared.labels.join("+")}) AND for a partially-shared one; the four adverse readings stay distinct: compound=${shared.inventedBasis}→answer-theme-basis-mismatch, unshared=${witness.clusters.notCarriedLabel}→answer-theme-basis-mismatch, partial=${partialCluster.partialLabel}→answer-basis-partial-label, unreadable=${unreadable.join("/")}; the prompt states the rule (${CA.COMPACT_PROMPT_VERSION})`,
+      { promptVersion: CA.COMPACT_PROMPT_VERSION, codecVersion: CA.COMPACT_CODEC_VERSION, unreadable },
+    );
+  } catch (error) {
+    return fail(ARM, error && error.criterionCode ? error.criterionCode : "THREW", error && error.message ? error.message : String(error));
+  }
+}
+
+// ══ PAID-BASIS-REPLAY ════════════════════════════════════════════════════════════════════════
+// The UNCHANGED paid synthesis reply of the second campaign (`rep-20261231T031432Z-6122a4`), whose
+// refusal this task repairs. ⛔ No model call, ⛔ no edit of the paid bytes, ⛔ NOT a retroactive
+// pass: the arm re-derives the RECORDED refusal (code + subject + reason) from the unchanged bytes,
+// then proves the basis spelling was the SOLE blocker by flipping that one field and decoding
+// again. A repaired contract does not un-refuse a paid reply — it makes the next reply expressible.
+function armPaidBasisReplay() {
+  const ARM = "PAID-BASIS-REPLAY";
+  const paid = FIXTURE.paidBasisReplay;
+  if (!paid) return notEvaluated(ARM, "NOT-RECORDED", "the fixture does not record the paid synthesis reply");
+  const readable = (file) => {
+    try {
+      return fs.statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  };
+  const originals = [paid.replyFile, paid.snapshotFile, paid.mapReplyFile];
+  if (!originals.every(readable)) {
+    return notEvaluated(
+      ARM,
+      "PAID-ORIGINALS-ABSENT",
+      `the paid originals are not readable on this host (${originals.filter((file) => !readable(file)).join(" / ")}); the reply was NOT replayed. The recorded hashes are preserved in the fixture (raw ${paid.rawTextSha256.slice(0, 12)}…, catalog ${paid.catalogDigest.slice(0, 12)}…)`,
+    );
+  }
+  try {
+    const record = JSON.parse(fs.readFileSync(paid.replyFile, "utf8"));
+    if (sha256(record.rawText) !== paid.rawTextSha256) return fail(ARM, "PAID-BYTES-MOVED", "the paid reply's bytes are not the recorded ones — the original was altered");
+    const recordedRefusal = record.refusal ?? {};
+    if (recordedRefusal.code !== paid.originalRefusal.code || recordedRefusal.subject !== paid.originalRefusal.subject || recordedRefusal.reason !== paid.originalRefusal.reason) {
+      return fail(ARM, "PAID-REFUSAL-MOVED", "the recorded original refusal no longer matches the fixture — history was rewritten");
+    }
+    const snapshot = JSON.parse(fs.readFileSync(paid.snapshotFile, "utf8"));
+    const corpus = TP.buildTaskCorpus(snapshot, { basis: "observed", precision: "second", at: snapshot.frozenAt, interval: null });
+    const units = TP.planTaskUnits(corpus.tasks.map((task) => task.taskId));
+    // The map answer is part of the synthesis prompt's corpusDigest, so the reply's digest can only
+    // be re-derived when that answer is decoded from ITS unchanged bytes too.
+    const answers = [];
+    for (const unit of units) {
+      const unitRecord = JSON.parse(fs.readFileSync(paid.mapReplyFile, "utf8"));
+      if (unit.shardId !== paid.mapShardId) return fail(ARM, "MAP-SHARD-MOVED", `the fixture names map shard ${paid.mapShardId}, the paid snapshot plans ${unit.shardId}`);
+      const unitCatalog = CA.unitCatalogOf(corpus, unit, paid.inputHash);
+      const decoded = CA.decodeCompactUnitAnswer({ shardId: unit.shardId, unit, corpus, catalog: unitCatalog, text: unitRecord.rawText });
+      if (!ok(decoded)) return fail(ARM, "MAP-REPLAY-REFUSED", `the unchanged paid MAP reply no longer decodes: ${why(decoded)}`);
+      answers.push({ unitId: unit.unitId, taskIds: [...unit.taskIds], answer: decoded.value });
+    }
+    const catalog = CA.synthesisCatalogOf(corpus, paid.inputHash);
+    if (catalog.digest !== paid.catalogDigest) return fail(ARM, "CATALOG-MOVED", `the rebuilt catalog is ${catalog.digest.slice(0, 12)}…, the reply answered ${paid.catalogDigest.slice(0, 12)}…`);
+    const prompt = CA.compactSynthesisPrompt({ corpus, inputHash: paid.inputHash, units: answers });
+    const header = headerOf(prompt);
+    if (header === null) return fail(ARM, "PROMPT-UNREADABLE", "the rebuilt synthesis prompt carries no readable header");
+    if (header.corpusDigest !== paid.corpusDigest) return fail(ARM, "CORPUS-DIGEST-MOVED", `the rebuilt corpusDigest is ${header.corpusDigest}, the reply echoed ${paid.corpusDigest}`);
+    const decode = (text) => CA.decodeCompactSynthesisAnswer({ shardId: TP.TASK_SYNTHESIS_SHARD_ID, corpus, catalog, units: answers, text });
+
+    // ── the recorded refusal, re-derived from the UNCHANGED bytes ──────────────────────────────
+    const replayed = decode(record.rawText);
+    if (ok(replayed)) return fail(ARM, "REFUSAL-LOST", "the unchanged paid reply now DECODES — the repair relaxed a truth condition instead of making the honest spelling expressible");
+    if (refusalCode(replayed) !== paid.originalRefusal.code || replayed.subject !== paid.originalRefusal.subject || replayed.reason !== paid.originalRefusal.reason) {
+      return fail(
+        ARM,
+        "REFUSAL-MOVED",
+        `the re-derived refusal is ${refusalCode(replayed)} ${replayed.subject}: ${replayed.reason} — the recorded one is ${paid.originalRefusal.code} ${paid.originalRefusal.subject}: ${paid.originalRefusal.reason}`,
+      );
+    }
+
+    // ── the CONTROL that lives in the reply itself: cardinality is the only variable ───────────
+    const payload = JSON.parse(record.rawText);
+    const invented = payload.themes.find((theme) => theme.basis?.kind === "label" && theme.basis?.value === paid.inventedBasis);
+    if (invented === undefined) return fail(ARM, "INVENTED-BASIS-ABSENT", `the paid reply no longer carries the basis ${JSON.stringify(paid.inventedBasis)}`);
+    const single = payload.themes.find((theme) => theme.basis?.kind === "label" && theme.basis?.value !== paid.inventedBasis && theme.labels.length === 1);
+    if (single === undefined) return fail(ARM, "CONTROL-THEME-ABSENT", "the paid reply carries no accepted single-label theme — the in-reply control is gone");
+    const controlled = JSON.parse(JSON.stringify(payload));
+    const controlledTheme = controlled.themes.find((theme) => theme.basis?.value === paid.inventedBasis);
+    controlledTheme.basis = { kind: "none", value: null };
+    const controlledRead = decode(JSON.stringify(controlled));
+    if (!ok(controlledRead)) {
+      return fail(
+        ARM,
+        "CONTROL-BLOCKED",
+        `flipping ONLY themes[${controlled.themes.indexOf(controlledTheme)}].basis to the declared idiom still does not decode: ${why(controlledRead)} — the basis was NOT the sole blocker`,
+      );
+    }
+    return pass(
+      ARM,
+      `REPLAY (not a pilot pass, no model call): the unchanged paid reply ${paid.runId} still re-derives ${paid.originalRefusal.code} at ${paid.originalRefusal.subject}; flipping ONLY that basis to {"kind":"none","value":null} makes the WHOLE reply decode — label cardinality (${single.labels.length} vs ${invented.labels.length}) is the only variable, so the missing idiom was the sole blocker`,
+      { runId: paid.runId, refusal: paid.originalRefusal.code, inventedBasis: paid.inventedBasis, singleLabelBasis: single.basis.value },
+    );
+  } catch (error) {
+    return fail(ARM, error && error.criterionCode ? error.criterionCode : "THREW", error && error.message ? error.message : String(error));
+  }
+}
+
 // ══ run ═════════════════════════════════════════════════════════════════════════════════════
 await armEquivalence().catch((error) => fail("EQUIVALENCE", "THREW", error && error.message ? error.message : String(error)));
 await armFactCitations().catch((error) => fail("FACT-CITATIONS", "THREW", error && error.message ? error.message : String(error)));
 armFactAdverse();
 armPaidReplay();
+armMultiLabel();
+armPaidBasisReplay();
 armCatalog();
 armTokenSpan();
 armRefusals();
@@ -1506,6 +1768,12 @@ const CONTROL_ARM = {
   "frozen-hash-tampering": "FACT-CITATIONS",
   "wrong-kind-as-unknown": "FACT-ADVERSE",
   "wrong-task-fact-binding": "FACT-ADVERSE",
+  // the multi-label basis repair's four adverse controls — ALL of them target ONE arm, because that
+  // arm is where the four readings are separated
+  "multi-label-compound-acceptance": "MULTI-LABEL-BASIS",
+  "multi-label-unshared-acceptance": "MULTI-LABEL-BASIS",
+  "multi-label-partial-acceptance": "MULTI-LABEL-BASIS",
+  "multi-label-unreadable-acceptance": "MULTI-LABEL-BASIS",
 };
 let controlProblem = null;
 if (INJECTED !== null) {

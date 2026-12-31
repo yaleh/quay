@@ -28,6 +28,8 @@
 //   answer-fabricated-coverage   the reply claims a coverage reading it cannot have made
 //   answer-unlabelled-member     a theme member carries a label the frozen row does not have
 //   answer-theme-basis-mismatch  a theme's stated basis (label/edge) is not true of its members
+//   answer-basis-not-a-label     a LABEL basis value is not one readable label token (a FORMAT reading)
+//   answer-basis-partial-label   the named label is real and carried by SOME members only (a FACT reading)
 //   answer-edge-syntax-invalid   a dependency-edge basis value is not ONE edge in a declared spelling
 //   answer-duplicate-theme       two themes claim the same key
 //   answer-empty-synthesis       the global pass returned no theme and no relation
@@ -948,27 +950,64 @@ export function checkSynthesisPayload(input: SynthesisCheckInput): AnalyzerOk<De
     if (!["label", "dependency-edge", "none"].includes(basisKind.value)) {
       return refuseAnalyzer("answer-shape-invalid", `${at}.basis`, `kind must be label|dependency-edge|none (got ${JSON.stringify(basisKind.value)})`);
     }
-    const basisValue = optionalString(raw.basis.value, `${at}.basis`, "value");
-    if (isAnalyzerRefusal(basisValue)) return basisValue;
+    let storedBasisValue: string | null;
     if (basisKind.value === "label") {
-      if (basisValue.value === null) return refuseAnalyzer("answer-theme-basis-mismatch", `${at}.basis`, "a label basis must name the label");
-      for (const member of members) {
-        if (!member.labels.includes(basisValue.value)) {
-          return refuseAnalyzer(
-            "answer-theme-basis-mismatch",
-            `${at}.basis`,
-            `theme ${JSON.stringify(key.value)} is grouped by label ${JSON.stringify(basisValue.value)} but member ${JSON.stringify(member.taskId)} does not carry it`,
-          );
-        }
+      // ── READ, THEN JUDGE — a LABEL basis has THREE readings, not one (硬规则 3/3b) ───────────
+      // The paid pilot's second campaign (rep-20261231T031432Z-6122a4) wrote the HYPHEN-JOIN of the
+      // theme's own `labels` array as its basis, because the contract printed no legal spelling for
+      // a cluster no single label covers (task gap-domain-history-compact-theme-basis-idiom). The
+      // repair states that idiom in the ASK (prompt v7: a theme grouped by several labels says
+      // `{"kind":"none","value":null}` and its already-verified `labels` array carries the grouping)
+      // and keeps the three readings here APART, because they need three different repairs:
+      //   answer-basis-not-a-label     the value is not ONE readable label token at all (FORMAT)
+      //   answer-basis-partial-label   the label is real and SOME members carry it (FACT, and the
+      //                                repair is 「name a shared label, or say none」)
+      //   answer-theme-basis-mismatch  NO member carries it — an invented token or a foreign label
+      // ⛔ Folding the first into a generic shape error tells the model 「your label is wrong」 when
+      // the truth is 「this is not a label」; folding the second into 「mismatch」 hides that a legal
+      // spelling of THIS cluster exists. Both hide the repair.
+      const labelNote = `a theme grouped by several labels says {"kind":"none","value":null} and keeps them in its \`labels\` array`;
+      const rawLabel: unknown = raw.basis.value;
+      if (typeof rawLabel !== "string" || rawLabel.trim() === "") {
+        return refuseAnalyzer(
+          "answer-basis-not-a-label",
+          `${at}.basis`,
+          `a label basis must name ONE label string; got ${JSON.stringify(rawLabel)} — ${labelNote}`,
+        );
       }
-    } else if (basisKind.value === "dependency-edge") {
-      if (basisValue.value === null) return refuseAnalyzer("answer-theme-basis-mismatch", `${at}.basis`, "a dependency-edge basis must name the edge (from->to)");
+      const carriers = members.filter((member) => member.labels.includes(rawLabel));
+      const missing = members.find((member) => !member.labels.includes(rawLabel));
+      if (missing !== undefined && carriers.length === 0) {
+        // The sentence names the FIRST member that does not carry the label — kept verbatim from the
+        // reading the paid campaign recorded, so that refusal re-derives byte-identically from its
+        // unchanged bytes (the paid reply is history, ⛔ not a wording to improve).
+        return refuseAnalyzer(
+          "answer-theme-basis-mismatch",
+          `${at}.basis`,
+          `theme ${JSON.stringify(key.value)} is grouped by label ${JSON.stringify(rawLabel)} but member ${JSON.stringify(missing.taskId)} does not carry it`,
+        );
+      }
+      if (missing !== undefined) {
+        return refuseAnalyzer(
+          "answer-basis-partial-label",
+          `${at}.basis`,
+          `theme ${JSON.stringify(key.value)} is grouped by label ${JSON.stringify(rawLabel)}, carried by ${carriers.length} of ${members.length} members: member ${JSON.stringify(missing.taskId)} does not carry it — ${labelNote}`,
+        );
+      }
+      storedBasisValue = rawLabel;
+    } else {
+      const basisValue = optionalString(raw.basis.value, `${at}.basis`, "value");
+      if (isAnalyzerRefusal(basisValue)) return basisValue;
+      storedBasisValue = basisValue.value;
+    }
+    if (basisKind.value === "dependency-edge") {
+      if (storedBasisValue === null) return refuseAnalyzer("answer-theme-basis-mismatch", `${at}.basis`, "a dependency-edge basis must name the edge (from->to)");
       // ── PARSE, THEN JUDGE — two readings, two codes ──────────────────────────────────────
       // The Q8 defect lived exactly here: `split("->")` turned a `A → B` spelling into
       // `to = undefined` and the branch below then asserted the CORPUS lacked the edge. A value
       // this codec cannot parse is a FORMAT refusal (`answer-edge-syntax-invalid`); only a value
       // that parses is a claim the frozen rows can confirm or contradict.
-      const edge = parseDependencyEdge(basisValue.value);
+      const edge = parseDependencyEdge(storedBasisValue);
       if (isAnalyzerRefusal(edge)) return edge;
       const source = input.corpus.byId.get(edge.value.from);
       if (source === undefined || !source.dependsOn.includes(edge.value.to)) {
@@ -981,7 +1020,7 @@ export function checkSynthesisPayload(input: SynthesisCheckInput): AnalyzerOk<De
     }
     const evidence = resolveEvidenceList(raw.evidence, at, input.corpus, 1);
     if (isAnalyzerRefusal(evidence)) return evidence;
-    themes.push({ key: key.value, title: title.value, summary: summary.value, labels: labels.value, members, basis: { kind: basisKind.value as "label" | "dependency-edge" | "none", value: basisValue.value }, evidence: evidence.value });
+    themes.push({ key: key.value, title: title.value, summary: summary.value, labels: labels.value, members, basis: { kind: basisKind.value as "label" | "dependency-edge" | "none", value: storedBasisValue }, evidence: evidence.value });
   }
   const unitByTask = new Map<string, string>();
   for (const unit of input.units) for (const taskId of unit.taskIds) unitByTask.set(taskId, unit.unitId);

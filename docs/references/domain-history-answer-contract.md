@@ -1,10 +1,11 @@
 # The domain-history answer contract — the v5 short-reference protocol
 
-Status: **shipped** (`quay-domain-history-task-prompt/v6`, `…-task-codec/compact/v2`,
+Status: **shipped** (`quay-domain-history-task-prompt/v7`, `…-task-codec/compact/v3`,
 `quay-domain-history-reference-catalog/v1`).
 Criterion: `node scripts/analysis/domain-history-compact-answer.mjs --check`.
 Witness: `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs`.
-Task: `tasks/gap-domain-history-compact-answer-contract.md` (GOAL-932 / AC-1104).
+Task: `tasks/gap-domain-history-compact-answer-contract.md` (GOAL-932 / AC-1104);
+the multi-label basis repair: `tasks/gap-domain-history-compact-theme-basis-idiom.md`.
 
 This document is the READABLE half of the contract. The executable half is the codec; where the two
 disagree, **the codec is the authority** — a document that drifts from it is a defect, not a spec.
@@ -163,8 +164,9 @@ The compact front-end (`compact-answer.ts`) **only resolves tokens**. Every judg
 decoder that already owns it: invented theme labels (`answer-unlabelled-member`), a fabricated coverage
 reading (`answer-fabricated-coverage`), a dropped unit relation (`answer-omitted-relation`), a
 cross-unit relation cited from one side only (`answer-multi-evidence-missing`), a dependency-edge basis
-the corpus does not carry (`answer-theme-basis-mismatch`), a wrong-shaped answer
-(`answer-shape-invalid`), a truncated one (`answer-truncated`).
+the corpus does not carry (`answer-theme-basis-mismatch`), a label basis that is not a label at all
+(`answer-basis-not-a-label`) or that covers only part of the cluster (`answer-basis-partial-label` —
+see §5b), a wrong-shaped answer (`answer-shape-invalid`), a truncated one (`answer-truncated`).
 
 A second decoder beside the first would be a second place for those rules to live, and the two would
 drift. A translator cannot drift: it has no opinions.
@@ -178,12 +180,45 @@ they were produced.
 
 ---
 
+## 5b. The theme basis: one label, one edge, or none
+
+A theme states *why* its members are together in `basis`. The contract prints exactly three kinds, and
+a `label` basis has exactly **one** legal value shape: the single frozen label that **every member
+carries**.
+
+* `{"kind":"label","value":"<one frozen label>"}` — accepted only when each member's frozen label set
+  contains it. ⛔ Not the theme key, ⛔ not several labels joined into one name.
+* `{"kind":"dependency-edge","value":"t…->t…"}` — one frozen edge in a declared spelling.
+* `{"kind":"none","value":null}` — **the multi-label idiom.** A theme grouped by several labels (no
+  single label carried by every member) says `none`, and its own `labels` array — already verified
+  label-by-label against the members — carries the grouping. `none` therefore means 「not grouped by
+  one label or one edge」, ⛔ not 「grouped by nothing」.
+
+A `label` basis produces three DIFFERENT readings, because they need three different repairs:
+
+| reading | when | repair the code names |
+|---|---|---|
+| `answer-basis-not-a-label` | the value is not one readable label token (an array, a number, an empty string) | write ONE label, or `{"kind":"none","value":null}` |
+| `answer-basis-partial-label` | the label is real and SOME members carry it | name a label EVERY member carries, or say `none` |
+| `answer-theme-basis-mismatch` | NO member carries it (an invented token, e.g. the hyphen-join of the theme's own `labels`) | the label is not in this cluster at all |
+
+**Why this section exists** (task `gap-domain-history-compact-theme-basis-idiom`): the paid pilot's
+second campaign grouped one theme by `["gap","defect","layout"]` and wrote `gap-defect-layout` as its
+basis — the hyphen-join of its own `labels` array — because the contract printed no legal spelling for
+a multi-label cluster. The refusal was CORRECT; the absence of a legal spelling was the defect. The
+control sat in the same reply: `themes[0]` was grouped by one label, wrote one label, and was accepted.
+Replayed offline against the repaired decoder, the unchanged paid bytes still re-derive
+`answer-theme-basis-mismatch` at `synthesis.themes[1].basis`, and flipping **only** that basis to
+`{"kind":"none","value":null}` makes the whole reply decode — so the missing idiom was the sole blocker.
+
+---
+
 ## 6. Version axes
 
-| axis | v4 | v5 (fact-citation repair) |
+| axis | v4 | v5 (fact-citation repair → multi-label basis repair) |
 |---|---|---|
-| prompt | `quay-domain-history-task-prompt/v4` | `quay-domain-history-task-prompt/v6` |
-| codec | `quay-domain-history-task-codec/v2` | `quay-domain-history-task-codec/compact/v2` |
+| prompt | `quay-domain-history-task-prompt/v4` | `quay-domain-history-task-prompt/v7` |
+| codec | `quay-domain-history-task-codec/v2` | `quay-domain-history-task-codec/compact/v3` |
 | unit answer schema | `…task-unit-answer/v1` | `…task-unit-answer/compact/v1` |
 | synthesis schema | `…task-synthesis/v1` | `…task-synthesis/compact/v1` |
 | catalog | — | `quay-domain-history-reference-catalog/v1` |
@@ -199,6 +234,13 @@ they were produced.
   catalog already bound fact entries, and a token still means the same object — so a reply recorded
   against the same corpus still echoes the same `catalogDigest` and can be REPLAYED (labelled a
   replay, ⛔ never a new pilot pass).
+* The multi-label basis repair moved **both** axes again: the **prompt** (`v6 → v7`, the rules now
+  print which basis spelling is legal for a cluster no single label covers) and the **codec**
+  (`compact/v2 → compact/v3`, a `label` basis is read as three outcomes instead of one — see §5b). The
+  **catalog** axis did not move, so the paid reply's `catalogDigest` still matches; what changed is
+  that a v6/compact-v2 shard is not a hit for a v7/compact-v3 request (the identity is part of the
+  shard cache key AND of every attempt's producer record, so an older preflight is rejected by the
+  pilot's own identity comparison rather than being silently accepted).
 * **Historical artifacts are untouched.** Old reports and raw replies stay readable and replay under
   the contract they declared; cache invalidation deletes history. That is why `answerProtocol`
   defaults to `"legacy"` — every stored artifact in this workspace declared it — and why new

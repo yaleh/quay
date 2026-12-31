@@ -202,7 +202,10 @@
     "inputHash": "3768faec23f09ac42d195e2cad4806dc656b497ea98c47edd27b4c488bda77ab",
     "rawTextSha256": "e53c3e91c112d8713f291a2a1bc354d174850e73d8a2d328f7d8308825a1e947",
     "rawChars": 5380,
-    "repairedPromptHash": "3e71fba9afa807ae96f22ffdbfc7052895a24d6874a886e31661e1e7a7440628",
+    "repairedPromptHash": "5062d3cd26fd77fbdc66585aba396ec38f9f415406ea08a2cbfd343f59b6e152",
+    "repairedPromptIdentity": "quay-domain-history-task-prompt/v7 + quay-domain-history-task-codec/compact/v3",
+    "repairedPromptHashV6": "3e71fba9afa807ae96f22ffdbfc7052895a24d6874a886e31661e1e7a7440628",
+    "repairedPromptHashNote": "`repairedPromptHash` is RE-RECORDED on each identity move (v6 → v7, task gap-domain-history-compact-theme-basis-idiom) because the version label is part of the prompt bytes; the previous value is kept as `repairedPromptHashV6` so 「the ask moved」 is a recorded fact rather than a claim. ⛔ The reply's own bytes, its `rawTextSha256`, the refusal it earned and the recorded `originalPromptHash` are NOT re-recorded — a repaired contract does not rewrite history.",
     "originalPromptHash": "cb61d723b3f428a180c2428582f4f80ebf548b945b85b70174a5e55de125624c",
     "catalogDigest": "0a86222e2d43c827018c3c9ef2da41386a3dc6bb27c28c4558243c3d6e29324e",
     "citedToken": "f497486-19",
@@ -212,5 +215,93 @@
       "reason": "reference \"f497486-19\" binds a fact, but an evidence token (`s…`) is required here"
     },
     "unitShardId": "task:units:u000-7ce1947e031a"
+  },
+  "multiLabelWitness": {
+    "note": "THE DEFECT'S OWN SHAPE (task gap-domain-history-compact-theme-basis-idiom): a cluster whose members are grouped by SEVERAL labels. The shared corpus above cannot express it — every one of its themes carries one label — which is exactly why the paid pilot's `themes[1]` had no legal spelling and invented the hyphen-join of its own `labels` array. ⛔ No fact carriers here: this witness is about the BASIS reading, not citations, so the workspace is frozen without a fact bundle.",
+    "why": "Three tasks: two carry the full three-label set the paid reply used, one carries a subset. Two clusters are then expressible — one where every member carries all three (no single label EXPRESSES it) and one where a label sits on only some members (no single label COVERS it).",
+    "tasks": [
+      {
+        "id": "witness-core",
+        "title": "a task carrying the whole three-label set",
+        "status": "done",
+        "labels": ["gap", "defect", "layout"],
+        "dependsOn": [],
+        "goalAc": "AC-1104",
+        "body": "## Proposal\nwitness-core carries all three labels of the paid cluster, so a theme built on it can express the multi-label case the contract could not spell.\n\n## Plan\nThe labels are READ from the frozen row; the codec checks each of them against the member.\n\n## Acceptance Criteria\n- [x] the row carries gap, defect and layout.\n\n## Definition of Done\n- [x] the labels re-derive from the frozen snapshot.\n"
+      },
+      {
+        "id": "witness-peer",
+        "title": "a second task carrying the same three-label set",
+        "status": "todo",
+        "labels": ["gap", "defect", "layout"],
+        "dependsOn": ["witness-core"],
+        "goalAc": "AC-1104",
+        "body": "## Proposal\nwitness-peer carries the same three labels as witness-core, so the cluster's label set is genuinely SHARED and not an artefact of one member.\n\n## Plan\nA theme over both members names the same three labels and can still be grouped by nothing as one label.\n\n## Acceptance Criteria\n- [ ] the row carries the same three labels.\n\n## Definition of Done\n- [ ] a theme over core+peer has a multi-label basis with a legal spelling.\n"
+      },
+      {
+        "id": "witness-partial",
+        "title": "a member that carries only part of the cluster's label set",
+        "status": "ready",
+        "labels": ["gap", "defect", "witness-only"],
+        "dependsOn": ["witness-core"],
+        "goalAc": "AC-1104",
+        "body": "## Proposal\nwitness-partial carries gap and defect but NOT layout, so a theme over core+partial is a PARTIALLY-shared cluster: a label basis naming layout would be a claim only one member supports.\n\n## Plan\n`witness-only` is a real frozen label that NEITHER member of the shared cluster carries, which is the 「no member carries it」 arm.\n\n## Acceptance Criteria\n- [ ] the row carries gap, defect and witness-only, and not layout.\n\n## Definition of Done\n- [ ] the partial and no-member readings are distinguishable from each other and from the format reading.\n"
+      }
+    ],
+    "clusters": {
+      "shared": {
+        "key": "gap-defect-layout",
+        "labels": ["gap", "defect", "layout"],
+        "members": ["witness-core", "witness-peer"],
+        "note": "Every member carries all three labels, so the invented compound under-states nothing but names a label NO member carries.",
+        "inventedBasis": "gap-defect-layout",
+        "legalBasis": { "kind": "none", "value": null }
+      },
+      "partial": {
+        "key": "witness-partial-cluster",
+        "labels": ["gap", "defect", "layout"],
+        "members": ["witness-core", "witness-partial"],
+        "note": "layout sits on ONE of the two members: the label is real and the cluster is not covered by it.",
+        "partialLabel": "layout",
+        "legalBasis": { "kind": "none", "value": null }
+      },
+      "notCarriedLabel": "witness-only",
+      "unreadableValues": [
+        { "value": ["gap", "defect", "layout"], "why": "the theme's own label SET spelled as an array — ⛔ not one label token, and not a sanctioned spelling" },
+        { "value": 3, "why": "not a string at all" },
+        { "value": "", "why": "an empty label name" }
+      ]
+    }
+  },
+  "paidBasisReplay": {
+    "note": "The PAID synthesis reply of the SECOND campaign (`rep-20261231T031432Z-6122a4`) — the reply the multi-label repair answers. ⛔ Not regenerated, not edited, not a pilot pass: the offline replay below re-derives the RECORDED refusal from the unchanged bytes with ZERO model calls, and the controlled contrast flips only `basis`. `required:false` means a machine that does not hold the originals reports NOT-EVALUATED instead of pretending it ran (硬规则 3b).",
+    "required": false,
+    "runId": "rep-20261231T031432Z-6122a4",
+    "campaign": "plantuml-js",
+    "root": "/home/yale/work/plantuml-js",
+    "runFile": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261231T031432Z-6122a4/run.json",
+    "snapshotFile": "/home/yale/work/plantuml-js/.quay/domain-history-compact-pilot/plantuml-js-2026-12-31T03-14-32-616Z/snapshot.json",
+    "replyFile": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261231T031432Z-6122a4/analyzer-attempts/task_synthesis--e2-a1.json",
+    "mapReplyFile": "/home/yale/work/plantuml-js/.quay/reports/runs/rep-20261231T031432Z-6122a4/analyzer-attempts/task_units_u000-7ce1947e031a--e2-a1.json",
+    "shardId": "task:synthesis",
+    "mapShardId": "task:units:u000-7ce1947e031a",
+    "inputHash": "25c849b2bafee79bc9d6e6659204ff8c5df9d829a409627de0368c379c6b7c03",
+    "rawTextSha256": "c5c7e798882e4d2b0ba5e5c1cdba5eb5a71f45e4da1f02f99ceec7adb47274a3",
+    "rawChars": 3340,
+    "corpusDigest": "451aa64bb9d8352600bd145df0d0e448d208ebf06f45fc2c6a48f9c6e2bcf53b",
+    "catalogDigest": "d07776be5b9378bbb253bec4bed521f7a94e9172b742e289711fab06a3494d10",
+    "promptVersion": "quay-domain-history-task-prompt/v6",
+    "codecVersion": "quay-domain-history-task-codec/compact/v2",
+    "originalRefusal": {
+      "code": "answer-theme-basis-mismatch",
+      "subject": "synthesis.themes[1].basis",
+      "reason": "theme \"gap-defect-layout\" is grouped by label \"gap-defect-layout\" but member \"gap-build-clean-dist-and-harness-metrics-path\" does not carry it"
+    },
+    "inventedBasis": "gap-defect-layout",
+    "contrast": {
+      "note": "The CONTROL that lives in the paid reply itself: `themes[0]` is grouped by ONE label and wrote a single-label basis (accepted); `themes[1]` is grouped by THREE and had to invent a compound (refused). The only variable between them is label CARDINALITY.",
+      "singleLabelTheme": { "key": "milestone", "labels": ["milestone"], "basis": { "kind": "label", "value": "milestone" } },
+      "multiLabelTheme": { "key": "gap-defect-layout", "labels": ["gap", "defect", "layout"], "basis": { "kind": "label", "value": "gap-defect-layout" } }
+    }
   }
 }

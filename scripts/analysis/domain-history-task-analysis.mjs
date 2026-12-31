@@ -659,7 +659,14 @@ if (produced === null) {
     })],
     ["fabricated coverage", "answer-fabricated-coverage", mutateSynthesis((payload) => { payload.coverage = { goal: { state: "evaluated-zero", recordCount: 0 } }; })],
     ["unlabelled member", "answer-unlabelled-member", mutateSynthesis((payload) => { payload.themes[0].members[0].labels = ["runtime"]; })],
-    ["theme basis mismatch", "answer-theme-basis-mismatch", mutateSynthesis((payload) => { payload.themes[0].basis = { kind: "label", value: "report" }; })],
+    // ── A LABEL BASIS IS TWO FACT READINGS (task gap-domain-history-compact-theme-basis-idiom) ──
+    // `report` is a REAL frozen label carried by ONE of this theme's four members, so the reading is
+    // 「the label does not cover the cluster」 (`answer-basis-partial-label`), not 「no member carries
+    // it」. `docs` is carried by NO member of this theme, which is the move-mismatch reading. ⛔ One
+    // code for both would tell the model 「your label is invented」 when a legal spelling exists.
+    ["theme basis partially covered", "answer-basis-partial-label", mutateSynthesis((payload) => { payload.themes[0].basis = { kind: "label", value: "report" }; })],
+    ["theme basis names a label no member carries", "answer-theme-basis-mismatch", mutateSynthesis((payload) => { payload.themes[0].basis = { kind: "label", value: "docs" }; })],
+    ["theme basis is not a label at all", "answer-basis-not-a-label", mutateSynthesis((payload) => { payload.themes[0].basis = { kind: "label", value: ["gap", "report"] }; })],
     // ── Q8 (task gap-domain-history-q8-offline-readiness): a MALFORMED edge spelling is a PARSE
     //    reading, ⛔ never the claim 「the corpus carries no such edge」. The spelling below is the
     //    measured Q8 shape (multiple endpoints); the shipping codec refused it BEFORE the fix by
