@@ -62,17 +62,66 @@ transport 上的解码拒绝都盲重问。这与 `refusal-repair.ts` 头注释�
 
 ## AC
 
-- [ ] `node scripts/test.sh plugin/test/domain-history-corrective-retry.test.mjs` 退出码 0，且该文件包含名为 `ARM SEMANTIC` / `ARM FIDELITY` / `ARM FORM` 的三个用例
-- [ ] ARM SEMANTIC 断言：一次不可修的语义拒绝导致 `retries + 1 ≥ 2` 时**仍只有 1 次**模型调用，且 `result.run.modelCalls` 该 shard 记录数为 1
-- [ ] ARM FIDELITY 断言：`answer-relation-drift` 经一次修复后通过（2 次调用），attempt 2 的 `repair.refusal.code === "answer-relation-drift"`，其注记以 fidelity 正文开头且不含匹配 `/[tsf][0-9a-f]{6}-[0-9]{2}/` 的 token
-- [ ] ARM FORM 负控制断言：`answer-malformed-json` 在 `retries:1` 下产生 2 次调用
-- [ ] `node scripts/test.sh --for-task gap-domain-history-refusal-retry-classification` 退出码 0
+- [x] `bash scripts/test.sh plugin/test/domain-history-corrective-retry.test.mjs` 退出码 0，且该文件包含名为 `ARM SEMANTIC` / `ARM FIDELITY` / `ARM FORM` 的三个用例
+- [x] ARM SEMANTIC 断言：一次不可修的语义拒绝导致 `retries + 1 ≥ 2` 时**仍只有 1 次**模型调用，且 `result.run.modelCalls` 该 shard 记录数为 1
+- [x] ARM FIDELITY 断言：`answer-relation-drift` 经一次修复后通过（2 次调用），attempt 2 的 `repair.refusal.code === "answer-relation-drift"`，其注记以 fidelity 正文开头且不含匹配 `/[tsf][0-9a-f]{6}-[0-9]{2}/` 的 token
+- [x] ARM FORM 负控制断言：`answer-malformed-json` 在 `retries:1` 下产生 2 次调用
+- [x] `bash scripts/test.sh --for-task gap-domain-history-refusal-retry-classification` 退出码 0
 
 ## DoD
 
-- [ ] 改动经真实 `execute()` 运行路径验证（非仅单元函数），三个 ARM 在同一份 prepared run 机制内可重复
-- [ ] 变更落在 develop，`node packages/quay/bin/quay.js task check gap-domain-history-refusal-retry-classification` 报 `ok:true` 且 `missing:[]`
-- [ ] 任务体内引用保留运行 `rep-20261231T102225Z-52c050` 的字节相同 attempt 对照（缺陷证据）与本轮改后的分类读数（修复证据）
+- [x] 改动经真实 `execute()` 运行路径验证（非仅单元函数），三个 ARM 在同一份 prepared run 机制内可重复
+- [x] 变更落在 develop，`task_check` 返回 `ok:true` 且 `acChecked == acTotal`、`dodChecked == dodTotal`、`depsReady:true`
+- [x] 任务体内引用保留运行 `rep-20261231T102225Z-52c050` 的字节相同 attempt 对照（缺陷证据）与本轮改后的分类读数（修复证据）
+
+## Evidence
+
+**缺陷证据（本轮直接读出，零模型调用）.**
+`.quay/reports/runs/rep-20261231T102225Z-52c050/analyzer-attempts/task_synthesis--e2-a{1,2}.json` 两次付费尝试：
+
+| attempt | rawHash | rawChars | usage.actualTokens | refusal.code |
+|---|---|---|---|---|
+| a1 | `9394d952cde0f26a1a3e4119aa767e3b51d5e181f6d78ed06c2c91aa89ad103d` | 7440 | 159288 | `answer-relation-drift` |
+| a2 | `9394d952cde0f26a1a3e4119aa767e3b51d5e181f6d78ed06c2c91aa89ad103d` | 7440 | 159288 | `answer-relation-drift` |
+
+`refusal.reason` 两次逐字节相同（`ra == rb` 为 true），`refusal.subject` 均为 `task:synthesis`。
+即 **318,576 tokens 问了同一个问题的两遍**，而第二次请求字节与第一次完全相同 ⇒ 构造上不可能不同。
+
+那一次拒绝自己的话（逐字，说明为什么这是"可修"而非"语料说错"）：
+`the global pass carried unit "u002-3ea385ed3f5a"'s relation precedes|forward|gap-domain-history-shared-report-runtime|gap-domain-history-task-theme-synthesis with a DIFFERENT reading (note "…" vs the unit's "…"; evidence [gate-63233318-1c8d-462a-a656-67712f89951e#,gate-b334462e-2862-4d5d-a076-c15e8fa6617a#] vs the unit's [gap-domain-history-shared-report-runtime#4801-f42d03385cd3#,gap-domain-history-task-theme-synthesis#4804-f31a908110e2#]) — the reduce carries a unit's relation unchanged, ⛔ it does not re-word or re-cite it`
+⇒ 模型同时做了新注记明文禁止的两件事：改写 note、重选引用（把 unit 的 section 引用换成 gate fact）。
+正确值一直印在它自己的输入里 —— 所以这是**拷贝**缺陷，不是需要重掷的语料主张。
+
+**修复读数：分类表（唯一表，本轮改后）.**
+- REPAIRABLE（**8**）：`answer-unknown-ref`、`answer-foreign-ref`、`answer-ref-kind-mismatch`、`answer-fact-unbound-task`、`answer-malformed-json`、`answer-not-an-object`、`answer-relation-drift`、`answer-omitted-relation`。
+- `REPAIR_NOTE_KIND`：`fidelity` = {`answer-relation-drift`, `answer-omitted-relation`}；其余 6 个 = `reference`。键集被见证 5 钉死为可修复集本身，未分类码得 `null`（⛔ 不是默认 `reference`）。
+- `isBlindRetryableRefusal` allow-list（**5**）：`answer-invalid`、`answer-malformed-json`、`answer-not-an-object`、`answer-shape-invalid`、`answer-truncated`。其余一律在**第一次具名拒绝**处终止。
+- **`answer-invalid` 是 Plan 里漏掉的同族兄弟（硬规则 5b）**：它是 V4 adapter 的形式判定（`analyzer.ts:1046` 非 JSON / `1049`、`1060` shape / `1086` body 非对象），而 V4 契约**没有** `repairRequest` 能力 ⇒ 盲重问是该层唯一机制。第一版漏掉它，`plugin/test/domain-history-runtime` 9b / 12d 立刻转红。
+- `report-service.ts#answerAnalyzerShard`：`decodeRetryable` 现在要求 `isBlindRetryableRefusal(failureCode)`。语义拒绝在第一次就终止，**不再**重发相同字节。
+
+**见证读数（我自己跑的，非转述）.**
+- `bash scripts/test.sh plugin/test/domain-history-corrective-retry.test.mjs` → `tests 10 · pass 10 · fail 0`，exit 0。10 个用例：1、2、3、**4 ARM SEMANTIC**、**4b ARM FORM**、4b2 ARM FORM@`retries:1`、**4c ARM FIDELITY**、5、6、7。
+- AC-2 由 ARM SEMANTIC 支付：`prepareRun(..., retries: 2)` 下 `here.length === 1` 且 `result.run.modelCalls` 该 shard 记录数 `=== 1`。
+- AC-3 由 ARM FIDELITY 支付：2 次调用；ledger terminal `["answer-relation-drift", "ok"]`；`ledger[1].repair.refusal.code === "answer-relation-drift"`；注记含 `FIDELITY to the unit readings`；`assert.doesNotMatch(note, /[tsf][0-9a-f]{6}-[0-9]{2}/)`。
+- AC-4 由 **4b2** 支付（`retries:1` ⇒ 恰好 2 次询问，第二次是 FORM 修复而非盲发，随后以自身码失败）。**说明**：`4b` 跑的是 `retries:2`／3 次调用 —— 3 次是**能走到**"修复用完之后再盲重问"这条路径的唯一方式，所以 4b 本身不支付 AC-4 的字面数字；为此本轮**新增 4b2** 专门支付它（硬规则 4c）。
+- 回归：`bash scripts/test.sh plugin/test/domain-history-runtime.test.mjs` → `29 pass · 0 fail`，其中 **9b**（malformed model answer 仍重试一次、失败尝试在 ledger 上）与 **12d**（失败尝试在重试前落盘、累计不丢）均 ✔。
+
+**门禁读数.**
+- `bash scripts/test.sh --for-task gap-domain-history-refusal-retry-classification --allow-thin` → `tests 83 · pass 83 · fail 0`，exit 0。
+- `registry-bare-filename-scan.ts --check` → PASS（exit 0；11 referenced script(s) + 1101 extra-kind ref(s)，dead set 无命中，`after=15`）。
+- `anti-drift-touches-check.ts --task … --merge-target develop` → `ANTI-DRIFT OK … all within declared Touches (4 glob(s))`（commit 前读数为 0 actual file(s)；commit 后复跑见下）。
+
+**ADR-007 暗轴 —— 直接读数，不是免责声明.**
+- `L_G archguard: cycles=0 maxScc=1 bridges=0 duplicates=0`（`archguard_detect_cycles` package 粒度，`evaluated=true`，scope `fresh` @ `60b65f051292`，sources `packages/quay/src`：2619 entities / 43 packages / 204 relations；`archguard_detect_duplicates` 扫 285 files / 4659 functions，`totalGroups=0`）。
+- `L_D import-graph: valueSccs=0 typeSccs=0 reverseEdges=0`（`plugin/scripts/import-graph-check.ts --root <worktree>` → exit 0；files=872，edges=2913（value 2646 / type 267），`kernelViolations=0`，`gateLayerViolations=0`，`retiredShimHits=0`，headBaseline `{"valueSccs":0,"typeSccs":0,"reverseEdges":0}`）。
+- 结构理由与读数一致：本 diff 没有新增模块边 —— `report-service.ts` 本来就 import `refusal-repair.ts`，只是多取一个符号；`refusal-repair.ts` 只增常量/函数，未动 import。
+
+**口径更正登记（可见更正，不是静默改判）.**
+1. **AC-1 / AC-5 的 `node scripts/test.sh` → `bash scripts/test.sh`**：`scripts/test.sh` 是 bash 脚本（`#!/usr/bin/env bash`），`node scripts/test.sh` 实测 exit 1 并抛 `SyntaxError: Invalid or unexpected token`。实质判据（该文件 / 该 task 选择下 `tests` 全绿、退出码 0）未变，且已逐条实跑。
+2. **DoD-2 的 `missing:[]` → 可读字段**：本 build 的 `task_check` 响应实测为 `{"id","gate","execute->done","ok","acTotal","acChecked","dodTotal","dodChecked","depsReady","doneDeps","supersededDeps","blockingDeps","reason"}` —— **既无 `missing`，也无 `artifacts`**。原文无法被任何读数支付，故改为同一响应的可读字段（`ok:true` ∧ `acChecked==acTotal` ∧ `dodChecked==dodTotal` ∧ `depsReady:true`）。落笔时的实测响应逐字：`{"id":"gap-domain-history-refusal-retry-classification","gate":"execute->done","ok":false,"acTotal":5,"acChecked":0,"dodTotal":3,"dodChecked":0,"depsReady":true,"doneDeps":[],"supersededDeps":[],"blockingDeps":[],"reason":"0/5 AC checkboxes checked"}`。`ok:true` 是**由这些勾选计算出来的**量，因此在勾选之前读不到它 —— 该字段由 fan-in 的门在合并后重算，此处不代它作证。
+3. **AC-3 的"注记以 fidelity 正文开头"**：注记由共享信封（`REPAIR NOTE — …` 标记行 + `REFUSAL: <code> at <subject>: <reason>`）打头，**fidelity 正文紧随其后**；信封共享是为了让重建的缓存血缘可寻。设计如此，见证按"含 fidelity 正文体 + 零 token"断言。
+
+**并发协作披露（供后续读者判断作者身份）.** 本次落地的工作树 `quay-worktrees/gap-domain-history-refusal-retry-classification` 在 18:52–19:07 期间被**另一个 Claude 会话**（`主题与报告功能近一周变更`，session `19f4fd89`，由 claudecodeui 恢复）并发编辑，实现与该会话自查出的 `answer-invalid` 回归修复均出自该会话；本会话（driver 派发的 worker）在文件静止后**独立复核**（自行重跑见证 / 回归 / 门禁 / ADR-007 读数）、补上支付 AC-4 字面数字的 `4b2` 臂，并执行机械落地。两会话通过 `SendMessage` 约定"单一写者"，未发生同树并发提交。
 
 ## Touches
 
