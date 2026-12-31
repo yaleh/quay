@@ -32,5 +32,12 @@ goal_ac: AC-1118
 ## Touches
 - experiments/progress-path-repair/policies.mjs (new)
 - experiments/progress-path-repair/policy-schema.json (new)
+- experiments/progress-path-repair/policy-records.jsonl (new)
+- experiments/progress-path-repair/check.mjs
+- experiments/progress-path-repair/protocol.json
+- experiments/progress-path-repair/reference.jsonl
+- experiments/progress-path-repair/sealed-reference.jsonl
+- experiments/progress-path-repair/reference-access-proof.json
 - plugin/test/progress-path-policies.test.mjs (new)
+- .quay/suite-bucket-reattribution.jsonl
 - tasks/gap-progress-path-policy-adapters.md
