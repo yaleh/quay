@@ -30,8 +30,8 @@
 //       重新派生并覆写 reference.jsonl + sealed-reference.jsonl + reference-access-proof.json
 //       （唯一写入路径；不带 --write 只打印将写入的摘要）。
 //
-// 本文件 import 只允许 node:fs / node:path / node:crypto / node:url + 同目录的 corpus.mjs / check.mjs。
-// 它【可以】跑 git（派生必需），因此它永远不是验收判据的入口——判定入口是 check.mjs。
+// 本文件 import 只有 node:fs / node:path / node:url + 同目录的 check.mjs（哈希工具）/ corpus.mjs（git 读取）。
+// 它【可以】跑 git（派生必需），因此它永远不是验收判据的入口——判定入口是 check.mjs（结构上无 child_process）。
 
 import fs from "node:fs";
 import path from "node:path";
