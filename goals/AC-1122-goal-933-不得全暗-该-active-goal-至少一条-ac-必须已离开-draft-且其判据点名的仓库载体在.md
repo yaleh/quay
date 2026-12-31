@@ -1,7 +1,7 @@
 ---
 id: AC-1122
 title: GOAL-933 不得全暗：该 active goal 至少一条 AC 必须已离开 draft，且其判据点名的仓库载体在求值根可解析
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-933
 criterion: node scripts/analysis/goal-exit-closure.mjs --goal GOAL-933 --exclude AC-1122
@@ -22,6 +22,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-31T17:55:21.691Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"

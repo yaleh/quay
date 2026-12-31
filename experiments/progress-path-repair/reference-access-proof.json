@@ -4,12 +4,12 @@
   "produced_by": "experiments/progress-path-repair/reference.mjs --build --write",
   "reference": {
     "path": "experiments/progress-path-repair/reference.jsonl",
-    "sha256": "34d59a90edadd2cbbc3824bd2016f12dc4d3b4e3ae8b0a7274a1db98092b2c3c",
+    "sha256": "ddeaf9fd208a2258818207663f0efe097c5aa2a09a3517dba9f2bc4a55332e45",
     "records": 7
   },
   "sealed": {
     "path": "experiments/progress-path-repair/sealed-reference.jsonl",
-    "sha256": "68313eb369140117d91ef3288dc09abeb3182a770b350609809f78c2e8c74a1b",
+    "sha256": "5263c88a40908f41b5684db218771d07afd715a7b2dfe3ad49cc40203e5499cb",
     "records": 3
   },
   "candidate_inputs": [
@@ -28,5 +28,5 @@
     "honest_limit": "流程隔离，不是密码学保密：本仓任何读者都能打开 reference.jsonl（与 holdout.sealed 同一口径）。这份证明只主张：候选输入集合（corpus.jsonl）的字节里没有参考载体，且三类字节的摘要当场对得上。"
   },
   "generator_id": "worker:gap-progress-path-independent-reference",
-  "checked_at": "2026-12-31T15:58:28.268Z"
+  "checked_at": "2026-12-31T17:17:39.309Z"
 }
