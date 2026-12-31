@@ -32,15 +32,30 @@
 //                  cover the statement). All four are answered by re-READING the prompt.
 //                  answer-malformed-json / answer-not-an-object — the bytes were not one
 //                  well-formed answer object. The next attempt's job is exactly to emit one.
+//                  answer-relation-drift / answer-omitted-relation — FIDELITY to the reply's OWN
+//                  input (task gap-domain-history-refusal-retry-classification). These two judge
+//                  whether the reduce carried the unit answers it was GIVEN unchanged; they do not
+//                  judge whether a reading is true. The correct value is not a corpus fact the
+//                  model must discover — it is a relation already printed in this prompt's own
+//                  `units[].answer`, so 「carry it unchanged」 is answerable by re-reading the input
+//                  and discloses nothing the prompt did not already print.
 //   NOT REPAIRABLE every semantic/factual claim (`answer-missing-ref`, `answer-unlabelled-member`,
 //                  `answer-theme-basis-mismatch`, `answer-basis-partial-label`,
-//                  `answer-basis-not-a-label`, `answer-relation-drift`, `answer-omitted-relation`,
-//                  `answer-multi-evidence-missing`, `answer-fabricated-coverage`,
-//                  `answer-excerpt-mismatch`, `answer-fact-hash-mismatch`, `answer-ref-reassigned`,
-//                  `answer-cross-scope-ref`, `answer-catalog-drift`, `answer-contract-mismatch`,
-//                  `answer-truncated`, `answer-absent`) and every terminal/transport code. These
-//                  are readings ABOUT the material: re-asking would be re-rolling a factual
-//                  disagreement, and a repaired acceptance would be a relaxed truth condition.
+//                  `answer-basis-not-a-label`, `answer-multi-evidence-missing`,
+//                  `answer-fabricated-coverage`, `answer-excerpt-mismatch`, `answer-fact-hash-mismatch`,
+//                  `answer-ref-reassigned`, `answer-cross-scope-ref`, `answer-catalog-drift`,
+//                  `answer-contract-mismatch`, `answer-truncated`, `answer-absent`) and every
+//                  terminal/transport code. These are readings ABOUT the material: re-asking would
+//                  be re-rolling a factual disagreement, and a repaired acceptance would be a
+//                  relaxed truth condition.
+//
+// ── AND A NON-REPAIRABLE REFUSAL IS NOT RE-ASKED AT ALL ────────────────────────────────────────
+// The retry loop used to blind-re-ask EVERY decode refusal on a model transport — resending byte-
+// identical bytes at a claim the corpus contradicts, which is the same re-roll Plan 6f forbids one
+// layer up. In the Q8 run `rep-20261231T102225Z-52c050` that cost 159,288 tokens on a second attempt
+// whose request hash was IDENTICAL to the first (`9394d952…`), so it could not have differed.
+// `isBlindRetryableRefusal` is the allow-list of FORM defects whose re-emission genuinely can
+// differ; anything else terminates on its first named refusal.
 //
 // ── FAIL-CLOSED, BY CONSTRUCTION ───────────────────────────────────────────────────────────────
 // An UNLISTED code stays non-repairable (`refusalFamily` answers `not-repairable` for anything the
@@ -62,7 +77,7 @@ import type { ReferenceCatalog } from "./reference-catalog.ts";
  *  table below has to be able to say 「not repair」 for a code nobody has classified yet. */
 export type RefusalFamily = "repairable" | "not-repairable";
 
-/** The SIX codes whose defect a second attempt could correct from material the prompt already
+/** The EIGHT codes whose defect a second attempt could correct from material the prompt already
  *  printed. Enumerated once, here; every consumer reads `refusalFamily`. */
 export const REPAIRABLE_REFUSAL_CODES = [
   "answer-unknown-ref",
@@ -71,6 +86,8 @@ export const REPAIRABLE_REFUSAL_CODES = [
   "answer-fact-unbound-task",
   "answer-malformed-json",
   "answer-not-an-object",
+  "answer-relation-drift",
+  "answer-omitted-relation",
 ] as const;
 
 /** Every code the codec can emit that is deliberately NOT repairable. Listed rather than left to the
@@ -83,8 +100,6 @@ export const NON_REPAIRABLE_REFUSAL_CODES = [
   "answer-theme-basis-mismatch",
   "answer-basis-partial-label",
   "answer-basis-not-a-label",
-  "answer-relation-drift",
-  "answer-omitted-relation",
   "answer-multi-evidence-missing",
   "answer-fabricated-coverage",
   "answer-excerpt-mismatch",
@@ -116,6 +131,63 @@ export function refusalFamily(code: string | null | undefined): RefusalFamily {
 /** `true` ⇔ this refusal's defect is a reference/format one a repair note could help with. */
 export function isRepairableRefusal(code: string | null | undefined): boolean {
   return refusalFamily(code) === "repairable";
+}
+
+/** WHICH CORRECTION a repairable refusal's note states. A closed vocabulary, because the two families
+ *  need different WORDS: a `reference` note may only help the reply find an object it was shown, and
+ *  a `fidelity` note may only tell the reply to copy its OWN prior reading. One shared body would
+ *  have to describe both, and a note that describes both endorses neither. */
+export type RepairNoteKind = "reference" | "fidelity";
+
+/** One entry per REPAIRABLE code — ⛔ never a default. `plugin/test/domain-history-corrective-retry`
+ *  pins that this map's key set is EXACTLY {@link REPAIRABLE_REFUSAL_CODES}, so a code promoted into
+ *  the repairable family without deciding which correction it gets is a RED test, not a silent
+ *  `reference` note carrying the wrong instructions. */
+export const REPAIR_NOTE_KIND: Readonly<Record<string, RepairNoteKind>> = Object.freeze({
+  "answer-unknown-ref": "reference",
+  "answer-foreign-ref": "reference",
+  "answer-ref-kind-mismatch": "reference",
+  "answer-fact-unbound-task": "reference",
+  "answer-malformed-json": "reference",
+  "answer-not-an-object": "reference",
+  "answer-relation-drift": "fidelity",
+  "answer-omitted-relation": "fidelity",
+});
+
+/** The note kind for a code, or `null` when the code is not repairable at all. ⛔ `null` (not
+ *  `"reference"`) is the answer for an unclassified code: 硬规则 3b — 「not classified」 must not
+ *  share a shape with 「classified as reference」. */
+export function repairNoteKind(code: string | null | undefined): RepairNoteKind | null {
+  if (typeof code !== "string" || !isRepairableRefusal(code)) return null;
+  return REPAIR_NOTE_KIND[code] ?? null;
+}
+
+/** The FORM defects whose re-emission genuinely can differ: the bytes were not one well-formed
+ *  answer object (or were cut off), so asking the SAME question again can yield different bytes.
+ *  ⛔ Deliberately NOT every repairable code — a `reference` refusal whose repair was already spent
+ *  is not re-asked blindly either, because the blind ask carries no new information by construction.
+ *  Everything outside this list terminates on its first named refusal (see the header's
+ *  「A NON-REPAIRABLE REFUSAL IS NOT RE-ASKED AT ALL」).
+ *
+ *  `answer-invalid` is here and in NEITHER repair family, on purpose: it is the V4 adapter's own
+ *  form verdict (「not JSON」 / 「shape problem」 / 「body not an object」), and the V4 contract
+ *  carries no `repairRequest` capability — so a blind re-ask is the ONLY mechanism that layer has.
+ *  Leaving it out (as the first cut did) turned a form defect into a one-shot failure
+ *  (`plugin/test/domain-history-runtime` 9b/12d, 硬规则 5b: the sibling of `answer-malformed-json`
+ *  at the other adapter's seam). */
+export const BLIND_RETRY_REFUSAL_CODES = [
+  "answer-invalid",
+  "answer-malformed-json",
+  "answer-not-an-object",
+  "answer-shape-invalid",
+  "answer-truncated",
+] as const;
+
+/** `true` ⇔ a blind (byte-identical) re-ask of this refusal is worth its cost. An UNLISTED code is
+ *  `false`: the allow-list means a semantic refusal cannot silently acquire a re-roll. */
+export function isBlindRetryableRefusal(code: string | null | undefined): boolean {
+  if (typeof code !== "string") return false;
+  return (BLIND_RETRY_REFUSAL_CODES as readonly string[]).includes(code);
 }
 
 /** How much of the validator's own reason the note carries. Bounded on purpose: the note is appended
@@ -172,19 +244,30 @@ function rangeLine(label: string, range: TokenRange): string {
 
 /**
  * THE REPAIR NOTE. Deterministic (same refusal + same catalog ⇒ same bytes), bounded, and carrying
- * only: the refusal code, the validator's subject path, its own (capped) reason string, and the
- * exact token ranges this shard's prompt printed. ⛔ No frozen content, no expected answer, no hint
- * at which token a grader wants.
+ * only: the refusal code, the validator's subject path, its own (capped) reason string, and — for a
+ * `reference` refusal only — the exact token ranges this shard's prompt printed. ⛔ No frozen
+ * content, no expected answer, no hint at which token a grader wants.
+ *
+ * TWO BODIES, ONE ENVELOPE. The opening (marker + `REFUSAL:` line) is shared because it is the
+ * lineage the cache rebuilds; the body differs by {@link repairNoteKind}. A `fidelity` refusal names
+ * NO token range on purpose: its correction is 「copy your own prior reading」, so printing ranges
+ * would only enlarge the note without addressing the defect.
  */
 export function repairNoteFor(refusal: RefusalReading, catalog: ReferenceCatalog): string {
   const reason = typeof refusal.reason === "string" ? refusal.reason : "";
   const capped = reason.length > REPAIR_REASON_CAP ? `${reason.slice(0, REPAIR_REASON_CAP - 1)}…` : reason;
   const subject = typeof refusal.subject === "string" && refusal.subject !== "" ? refusal.subject : "(no subject recorded)";
   const code = typeof refusal.code === "string" && refusal.code !== "" ? refusal.code : "(no code recorded)";
+  const opening = [REPAIR_NOTE_MARKER, `REFUSAL: ${code} at ${subject}: ${capped}`];
+  const body = repairNoteKind(code) === "fidelity" ? fidelityNoteBody() : referenceNoteBody(catalog);
+  return [...opening, ...body].join("\n");
+}
+
+/** The REFERENCE/FORM body — byte-identical to the note this module emitted before the fidelity
+ *  family existed, so a stored `reference` note still rebuilds to the same hash. */
+function referenceNoteBody(catalog: ReferenceCatalog): string[] {
   const ranges = printedTokenRanges(catalog);
   return [
-    REPAIR_NOTE_MARKER,
-    `REFUSAL: ${code} at ${subject}: ${capped}`,
     "This refusal is about a REFERENCE or about the FORM of the answer object — ⛔ not about what the corpus says. Nothing in the material above changed, so re-read it and answer again.",
     "Only the tokens printed by THIS prompt may be cited. The complete ranges it printed are:",
     rangeLine("task tokens (t…)", ranges.tasks),
@@ -192,7 +275,20 @@ export function repairNoteFor(refusal: RefusalReading, catalog: ReferenceCatalog
     rangeLine("fact tokens (f…)", ranges.facts),
     `A token outside those ranges was never printed here (the catalog tag for this shard is ${JSON.stringify(ranges.tag)}). Copy each token exactly as one unit; ⛔ do not write a task id, a heading, a hash or an ordinal of your own.`,
     "Return ONE complete answer object for the SAME shard — no prose, no commentary, no second document — with every citation replaced by exactly one of the tokens above.",
-  ].join("\n");
+  ];
+}
+
+/** The FIDELITY body. It states a copying rule over material the prompt ALREADY printed (the
+ *  `units[].answer` block), so it discloses nothing and chooses no reading. ⛔ It may never say which
+ *  relation is right — only that a relation the units recorded is carried, not re-written. */
+function fidelityNoteBody(): string[] {
+  return [
+    "This refusal is about FIDELITY to the unit readings ALREADY PRINTED ABOVE in this prompt — ⛔ not about what the corpus says, and nothing in the material above changed.",
+    "The unit answers above are the readings this global pass REDUCES. A relation a unit recorded is carried here UNCHANGED: the same kind, direction, from, to, note and evidence references. That content is printed above — copy the note and the evidence references out of the unit's own answer.",
+    "⛔ Do not re-word the note, do not re-choose which excerpts it cites, and do not drop a relation a unit recorded. If you think a unit's reading is wrong, carry it unchanged anyway: this pass reduces the units, it does not re-judge them.",
+    "You may still ADD the cross-unit relations this pass exists to record — the rule constrains only what you carry, never what you newly find.",
+    "Return ONE complete answer object for the SAME shard — no prose, no commentary, no second document — carrying every unit relation unchanged.",
+  ];
 }
 
 /** The repaired prompt: the shard's own bytes, UNCHANGED, followed by the note behind a rule. The
