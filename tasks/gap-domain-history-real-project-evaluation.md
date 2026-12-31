@@ -2,7 +2,7 @@
 id: gap-domain-history-real-project-evaluation
 title: Real-project domain-history model evaluation through standalone public
   Quay commands
-status: needs-human
+status: todo
 labels:
   - gap
   - domain-history
