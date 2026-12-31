@@ -59,7 +59,13 @@ Q8（`gap-domain-history-real-project-evaluation`）的两条未通过臂，其�
 
 ## Evidence
 
-**分支/提交.** 工作树 `/data/home/yale/work/quay-worktrees/gap-domain-history-synthesis-shape-teaches-unrefusable-spelling`，分支 `task/gap-domain-history-synthesis-shape-teaches-unrefusable-spelling`；实现提交 `5865dd535`（父 = develop `2eaf02633`），其后一次 `merge develop`（`3678baeec`）只带入任务体自身的改动。
+**分支/提交.** 工作树 `/data/home/yale/work/quay-worktrees/gap-domain-history-synthesis-shape-teaches-unrefusable-spelling`，分支 `task/gap-domain-history-synthesis-shape-teaches-unrefusable-spelling`：
+
+- `5865dd535` 实现（父 = develop `2eaf02633`）
+- `3678baeec` merge develop `37373c129`（只带入任务体自身的 Touches 更新）
+- `c20912775` merge develop `41b2f705a`（只带入任务体自身的 Evidence/暗轴更新）
+
+三次 develop 合并都只移动 `tasks/<id>.md` 一个文件；代码/测试字节自 `5865dd535` 起未再变化。
 
 ### 1. 两处旧措辞 → 新措辞（逐字），与校验器行号
 
@@ -106,7 +112,7 @@ count("never the theme key") = 2
 - `teaches a placeholder the codec refuses: "labels: [\"<that member's ORIGINAL labels for this theme>\"]"`
 - `does not state a rule the codec enforces: "SUBSET of that task's frozen"`（v7 连缺失判据也红 ⇒ 判据不是恒真）
 
-**AC4** — 同一条命令跑了两次：合并 develop 前 `tests 75 · pass 75 · fail 0`；`## Touches` 扩充 + `merge develop` 之后 **`tests 94 · pass 94 · fail 0`，exit 0**（选择面变大是因为 Touches 里多了 `plugin/test/domain-history-compact-answer.test.mjs`）。两次都是绿。
+**AC4** — 同一条命令跑了三次，全绿：合并 develop 前 `tests 75 · pass 75 · fail 0`；`## Touches` 扩充后 `tests 94 · pass 94 · fail 0`；在**最终树**（含 develop `41b2f705a` 与最新任务体）上复跑 `tests 94 · pass 94 · fail 0`，exit 0。选择面变大是因为 Touches 里多了 `plugin/test/domain-history-compact-answer.test.mjs`。scoped-gate 缓存已按**实际验证过的** develop sha `41b2f705a921ea2a2b63c4d326e9c50031fb4301` 写入（首次写入时 develop 已前进到 `6e23b4c…`，那条键写的是没验过的 tip，已用正确 sha 覆盖——⛔ 不留一条「声称验证过未验证状态」的缓存）。
 
 ### 4. DoD 读数
 
@@ -140,6 +146,7 @@ AC1/AC4 原写作 `node scripts/test.sh …` —— `scripts/test.sh` 是 `#!/us
 
 - `anti-drift-touches-check` → `ANTI-DRIFT OK: … 5 actual file(s), all within declared Touches (7 glob(s))`，exit 0。
 - `registry-bare-filename-scan --check` → `PASS: … none in dead set (after=15)`，exit 0（非 exit 3，是实评过的绿）。
+- `dark-axis-record-check`（worktree root）→ `state: RECORDED`，L_D(line)=[0]，exit 0。
 - 变更面：只有 `compact-answer.ts` 的模板字符串与注释、一处常量、fixture 的版本 hash 重录、一处测试用例标签；**零判据代码改动**（`task-codec.ts` 未触碰）。
 
 ### 8. 暗轴记录（ADR-007）
