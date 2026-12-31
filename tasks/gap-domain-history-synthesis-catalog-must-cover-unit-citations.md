@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-synthesis-catalog-must-cover-unit-citations
 title: "domain-history: 合成 catalog 必须覆盖 unit 引用过的事实，并由零成本判据守住"
-status: todo
+status: ready
 labels:
   - gap
   - defect
