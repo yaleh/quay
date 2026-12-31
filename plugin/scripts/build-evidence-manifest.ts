@@ -4,12 +4,10 @@
 //
 // Byte-identical mirror: plugin/scripts/build-evidence-manifest.ts
 
-import { createHash } from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
 import { createSelftest } from "./gate-script-base.ts";
 import { shallowSortedJson } from "./canonical-json-lib.ts";
-import { sha256OfString } from "./sha256.ts";
+import { sha256OfString, sha256File as sha256FileOfLeaf } from "./sha256.ts";
 
 // ── Types ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -247,7 +245,7 @@ export interface ManifestRef {
  * serializer is named for what it does (`shallowSortedJson`).
  */
 export function manifestRefForReceipt(manifest: BuildEvidenceManifest, manifestPath: string): ManifestRef {
-  const hash = createHash("sha256").update(shallowSortedJson(manifest)).digest("hex");
+  const hash = sha256OfString(shallowSortedJson(manifest));
   return {
     hash,
     path: manifestPath,
@@ -257,10 +255,11 @@ export function manifestRefForReceipt(manifest: BuildEvidenceManifest, manifestP
 
 // ── sha256 helper ───────────────────────────────────────────────────────────────────────────────────
 
-export function sha256File(filePath: string): string {
-  const buf = fs.readFileSync(filePath);
-  return createHash("sha256").update(buf).digest("hex");
-}
+/** SINGLE HOME: the file form's body lives in `./sha256.ts` too (routine `semantic-dedup-scan`
+ *  finding `sha256file-inline-x3`, runId `semantic-dedup-scan-1798717507069` — this module was one of
+ *  the three that re-inlined `createHash(...).update(fs.readFileSync(f))`). The export name stays,
+ *  because `build-evidence-collector.ts` / `build-evidence-gate.ts` import it from here. */
+export const sha256File: (filePath: string) => string = sha256FileOfLeaf;
 
 /** SINGLE HOME: the body lives in `./sha256.ts` (routine `architecture-analysis` finding
  *  `sha256-hex-wrapper-five-live-copies-outside-the-declared-leaf`; this module's `sha256String` was
