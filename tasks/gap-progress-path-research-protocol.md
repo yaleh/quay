@@ -29,7 +29,7 @@ goal_ac: AC-1117
 协议和判据入口已写入声明的研究目录并由真实载体驱动；每种 claim 的缺失、损坏和未评估状态均可区分，负向控制确实使 checker 返回非零。最终验收只依赖已交付的实际证据及可复核命令，不把计划、fixture 结果或待外部授权描述成完成。
 
 ## Touches
-- experiments/progress-path-repair/protocol.json
-- experiments/progress-path-repair/check.mjs
-- plugin/test/progress-path-repair.test.mjs
+- experiments/progress-path-repair/protocol.json (new)
+- experiments/progress-path-repair/check.mjs (new)
+- plugin/test/progress-path-repair.test.mjs (new)
 - tasks/gap-progress-path-research-protocol.md
