@@ -2,7 +2,7 @@
 id: gap-domain-history-real-project-evaluation
 title: Real-project domain-history model evaluation through standalone public
   Quay commands
-status: ready
+status: needs-human
 labels:
   - gap
   - domain-history
@@ -385,3 +385,13 @@ No campaign has been launched by this handoff; the driver remains blocked on the
 - 不改模型。
 - 不放松任何判据（`answer-missing-ref` / `answer-unlabelled-member` 仍是拒绝，只是不再教人写出它们）。
 - 不动 Cloudpit，不做无关服务重启，不改任务/目标存储以外的任何状态。
+
+## 执行中：manager 直接执行第 10 轮（非人工阻塞）
+
+本任务此刻 `needs-human` **不是因为缺人来决定什么**，而是因为它是生命周期里唯一的**不可派发**状态。
+
+事实链（2026-12-31 12:2xZ 实测）：manager 为把本任务从"第 9 轮停放"拉回执行，用合法后退边 `needs-human → todo` 退回；**数步之内 promotion-driver 把它机械晋升回 `ready`**（`todo → ready` 的 dod 门自动通过，因为四个工件齐备）。而 `ready` 是**可派发态**：worker-driver 会在下一 tick 派发一个 worker 来执行本任务。此刻 manager 正在同一任务上直接跑付费真实评估（`wesep-js`，`--launch`，run `rep-20261231T123401Z-4f7907`）。两个执行者同时跑同一评估＝同一份付费调用被花两次，且两份 evidence 互相覆盖。
+
+所以先停放在 `needs-human`，理由记在这里：**防止并发执行者**。评估与复核完成后，本任务会带着真实读数回到 `ready`/`done`，届时该状态才重新有意义。
+
+⚠️ 这是机制缺口，记下来备立任务：**生命周期没有"由非 driver 执行者在做"这一态** —— `todo` 会在分钟级被自动晋升回 `ready`，于是"我想自己做完、别派发"这件事在现有状态集里**不可表达**，只能借用 `needs-human`。⛔ 不要因此把 `needs-human` 读成"有人在等人工决定"。
