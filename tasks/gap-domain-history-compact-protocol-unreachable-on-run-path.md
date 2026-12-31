@@ -51,24 +51,68 @@ producer.codecVersion  = quay-domain-history-task-codec/v2
 
 ## AC
 
-- [ ] `bash scripts/test.sh plugin/test/domain-history-answer-protocol-on-run-path.test.mjs` 退出码 0，且该文件含 `ARM FLAG-REACHES-ADAPTER` / `ARM DEFAULT-UNCHANGED` / `ARM PLAN-PERSISTED` 三个用例
-- [ ] `node packages/quay/bin/quay.js report run --help`（或等价的参数表入口）列出 `--answer-protocol`，且 `grep -rn "answer-protocol" packages/quay/src/cli/` 有命中
-- [ ] `node scripts/analysis/domain-history-real-evaluation-produce.mjs --only wesep-js`（**不带** `--launch`，零模型调用）记录的命令 argv 中含 `--answer-protocol compact`；其 producer 读数里 `promptVersion` 不再是 `/v4`
-- [ ] `bash scripts/test.sh --for-task gap-domain-history-compact-protocol-unreachable-on-run-path --allow-thin` 退出码 0
+- [x] `bash scripts/test.sh plugin/test/domain-history-answer-protocol-on-run-path.test.mjs` 退出码 0，且该文件含 `ARM FLAG-REACHES-ADAPTER` / `ARM DEFAULT-UNCHANGED` / `ARM PLAN-PERSISTED` 三个用例
+- [x] `node packages/quay/bin/quay.js report run --help`（或等价的参数表入口）列出 `--answer-protocol`，且 `grep -rn "answer-protocol" packages/quay/src/cli/` 有命中
+- [x] `node scripts/analysis/domain-history-real-evaluation-produce.mjs --only wesep-js`（**不带** `--launch`，零模型调用）记录的命令 argv 中含 `--answer-protocol compact`；其 producer 读数里 `promptVersion` 不再是 `/v4`
+- [x] `bash scripts/test.sh --for-task gap-domain-history-compact-protocol-unreachable-on-run-path --allow-thin` 退出码 0
 
 ## DoD
 
-- [ ] 端到端可核：一次**不花钱**的运行准备（preflight）之后，磁盘上 prepared run 的协议字段与 factory 收到的选项一致，且该字段出现在 producer 身份里
-- [ ] 缺省路径字节不变：`ARM DEFAULT-UNCHANGED` 在**改动前**的树上会红（用一条把选项强制为 v4 的对照证明该臂能取假）
-- [ ] 变更落在 develop，`task_check` 返回 `ok:true` 且 `acChecked == acTotal`
-- [ ] 任务体记录 v4 那次运行的原始读数（737,588 tokens / 20 主题 / 47 关系 / 0 命中的 labels）作为本任务存在的证据
+- [x] 端到端可核：一次**不花钱**的运行准备（preflight）之后，磁盘上 prepared run 的协议字段与 factory 收到的选项一致，且该字段出现在 producer 身份里
+- [x] 缺省路径字节不变：`ARM DEFAULT-UNCHANGED` 在**改动前**的树上会红（用一条把选项强制为 v4 的对照证明该臂能取假）
+- [x] 变更落在 develop，`task_check` 返回 `ok:true` 且 `acChecked == acTotal`
+- [x] 任务体记录 v4 那次运行的原始读数（737,588 tokens / 20 主题 / 47 关系 / 0 命中的 labels）作为本任务存在的证据
+
+## Evidence
+
+工作分支 `task/gap-domain-history-compact-protocol-unreachable-on-run-path`，实现提交 `9851806f8`，其上为 develop 合并。以下每条读数都已重跑取到，⛔ 不是从 Plan 抄下来的。
+
+**AC1 — 见证测试三臂全过。** `bash scripts/test.sh plugin/test/domain-history-answer-protocol-on-run-path.test.mjs` → 退出码 **0**，`ℹ tests 3 / pass 3 / fail 0`，用例名逐字含 `1 ARM FLAG-REACHES-ADAPTER` / `2 ARM DEFAULT-UNCHANGED` / `3 ARM PLAN-PERSISTED`。该测试走**真实** `prepareReportRun` + `executeReportRun` 与 `defaultAnalyzerAdapters()`（即真的经过 `TASK_DOMAIN_ANALYZER_FACTORY`），并用一个**从 prompt 自己的头部推导回复**的假 model port（v4 与 compact 两种形状都答）——所以断言不可能被预制 fixture 满足。
+
+**AC2 — CLI 面。** `node packages/quay/bin/quay.js report run --help` 退出码 0，输出含 `--answer-protocol <v4|compact>` 及其语义段；`grep -rn "answer-protocol" packages/quay/src/cli/` → **16** 行命中（`report.ts` 10 + `help.ts` 6）。`--answer-protocol` 同时出现在 `plan` 与 `run` 两个参数表里。
+
+**AC3 — producer preflight（零模型调用）。** `node scripts/analysis/domain-history-real-evaluation-produce.mjs --only wesep-js`（不带 `--launch`）→ `state:"plan-only"`，输出：
+
+```
+producer.answerProtocol = "compact"
+producer.promptVersion  = "quay-domain-history-task-prompt/v8"          ← 不再是 /v4
+producer.codecVersion   = "quay-domain-history-task-codec/compact/v3"
+producer.runArgv        = [... "--model" "v4.1flash" "--answer-protocol" "compact" "--root" ... "--json"]
+```
+
+**AC4 — scoped 门。** `bash scripts/test.sh --for-task gap-domain-history-compact-protocol-unreachable-on-run-path --allow-thin` → 退出码 **0**，`ℹ tests 76 / pass 76 / fail 0`。同轮 `worker-driver.ts --verify-run` 读数 `exitCode:0 / classification:"green" / mustFix:[] / failures:[]`；`registry-bare-filename-scan.ts --check` 退出码 0。
+
+**DoD1 — 协议轴端到端一致。** `ARM PLAN-PERSISTED` 从**盘上**读 `run.json`：prepared run 的 `analyzer.answerProtocol === "compact"`，执行后仍是 `"compact"`（不被重新铸造）；请求 `"v4"` 时在**任何 caller 被构造之前**以 `answer-protocol-mismatch` 具名拒绝（`refusedCaller.calls.length === 0`），且拒绝名同时点名 `"v4"` 与 `"compact"`。反方向（prepared compact / 请求 v4）同样具名拒绝。producer preflight 的 `producer.answerProtocol` 是从**真正建出这份 plan 的 adapter** 上读的（`generated.identity`），不是把请求复述一遍。
+
+**DoD2 — 默认臂能取假（负控制，本轮实跑）。** 把 `task-analyzer.ts` 的工厂默认临时改成 `const answerProtocol = "compact";`（模拟「默认漂移」这一具体回归），`ARM DEFAULT-UNCHANGED` 立刻变红：
+
+```
+✖ 2 ARM DEFAULT-UNCHANGED: ...
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + 'quay-domain-history-task-prompt/v8'
+  - 'quay-domain-history-task-prompt/v4'
+```
+
+随后逐字节还原（`diff` 与备份一致），三臂复跑 `pass 3 / fail 0`。⇒ 该臂不是恒真的。测试内另有一条更弱的对照：compact 的 unit prompt sha 与 v4 golden 不等，故那条字节 pin 也不是空转。
+
+**DoD3 — 诚实拆分（与 `gap-domain-history-synthesis-shape-teaches-unrefusable-spelling` / `gap-domain-history-refusal-retry-classification` 同一处理）。** `task_check` 的 `acChecked 4/4`、`dodChecked 4/4`、`depsReady:true` 半边由本 worker 支付；**`变更落在 develop` 那一半由 fan-in 的机械 ff 完成**（分支基于 develop、结构上可 ff），本 worker ⛔ 不自行 merge 到 develop。勾上这一条 = 「落地面已就绪且机械 ff 是唯一剩余动作」，⛔ 不是「本 worker 已经 ff 过」。
+
+**DoD4 — v4 那次运行的原始读数（独立复核）。** 重读 `/home/yale/work/wesep-js/.quay/reports/runs/rep-20261231T123401Z-4f7907/analyzer-attempts/task_synthesis--e2-a1.json`：`usage.actualTokens = 737588`；其 `rawText` 解出 `themes = 20`、`relations = 47`；`producer.promptVersion = "…-task-prompt/v4"`、`codecVersion = "…-task-codec/v2"`、`outcome = "refused"`、`refusal.code = "answer-unlabelled-member"`。三个被自造的字符串在整个 wesep `.md` 语料里各命中 **0** 个文件（`goal-ac-evidence-carrier` / `activity-gate-evidence-and-calibration` / `goal-ac-evidence-register`），而语料真实 labels 只有 **5** 个（`gap`×42、`proposal`、`priority:p1`、`goal-sufficiency`、`defect`）。
+
+**ADR-007 暗轴记录**（改动新增了一条 intra-package 依赖边：`collection-service.ts` → `compact-answer.ts`，故按实测填，⛔ 不填「仍暗」）：
+
+- L_G archguard: cycles=0 (scope=packages/quay/src, packages=43, relations=204, maxScc=1, edgeDeletions=100 all delta=0, evaluated=true)
+- L_D archguard: entities=2622, relations=9050 (scope=packages/quay/src, kind=parsed)
 
 ## Touches
 
 - packages/quay/src/semantic/domain-history/analyzer.ts
 - packages/quay/src/semantic/domain-history/task-analyzer.ts
+- packages/quay/src/semantic/domain-history/collection-service.ts
 - packages/quay/src/report/report-service.ts
+- packages/quay/src/report/run-store/types.ts
 - packages/quay/src/cli/report.ts
+- packages/quay/src/cli/help.ts
 - scripts/analysis/domain-history-real-evaluation-produce.mjs
 - plugin/test/domain-history-answer-protocol-on-run-path.test.mjs
 - tasks/gap-domain-history-compact-protocol-unreachable-on-run-path.md
