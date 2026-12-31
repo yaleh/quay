@@ -62,4 +62,5 @@ extract - migrate the nine onto gate-script-base parseArgs with a per-caller spe
 - `plugin/scripts/release-model-check.ts`
 - `plugin/scripts/suite-round-memory-projection-check.ts`
 - `packages/quay/src/semantic/graph/graph-projection.ts`
+- `plugin/test/gate-script-base-adoption.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-parsecli-nine-divergent.md`
