@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "schemaHistory": [
     {
       "version": 1,
@@ -10,6 +10,11 @@
       "version": 2,
       "frozenAt": "2026-12-31",
       "note": "R2（task gap-progress-path-independent-reference）：corpus claim 增加 reference 分支——reference.jsonl（开发案例的独立参考：合法动作集合、来源时间、分歧、not-evaluated）、sealed-reference.jsonl（封存参考，候选不可读）、reference-access-proof.json（隔离证明 + 字节摘要），按 claims.corpus.referenceBranch 与 referenceIsolation 判定。⛔ 这不是为了让某轮结果变绿而改判据：它是 AC-1117 的 reference 半边第一次落地，R1 交付时该分支尚未存在，故当时 schemaVersion=1 是对的。"
+    },
+    {
+      "version": 3,
+      "frozenAt": "2027-01-01",
+      "note": "R3（task gap-progress-path-policy-adapters）：replay claim 增加 policy 分支——policy-schema.json（四臂 B0/B1/P0/P1 的版本、统一输入/预算/输出契约、同条件字段与权限面）、policy-records.jsonl（由 policies.mjs 从 corpus.jsonl 的真实开发组事件渲染出的【实际策略记录】，每运行预算按冻结批次授权整数除法派生），按 claims.replay.policyBranch 判定。⛔ 同 R2 的理由：这是 AC-1118 的 policy 半边第一次落地（R0/R1/R2 时该分支确实不存在），不是为让某轮变绿而改判据；本版本未放宽任何既有规则。"
     }
   ],
   "id": "progress-path-repair",
@@ -358,7 +363,69 @@
       },
       "requiresAllArmsPerEvent": true,
       "requiresBatchApproval": true,
-      "requiresRawResponseBinding": true
+      "requiresRawResponseBinding": true,
+      "policyBranch": {
+        "addedInSchemaVersion": 3,
+        "authority": "AC-1118 的 policy 半边 / task gap-progress-path-policy-adapters（R3）",
+        "schemaCarrier": "policy-schema.json",
+        "recordsCarrier": "policy-records.jsonl",
+        "adapterModule": "policies.mjs",
+        "unit": "dev event × arm（策略请求，不是模型运行）",
+        "budgetAuthorizationCarrier": {
+          "path": "tasks/gap-progress-path-replay-experiment.md",
+          "section": "Frozen Batch Authorization"
+        },
+        "requiredRecordFields": [
+          "record_id",
+          "generator_id",
+          "adapter_version",
+          "schema_id",
+          "held_out_queried",
+          "arm",
+          "policy_version",
+          "event_id",
+          "split",
+          "decision_at",
+          "input",
+          "input_sha256",
+          "info_set_sha256",
+          "adapter",
+          "budget",
+          "tools_declared",
+          "action_schema",
+          "capabilities",
+          "instructions",
+          "feedback",
+          "sources"
+        ],
+        "forbiddenRecordKeys": [
+          "reference_id",
+          "sealed_pointer",
+          "legal_actions",
+          "judgment",
+          "dissent",
+          "acceptable_outcomes",
+          "blocking_facts",
+          "later_evidence",
+          "reference_version",
+          "scoring_rule_id",
+          "answer_fingerprint",
+          "revealed_answers_at_event",
+          "hidden_label",
+          "canonical_outcome"
+        ],
+        "rules": {
+          "fourArmsDeclared": "四个臂与版本必须【声明】在 policy-schema.json 里，且与 claims.replay.enums.arm 同集合；缺一臂 ⇒ 具名 RED（POLICY-ARM-MISSING），⛔ 不用协议里的字面枚举顶替。",
+          "versions": "每个臂一个唯一 policy_version；策略记录里的 policy_version 必须等于声明值（自报版本不算声明）。",
+          "sameConditions": "同一开发事件的四臂，identicalAcrossArms 列出的字段必须逐字段相同（可见输入、基础模型配置、预算、工具声明、动作词表、权限）；差异只许落在 differingAcrossArms 上，派生键（derivedKeys）除外。",
+          "actualRecords": "策略记录是【实际载体】：由 policies.mjs 从 corpus.jsonl 的真实开发组事件渲染而成，⛔ 不是夹具、不是计划。缺记录 ⇒ NOT-EVALUATED（具名该文件），⛔ 不是 PASS。",
+          "holdout": "封存组事件连一条策略记录都不许有（held_out_queried 必须 false）——留出集未查询。",
+          "budgetDerivation": "每运行预算 = 冻结批次授权（call_limit / tool_call_limit / 单次调用上限）÷ 运行数（开发组事件数 × 已声明臂数）；不能整除 ⇒ RED，⛔ 不四舍五入、⛔ 不在适配器里编数字。",
+          "referenceIsolation": "策略输入只读 corpus.jsonl 的可见快照；参考标记键出现在任何策略记录里 ⇒ RED。",
+          "noProduction": "capabilities 的五项权限必须全为 false；任何一个 true ⇒ RED。决策词表里没有生产动作，模型若建议生产动作，解析层具名拒绝。",
+          "crossCarrier": "每条 replay 记录必须能对上一条同 (event_id, arm) 的策略记录，且 policy_version 与 info_set_sha256 一致——策略先行，运行其后。"
+        }
+      }
     },
     "counterfactual": {
       "criterion": "AC-1119",

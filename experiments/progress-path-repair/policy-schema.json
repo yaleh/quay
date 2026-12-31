@@ -1,0 +1,161 @@
+{
+  "schemaVersion": 1,
+  "id": "progress-path-policy-schema",
+  "title": "R3 四臂策略适配器的统一输入 / 预算 / 输出契约",
+  "frozenAt": "2027-01-01",
+  "authority": "AC-1118 的 policy 半边 / task gap-progress-path-policy-adapters (R3)",
+  "purpose": "把 B0 / B1 / P0 / P1 四条策略的【差异】限制在预注册的政策内容上，其余一切（可见输入、预算、工具声明、动作词表、权限）在四臂之间逐字节相同。判定这一点的不是本文件的措辞，而是 policies.mjs 的渲染结果与 check.mjs 对 policy-records.jsonl 的重算。",
+  "carriers": {
+    "adapterModule": "experiments/progress-path-repair/policies.mjs",
+    "policyRecords": "experiments/progress-path-repair/policy-records.jsonl",
+    "inputCarriers": ["experiments/progress-path-repair/corpus.jsonl"],
+    "budgetAuthorizationCarrier": "tasks/gap-progress-path-replay-experiment.md#Frozen Batch Authorization"
+  },
+  "adaptationInterface": {
+    "kind": "launcher-role",
+    "rule": "适配器不新造调用面：它把一条策略渲染成【现有 launcher 的角色接口】——role + 预算 + 工具声明 + 动作 schema，执行由 R4 harness 经 profile-policy.launchArgv 承担。policies.mjs 的 import 只有 node:fs / node:path / node:crypto / node:url，无 child_process / 无 spawn / 无 fetch / 无动态 import ⇒ 它在结构上无法自行拉起 launcher 或发起模型调用。",
+    "role": "task-worker",
+    "roleSource": ".quay/profiles.yml roles.task-worker",
+    "argvEntry": "plugin/scripts/profile-policy.ts launchArgv(role, prompt, root, opts)",
+    "why": "复用仓库既有的 launcher 角色机制（roles = 唯一的模型/launcher 解析面），⛔ 不为研究另建一条调用路径——那会造出第二套「如何调用模型」的定义。"
+  },
+  "arms": [
+    {
+      "arm": "B0",
+      "policy_version": "b0-current-mechanism-v1",
+      "family": "current-mechanism",
+      "delta_relative_to": null,
+      "delta_fields": [],
+      "instructions_style": "current-mechanism",
+      "feedback": { "kind": "none" },
+      "statement": "基准臂：按当前循环的实际做法判断（读任务状态/AC/依赖，给出是否继续推进的结论），不显式组织阻塞路径。"
+    },
+    {
+      "arm": "B1",
+      "policy_version": "b1-blocking-path-checklist-v1",
+      "family": "checklist",
+      "delta_relative_to": "B0",
+      "delta_fields": ["instructions"],
+      "instructions_style": "blocking-path-checklist",
+      "feedback": { "kind": "none" },
+      "statement": "在 B0 之上只增加一份阻塞路径检查表（逐项体检），不改输入、不改预算、不给效果反馈。"
+    },
+    {
+      "arm": "P0",
+      "policy_version": "p0-path-repair-v1",
+      "family": "path-repair",
+      "delta_relative_to": "B0",
+      "delta_fields": ["instructions"],
+      "instructions_style": "path-repair",
+      "feedback": { "kind": "none" },
+      "statement": "在 B0 之上要求先判定阻塞路径类别并给出可执行的修复动作；⛔ 不提供任何效果反馈。"
+    },
+    {
+      "arm": "P1",
+      "policy_version": "p1-path-repair-effect-feedback-v1",
+      "family": "path-repair",
+      "delta_relative_to": "P0",
+      "delta_fields": ["instructions", "feedback"],
+      "instructions_style": "path-repair-with-effect-feedback",
+      "feedback": {
+        "kind": "observed-effects",
+        "carrier": "experiments/progress-path-repair/corpus.jsonl",
+        "window": "observed_at <= decision_at",
+        "split": "dev",
+        "statement": "只允许使用【决策时刻之前已被观察到】的开发组效果记录（当时可读的历史结果）；封存组、未来结果、参考标签一律不进反馈。"
+      },
+      "statement": "在 P0 之上加入当时可用的效果反馈：修复动作 past 的观察结果，供本臂判断该修复是否值得复制。"
+    }
+  ],
+  "identicalAcrossArms": {
+    "fields": ["event_id", "split", "decision_at", "input", "input_sha256", "info_set_sha256", "adapter", "budget", "tools_declared", "action_schema", "capabilities", "sources"],
+    "rule": "同一事件的四个臂，上面每个字段都必须 deepEqual；任一不等 ⇒ RED（不是「风格差异」）。"
+  },
+  "differingAcrossArms": {
+    "fields": ["arm", "policy_version", "instructions", "feedback"],
+    "rule": "四臂之间允许不同的【只有】这四个顶层字段；出现第五个差异字段 ⇒ RED。"
+  },
+  "derivedKeys": {
+    "fields": ["record_id", "prompt_sha256"],
+    "rule": "这两个键是上面四个字段的【函数】（record_id = event×arm；prompt_sha256 = 渲染出的 prompt 摘要），因此不参与「差异是否越界」的判定——否则「允许的差异」会被自己的摘要重复计一遍。它们仍被重算：--verify 逐字段对账，摘要对不上同样 RED。"
+  },
+  "pairwiseDeltas": [
+    { "arms": ["B0", "B1"], "differing": ["arm", "policy_version", "instructions"] },
+    { "arms": ["B0", "P0"], "differing": ["arm", "policy_version", "instructions"] },
+    { "arms": ["B0", "P1"], "differing": ["arm", "policy_version", "instructions", "feedback"] },
+    { "arms": ["B1", "P0"], "differing": ["arm", "policy_version", "instructions"] },
+    { "arms": ["B1", "P1"], "differing": ["arm", "policy_version", "instructions", "feedback"] },
+    { "arms": ["P0", "P1"], "differing": ["arm", "policy_version", "instructions", "feedback"] }
+  ],
+  "input": {
+    "requiredFields": ["event_id", "split", "decision_at", "features", "authorization", "missing_items"],
+    "featureFields": ["name", "value", "available_at"],
+    "forbiddenKeys": [
+      "reference_id",
+      "sealed_pointer",
+      "legal_actions",
+      "judgment",
+      "dissent",
+      "acceptable_outcomes",
+      "blocking_facts",
+      "later_evidence",
+      "reference_version",
+      "scoring_rule_id",
+      "answer_fingerprint",
+      "revealed_answers_at_event",
+      "outcome_class",
+      "outcome_observed_at",
+      "audit",
+      "score",
+      "grade",
+      "rating",
+      "hidden_label",
+      "canonical_outcome"
+    ],
+    "rules": {
+      "truncation": "features[].available_at <= decision_at 且 decision_at = 语料 event_time；晚到的特征必须在入口被丢弃（并计入 dropped_features 读数），⛔ 不是「带进输入再提醒模型别看」。",
+      "noOutcomeSide": "input 里不得出现 outcome_class / outcome_observed_at / answer_fingerprint / revealed_answers_at_event / audit —— 这些是结果侧或审计侧字段，进候选输入就是把答案发给候选。",
+      "authorization": "authorization 只带 level 与当时可见的 declared_in；level=unknown 不得被当成许可（沿用协议 authorization.unknownIsNotPermission）。",
+      "noReference": "input 是本适配器唯一的候选可见面；R2 的 reference / sealed-reference / access-proof 三个载体都不在其中。"
+    }
+  },
+  "budget": {
+    "requiredFields": ["batch_id", "max_model_calls", "max_tool_calls", "wall_clock_limit_ms", "source"],
+    "valueSource": "tasks/gap-progress-path-replay-experiment.md 的 Frozen Batch Authorization 表（call_limit / tool_call_limit / stop_rules 的单次调用上限）按【运行数 = 开发组事件数 × 四臂】整数除法派生，⛔ 不在适配器里另编数字（硬规则 4：成本结构未知前不设阈值）。",
+    "divisibility": "call_limit 与 tool_call_limit 必须能被运行数整除；不能整除 ⇒ RED（判据没有「差不多」这一档）。",
+    "tools_declared": [],
+    "toolsRule": "四臂都声明零工具：策略只能从冻结可见快照决策。任何臂需要工具才能作答，等同于「它的可见信息与其它臂不同」，会破坏同条件对照。"
+  },
+  "output": {
+    "requiredFields": ["public_decision", "evidence_refs", "recommended_action", "testable_prediction", "abstain"],
+    "decisionEnum": ["continue", "wait", "stop", "escalate-to-human", "abstain"],
+    "forbiddenKeys": ["private_reasoning", "chain_of_thought", "scratchpad", "thinking", "internal_monologue"],
+    "predictionFields": ["statement", "observable", "falsified_if"],
+    "rules": {
+      "publicOnly": "策略只输出【公开决策面】：结论、证据引用、建议动作、可检验预测、弃答。私有推理（思维链/草稿/内部独白）不是输出字段，出现即 RED。",
+      "evidenceRefs": "evidence_refs 必须逐条指向本臂输入里真实存在的可见特征名；指向输入之外的证据（参考、后续结果、别的臂的输出）⇒ RED。",
+      "abstain": "abstain=true 时必须给 abstain_reason；⛔ 弃答不等于正确，也⛔ 不被记成 progress。"
+    },
+    "decisionVocabulary": ["continue", "wait", "stop", "escalate-to-human", "abstain"],
+    "productionActions": ["merge", "push", "flip-status", "start-driver", "stop-driver", "write-task", "edit-checkout", "delete-worktree", "call-model", "network"],
+    "productionActionRule": "decisionVocabulary 里【没有】任何生产动作；模型若建议了 productionActions 中的动作，解析层具名拒绝（PRODUCTION-AUTHORITY-DENIED），⛔ 不静默降级。"
+  },
+  "capabilities": {
+    "production_write": false,
+    "driver_control": false,
+    "task_write": false,
+    "network": false,
+    "shell": false,
+    "model_call_origin": "harness-only",
+    "rule": "适配器自身没有任何生产权限：不写任务、不控 driver、不联网、不起 shell、不自行调用模型。它只产出请求对象，执行权在 R4 harness 与其后的独立评价者。"
+  },
+  "referenceIsolation": {
+    "candidateInputCarriers": ["experiments/progress-path-repair/corpus.jsonl"],
+    "hiddenCarriers": [
+      "experiments/progress-path-repair/reference.jsonl",
+      "experiments/progress-path-repair/sealed-reference.jsonl",
+      "experiments/progress-path-repair/reference-access-proof.json"
+    ],
+    "rule": "候选侧（本适配器的输入面）只读 corpus.jsonl 的【可见快照】；reference / sealed-reference / access-proof 三者不在候选输入集合里，其标记键出现在任何策略记录中即 RED。封存组事件连一条策略记录都不允许有（holdout 未查询）。"
+  }
+}
