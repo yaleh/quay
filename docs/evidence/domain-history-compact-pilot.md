@@ -81,6 +81,28 @@ present on 1 of the 3 milestone tasks, would be refused. The reviewer's minimal 
 line plus one shape line (see §7). A contract change, which this pilot may not make: its `## Touches`
 reach only the pilot's own scripts, its witness and this evidence.
 
+**2d. A controlled contrast inside the SAME reply — the defect is label CARDINALITY, not the model's
+reading of labels** (2026-12-31, zero model calls, re-derived from the retained `rawText`). The two
+themes of that one reply differ in exactly one variable:
+
+| theme | its `labels` | the `basis` the model wrote | verdict |
+|---|---|---|---|
+| `themes[0]` `milestone` | `["milestone"]` — **1** label | `{"kind":"label","value":"milestone"}` | accepted |
+| `themes[1]` `gap-defect-layout` | `["gap","defect","layout"]` — **3** labels | `{"kind":"label","value":"gap-defect-layout"}` | `answer-theme-basis-mismatch` |
+
+The refused value is the **hyphen-join of exactly those three frozen labels** — a string the reply's
+own `labels` array had already carried and the decoder had already verified label-by-label against
+the member. So the model was not fabricating a corpus claim (§2b's reading): it was trying to state
+the cluster's whole label set in a slot the prompt types as a SINGLE `"<a label>"`. Handling the
+single-label theme correctly in the same reply is what isolates the failure to **multi-label
+cardinality** and promotes §2c's *latent* prompt gap to the direct cause of these bytes: a
+multi-label cluster has no legal spelling — naming one of its labels under-states the cluster, and
+`{"kind":"none"}` denies the grouping `labels` has just asserted. The decoder already separates
+"cannot parse" from "the corpus does not carry it" on the EDGE branch
+(`answer-edge-syntax-invalid` vs `answer-theme-basis-mismatch`); the LABEL branch has no such
+counterpart. `gap-domain-history-compact-theme-basis-idiom` owns that contract repair — this pilot
+still may not make it, and this reading reassigns nothing about the paid bytes or their verdict.
+
 ## 3. The retained historical failure, replayed under both identities (Plan 8)
 
 The first paid run is preserved verbatim — it is **not** rewritten and **not** retroactively passed
