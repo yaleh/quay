@@ -1,7 +1,7 @@
 ---
 id: gap-progress-path-temporal-corpus
 title: R1 时间截断阻塞事件语料：当时信息、授权与后续结果分离
-status: todo
+status: ready
 labels:
   - gap
 parent: null
@@ -28,7 +28,7 @@ goal_ac: AC-1117
 可复核的事件语料、manifest 与来源映射实际落地，按时间截断重建时不泄漏后续信息，分组去重和 sealed holdout 边界由 checker 验证。隐私边界、缺失证据及无法核实的来源如实标注；不得用夹具或待补来源宣称语料完成。
 
 ## Touches
-- experiments/progress-path-repair/corpus.mjs
-- experiments/progress-path-repair/corpus.jsonl
-- plugin/test/progress-path-corpus.test.mjs
+- experiments/progress-path-repair/corpus.mjs (new)
+- experiments/progress-path-repair/corpus.jsonl (new)
+- plugin/test/progress-path-corpus.test.mjs (new)
 - tasks/gap-progress-path-temporal-corpus.md
