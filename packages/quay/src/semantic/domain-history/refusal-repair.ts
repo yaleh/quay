@@ -44,8 +44,14 @@
 //                  model must discover — it is a relation already printed in this prompt's own
 //                  `units[].answer`, so 「carry it unchanged」 is answerable by re-reading the input
 //                  and discloses nothing the prompt did not already print.
+//                  answer-theme-basis-mismatch — INTERNAL CONSISTENCY of the reply itself: the code
+//                  compares a theme's `labels` against its OWN `members` (and a `basis` label against
+//                  every member), so the correction names no corpus fact and needs none. Added after
+//                  the v10 probe (`rep-20261231T171232Z-d1b09e`) refused on it: a rule that forbids
+//                  over-claiming can leave a reply UNDER-claiming, and the two halves of one answer
+//                  disagreeing is a copying defect, not a reading (`internal` note kind).
 //   NOT REPAIRABLE every semantic/factual claim (`answer-missing-ref`, `answer-unlabelled-member`,
-//                  `answer-theme-basis-mismatch`, `answer-basis-partial-label`,
+//                  `answer-basis-partial-label`,
 //                  `answer-basis-not-a-label`, `answer-multi-evidence-missing`,
 //                  `answer-fabricated-coverage`, `answer-excerpt-mismatch`, `answer-fact-hash-mismatch`,
 //                  `answer-ref-reassigned`, `answer-cross-scope-ref`, `answer-catalog-drift`,
@@ -94,6 +100,7 @@ export const REPAIRABLE_REFUSAL_CODES = [
   "answer-shape-invalid",
   "answer-relation-drift",
   "answer-omitted-relation",
+  "answer-theme-basis-mismatch",
 ] as const;
 
 /** Every code the codec can emit that is deliberately NOT repairable. Listed rather than left to the
@@ -103,7 +110,6 @@ export const REPAIRABLE_REFUSAL_CODES = [
 export const NON_REPAIRABLE_REFUSAL_CODES = [
   "answer-missing-ref",
   "answer-unlabelled-member",
-  "answer-theme-basis-mismatch",
   "answer-basis-partial-label",
   "answer-basis-not-a-label",
   "answer-multi-evidence-missing",
@@ -143,7 +149,7 @@ export function isRepairableRefusal(code: string | null | undefined): boolean {
  *  need different WORDS: a `reference` note may only help the reply find an object it was shown, and
  *  a `fidelity` note may only tell the reply to copy its OWN prior reading. One shared body would
  *  have to describe both, and a note that describes both endorses neither. */
-export type RepairNoteKind = "reference" | "fidelity";
+export type RepairNoteKind = "reference" | "fidelity" | "internal";
 
 /** One entry per REPAIRABLE code — ⛔ never a default. `plugin/test/domain-history-corrective-retry`
  *  pins that this map's key set is EXACTLY {@link REPAIRABLE_REFUSAL_CODES}, so a code promoted into
@@ -159,6 +165,7 @@ export const REPAIR_NOTE_KIND: Readonly<Record<string, RepairNoteKind>> = Object
   "answer-shape-invalid": "reference",
   "answer-relation-drift": "fidelity",
   "answer-omitted-relation": "fidelity",
+  "answer-theme-basis-mismatch": "internal",
 });
 
 /** The note kind for a code, or `null` when the code is not repairable at all. ⛔ `null` (not
@@ -266,8 +273,21 @@ export function repairNoteFor(refusal: RefusalReading, catalog: ReferenceCatalog
   const subject = typeof refusal.subject === "string" && refusal.subject !== "" ? refusal.subject : "(no subject recorded)";
   const code = typeof refusal.code === "string" && refusal.code !== "" ? refusal.code : "(no code recorded)";
   const opening = [REPAIR_NOTE_MARKER, `REFUSAL: ${code} at ${subject}: ${capped}`];
-  const body = repairNoteKind(code) === "fidelity" ? fidelityNoteBody() : referenceNoteBody(catalog);
+  const kind = repairNoteKind(code);
+  const body = kind === "fidelity" ? fidelityNoteBody() : kind === "internal" ? internalNoteBody() : referenceNoteBody(catalog);
   return [...opening, ...body].join("\n");
+}
+
+/** The INTERNAL-CONSISTENCY body. The refusal compares the reply against ITSELF (a theme's `labels`
+ *  versus its own `members`, or a `basis` label versus every member), so the correction names no
+ *  corpus fact and needs none: ⛔ it may only say 「make your own answer agree with itself」. */
+function internalNoteBody(): string[] {
+  return [
+    "This refusal compares YOUR OWN answer against ITSELF — ⛔ not against the corpus, and nothing in the material above changed.",
+    "A theme's `labels` must each be carried by at least ONE of its own `members`, and a `basis` that names a label must be carried by EVERY member. The label sets that make both true are the ones your own members already list.",
+    "⛔ Do not invent a label to satisfy the theme, and ⛔ do not delete a member to satisfy the labels: make the two parts of the SAME answer agree, using only labels your frozen rows were shown to carry.",
+    "Return ONE complete answer object for the SAME shard — no prose, no commentary — with every theme internally consistent in that sense.",
+  ];
 }
 
 /** The REFERENCE/FORM body — byte-identical to the note this module emitted before the fidelity
