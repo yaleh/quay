@@ -1,7 +1,7 @@
 ---
 id: gap-progress-path-temporal-corpus
 title: R1 时间截断阻塞事件语料：当时信息、授权与后续结果分离
-status: todo
+status: ready
 labels:
   - gap
 parent: null
