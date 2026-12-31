@@ -458,6 +458,11 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
     ...(answerProtocol === "compact" ? { repairRequest: repairOf } : {}),
     codecVersion: answerProtocol === "compact" ? TASK_DOMAIN_CODEC_VERSION_COMPACT : TASK_DOMAIN_CODEC_VERSION,
     promptVersion: answerProtocol === "compact" ? TASK_DOMAIN_PROMPT_VERSION_COMPACT : TASK_DOMAIN_PROMPT_VERSION,
+    // THE DECLARED AXIS, on the adapter object itself: consumers read WHICH contract this generator
+    // speaks instead of comparing `promptVersion` against a constant (which made a lower layer import
+    // the task-layer compact module and broke the domain layering, and which would silently read
+    // 「v4」 for any future contract that shares a prompt version).
+    answerProtocol: answerProtocol === "compact" ? "compact" : "v4",
     implementation: transportMode,
     transport: transportMode === "model"
       ? {

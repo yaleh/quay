@@ -50,9 +50,6 @@ import {
 } from "./analyzer.ts";
 import type { AuthorityCarrier } from "../carrier-types.ts";
 import { workspaceScopeFor } from "../semantic-fingerprint.ts";
-// The COMPACT contract's own prompt version — read from its DEFINITION, not from a second literal,
-// so 「this plan was built compact」 cannot drift from what the compact prompt really prints.
-import { COMPACT_PROMPT_VERSION } from "./compact-answer.ts";
 
 /** The five non-task families a factful generation is expected to carry, and the `task` family the
  *  snapshot itself reads. Named once so a coverage reading can be compared to it by a reader. */
@@ -205,7 +202,11 @@ export function prepareDomainGeneration(
       registrationId: generator.value.registrationId,
       promptVersion: generator.value.promptVersion,
       codecVersion: generator.value.codecVersion,
-      answerProtocol: generator.value.promptVersion === COMPACT_PROMPT_VERSION ? "compact" : "v4",
+      // READ OFF THE GENERATOR, ⛔ not inferred from `promptVersion`: comparing a version string
+      // against the compact module's constant made this SURFACE layer import a TASK-layer file
+      // (`compact-answer.ts`), which the domain layering forbids — and a version comparison is the
+      // wrong axis anyway (a contract can move a prompt version without changing contracts).
+      answerProtocol: generator.value.answerProtocol ?? "v4",
     },
     factFamilies: (facts?.families ?? []).map((family) => ({ source: family.source, state: family.state, records: family.recordCount })),
   };

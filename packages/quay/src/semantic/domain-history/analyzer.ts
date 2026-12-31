@@ -427,6 +427,13 @@ export interface AnalyzerAdapter {
   readonly producerVersion: string;
   readonly codecVersion: string;
   readonly promptVersion: string;
+  /** The DECLARED answer contract this generator speaks (task
+   *  gap-domain-history-compact-protocol-unreachable-on-run-path). ⛔ A reader must take this field
+   *  rather than infer the protocol from `promptVersion`: a version string is a different axis that
+   *  can move for reasons unrelated to the contract, and 「inferred from a string」 is how a plan gets
+   *  recorded under a contract it was not built for. It is optional so an adapter built before this
+   *  axis existed still type-checks — its absence MEANS `v4`, exactly as the options default does. */
+  readonly answerProtocol?: AnalyzerAnswerProtocol;
   readonly implementation: AnalyzerImplementation;
   /** What the shard answers are carried by. `replay` ⇔ recorded answers ⇒ zero model calls. */
   readonly transport: { mode: AnalyzerTransportMode; reason: string };
