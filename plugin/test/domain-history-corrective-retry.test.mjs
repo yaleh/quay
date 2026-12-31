@@ -23,9 +23,14 @@
 //                          classification — the Q8 attempt that cost 159,288 tokens this way).
 //  4b ARM FORM           a malformed reply IS still re-asked byte-identically (its re-emission can
 //                          genuinely differ) — the negative control that the change did not widen.
+//  4b3 ARM SHAPE-INVALID a FIELD of the right type but the WRONG SHAPE (prose where the contract
+//                          declares an array of citations) is REPAIRED with the reference note —
+//                          witness for task gap-domain-history-form-refusals-get-the-repair-note:
+//                          a naked blind re-ask of this defect reproduced wesep's `u009` byte for
+//                          byte (28,542 tokens, twice, both refused `answer-shape-invalid`).
 //  4c ARM FIDELITY       a `answer-relation-drift` refusal is REPAIRED: attempt 2 carries the
 //                          fidelity note, copies the unit's own printed relation, and publishes.
-//  5 TABLE                 the refusal families are ONE table: exactly eight codes are repairable,
+//  5 TABLE                 the refusal families are ONE table: exactly nine codes are repairable,
 //                          every enumerated factual code is not, each repairable code has an
 //                          EXPLICIT note kind, and an UNLISTED code is neither (fail-closed).
 //  6 NOTE-BOUNDED          the note is deterministic for one (refusal, catalog), carries no frozen

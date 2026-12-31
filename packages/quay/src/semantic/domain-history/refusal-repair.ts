@@ -66,7 +66,7 @@
 // An UNLISTED code stays non-repairable (`refusalFamily` answers `not-repairable` for anything the
 // table does not name). A new refusal added anywhere in the codec therefore cannot silently become
 // repairable — the table is an allow-list, and `plugin/test/domain-history-corrective-retry.test.mjs`
-// pins that the repairable set is EXACTLY the six codes above.
+// pins that the repairable set is EXACTLY the nine codes listed below.
 //
 // ── DETERMINISM IS A PROPERTY OF THE BYTES ─────────────────────────────────────────────────────
 // The note is a pure function of (refusal, catalog): no clock, no attempt ordinal, no iteration over
@@ -82,7 +82,7 @@ import type { ReferenceCatalog } from "./reference-catalog.ts";
  *  table below has to be able to say 「not repair」 for a code nobody has classified yet. */
 export type RefusalFamily = "repairable" | "not-repairable";
 
-/** The EIGHT codes whose defect a second attempt could correct from material the prompt already
+/** The NINE codes whose defect a second attempt could correct from material the prompt already
  *  printed. Enumerated once, here; every consumer reads `refusalFamily`. */
 export const REPAIRABLE_REFUSAL_CODES = [
   "answer-unknown-ref",
