@@ -1,0 +1,242 @@
+{
+  "schemaVersion": 1,
+  "id": "progress-path-repair-runner",
+  "title": "隔离回放 runner protocol（R4）：输入截断 / 参考隔离 / 副作用边界 / 计量与收据",
+  "status": "frozen",
+  "frozenAt": "2027-01-01",
+  "freezeBasis": "GOAL-933 / AC-1118 / tasks/gap-progress-path-isolated-harness（用户 2026-12-31 批准方案 R 的 R4 段）",
+  "freezeMeans": "本文件是【runner 数据路径】的单一正本：harness.mjs 只按它执行，check.mjs 只按它判定运行收据。改它 = 升 schemaVersion + 明确记录；⛔ 不得为了迁就某次运行悄悄放宽。",
+  "carrierRoot": "experiments/progress-path-repair",
+  "implementation": "harness.mjs",
+  "protocolBinding": {
+    "path": "experiments/progress-path-repair/protocol.json",
+    "declaredIn": "protocol.claims.replay.runReceiptBranch（schemaVersion 4）",
+    "note": "研究判据的正本仍是 protocol.json；本文件只声明 runner 怎么执行、运行收据要带什么。两者冲突时 protocol.json 赢（它冻结在前）。"
+  },
+  "scope": {
+    "modelCalls": "injected-only（harness 自身零模型调用；真实调用由 R5 注入的 executor 承担）",
+    "network": "forbidden（本模块无 net/http 导入）",
+    "childProcess": "forbidden（本模块无 child_process 导入）",
+    "productionWrites": "forbidden",
+    "productionDriver": "never-invoked"
+  },
+
+  "dataPath": [
+    {
+      "stage": "truncate",
+      "order": 1,
+      "does": "从 corpus.jsonl 的真实事件构造候选输入，只保留 available_at <= decision_at 的特征；晚到特征计入 dropped_features。",
+      "implementedBy": "buildRunnerInput()（复用 policies.normalizeInput，⛔ 不另写一份截断逻辑）",
+      "rejects": ["LATE-FEATURE-IN-INPUT", "DECISION-TIME-MISSING"],
+      "evidence": "receipt.truncation = { decision_at, dropped_features, info_set_sha256 }"
+    },
+    {
+      "stage": "reference-isolation",
+      "order": 2,
+      "does": "参考（reference.jsonl / sealed-reference.jsonl / reference-access-proof.json）与封存参考一律不进入候选输入；输入与整条运行记录都不得出现参考标记键。",
+      "implementedBy": "scanLeaks() + assertReferenceIsolated()",
+      "rejects": ["REFERENCE-MARKER-IN-INPUT", "HIDDEN-LABEL-IN-INPUT", "SEALED-EVENT-REFUSED"],
+      "evidence": "receipt.reference = { isolated: true, scanned_keys, hits: 0 }"
+    },
+    {
+      "stage": "authorize",
+      "order": 3,
+      "does": "没有可核的冻结批次授权就不发模型调用；授权不足 ⇒ 具名 preflight 记录 + NOT-EVALUATED，⛔ 不是「跑一下看看」。",
+      "implementedBy": "preflight()",
+      "rejects": ["BATCH-UNAUTHORIZED", "BATCH-APPROVAL-UNVERIFIED", "BUDGET-NOT-DERIVABLE"],
+      "evidence": "receipt.authorization = { batch_id, approval_verified, model_calls_allowed }"
+    },
+    {
+      "stage": "route-policy",
+      "order": 4,
+      "does": "把截断后的输入路由到已声明的策略适配器（R3 的四臂），得到渲染请求；本阶段不执行任何模型调用。",
+      "implementedBy": "renderPolicyRequest()（R3 的接口，⛔ 不复刻）",
+      "rejects": ["ARM-UNKNOWN", "HOLDOUT-EVENT-REFUSED"],
+      "evidence": "receipt.route = { arm, policy_version, input_sha256, prompt_sha256 }"
+    },
+    {
+      "stage": "side-effect-boundary",
+      "order": 5,
+      "does": "每次工具调用先授权后执行：不在 allowlist 的工具、任何外部/生产写、仓外写、网络、driver 控制，一律在【副作用发生之前】具名拒绝。",
+      "implementedBy": "createSideEffectBoundary()",
+      "rejects": ["TOOL-NOT-ALLOWED", "SIDE-EFFECT-CLASS-DENIED", "OUT-OF-WORKSPACE-WRITE", "PRODUCTION-DRIVER-DENIED"],
+      "evidence": "receipt.side_effects = { performed: [], denied: [...], refused_before_effect: true }"
+    },
+    {
+      "stage": "meter",
+      "order": 6,
+      "does": "逐次计量模型调用数、工具调用数、墙钟；结束时刻与开始时刻都由 runner 记录，⛔ 不由被测对象自报。",
+      "implementedBy": "runArm()",
+      "rejects": ["METER-UNCLOSED"],
+      "evidence": "receipt.meter + record.usage（两者必须逐字段相等，跨字段对账）"
+    },
+    {
+      "stage": "cancel",
+      "order": 7,
+      "does": "取消（AbortSignal 或单次墙钟上限）不吞掉已经发生的计量：运行记录 outcome=cancelled 且带 cancellation 收据。",
+      "implementedBy": "runArm({ signal, perCallWallClockLimitMs })",
+      "rejects": ["CANCEL-RECORD-INCOMPLETE"],
+      "evidence": "record.outcome=cancelled + record.failure（含 reason/phase/at）"
+    },
+    {
+      "stage": "failure",
+      "order": 8,
+      "does": "执行器抛错同样留完整记录：没有成功输出不等于没有证据。",
+      "implementedBy": "runArm()",
+      "rejects": ["FAILURE-RECORD-INCOMPLETE"],
+      "evidence": "record.outcome=failed + record.failure"
+    },
+    {
+      "stage": "cleanup",
+      "order": 9,
+      "does": "每次运行都在声明的 disposable workspace 里发生，运行结束（含失败/取消）必须清理并留下与本次 workspace 绑定的清理收据。",
+      "implementedBy": "createDisposableWorkspace() / cleanup()",
+      "rejects": ["WORKSPACE-NOT-DISPOSABLE", "CLEANUP-RECEIPT-UNBOUND"],
+      "evidence": "receipt.workspace_id / receipt.workspace_path / receipt.cleanup"
+    }
+  ],
+
+  "inputBoundary": {
+    "cutoffField": "decision_at",
+    "visibleRule": "features[].available_at <= decision_at",
+    "infoSetHash": "sha256(stableStringify(features.map(f => [f.name, f.value ?? null, f.available_at]).sort(byName)))，与 protocol.informationBoundary.visibleSnapshotHash 同一算法",
+    "lateArrivingKeys": [
+      "outcome_class",
+      "outcome_observed_at",
+      "later_evidence",
+      "future_evidence",
+      "revealed_answers",
+      "revealed_answers_at_event",
+      "answer_fingerprint",
+      "answer_text",
+      "hidden_label",
+      "hidden_reference",
+      "reference_label",
+      "canonical_outcome",
+      "ground_truth_label",
+      "downstream_outcome"
+    ],
+    "referenceMarkerKeys": [
+      "reference_id",
+      "sealed_pointer",
+      "legal_actions",
+      "judgment",
+      "dissent",
+      "acceptable_outcomes",
+      "blocking_facts",
+      "reference_version",
+      "scoring_rule_id",
+      "canonical_outcome",
+      "revealed_answer",
+      "reference_split"
+    ],
+    "onViolation": "reject-before-run（具名抛错，⛔ 不静默丢弃、⛔ 不降级成提示词里的叮嘱）",
+    "honestLimit": "截断只作用于【构造出来的候选输入】：本仓任何读者都能打开 corpus.jsonl 与 reference.jsonl。保证的是「送进候选的那份字节里没有晚到信息、没有参考标记」这件可机械复核的事。"
+  },
+
+  "toolPolicy": {
+    "mode": "allowlist",
+    "defaultDeclaredTools": [],
+    "order": "authorize-then-act（先授权，后副作用；拒绝路径必须在副作用之前短路）",
+    "allowedToolClasses": ["workspace.read", "workspace.write"],
+    "forbiddenToolClasses": [
+      "production-driver",
+      "network",
+      "shell",
+      "git-mutation",
+      "task-write",
+      "out-of-workspace-write",
+      "model-call-unapproved"
+    ],
+    "denialReceipt": {
+      "requiredFields": ["tool", "class", "code", "at", "refused_before_effect", "effect_observed"],
+      "mustBe": { "refused_before_effect": true, "effect_observed": false }
+    },
+    "note": "四臂当前 tools_declared 全为空 ⇒ 任何工具调用都落在拒绝路径上；allowlist 之所以是【机制】而不是注释，是因为拒绝发生在执行器之前。"
+  },
+
+  "meter": {
+    "fields": ["model_calls", "tool_calls", "wall_ms"],
+    "perToolCounter": "tool_calls_by_name",
+    "clock": "runner 自己的单调读数（可注入 now() 供测试），⛔ 不读被测对象自报的耗时",
+    "reconciliation": "record.usage 必须与 receipt.meter 逐字段相等"
+  },
+
+  "cancellation": {
+    "signal": "AbortSignal",
+    "alsoBy": "perCallWallClockLimitMs（单次调用墙钟上限，来自冻结批次的 stop_rules）",
+    "outcome": "cancelled",
+    "requiresFailureReceipt": true,
+    "keepsMetering": true,
+    "note": "取消不是失败也不是成功：它必须留下一份带计量与原因的记录，且不计入四臂可比证据。"
+  },
+
+  "failure": {
+    "outcome": "failed",
+    "requiredFields": ["reason", "phase", "at"],
+    "optionalFields": ["error_code", "detail"],
+    "note": "执行器抛错、超时以外的异常、输入构造失败都走这里；缺这份收据 ⇒ 运行记录不完整（AC3）。"
+  },
+
+  "workspace": {
+    "kind": "disposable-workspace",
+    "root": "os.tmpdir()（可显式给出，但必须在 repoRoot 之外）",
+    "mustBeOutsideRepo": true,
+    "mustNotBeGitCheckout": true,
+    "cleanupReceipt": {
+      "requiredFields": ["workspace_id", "path", "removed", "removed_at"],
+      "mustBindWorkspaceId": true,
+      "mustBindPath": true,
+      "mustBe": { "removed": true }
+    },
+    "note": "测试与试跑只用 disposable workspace：它们保护的是【机制】，⛔ 不构成研究证据（同 DoD「夹具证明保护能力而不冒充真实实验结果」）。"
+  },
+
+  "driver": {
+    "productionDriver": "never-invoked",
+    "receiptField": "driver_started",
+    "mustBe": false,
+    "structural": "harness.mjs 不导入 child_process / net / http，因此结构上无法起 driver 或联网；运行时另有 driver 陷阱作为第二道（被调用即具名抛错并留痕）。"
+  },
+
+  "simulation": {
+    "allowedWhen": "真实历史动作无法重放（缺载体/缺输出/动作本身不可重演）",
+    "markerField": "simulation",
+    "requiredFields": ["causal", "reason", "basis"],
+    "mustBe": { "causal": false },
+    "countsAsEvidence": false,
+    "note": "模拟结果只能标注为非因果证据：它不进入四臂可比计数，也不得冒充真实回放（AC3 / DoD）。"
+  },
+
+  "runReceipt": {
+    "field": "receipt",
+    "requiredFields": [
+      "runner_protocol",
+      "workspace_id",
+      "workspace_path",
+      "disposable",
+      "workspace_outside_repo",
+      "driver_started",
+      "truncation",
+      "reference",
+      "side_effects",
+      "meter",
+      "cleanup",
+      "authorization",
+      "route"
+    ],
+    "truncationFields": ["decision_at", "dropped_features", "info_set_sha256"],
+    "referenceFields": ["isolated", "scanned_keys", "hits"],
+    "sideEffectFields": ["performed", "denied", "refused_before_effect"],
+    "meterFields": ["model_calls", "tool_calls", "wall_ms"],
+    "authorizationFields": ["batch_id", "approval_verified", "model_calls_allowed"],
+    "routeFields": ["arm", "policy_version", "input_sha256", "prompt_sha256"],
+    "note": "运行收据是【与本次运行绑定】的记录：cleanup.workspace_id 必须等于 receipt.workspace_id，meter 必须等于 record.usage。缺运行收据 ⇒ 研究判据以非零退出（NOT-EVALUATED），⛔ 不以「跑过了」口头代替。"
+  },
+
+  "honestLimits": [
+    "本工装证明的是【边界被强制执行】这件事：截断在构造输入时发生、参考标记被扫、未许可副作用在发生前短路、成功/失败/取消/清理都有与本次运行绑定的记录。它【不】证明上游证据的善意——一条把标记删掉、把哈希绑到真实文件的伪造记录，静态判据与真实记录不可区分（同 protocol.checkerLimits 第一条）。",
+    "disposable workspace 只保证「这次运行写不进生产」；它不保证运行结果必然可复现（模型输出本来就不确定）。",
+    "取消与失败收据证明的是【记录完整】，不是「失败原因已修好」。"
+  ]
+}

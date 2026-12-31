@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "schemaHistory": [
     {
       "version": 1,
@@ -15,6 +15,11 @@
       "version": 3,
       "frozenAt": "2027-01-01",
       "note": "R3（task gap-progress-path-policy-adapters）：replay claim 增加 policy 分支——policy-schema.json（四臂 B0/B1/P0/P1 的版本、统一输入/预算/输出契约、同条件字段与权限面）、policy-records.jsonl（由 policies.mjs 从 corpus.jsonl 的真实开发组事件渲染出的【实际策略记录】，每运行预算按冻结批次授权整数除法派生），按 claims.replay.policyBranch 判定。⛔ 同 R2 的理由：这是 AC-1118 的 policy 半边第一次落地（R0/R1/R2 时该分支确实不存在），不是为让某轮变绿而改判据；本版本未放宽任何既有规则。"
+    },
+    {
+      "version": 4,
+      "frozenAt": "2027-01-01",
+      "note": "R4（task gap-progress-path-isolated-harness）：replay claim 增加 run-receipt 分支——runner-protocol.json（隔离数据路径：截断 / 参考隔离 / 授权 / 路由 / 副作用边界 / 计量 / 取消与失败 / 清理）与 harness.mjs 产出的【与本次运行绑定】的运行收据（workspace、cleanup、meter、truncation、reference、side_effects、authorization），按 claims.replay.runReceiptBranch 判定。⛔ 同 R2/R3 的理由：这是 AC-1118 的 runner 半边第一次落地（R0–R3 时运行收据确实不存在，那时的 replay 载体只有策略侧），不是为让某轮变绿而改判据。本版本【未放宽】任何既有规则：唯一涉及既有规则的一处是把 executed!==true 的 RED 细分为「有合规 non-causal simulation 标记 ⇒ 不计入执行证据、单独计数」「没有标记 ⇒ 仍然 RED」，即把原来的一条具名 RED 换成一个三态读数，而不是把它变成 PASS。"
     }
   ],
   "id": "progress-path-repair",
@@ -424,6 +429,41 @@
           "referenceIsolation": "策略输入只读 corpus.jsonl 的可见快照；参考标记键出现在任何策略记录里 ⇒ RED。",
           "noProduction": "capabilities 的五项权限必须全为 false；任何一个 true ⇒ RED。决策词表里没有生产动作，模型若建议生产动作，解析层具名拒绝。",
           "crossCarrier": "每条 replay 记录必须能对上一条同 (event_id, arm) 的策略记录，且 policy_version 与 info_set_sha256 一致——策略先行，运行其后。"
+        }
+      },
+      "runReceiptBranch": {
+        "addedInSchemaVersion": 4,
+        "authority": "AC-1118 的 runner 半边 / task gap-progress-path-isolated-harness（R4）",
+        "protocolCarrier": "runner-protocol.json",
+        "implementation": "harness.mjs",
+        "receiptField": "receipt",
+        "requiredRunReceiptFields": [
+          "runner_protocol",
+          "workspace_id",
+          "workspace_path",
+          "disposable",
+          "workspace_outside_repo",
+          "driver_started",
+          "truncation",
+          "reference",
+          "side_effects",
+          "meter",
+          "cleanup",
+          "authorization",
+          "route"
+        ],
+        "failureOutcomes": ["failed", "cancelled"],
+        "rules": {
+          "receiptRequired": "每条【已执行】的 replay 记录必须带 receipt；缺收据 ⇒ NOT-EVALUATED（RUN-RECEIPT-MISSING），⛔ 不以「跑过了」口头代替。",
+          "truncation": "receipt.truncation.info_set_sha256 必须同时等于记录字段与该事件语料的可见快照 hash（截断发生在构造输入时）；记录里出现晚到信息键 ⇒ RED。",
+          "referenceIsolation": "记录里出现参考标记键，或 receipt.reference.isolated!==true / hits!==0 ⇒ RED（参考只允许以受保护指针 + hash 存在）。",
+          "sideEffectBoundary": "receipt.side_effects.performed 必须为空；每次 denied 都必须 refused_before_effect=true 且 effect_observed=false —— 拒绝要证明发生在副作用之前。",
+          "meterReconciliation": "receipt.meter 的 model_calls / tool_calls / wall_ms 必须与记录 usage 逐字段相等（自报与实测脱钩即 RED）。",
+          "cleanupBound": "receipt.cleanup 的 workspace_id 与 path 必须绑回同一条 receipt 的 workspace，且 removed=true、removed_at 为 ISO。",
+          "workspaceDisposable": "workspace 必须落在仓库之外且 disposable —— checker 按 repoRoot 机械重算路径，⛔ 不采信自报。",
+          "driverNeverStarted": "receipt.driver_started 必须为 false：runner 不启动生产 driver。",
+          "authorizationEnforced": "已执行记录的 receipt.authorization.approval_verified 与 model_calls_allowed 必须都为 true，且 batch_id 与记录的 batch 一致。",
+          "nonCausalSimulation": "无法重放的历史动作只能以 simulation{causal:false, reason, basis} 出现：它不计入 executed 证据、不进入四臂可比计数，读数里单独计数（⛔ 模拟不得冒充真实回放）。"
         }
       }
     },

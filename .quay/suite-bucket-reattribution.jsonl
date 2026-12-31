@@ -200,3 +200,4 @@
 {"file":"plugin/test/progress-path-corpus.test.mjs","judgment":"M","mechanism":"S","signal":[]}
 {"file":"plugin/test/progress-path-reference.test.mjs","judgment":"M","mechanism":"S","signal":[]}
 {"file":"plugin/test/progress-path-policies.test.mjs","judgment":"M","mechanism":"S","signal":[]}
+{"file":"plugin/test/progress-path-harness.test.mjs","judgment":"M","mechanism":"S","signal":[]}

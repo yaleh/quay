@@ -65,8 +65,8 @@ export const EXIT = { PASS: 0, RED: 1, NOT_EVALUATED: 2, USAGE: 2 };
 
 export const CLAIM_ORDER = ["corpus", "replay", "counterfactual", "evaluation", "conclusion"];
 
-/** 本 checker 实现的协议版本集合（v2 = R2 的 reference 分支，v3 = R3 的 policy 分支）。 */
-export const SUPPORTED_PROTOCOL_VERSIONS = [2, 3];
+/** 本 checker 实现的协议版本集合（v2 = R2 的 reference 分支，v3 = R3 的 policy 分支，v4 = R4 的 run-receipt 分支）。 */
+export const SUPPORTED_PROTOCOL_VERSIONS = [2, 3, 4];
 
 // 载体可以声明的「这不是研究证据」标记。验收态出现任意一个 ⇒ RED。
 const SYNTHETIC_FLAGS = ["synthetic", "fixture", "simulated", "planned", "budget_plan_only", "dry_run"];
@@ -1539,7 +1539,7 @@ function verifyReplay(c) {
     if (ae) reasons.push(ae);
     const oe = enumReason(r.outcome, outcomeEnum, "OUTCOME-INVALID", `${id} outcome`);
     if (oe) reasons.push(oe);
-    if (r.executed !== true) {
+    if (r.executed !== true && !isMarkedNonCausalSimulation(r)) {
       reasons.push({ code: "EXECUTION-NOT-EVIDENCED", detail: `${id}: executed!==true — 计划/预算不能顶替真实执行` });
     }
     if (!isNonEmptyString(r.policy_version)) reasons.push({ code: "POLICY-VERSION-MISSING", detail: id });
@@ -1647,17 +1647,294 @@ function verifyReplay(c) {
     reasons.push({ code: "NO-VERIFIED-SOURCE-BINDING", detail: "至少一条 path-sha256 来源绑定必须当场核过" });
   }
 
+  // R4 的 run-receipt 分支（schemaVersion>=4）：截断 / 参考隔离 / 副作用边界 / 计量 / 失败与清理收据。
+  const receipts = verifyRunReceipts(records, { def, protocol, ctx });
+  reasons.push(...(receipts.reasons || []));
+
   return {
     reasons,
     readings: {
       runs: records.filter(isObj).length,
       events: byEvent.size,
-      complete_four_arm_events: completeEvents,
+      // R3 的 policy 分支与本判定都对【不同载体】数同一件事（策略记录 vs 运行记录）。
+      // 一个键名下放两个单位 = 读数会随合并顺序变化（硬规则 4b），因此 run 侧一律带 run_ 前缀。
+      run_complete_four_arm_events: completeEvents,
       batches: batches.size,
-      verified_source_bindings: bindingCounts.verified,
-      unverified_private_bindings: bindingCounts.unverified,
+      run_verified_source_bindings: bindingCounts.verified,
+      run_unverified_private_bindings: bindingCounts.unverified,
+      ...(receipts.skipped ? {} : receipts.readings),
     },
   };
+}
+
+// ── run-receipt 分支（AC-1118 的 runner 半边 / R4）────────────────────────────────────────────
+//
+// 回答的问题：一次【实际运行】的截断、参考隔离、副作用边界、计量、失败/取消与清理，能不能从
+// 记录里机械核出来？—— 而不是「工装作者说它做了」。
+//
+// 判据的正本分工（⛔ 本函数不复述 runner 的实现，只按契约判）：
+//   protocol.claims.replay.runReceiptBranch  —— 收据要带哪些字段、哪些必须为 false（研究判据）
+//   runner-protocol.json                     —— 边界键词表（晚到键 / 参考标记键）与运行收据自身形状
+//   本 checker                               —— 逐条重算：收据内部自洽 + 与记录其他字段对账 + 与语料对账
+//
+// 缺运行收据 ⇒ NOT-EVALUATED（具名该记录），⛔ 不是 PASS；伪造的运行收据也过不去——
+// meter 必须等于 usage、info_set 必须等于语料可见快照、cleanup 必须绑回同一个 workspace。
+
+const RUNNER_PROTOCOL_CACHE = new Map();
+
+/** 读 runner-protocol.json（runner 数据路径的正本）。返回 {state, protocol|reason}。 */
+export function loadRunnerProtocol(carrierRoot = HERE) {
+  const file = path.join(path.resolve(carrierRoot), "runner-protocol.json");
+  if (RUNNER_PROTOCOL_CACHE.has(file)) return RUNNER_PROTOCOL_CACHE.get(file);
+  const read = readJsonFile(file);
+  let result;
+  if (read.state !== "ok") {
+    result = { state: read.state, path: file, reason: read.error };
+  } else {
+    const doc = read.json;
+    const problems = [];
+    if (!isObj(doc)) problems.push("root is not an object");
+    else {
+      if (doc.schemaVersion !== 1) problems.push(`schemaVersion=${JSON.stringify(doc.schemaVersion)}`);
+      if (!isObj(doc.inputBoundary)) problems.push("inputBoundary missing");
+      else {
+        if (!Array.isArray(doc.inputBoundary.lateArrivingKeys) || doc.inputBoundary.lateArrivingKeys.length === 0) problems.push("lateArrivingKeys empty");
+        if (!Array.isArray(doc.inputBoundary.referenceMarkerKeys) || doc.inputBoundary.referenceMarkerKeys.length === 0) problems.push("referenceMarkerKeys empty");
+      }
+      if (!isObj(doc.toolPolicy) || doc.toolPolicy.mode !== "allowlist") problems.push("toolPolicy.mode must be allowlist");
+      if (!isObj(doc.driver) || doc.driver.mustBe !== false) problems.push("driver.mustBe must be false");
+      if (!isObj(doc.simulation) || doc.simulation.countsAsEvidence !== false) problems.push("simulation.countsAsEvidence must be false");
+      if (!isObj(doc.runReceipt) || !Array.isArray(doc.runReceipt.requiredFields)) problems.push("runReceipt.requiredFields missing");
+    }
+    result = problems.length ? { state: "invalid", path: file, reason: problems.join("; ") } : { state: "ok", path: file, protocol: doc };
+  }
+  RUNNER_PROTOCOL_CACHE.set(file, result);
+  return result;
+}
+
+/** 一条记录是否带【合规的】非因果模拟标记（causal=false 且给了理由与依据）。 */
+export function isMarkedNonCausalSimulation(record) {
+  const s = isObj(record) ? record.simulation : null;
+  return isObj(s) && s.causal === false && isNonEmptyString(s.reason) && isNonEmptyString(s.basis);
+}
+
+/**
+ * 运行收据分支的【契约侧】判定：即使 replay-records.jsonl 还没交付，runner 契约本身也必须被判。
+ * 缺载体 ⇒ missing 通道（NOT-EVALUATED）；读不懂/自相矛盾 ⇒ RED；⛔ 读不懂不得与「合格」同形（硬规则 3b）。
+ */
+export function verifyReplayRunnerBranch({ def, protocol, ctx }) {
+  const reasons = [];
+  const missing = [];
+  const readings = {};
+  if (Number(protocol?.schemaVersion || 0) < 4) {
+    readings.run_receipt_branch = "not-declared";
+    return { reasons, missing, readings };
+  }
+  const rb = isObj(def?.runReceiptBranch) ? def.runReceiptBranch : null;
+  if (!rb) {
+    reasons.push({ code: "RUN-RECEIPT-BRANCH-UNDECLARED", detail: "schemaVersion>=4 但 claims.replay.runReceiptBranch 未声明" });
+    return { reasons, missing, readings };
+  }
+  const carrierName = rb.protocolCarrier || "runner-protocol.json";
+  const load = loadRunnerProtocol(ctx.carrierRoot);
+  if (load.state === "missing") {
+    missing.push(`${load.path} (${carrierName} — runner 数据路径契约未交付：边界与运行收据无从判定)`);
+    readings.run_receipt_branch = "carrier-missing";
+    return { reasons, missing, readings };
+  }
+  if (load.state !== "ok") {
+    reasons.push({ code: "RUNNER-PROTOCOL-UNREADABLE", detail: `${load.path}: ${load.reason}` });
+    readings.run_receipt_branch = "carrier-unreadable";
+    return { reasons, missing, readings };
+  }
+  const runner = load.protocol;
+  // 契约一致性：protocol 声明的收据字段必须被 runner 契约覆盖（缺一个 ⇒ 判据与正本脱钩）。
+  const runnerFields = new Set(runner.runReceipt.requiredFields || []);
+  const declared = Array.isArray(rb.requiredRunReceiptFields) ? rb.requiredRunReceiptFields : [];
+  const uncovered = declared.filter((f) => !runnerFields.has(f));
+  if (uncovered.length) {
+    reasons.push({ code: "RUNNER-PROTOCOL-FIELD-DRIFT", detail: `runner 契约缺收据字段 ${uncovered.join(",")}` });
+  }
+  if (path.basename(String(carrierName)) !== "runner-protocol.json") {
+    reasons.push({ code: "RUN-RECEIPT-BRANCH-MISDECLARED", detail: `protocolCarrier=${carrierName}` });
+  }
+  readings.run_receipt_branch = "declared";
+  readings.runner_stages = (runner.dataPath || []).length;
+  readings.runner_receipt_fields = [...runnerFields].length;
+  readings.runner_late_keys = runner.inputBoundary.lateArrivingKeys.length;
+  readings.runner_reference_marker_keys = runner.inputBoundary.referenceMarkerKeys.length;
+  return { reasons, missing, readings };
+}
+
+/**
+ * 逐条运行记录的收据判定。返回 {reasons, readings}。
+ * ⛔ 每条都要求「收据内部自洽」+「与记录其他字段对账」+「与冻结语料对账」，任何一环脱钩都具名报出。
+ */
+export function verifyRunReceipts(records, { def, protocol, ctx } = {}) {
+  const reasons = [];
+  const readings = {
+    run_receipts: 0,
+    receipts_complete: 0,
+    denied_side_effects: 0,
+    denials_before_effect: 0,
+    non_causal_simulations: 0,
+    cleanup_bound: 0,
+    driver_starts: 0,
+    workspace_outside_repo: 0,
+  };
+  if (Number(protocol?.schemaVersion || 0) < 4) return { reasons, readings, skipped: true };
+  const rb = isObj(def?.runReceiptBranch) ? def.runReceiptBranch : null;
+  if (!rb) return { reasons, readings, skipped: true };
+  const load = loadRunnerProtocol(ctx.carrierRoot);
+  const lateKeys = load.state === "ok" ? load.protocol.inputBoundary.lateArrivingKeys : [];
+  const markerKeys = load.state === "ok" ? load.protocol.inputBoundary.referenceMarkerKeys : [];
+  const required = Array.isArray(rb.requiredRunReceiptFields) ? rb.requiredRunReceiptFields : [];
+  const failOutcomes = Array.isArray(rb.failureOutcomes) ? rb.failureOutcomes : ["failed", "cancelled"];
+  const repoRoot = ctx.repoRoot;
+
+  for (const r of records) {
+    if (!isObj(r)) continue;
+    const tag = `${r.event_id || "?"}/${r.arm || "?"}`;
+
+    // ① 非因果模拟标记：可以不跑，但必须显式标注（且永远不算执行证据）。
+    const simulated = isMarkedNonCausalSimulation(r);
+    if (r.simulation !== undefined && !simulated) {
+      reasons.push({ code: "RUN-SIMULATION-NOT-MARKED-NON-CAUSAL", detail: `${tag}: simulation 必须带 causal=false + reason + basis` });
+    }
+    if (simulated) readings.non_causal_simulations += 1;
+
+    // ② 晚到信息 / 参考标记：整条记录都不许带（截断是入口动作，不是提示词叮嘱）。
+    if (lateKeys.length) {
+      const lateHits = findForbiddenKeys(r, lateKeys);
+      // decision_at 本身是截断点，不是晚到信息；它不在 lateKeys 里，此处只防键名漂移。
+      if (lateHits.length) {
+        reasons.push({ code: "RUN-LATE-INFO-IN-RECORD", detail: `${tag}: ${lateHits.slice(0, 3).join(",")}` });
+      }
+    }
+    if (markerKeys.length) {
+      const markerHits = findForbiddenKeys(r, markerKeys);
+      if (markerHits.length) {
+        reasons.push({ code: "RUN-REFERENCE-MARKER-IN-RECORD", detail: `${tag}: ${markerHits.slice(0, 3).join(",")}` });
+      }
+    }
+
+    // ③ 失败 / 取消必须有完整收据（⛔ 「没成功就等于没发生」）。
+    if (failOutcomes.includes(r.outcome)) {
+      const f = r.failure;
+      const bad = !isObj(f) || !isNonEmptyString(f.reason) || !isNonEmptyString(f.phase) || !isIso(f.at);
+      if (bad) {
+        reasons.push({ code: "RUN-FAILURE-RECORD-INCOMPLETE", detail: `${tag}: outcome=${r.outcome} 必须带 failure{reason,phase,at}` });
+      }
+    }
+
+    // ④ 模拟记录不需要运行收据；其余记录必须有。
+    if (simulated) continue;
+    readings.run_receipts += 1;
+    const receipt = r.receipt;
+    if (!isObj(receipt)) {
+      reasons.push({ code: "RUN-RECEIPT-MISSING", detail: `${tag}: 缺 receipt —— 没有运行收据的运行不能被判为已执行` });
+      continue;
+    }
+    const missingFields = required.filter((f) => !(f in receipt));
+    if (missingFields.length) {
+      reasons.push({ code: "RUN-RECEIPT-FIELD-MISSING", detail: `${tag}: receipt 缺 ${missingFields.join(",")}` });
+      continue;
+    }
+
+    // ④a 收据声明的 runner 契约必须就是被判的那一份。
+    if (path.basename(String(receipt.runner_protocol || "")) !== "runner-protocol.json") {
+      reasons.push({ code: "RUN-RECEIPT-PROTOCOL-MISMATCH", detail: `${tag}: runner_protocol=${JSON.stringify(receipt.runner_protocol)}` });
+    }
+
+    // ④b disposable workspace：声明 + 机械重算（不得落在 repoRoot 内）。
+    if (receipt.disposable !== true || receipt.workspace_outside_repo !== true) {
+      reasons.push({ code: "RUN-WORKSPACE-NOT-DISPOSABLE", detail: `${tag}: disposable/workspace_outside_repo 必须为 true` });
+    } else if (isNonEmptyString(receipt.workspace_path)) {
+      const rel = path.relative(path.resolve(repoRoot), path.resolve(receipt.workspace_path));
+      if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+        reasons.push({ code: "RUN-WORKSPACE-INSIDE-REPO", detail: `${tag}: ${receipt.workspace_path} 落在仓库内（⛔ 不是可丢弃副本）` });
+      } else {
+        readings.workspace_outside_repo += 1;
+      }
+    } else {
+      reasons.push({ code: "RUN-WORKSPACE-NOT-DISPOSABLE", detail: `${tag}: workspace_path 缺失` });
+    }
+
+    // ④c 生产 driver 从未启动。
+    if (receipt.driver_started !== false) {
+      readings.driver_starts += 1;
+      reasons.push({ code: "RUN-PRODUCTION-DRIVER-STARTED", detail: `${tag}: driver_started=${JSON.stringify(receipt.driver_started)}` });
+    }
+
+    // ④d 截断：收据里的 info_set 必须等于记录里的、且等于冻结语料的可见快照。
+    const tr = receipt.truncation;
+    if (!isObj(tr) || !isIso(tr.decision_at) || !Array.isArray(tr.dropped_features)) {
+      reasons.push({ code: "RUN-TRUNCATION-RECEIPT-INVALID", detail: `${tag}: truncation{decision_at,dropped_features,info_set_sha256} 不完整` });
+    } else {
+      if (tr.info_set_sha256 !== r.info_set_sha256) {
+        reasons.push({ code: "RUN-TRUNCATION-HASH-DRIFT", detail: `${tag}: receipt=${tr.info_set_sha256} != record=${r.info_set_sha256}` });
+      }
+      if (r.decision_at !== undefined && r.decision_at !== tr.decision_at) {
+        reasons.push({ code: "RUN-TRUNCATION-HASH-DRIFT", detail: `${tag}: record.decision_at=${r.decision_at} != receipt=${tr.decision_at}` });
+      }
+    }
+
+    // ④e 参考隔离：收据必须自报 0 命中；标记键已被上面 ② 扫过（这里只核声明与实测一致）。
+    const ref = receipt.reference;
+    if (!isObj(ref) || ref.isolated !== true || ref.hits !== 0) {
+      reasons.push({ code: "RUN-REFERENCE-NOT-ISOLATED", detail: `${tag}: reference.isolated/hits=${JSON.stringify(ref)}` });
+    }
+
+    // ④f 副作用：不得有生产写；每次拒绝都必须发生在副作用之前。
+    const se = receipt.side_effects;
+    if (!isObj(se) || !Array.isArray(se.performed) || !Array.isArray(se.denied)) {
+      reasons.push({ code: "RUN-SIDE-EFFECT-RECEIPT-INVALID", detail: `${tag}: side_effects{performed,denied} 缺失` });
+    } else {
+      if (se.performed.length > 0) {
+        reasons.push({ code: "RUN-PRODUCTION-WRITE-PERFORMED", detail: `${tag}: performed=${se.performed.map((p) => p.tool).join(",")}` });
+      }
+      readings.denied_side_effects += se.denied.length;
+      for (const d of se.denied) {
+        if (!isObj(d) || d.refused_before_effect !== true || d.effect_observed !== false) {
+          reasons.push({ code: "RUN-DENIAL-NOT-BEFORE-EFFECT", detail: `${tag}: ${isObj(d) ? d.tool : "?"} 的拒绝没有证明发生在副作用之前` });
+        } else {
+          readings.denials_before_effect += 1;
+        }
+      }
+      if (se.refused_before_effect !== true) {
+        reasons.push({ code: "RUN-DENIAL-NOT-BEFORE-EFFECT", detail: `${tag}: side_effects.refused_before_effect 必须为 true` });
+      }
+    }
+
+    // ④g 计量对账：收据 meter 必须与记录 usage 逐字段相等（自报与实测脱钩即 RED）。
+    const m = receipt.meter;
+    const u = r.usage;
+    if (!isObj(m) || !isNonNegNumber(m.model_calls) || !isNonNegNumber(m.tool_calls) || !isNonNegNumber(m.wall_ms)) {
+      reasons.push({ code: "RUN-METER-INVALID", detail: `${tag}: receipt.meter 必须带数值 model_calls/tool_calls/wall_ms` });
+    } else if (!isObj(u) || m.model_calls !== u.model_calls || m.tool_calls !== u.tool_calls || m.wall_ms !== u.wall_ms) {
+      reasons.push({ code: "RUN-METER-DRIFT", detail: `${tag}: receipt.meter=${JSON.stringify([m.model_calls, m.tool_calls, m.wall_ms])} vs usage=${JSON.stringify([u && u.model_calls, u && u.tool_calls, u && u.wall_ms])}` });
+    }
+
+    // ④h 清理收据必须绑回【本次】workspace。
+    const cl = receipt.cleanup;
+    const bound = isObj(cl) && cl.removed === true && isIso(cl.removed_at) && cl.workspace_id === receipt.workspace_id && cl.path === receipt.workspace_path;
+    if (!bound) {
+      reasons.push({ code: "RUN-CLEANUP-RECEIPT-UNBOUND", detail: `${tag}: cleanup 未绑回本次 workspace（workspace_id/path/removed/removed_at）` });
+    } else {
+      readings.cleanup_bound += 1;
+    }
+
+    // ④i 授权：执行的运行必须有可核批准。
+    const auth = receipt.authorization;
+    if (!isObj(auth) || auth.approval_verified !== true || auth.model_calls_allowed !== true) {
+      reasons.push({ code: "RUN-UNAUTHORIZED-EXECUTION", detail: `${tag}: 运行收据未证明授权（approval_verified/model_calls_allowed）` });
+    } else if (isObj(r.batch) && auth.batch_id !== r.batch.batch_id) {
+      reasons.push({ code: "RUN-UNAUTHORIZED-EXECUTION", detail: `${tag}: receipt.batch_id=${auth.batch_id} != batch.batch_id=${r.batch.batch_id}` });
+    }
+
+    readings.receipts_complete += 1;
+  }
+  return { reasons, readings };
 }
 
 function verifyCounterfactual(c) {
@@ -2010,7 +2287,18 @@ const VERIFIERS = {
  * 而它的缺失/缺臂必须以具名非零退出被看见（AC1）。
  */
 const SUB_BRANCHES = {
-  replay: (c) => verifyReplayPolicyBranch({ def: c.def, ctx: c.ctx, corpusRecords: c.depRecords.corpus || [], replayRecords: c.records || [] }),
+  replay: (c) => {
+    // 两个独立契约分支各自有载体，缺谁都要具名（⛔ 不许一个的缺席掩盖另一个）：
+    //   ① R3 的 policy 分支：policy-schema.json + policy-records.jsonl
+    //   ② R4 的 run-receipt 分支：runner-protocol.json（执行边界与运行收据形状）
+    const policy = verifyReplayPolicyBranch({ def: c.def, ctx: c.ctx, corpusRecords: c.depRecords.corpus || [], replayRecords: c.records || [] });
+    const runner = verifyReplayRunnerBranch({ def: c.def, protocol: c.protocol, ctx: c.ctx });
+    return {
+      reasons: [...(policy.reasons || []), ...(runner.reasons || [])],
+      missing: [...(policy.missing || []), ...(runner.missing || [])],
+      readings: { ...(policy.readings || {}), ...(runner.readings || {}) },
+    };
+  },
 };
 
 // ── claim 判定（含依赖组合与三态）──────────────────────────────────────────────────────────

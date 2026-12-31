@@ -538,7 +538,10 @@ export function renderPolicyRequest(arm, event, { corpusRecords = [], batch, run
     },
     instructions: renderInstructions(arm),
     feedback,
-    dropped_features,
+    // 截断的【名字】不进候选请求：一个叫 later_fix_landed 的特征名，本身就是「未来发生过什么」的
+    // 提示（信息边界要挡的是可推断的未来知识，不只是取值）。候选只看得到「有几条被截断了」，
+    // 名字留在 runner 侧收据里（harness.mjs 的 receipt.truncation.dropped_features）。
+    dropped_feature_count: dropped_features.length,
   };
   request.prompt_sha256 = sha256(Buffer.from(renderPrompt(request), "utf8"));
   return request;
