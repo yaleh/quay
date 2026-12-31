@@ -151,20 +151,21 @@ FAIL — 1 uncovered citation(s)
 - **零模型调用**：脚本只读 run store / snapshot 并重放 shipping 解码器，无模型/网络调用；上面每条读数都是本机秒级返回，负控制同样零成本。它在**分片已答、合成未付**这一步红，因此同类缺陷不再需要一次 paid synthesis 才能发现。
 - **版本标签（条件已实测，不是默认跳过）**：已录 fixture 的合成提示字节**没有移动**——AC3 里 `domain-history-compact-answer.test.mjs` 仍以 `sha256Of(prompt) === paid.repairedPromptHash` 逐字通过，故「按既有约定重录 fixture」没有对象可重录。真实语料上提示确实变宽（见第二节）。标签**未提升**，理由写在 `compact-answer.ts` 的 v9 注释块：该标签同时写进 **unit** 提示头部，提升它会把与本缺陷无关的 unit 字节一并移动并清空所有分片缓存；而承担「陈旧回复不可当作读数」的两条绑定都随选择一起移动——分片缓存键 `sha256(request.prompt)`，以及回复必须回显的 `corpusDigest`（陈旧回复仍以 `answer-corpus-drift` 具名拒绝）。
   **残余判断（留待复审推翻，不隐藏）**：若判定「共享标签在任何 synthesis 字节变动时都必须提升」，本项应退回，改为 v10 + 全量重录 fixture，并接受 unit 分片缓存整体失效。
-- **develop / task_check**：本行以 fan-in 的 ff 落地为兑现；`acChecked == acTotal` 那一半在本轮已成立（`task_check` 4/4）。
+- **develop / task_check**：本行以 fan-in 的 ff 落地为兑现；`acChecked == acTotal` 那一半在本轮已成立（`task_check` ⇒ `ok:true` / `acTotal 4 / acChecked 4` / `dodTotal 4 / dodChecked 4`）。
 - **`rep-20261231T145156Z-881bb1` 逐字读数**：见第一节。
 
 ### 五、scoped gate 与本轮机械检查（worktree 内实测，第二轮）
 
-合并 develop（⇒ `a536b05db647f455c31a81a034f3b020c2be9ca3`）后：
+本轮跑了 **4 次** scoped gate（develop 每次都在动，每次合并后重跑）。最终一次：合并 develop ⇒ `84b6ce1b2049c192ad976ab14fb92b18094ae14e` 后：
 
-- `scripts/test.sh --for-task gap-domain-history-synthesis-catalog-must-cover-unit-citations --allow-thin` ⇒ **exit 0**，`tests 421 / pass 421 / fail 0`（duration 15,269ms；`tmp-root … created=3 reaped=3 leaked=0 evaluated=true`）。计划 215 个测试文件，含全部 18 个 `domain-history-*`。
-- `anti-drift-touches-check.ts --merge-target develop` ⇒ `ANTI-DRIFT OK: 7 actual file(s), all within declared Touches (10 glob(s))` / exit 0
-- `registry-bare-filename-scan.ts --check` ⇒ `PASS: … none in dead set (after=15)` / exit 0
+- `scripts/test.sh --for-task gap-domain-history-synthesis-catalog-must-cover-unit-citations --allow-thin` ⇒ **exit 0**，`tests 421 / pass 421 / fail 0`，`tmp-root … created=3 reaped=3 leaked=0 evaluated=true`（四次均为 421/421、exit 0，无一次红）
+- `anti-drift-touches-check.ts --merge-target develop` ⇒ `ANTI-DRIFT OK: 7 actual file(s), all within declared Touches (10 glob(s))` / exit 0（每次合并后重跑，均同）
+- `registry-bare-filename-scan.ts --check` ⇒ `PASS … none in dead set (after=15)` / exit 0
 - `fan-in-ts-typecheck-gate.ts` ⇒ typecheck GREEN / exit 0（上一轮）
 - `capability-manifest-check.ts` ⇒ PASS（508 scripts / 508 declared / 0 unclassified）（上一轮）
+- `--write-scoped-gate-cache --develop-sha 84b6ce1b2…` ⇒ 写入时该 sha 既是我实测的树（`HEAD^2`）也是当时的 develop tip，`BEHIND=0`
 
-⛔ **一处必须说清的读数缺口（硬规则 3b）**：thin scoped set 把 `plugin/test/stdout-pipe-exit-guard.test.mjs` 列进了计划（`+ plugin/test/stdout-pipe-exit-guard.test.mjs`）却**没有实际执行它**（日志里没有它的任何 `✔ axis` 行，只出现在计划列表里）。所以那一轮的 421 绿**不能**当作「上轮的 suite 红已修好」的证据。它单独跑过：见第六节。
+⛔ **一处必须说清的读数缺口（硬规则 3b）**：scoped gate 把 `plugin/test/stdout-pipe-exit-guard.test.mjs` 列进了计划（`+ plugin/test/stdout-pipe-exit-guard.test.mjs`）却**没有实际执行它**——日志里没有它的任何 `✔ axis` 行，只有计划列表。所以 **421/421 绿不能当作「上轮的 suite 红已修好」的证据**。它是我单独跑过的，见第六节。
 
 ### 六、本轮修复：新增脚本把 stdout-pipe 棘轮顶到 108→109（上轮 suite 红的唯一成因，已修）
 
@@ -177,27 +178,54 @@ AssertionError [ERR_ASSERTION]: 109 sites > baseline 108 — fix the new one (pr
   …
 ```
 
-⚠️ **fan-in 的机械 delta-relatedness 把该失败判为 `UNRELATED`，那个判定在这里是错的**：棘轮按**目录**枚举 `plugin/scripts/*.ts`，不看 import 关系，所以任何新增脚本天然是候选 site；「失败测试不在本任务 Touches 里、一跳 import 不相交」恰恰是它看不见本任务的方式。真因在断言自己打出的名单里——`domain-history-synthesis-coverage-check.ts` 就在其中。
+⚠️ **fan-in 的机械 delta-relatedness 把该失败判为 `UNRELATED`，那个判定在这里是错的**：棘轮按**目录**枚举 `plugin/scripts/*.ts`，不看 import 关系，所以任何新增脚本天然是候选 site；「失败测试不在本任务 Touches 里、一跳 import 不相交」恰恰是它看不见本任务的方式。真因在断言自己打出的名单里——`domain-history-synthesis-coverage-check.ts` 就在其中。**这不是环境噪声，是本任务引入的红，必须在本任务里修。**
 
-修法按测试头部自己写的首选形式（⛔ 不动基线）：
+#### 6a 棘轮本身
+
+按测试头部自己写的首选形式（⛔ 不动基线）：
 
 ```ts
 process.exitCode = main(process.argv);   // 原：process.exit(main(process.argv))
 ```
 
-这不只是让棘轮回绿，本身就修掉一个真缺陷：`--json` 走 `process.stdout`，对**管道**是异步刷写，`process.exit()` 会在同一 tick 掐掉未刷出的部分（正是该文件开头记录的 gap-ac305 缺陷类）。
-
-修后读数（逐条实测）：
-
-- 两条轴回到落地时的读数：`axisA=66 (baseline 66)` / `axisB=108 (baseline 108)` —— **基线未被抬高**
+- `axisA=66 (baseline 66)` / `axisB=108 (baseline 108)` —— **基线未被抬高**
 - `bash scripts/test.sh plugin/test/stdout-pipe-exit-guard.test.mjs` ⇒ **exit 0**，`tests 6 / pass 6 / fail 0`（经真实 harness，不是裸 `node --test`）
-- 判据自身三态不变：正向 exit 0（citations 104 / facts 126，prefix 120 + union 6）；负控制 `--probe-drop-fact event:gate-f40d53b7-…` ⇒ exit 1 并逐条列出；plantuml-js `rep-20261231T064640Z-d6633e` ⇒ exit 3（`6 of 18 unit shard(s) have no ACCEPTED retained reply`，具名）
-- `--json` 经管道与落同一份文件字节一致：`file_bytes=472` / `pipe_bytes=472`，`cmp` 无差异
-- 无消费方依赖旧的 `process.exit()` 形式（全仓引用只有文档、catalog 声明与本文件自身）
+
+#### 6b 换成 `process.exitCode` 后**自己引入**的第二个缺陷（已修，同一轮内自捕）
+
+`process.exitCode` 修掉了「管道截断」，但把事件循环留活了，于是**读端提前关闭**时会冒出 EPIPE。实测（在**干净**的 quay-cohort 运行上）：
+
+```
+node … coverage-check.ts --root /data/home/yale/work/quay | head -2
+  => Error: write EPIPE   … 退出码 1
+```
+
+退出码 1 正是本判据的 **DEFINITE-FAIL「有未覆盖引用」**——也就是说，一个干净的运行被 `| head` 一截，就会报出一场**不存在的覆盖失败**。这比它修掉的截断更糟：截断只是印少了，这个是**假判决**。
+
+修法按仓库既有先例（`gate-dispatch-coverage.ts` AC8）：在直接入口处吞掉 stdout 的 EPIPE，且只装在直接入口路径上——本脚本的 `main()` 没有被任何测试 import，所以不会静默测试的 stdout。
+
+```ts
+process.stdout.on("error", () => {});
+process.exitCode = main(process.argv);
+```
+
+修后实测：`| head -2` ⇒ **exit 0 / stderr 0 字节**；`| head -0` ⇒ **exit 0**。
+
+#### 6c 四值契约在两次改动后逐条复验
+
+| 场景 | 期望 | 实测 |
+|---|---|---|
+| 正向（quay-cohort） | 0 | **0** |
+| 负控制 `--probe-drop-fact event:gate-f40d53b7-…` | 1 | **1** |
+| plantuml-js `rep-20261231T064640Z-d6633e`（6/18 分片无 accepted 回复） | 3 | **3** |
+| 缺 `--root`（用法错） | 2 | **2** |
+| `--json` 经管道 vs 落盘 | 字节一致 | `472 == 472`，`cmp` 无差异 |
+
+无消费方依赖旧的 `process.exit()` 形式（全仓引用只有文档、capability-catalog 声明与本文件自身）。
 
 ## ADR-007 dark-axis
 
-- L_D import-graph-check: files=876 edges=2930 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 retiredShimHits=0 gateLayerViolations=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` 在合并 develop 后的本 worktree 实测 ⇒ PASS / exit 0；第二轮已随 `--allow-thin` 的 scoped static tier 再跑一次）
+- L_D import-graph-check: files=876 edges=2930 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 retiredShimHits=0 gateLayerViolations=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` 在合并 develop 后的本 worktree 实测 ⇒ PASS / exit 0；本轮已随 `--allow-thin` 的 scoped static tier 每次重跑）
 - 本改动新增一个脚本、并在既有 domain-history 同层模块上改类型与选择函数，未新增/移动模块或跨层依赖边；上面是本轮实跑读数，不是转述。
 
 ## Blocker
@@ -208,4 +236,4 @@ process.exitCode = main(process.argv);   // 原：process.exit(main(process.argv
 - run_id：wk-prod-anchor
 - session_id：bbe395bd-212a-4326-a9b3-a29e753e55cd
 
-**已解除（2027-01-01，同一 worktree 续做）**：真因是本任务新增的 `domain-history-synthesis-coverage-check.ts` 自身是一个 axis-B site，不是环境噪声、也不是无关任务的红。入口按测试指定的 `process.exitCode = main(...)` 改掉后两条轴回到基线（66 / 108），`stdout-pipe-exit-guard.test.mjs` 经 `scripts/test.sh` 6/6 通过；基线未被抬高。逐条读数见第六节。
+**已解除（2027-01-01，同一 worktree 续做）**：真因是本任务新增的 `domain-history-synthesis-coverage-check.ts` 自身就是一个 axis-B site，不是环境噪声、也不是无关任务的红。入口按测试指定的 `process.exitCode = main(...)` 改掉后两条轴回到基线（66 / 108），`stdout-pipe-exit-guard.test.mjs` 经 `scripts/test.sh` 6/6 通过；基线未被抬高。该改动顺带引入的 EPIPE 假判决也在同一轮内修掉（6b）。逐条读数见第六节。
