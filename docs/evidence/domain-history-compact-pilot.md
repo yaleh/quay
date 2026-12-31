@@ -1,19 +1,71 @@
-# The compact answer contract's bounded real-model pilot — RESULT: **FAILED / unfinished**
+# The compact answer contract's bounded real-model pilot — RESULT: **PASSED** (small diagnostic)
 
-Status: **two paid campaigns spent; the product repair WORKS on the unit shard and the pilot still
-did not publish.** The second campaign's unit answer was ACCEPTED (17 fact citations verified against
-the frozen bytes); its synthesis answer was REFUSED on a different, model-side defect.
-Criterion: `node scripts/analysis/domain-history-compact-pilot.mjs --check` → **exit 1**
-(`26 pass / 3 fail / 16 not-evaluated`).
+Status: **the third paid campaign PUBLISHED all three declared workspaces** under the repaired
+contract (prompt `…/v7`, codec `…/compact/v3`), with an independent per-item semantic review on disk.
+Criterion: `node scripts/analysis/domain-history-compact-pilot.mjs --check` → **exit 0**
+(`45 pass / 0 fail / 0 not-evaluated`).
 Producer: `node scripts/analysis/domain-history-compact-pilot-produce.mjs --launch`.
 Witness: `bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs` (16/16).
 Task: `tasks/gap-domain-history-compact-answer-pilot.md` (GOAL-932 / AC-1108).
 Machine-readable half: `docs/evidence/domain-history-compact-pilot.json`.
 
-> ⛔ **This is a SMALL diagnostic pilot. It is not the full Q8 corpus, not Q9 release acceptance,
-> and it does not admit the full Q8 stage** — the pilot did not pass.
+> ⛔ **This is a SMALL diagnostic pilot — it is not the full Q8 corpus and not Q9 release acceptance.**
+> What it admits is the separately queued **FULL Q8 stage**; it does not establish corpus quality or
+> release readiness.
+
+> 📜 **§1 down is the PRESERVED HISTORICAL RECORD of the two failed `v6` campaigns** (Plan 8). Their
+> verdicts, raw bytes, hashes and the adverse independent review are unchanged. A later contract
+> publishing does **not** retroactively pass a refused reply.
 
 ---
+
+## 0. The `v7` relaunch — the pilot PUBLISHED (2026-12-31T06:02–06:05Z)
+
+Authorized by the task's `## Authorized v7 relaunch` block, which named the concrete defect-fix
+relaunch reason (the multi-label theme-basis idiom, prompt `v7` / codec `compact/v3`, landed on
+develop as `afea042c4`). The **same** declared design was executed: one unit + one synthesis per
+workspace, shipping budget **60k / 8k never widened**, **`retries: 0`**, no profile/provider/model
+change, `plantuml-js` tried first and the other two admitted only after it published.
+
+| workspace | run | calls | actual tokens | published report | items (task/theme/relation/dev/open) | evidence refs re-served |
+|---|---|---|---|---|---|---|
+| `wesep-js` | `rep-20261231T060342Z-8c9eaa` | 2 | 103 005 | `domain-report:acde290dcb82673a` | 4 / 2 / 19 / 4 / 14 | 74 |
+| `plantuml-js` | `rep-20261231T060215Z-c47597` | 2 | 77 203 | `domain-report:3b5a1a62efb052ed` | 4 / 2 / 15 / 4 / 6 | 55 |
+| `quay` | `rep-20261231T060503Z-e29996` | 2 | 98 856 | `domain-report:d165e0032be3d7f3` | 2 / 1 / 11 / 2 / 63 | 120 |
+
+**6 model calls / 279 064 actual tokens total.** Every campaign was preflighted in the same act
+(zero model calls, `launchAuthorized:true`, `prompt v7` + `compact/v3` identity identical to the
+document) and **derived exactly 2 shards** — the declared one-unit-plus-synthesis shape, not an
+expanded scope. Each run published 11 public command transcripts (`status` `succeeded`,
+`validate` `evaluated:true`), replayed both raw replies under a catalog **rebuilt from the frozen
+snapshot** (zero new calls), and left the source task/goal stores byte-identical (empty write set;
+the other kind's `latest.json` unchanged).
+
+**Independent semantic review** — `independent-reviewer:agent-rv7k2q9x`, a reviewer that is neither
+the generating worker nor the producing model: **15 samples, 5 per campaign, covering all five report
+collections in each. All 15 `supported`; none adverse, none unresolved.** It did not take the
+report's word for anything: it re-opened the real `tasks/*.md`, re-computed `sha256` over
+`snapshot.body[start:end]` for each cited span, and matched **223/223 task-sourced spans
+byte-for-byte** (98 wesep / 53 plantuml / 72 quay) plus each `bodyHash` against the whole frozen body.
+
+**Three caveats the reviewer recorded inside `supported` rationales** (none is a false claim against
+the item's own evidence, all are stated here so the reading is not overclaimed):
+
+1. `wesep-js` `theme:734b6fe71def452d` — the theme's "each maps to one active GOAL" is the
+   proposal-time reading asserted **inside the member bodies**; the frozen goal store now reads
+   GOAL-002/004/005 `achieved`, GOAL-003 `needs-human`. The item's own evidence supports it; the goal
+   store does not.
+2. `plantuml-js` `gap-build-clean-dist-…` is `finding`-shaped with no `## Proposal`; the report
+   normalizes it into the `proposal` slot **but prints `heading: "Finding"`** — transparent, not
+   fabricated.
+3. **Scope noise, not inaccuracy:** `quay`'s `openItems` carries ~55 goal-AC status items outside the
+   selected roots (each individually verified true), and `wesep-js` carries several.
+
+**Reproduce:** see §8. **Limits:** three workspaces, one unit plus one synthesis each, six calls.
+
+---
+
+# HISTORICAL RECORD — the two failed `v6` campaigns (preserved verbatim, Plan 8)
 
 ## 1. What was run
 
@@ -194,7 +246,11 @@ preflights were **re-taken** at zero model cost (`wesep-js` `03:27:50Z`, `quay` 
 under `v6`/`v2`). ⛔ This changed no paid reading: refreshed preflights are plan-only bundles, and the
 `plantuml-js` campaign — the one that spent money — was **not** re-preflighted.
 
-## 6. What this does and does not admit
+## 6. What this does and does not admit — ⚠️ SUPERSEDED by §0
+
+> Written when the pilot had failed. The last bullet ("does not spend again") still binds, and so
+> does every "does not change" bullet; only "**Admits nothing**" was reversed — the published `v7`
+> campaign in §0 now admits the separately queued **FULL Q8 stage** (and nothing beyond it).
 
 * **Admits nothing.** A failed pilot does not admit the separately queued FULL Q8 stage.
 * **Does not change Q8 or Q9.** No task or goal store in the three source projects was changed
@@ -205,7 +261,12 @@ under `v6`/`v2`). ⛔ This changed no paid reading: refreshed preflights are pla
 * **Does not spend again.** A fresh worker rechecks this campaign; `--launch` refuses without a new
   `--relaunch-reason`, and Plan 9 forbids a third campaign on a genuine failure.
 
-## 7. The next experiment this result asks for (NOT performed here)
+## 7. The next experiment this result asks for — ✅ PERFORMED, see §0
+
+> This section is preserved as the historical request. Its four items were carried out by the
+> contract-owner task `gap-domain-history-compact-theme-basis-idiom` (prompt `v7` + codec
+> `compact/v3`), and the relaunch it asks for was executed in §0 — one bounded campaign, same
+> declared slices, `plantuml-js` first.
 
 The remaining blocker is **one prompt clarification**, not a model capability. The independent
 reviewer's exact recommendation (re-derived from the prompt bytes the model actually saw, §4):
@@ -230,6 +291,7 @@ not a whole-corpus run. Until then the pilot's state is **unfinished / needs-hum
 
 ```bash
 # the criterion over the recorded evidence (read-only, no model call, writes nothing)
+# → exit 0, 45 pass / 0 fail / 0 not-evaluated on the §0 evidence
 node --experimental-strip-types scripts/analysis/domain-history-compact-pilot.mjs --check
 
 # its witness (private in-memory campaigns; no model call, no build, no publish)
@@ -239,6 +301,8 @@ bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs
 node --experimental-strip-types scripts/analysis/domain-history-compact-pilot-produce.mjs --preflight
 
 # the paid act (⛔ refuses to buy another campaign without a NEW --relaunch-reason)
+# §0 was launched ONE slice at a time — plantuml-js first, the other two only after it published:
+#   --launch --only plantuml-js --relaunch-reason "<the v7 theme-basis idiom text>"
 node --experimental-strip-types scripts/analysis/domain-history-compact-pilot-produce.mjs --launch --only plantuml-js
 
 # the evidence document (bundles + reviewer records + the preserved history; launches nothing)

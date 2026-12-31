@@ -706,13 +706,27 @@ test("15 a campaign's preflight must record the spend it authorized (launchAutho
 // ══ 16 a preflight recorded under an OLDER contract is not a preflight of this one ═══════════
 test("16 a preflight of an older contract identity fails its own PREFLIGHT arm", () => {
   // Plan 9 asks for a FRESH zero-model preflight of the CURRENT source. A preflight taken under
-  // prompt v5 / codec compact/v1 while the document binds v6 / v2 satisfies every other check in
-  // the arm (2 shards, shipping budget, retries 0) and still describes a DIFFERENT experiment —
-  // a green reading of the wrong object (硬规则 4c). Measured on the real record: the two
-  // never-launched slices were preflighted under v5 while the document bound v6, and the arm
-  // passed them.
+  // an OLDER contract identity than the document binds satisfies every other check in the arm
+  // (2 shards, shipping budget, retries 0) and still describes a DIFFERENT experiment — a green
+  // reading of the wrong object (硬规则 4c). Measured on the real record: the two never-launched
+  // slices were preflighted under prompt v5 while the document bound a later identity, and the
+  // arm passed them.
+  //
+  // ⛔ BOTH identities are DERIVED from the document, never written as literals. The previous
+  //    form asserted on the literal `…/v6` and went red the hour the contract legitimately moved
+  //    to v7 — it reported a CORRECT refusal as a failure. That is 硬规则 4c turned on the test's
+  //    own reading: a judgement pinned to a moving quantity measures the pin, not the quantity.
   const forged = JSON.parse(JSON.stringify(PRIVATE.evidence));
-  forged.campaigns[1].protocol = { ...forged.campaigns[1].protocol, promptVersion: "quay-domain-history-task-prompt/v5", codecVersion: "quay-domain-history-task-codec/compact/v1" };
+  const boundPrompt = String(forged.implementation.promptVersion);
+  const boundCodec = String(forged.implementation.codecVersion);
+  const stalePrompt = boundPrompt.replace(/v\d+$/, "v5");
+  const staleCodec = boundCodec.replace(/v\d+$/, "v1");
+  // 硬规则 4: a predicate that cannot take the value it forbids is not a measurement. If the
+  // document already bound v5/v1 the forged value would EQUAL the bound one and this test would
+  // assert nothing while staying green.
+  assert.notEqual(stalePrompt, boundPrompt, `the forged prompt identity ${stalePrompt} is the bound one — this test would assert nothing`);
+  assert.notEqual(staleCodec, boundCodec, `the forged codec identity ${staleCodec} is the bound one — this test would assert nothing`);
+  forged.campaigns[1].protocol = { ...forged.campaigns[1].protocol, promptVersion: stalePrompt, codecVersion: staleCodec };
   const file = path.join(makeDir("stale-preflight-identity"), "evidence.json");
   fs.writeFileSync(file, JSON.stringify(forged, null, 2), "utf8");
   const run = check(["--check", "--evidence", file]);
@@ -720,5 +734,5 @@ test("16 a preflight of an older contract identity fails its own PREFLIGHT arm",
   const arm = run.document.results.find((result) => result.arm === "plantuml-js/PREFLIGHT");
   assert.equal(arm.state, "fail", `the stale-identity preflight did not turn its arm red: ${JSON.stringify(arm)}`);
   assert.equal(arm.code, "PREFLIGHT-INVALID");
-  assert.ok(/quay-domain-history-task-prompt\/v5/.test(arm.detail) && /quay-domain-history-task-prompt\/v6/.test(arm.detail), `the refusal did not name both identities: ${arm.detail}`);
+  assert.ok(arm.detail.includes(stalePrompt) && arm.detail.includes(boundPrompt), `the refusal did not name both identities (${stalePrompt} vs ${boundPrompt}): ${arm.detail}`);
 });
