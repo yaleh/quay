@@ -51,6 +51,7 @@ Extract the zero-intra-dir-import leaf graph-store.ts (2109 LOC, imported by all
   - 它对 base/derive/top 的否定**有效且已被本任务复核**：那条切法把 1 个被点名的包换成 3 个被点名的包，我不重复它；
   - 它对「≤2 文件打包」的判断当时是**未测量的推断**（原文是 6–8 目录打包的设想）。本任务把它**测了**：按职责切之后**每一个桶都 ≤45 实体**（表见 §1）。这个测量也把代价摊开：它确实只改变了「哪些文件被同一个目录标签统计」，没有改变耦合 —— 这一点记在 §3。
   - 它提出的真正反对意见（**实体下限在本仓库没有判别力**：同一 scope 内多包 ≥50）本任务**没有解决**，也不由本任务解决 —— 那属于 instrument/阈值，见 §3。
+- **搬迁的真实代价是可测的，而且不小**（本任务实测，见 §2）：除 42 个「import specifier」文件外，还有 **75 个把模块路径当字符串数据**用的文件必须同步 —— PEC 检查器的文件钉、`docs/references/pec-*.md` 里被检查器逐字比对的 facts block、以及测试里的 `path.join(REPO_ROOT, ...)` 常量。这些**不经 import 解析**，所以会静默过期：第一轮 scoped gate 因此红了 8 个测试。这与仓库里已有的 `gap-pec-checkers-pin-pre-move-import-specifiers` / `gap-pec008-checker-pins-moved-projection-specifiers` / `gap-pec-import-boundary-arm-layout-literal` 是同一类，本任务没有新造机制去接住它。
 
 ### 1. 实测读数（同一显式 scope `2e28fa6d`，本 worktree 的 `packages/quay/src` 全量重分析）
 
@@ -80,7 +81,8 @@ size-only 调用（`archguard_detect_god_packages({scope:"2e28fa6d", minFanIn:0,
 - **AC1（size-only 不再列这两个包）**：`archguard_detect_god_packages({scope:"2e28fa6d",minFanIn:0,minFanOut:0})` 的输出里没有 `semantic` 与 `semantic/graph` 这两个 packageName（前置：`archguard_analyze({sources:["packages/quay/src"]})` 重分析，`staleness.status=fresh`）。
 - **AC2（目录环守卫仍绿）**：`node --experimental-strip-types --test packages/quay/test/directory-cycle.test.mjs` → **13/13 pass**（含 arm 1 真实树、arm 3 零边即仪器故障、arm 5 白名单等于实测）。
 - **附带不减弱的守卫**：`node --test packages/quay/test/semantic-graph-layering.test.mjs` → **8/8 pass**。该守卫的层表按新路径 re-key，**但层归属一格未改**（同一批 11 个模块、同一 base/derive/top 归属）；五个 fixture 臂同步改到新路径，臂的语义（L2 反向边必红、L3 同层环必红、未归类必点名、零边即未评估）逐一保持。
-- **解析面**：全仓库 5251 条相对 specifier，**unresolved = 0**（按 `extractImports` + `.js→.ts` 映射逐条核）。
+- **解析面**：全仓库 5251 条相对 specifier，**unresolved = 0**。
+- **PEC 面**（搬迁的第二类代价）：75 个把路径当字符串数据的文件重新钉到新路径后，`plugin/test/pec-*.test.mjs`（6 套）+ `task-semantic-routine` + `first-json-object-mirror` + `model-batch-transport-optin`/`-direct-transport` + `semantic-warmup-batching` 全绿。
 
 - L_G archguard: cycles=0 (evaluated=true, maxScc=1, 包粒度, scope 2e28fa6d)
 - L_G archguard: directory-cycle-guard pass=13/13, semantic-graph-layering pass=8/8
@@ -90,22 +92,25 @@ size-only 调用（`archguard_detect_god_packages({scope:"2e28fa6d", minFanIn:0,
 1. **`semantic/graph/store` 45 距下限只剩 5 个实体**。再加 5 个导出符号就会重新被点名。真正的解法是拆 `graph-store.ts` 这个 2109 行的文件本身（本任务未做 —— 本任务不改任何实现）。
 2. **实体下限在本仓库没有判别力这条没有被解决**：处置后同一 scope 仍有 13 个包 ≥50（`cli` `(root)` `core` `kernel` `semantic/domain-history` `report` `serve` `serve/io` `serve/view` `report/run-store` `gate` `domain` `observation`）。它们全部在本任务的 Touches 之外，⛔ 不属本任务范围。
 3. **本任务没有改变 probe 的立案逻辑**：probe 下一轮重新采样时，只要仪器还判这两个包超限就会再次立案。防复发的唯一办法是让它们真的不在集合里 —— 那正是 §1 做的事。
-4. **立案 id 与派发 id 差一个字符（本任务实测撞到，未修）**：`plugin/scripts/routine-file-gate.ts:875` 把 finding slug `slice(0,48)`，落盘 id 是 `...-did-not-dispers`（82 字符）；而本任务的派发/`--for-task` 用的是 concept_key 的完整 slug `...-did-not-disperse`（83 字符）。后果可测：`scripts/test.sh --for-task <83字符id>` 在 `select-tests-for-touches` 处 `task file not found` 并 exit 2；对同一 id 调 `task_write` 会**新建**第二个任务文件（本任务实测，已用 `task_delete` 复原）。⚠️ 这是**另一条缺陷**，本任务只在原地记录，⛔ 未越界修 `routine-file-gate.ts`。
+4. **搬迁成本是「路径被当数据钉住」这件事本身**：75 个文件同步是因为 PEC 机制把模块路径写成了字符串；下次任何搬迁都会重演（已有三条同类任务为证）。本任务只付了这次的成本，⛔ 没有改变这个机制。
+5. **立案 id 与派发 id 差一个字符（本任务实测撞到，未修）**：`plugin/scripts/routine-file-gate.ts:875` 把 finding slug `slice(0,48)`，落盘 id 是 `...-did-not-dispers`（82 字符）；而本任务的派发/`--for-task` 用的是 concept_key 的完整 slug `...-did-not-disperse`（83 字符）。后果可测：`scripts/test.sh --for-task <83字符id>` 在 `select-tests-for-touches` 处 `task file not found` 并 exit 2；对同一 id 调 `task_write` 会**新建**第二个任务文件（本任务实测，已用 `task_delete` 复原）。⚠️ 这是**另一条缺陷**，本任务只在原地记录，⛔ 未越界修 `routine-file-gate.ts`。
 
 ## AC
 - [x] `.quay/routine-findings.jsonl` 中 finding `god-package-semantic-graph-split-did-not-disperse`（routine `architecture-analysis`，runId `architecture-analysis-1798728835918`）所描述的问题被复核并处置 —— 复核读数见 §1，处置见 §0/§1（13 个文件按职责重新分目录）
-- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案 —— 取「修掉」臂，判据命令见 §2；另有 §3 四条残留（含 `routine-file-gate.ts:875` 的 48 字符截断，给出可复现命令与退出码）
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案 —— 取「修掉」臂，判据命令见 §2；另有 §3 五条残留（含 `routine-file-gate.ts:875` 的 48 字符截断与 PEC 路径钉的搬迁成本，各给可复现读数）
 
 ## DoD
-- [x] 上面的判据实跑通过 —— §2 各条在本 worktree 实跑：size-only 集合 15→13（两包移出、无新增）、directory-cycle 13/13、layering 8/8、specifier unresolved=0
+- [x] 上面的判据实跑通过 —— §2 各条在本 worktree 实跑：size-only 集合 15→13（两包移出、无新增）、directory-cycle 13/13、layering 8/8、specifier unresolved=0、PEC 面 8 个先红后绿的测试全绿
 - [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑 —— 本任务的修复由 worker 派发链在本 worktree 执行；`.quay/routine-findings.jsonl` 与 probe 均未被本任务写入
 
 ## Touches
 - `packages/quay/src/semantic/**`
-- `packages/quay/test/semantic-graph-layering.test.mjs`
+- `packages/quay/test/*.mjs`
 - `packages/quay/src/cli/report.ts`
 - `packages/quay/src/cli/semantic-warmup.ts`
 - `packages/quay/src/core/semantic-warmup-carriers.ts`
+- `packages/quay/src/kernel/argv-flags.ts`
+- `packages/quay/src/kernel/write-json-atomic.ts`
 - `packages/quay/src/mcp-handlers.ts`
 - `packages/quay/src/report/report-map-reduce.ts`
 - `packages/quay/src/report/report-namespace.ts`
@@ -115,26 +120,12 @@ size-only 调用（`archguard_detect_god_packages({scope:"2e28fa6d", minFanIn:0,
 - `packages/quay/src/serve/report-ui.ts`
 - `packages/quay/src/workspace-read.ts`
 - `plugin/scripts/coldstart-warmup-carrier.ts`
+- `plugin/scripts/crystallization-half-life.ts`
+- `plugin/scripts/report-model-host.ts`
+- `plugin/scripts/report-refresh-routine.ts`
 - `plugin/scripts/task-semantic-routine.ts`
-- `plugin/test/first-json-object-mirror.test.mjs`
-- `plugin/test/pec-agent-context.test.mjs`
-- `plugin/test/pec-claim-residual.test.mjs`
-- `plugin/test/pec-cockpit-handoff.test.mjs`
-- `plugin/test/pec-decision-proposal.test.mjs`
-- `plugin/test/pec-graph-projection.test.mjs`
-- `plugin/test/pec-graph-store.test.mjs`
-- `plugin/test/pec-history-query.test.mjs`
-- `plugin/test/pec-status-assessment.test.mjs`
-- `plugin/test/pec-theme-identity.test.mjs`
-- `plugin/test/quay-semantic-section-contract.test.mjs`
-- `plugin/test/quay-semantic-store-replay.test.mjs`
-- `plugin/test/semantic-extraction-prompt-granularity.test.mjs`
-- `scripts/analysis/direct-warmup-bench.mjs`
-- `scripts/analysis/goal929-quality-judge.mjs`
-- `scripts/analysis/pec-003-005-graph-history.mjs`
-- `scripts/analysis/pec-006-007-residual-decision.mjs`
-- `scripts/analysis/pec-008-009-projection-scale.mjs`
-- `scripts/analysis/pec-009-scale-bench.mjs`
-- `scripts/analysis/pec-010-handoff.mjs`
-- `scripts/analysis/pec-011-012-agent-decision.mjs`
+- `plugin/scripts/wiring-coverage-check.ts`
+- `plugin/test/*.test.mjs`
+- `scripts/analysis/*.mjs`
+- `docs/references/pec-*.md`
 - `tasks/gap-routine-architecture-analysis-god-package-semantic-graph-split-did-not-dispers.md`
