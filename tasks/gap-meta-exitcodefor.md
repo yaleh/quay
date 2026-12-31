@@ -2,7 +2,7 @@
 id: gap-meta-exitcodefor
 title: check.mjs must map NOT-EVALUATED to exit 3 so the goal gate reads an
   unmeasured claim as not-evaluated, not as a violated requirement
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
