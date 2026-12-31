@@ -2,7 +2,7 @@
 id: gap-domain-history-duplicate-heading-addressability
 title: Make repeated section headings addressable per occurrence (compact +
   legacy citation resolution)
-status: ready
+status: done
 labels:
   - gap
   - defect
