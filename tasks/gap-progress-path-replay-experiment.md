@@ -1,0 +1,37 @@
+---
+id: gap-progress-path-replay-experiment
+title: R5 历史决策对照实验：冻结四臂回放与完整失败记录
+status: todo
+labels:
+  - gap
+parent: null
+children: []
+extra:
+  schema: execution
+depends_on:
+  - gap-progress-path-temporal-corpus
+  - gap-progress-path-independent-reference
+  - gap-progress-path-policy-adapters
+  - gap-progress-path-isolated-harness
+goal_ac: AC-1118
+---
+## Proposal
+在冻结的开发语料上对 B0、B1、P0、P1 四策略执行历史决策对照，保存输出、耗时、错误、弃答、授权和资源记录，并由独立参考评分。此任务当前没有付费模型调用授权；范围限于现有历史公开记录、离线零模型执行或可执行预检方案。若实验必须调用真实模型，停在 not-evaluated 并等待另行明确授权，不得伪造完成或查询新封存留出集。
+
+## Plan
+新增 run-replay.mjs，消费 R1 冻结开发语料、R2 隔离参考及 R3/R4 四臂 runner。运行前验证模型授权、冻结预算、数据组和参考隔离；授权不充分时写入具名 preflight/stop 记录并结束为 not-evaluated。获准执行时记录每臂完整 response、runtime/error/abstain、实际成本和来源绑定，再交独立评价消费者，不让策略输出自评。留出组保持未查询。
+
+## AC
+- [ ] `node experiments/progress-path-repair/check.mjs --claim replay` 对真实 run records、四臂输出/错误/弃答及独立 judge 输出进行绑定校验；缺失真实运行或独立判断时非零退出。
+- [ ] `node --test plugin/test/progress-path-replay.test.mjs` 验证无独立付费模型授权时 preflight 阻止付费调用，产生明确 not-evaluated 原因且不查询 sealed holdout。
+- [ ] `node --test plugin/test/progress-path-replay.test.mjs` 验证获准历史/离线记录逐臂保留输出、耗时、错误、弃答、实际成本与输入摘要，不以运行计划替代运行结果。
+- [ ] `node --test plugin/test/progress-path-replay.test.mjs` 验证策略候选不可读独立 reference，独立 judge 输入与原始运行记录可追溯关联。
+
+## DoD
+已授权的四臂开发集回放和独立评分结果实际留存，或在未获模型授权时保留可复核且明确失败于完成判据的 not-evaluated preflight。未授权不是终态完成证据；没有真实回放和独立评价就不得宣称 AC 通过。
+
+## Touches
+- experiments/progress-path-repair/run-replay.mjs
+- experiments/progress-path-repair/replay-records.jsonl
+- plugin/test/progress-path-replay.test.mjs
+- tasks/gap-progress-path-replay-experiment.md

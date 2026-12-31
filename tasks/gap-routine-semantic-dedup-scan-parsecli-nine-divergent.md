@@ -105,6 +105,43 @@ concept_key 若要复发，必须先把这条测试改红。
   - 探针：`node --experimental-strip-types plugin/scripts/import-graph-check.ts --root <worktree>`，PASS
   - L_G / L_S 未测：本任务不改运行时行为与变异体度量，只改「谁来做解析」，对这两轴无读数可言。
 
+**6. 第二轮（2026-12-31 续做）：fan-in 的两处红 —— 根因与修法**
+
+第一轮的 exited-not-landed 不是实现错，而是**两处结构后果**（都由第一轮的改动引出，各自已在同一轮修掉）：
+
+- **① 目录环**（`packages/quay/test/directory-cycle.test.mjs` arm 1 与 arm 5 红）：`graph-projection.ts` 原先
+  `import { parseFlags } from "../../cli/flags.ts"`。这条 `semantic/graph → cli` 边合上了 `packages/quay/src`
+  下 **14 个目录的 SCC**（该测试的 shrink-only 白名单已付清为 `[]` ⇒ 任何 SCC 都算未知）。文件级
+  `import-graph-check` 看不到它（没有任何一对文件成环），只有目录级仪器能红 —— 这正是两把尺子量不同东西。
+- **② 契约面**（`plugin/test/pec-cockpit-handoff.test.mjs` 的 AC 臂）：上一轮把 flag 表写成裸名（`"root"`），
+  而 `scripts/analysis/pec-010-handoff.mjs` 的 `contract-surface` 臂是**按位置**读 `"--root"` / `"--view"`
+  两个字面量是否仍在该文件的代码位置 ⇒ 改成裸名等于把一个对外契约锚点从代码里抹掉。
+
+修法（结构性，不是回滚）：
+
+- `parseFlags` / `CliFlags` / `ParseFlagsOptions` / `BOOLEAN_FLAGS` **整体下沉到零 import 的 kernel 叶**
+  `packages/quay/src/kernel/argv-flags.ts`（`import-graph-check.ts` 第四规则：kernel 下的文件不得 import
+  仓库内其它模块；该文件 import 数为 0）。`cli/flags.ts` 改为 **re-export 同一个函数对象**（与
+  `relativeTimeCli` / `stripHeadings` 同一种 shim 模式）⇒ `bin/quay.ts`、`cli/shared.ts` 与一切既有 importer
+  逐字不变；`semantic/graph/graph-projection.ts` 改为直接从 kernel 叶 import ⇒ `semantic/graph → cli` 边消失。
+  仓库里仍**只有一个** `parseFlags` 定义（⛔ 不是两份）。
+- flag 表恢复成**用户拼写**（`"--root"` …），再用 `flagName()` 去掉 `--` 交给 parser ⇒ 契约面的两个字面量
+  回到代码位置，usage-error 文案也随之恢复成 `--root requires a value` 这一族拼写。
+- 两条棘轮各自补了**负控制半边**：adoption 棘轮除要求 Core 侧从 kernel 叶 import，还 `assert.doesNotMatch`
+  `cli/flags.ts`（那条边正是闭合目录环的边）；`flags.test.mjs` 除要求 re-export 存在，还禁止
+  `export function parseFlags` 回来（第二份定义才是重复）。
+
+复核实跑（本工作树，真跑不是读代码）：
+
+- `--test packages/quay/test/directory-cycle.test.mjs` → tests 13 / pass 13 / fail 0
+- `--test plugin/test/pec-cockpit-handoff.test.mjs` → tests 12 / pass 12 / fail 0
+- `--test plugin/test/gate-script-base-adoption.test.mjs` → tests 41 / pass 41 / fail 0
+- `--test packages/quay/test/flags.test.mjs` → tests 3 / pass 3 / fail 0
+- 四条 usage 通道仍 fail-closed（exit 2）：`--bogus` → `unknown argument "--bogus"`；`stray` →
+  `unknown argument "stray"`；`--json stray` → `--json requires no value`；`--limit`（缺值）→
+  `--limit requires a value`。
+- L_D import-graph-check: valueSccs=0, typeSccs=0, reverseEdges=0, kernelViolations=0, files=873, edges=2915
+
 ## Touches
 - `plugin/scripts/carrier-retention.ts`
 - `plugin/scripts/checker-mutation-check.ts`
@@ -115,6 +152,9 @@ concept_key 若要复发，必须先把这条测试改红。
 - `plugin/scripts/release-model-check.ts`
 - `plugin/scripts/suite-round-memory-projection-check.ts`
 - `packages/quay/src/semantic/graph/graph-projection.ts`
+- `packages/quay/src/kernel/argv-flags.ts`
+- `packages/quay/src/cli/flags.ts`
+- `packages/quay/test/flags.test.mjs`
 - `plugin/test/gate-script-base-adoption.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-parsecli-nine-divergent.md`
 
@@ -125,3 +165,6 @@ concept_key 若要复发，必须先把这条测试改红。
 - 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: NEW directory cycle(s) under packages/quay/src: [[".","cli","fan-in","report","report/run-store","semantic/domain-history","semantic/graph","serve","serve/docs","serve/feat","serve/io","serve/pages","serve/store","serve/view"]] — read: [[".","cli","fan-in","report","report/run-store","semantic/domain-history","semantic/graph","serve","serve/docs","serve/feat","serve/io","serve/pages","serve/store","serve/view"]]; known shrink-only set: [] [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/pec-cockpit-handoff.test.mjs,plugin/test/pec-cockpit-handoff.test.mjs,packages/quay/test/directory-cycle.test.mjs,packages/quay/test/directory-cycle.test.mjs,packages/quay/test/directory-cycle.test.mjs changed=-]
 - run_id：wk-prod-anchor
 - session_id：7c073df5-f73b-45ed-af08-a2465e044e42
+
+**2026-12-31 — 该 blocker 已解除（同上 §6）**：两处红各自的根因与修法见 Evidence §6；解除不是重跑撞运气，
+而是把两条相互拉扯的约束（目录环 vs 契约面字面量）同时满足 —— 解析器下沉 kernel 叶、flag 表恢复带 `--` 的拼写。
