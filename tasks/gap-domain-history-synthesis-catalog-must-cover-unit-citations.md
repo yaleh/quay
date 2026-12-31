@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-synthesis-catalog-must-cover-unit-citations
 title: "domain-history: 合成 catalog 必须覆盖 unit 引用过的事实，并由零成本判据守住"
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
@@ -73,3 +73,9 @@ units[u000-df80677fd887].answer.tasks[1].development.evidence[6]:
 - plugin/test/domain-history-compact-answer.test.mjs
 - plugin/test/fixtures/domain-history-compact-answer.json
 - tasks/gap-domain-history-synthesis-catalog-must-cover-unit-citations.md
+
+## 执行中：manager 直接实现（非人工阻塞）
+
+`needs-human` 在这里是生命周期里唯一的**不可派发**状态，用途是防止 driver 与 manager 并行改同一个 worktree。
+
+理由（原文）：manager 直接实现中（防 driver 并行派发到同一 worktree）；实现完成带读数回来即解除。
