@@ -113,7 +113,7 @@
       "canonical_outcome"
     ],
     "rules": {
-      "truncation": "features[].available_at <= decision_at 且 decision_at = 语料 event_time；晚到的特征必须在入口被丢弃（并计入 dropped_features 读数），⛔ 不是「带进输入再提醒模型别看」。",
+      "truncation": "features[].available_at <= decision_at 且 decision_at = 语料 event_time；晚到的特征必须在入口被丢弃，⛔ 不是「带进输入再提醒模型别看」。候选请求只带 dropped_feature_count（计数）；被截断特征的【名字】只留在 runner 侧收据（harness.mjs 的 receipt.truncation.dropped_features）—— 名字本身也是关于未来的提示，因此不进候选可见面（R4）。",
       "noOutcomeSide": "input 里不得出现 outcome_class / outcome_observed_at / answer_fingerprint / revealed_answers_at_event / audit —— 这些是结果侧或审计侧字段，进候选输入就是把答案发给候选。",
       "authorization": "authorization 只带 level 与当时可见的 declared_in；level=unknown 不得被当成许可（沿用协议 authorization.unknownIsNotPermission）。",
       "noReference": "input 是本适配器唯一的候选可见面；R2 的 reference / sealed-reference / access-proof 三个载体都不在其中。"

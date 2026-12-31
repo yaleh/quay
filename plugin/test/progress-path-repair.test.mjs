@@ -131,6 +131,23 @@ function makeRecords() {
     started_at: at,
     ended_at: later,
     sources: [b],
+    // R4（schemaVersion 4）的 run-receipt 分支：一次【已执行】的运行必须带与本次运行绑定的收据。
+    // 合成载体同样要给齐，否则「仪器绿可达」这个读数只覆盖了 v3 的半个 claim。
+    receipt: {
+      runner_protocol: "runner-protocol.json",
+      workspace_id: "ws-synthetic",
+      workspace_path: "/tmp/pp-runner-synthetic-ws",
+      disposable: true,
+      workspace_outside_repo: true,
+      driver_started: false,
+      truncation: { decision_at: at, dropped_features: [], features_visible: 1, info_set_sha256: infoHash },
+      reference: { isolated: true, scanned_keys: 26, hits: 0 },
+      side_effects: { performed: [], denied: [], refused_before_effect: true },
+      meter: { model_calls: 2, tool_calls: 1, wall_ms: 1000 },
+      cleanup: { workspace_id: "ws-synthetic", path: "/tmp/pp-runner-synthetic-ws", removed: true, removed_at: later, entries_removed: 0 },
+      authorization: { batch_id: "batch-1", approval_verified: true, approval_basis: "instrument-selftest", model_calls_allowed: true },
+      route: { arm, policy_version: `policy-${arm}-v1`, input_sha256: sha256(Buffer.from(`in-${arm}`)), prompt_sha256: sha256(Buffer.from(`pr-${arm}`)) },
+    },
   }));
 
   const member = (role) => ({
@@ -208,6 +225,11 @@ function writeCarrier(dir, records, { include = ["corpus", "replay", "counterfac
     if (!include.includes(key)) continue;
     const body = records[key].map((r) => JSON.stringify(r)).join("\n");
     fs.writeFileSync(path.join(dir, name), `${body}\n`, "utf8");
+  }
+  // replay claim 在 schemaVersion 4 之后带 run-receipt 分支（AC-1118 的 runner 半边）：收据的
+  // 键词表与边界形状来自 runner-protocol.json，合成载体必须同样带上它，否则「绿形态可达」只覆盖了 v3。
+  if (include.includes("replay")) {
+    fs.copyFileSync(path.join(CARRIER_ROOT, "runner-protocol.json"), path.join(dir, "runner-protocol.json"));
   }
   // corpus claim 在 schemaVersion 2 之后带 reference 分支（AC-1117 的 reference 半边）：
   // 合成语料要配一套【显式合成】的参考 + 封存参考 + 访问证明，否则"绿形态可达"就只覆盖了半个 claim。
