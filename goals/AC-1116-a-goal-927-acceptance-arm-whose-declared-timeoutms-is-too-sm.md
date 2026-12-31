@@ -3,15 +3,9 @@ id: AC-1116
 title: A GOAL-927 acceptance arm whose declared timeoutMs is too small to run
   must be reported as uncalibrated, and a run SIGKILLed at its own bound must
   never count as a verdict
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
-# ⛔ LITERAL BLOCK SCALAR, not a double-quoted folded string. The criterion this replaces was a
-# double-quoted scalar whose `\`-terminated lines made YAML eat the line breaks, gluing `)` onto `if(`
-# (`…that run is not a verdict")if(bad.size){…`) — so the stored text did not even LEX, and four
-# consecutive goal events recorded `verdict:"fail"` at 53–60ms for a criterion that never ran a single
-# statement (硬规则 3b: something that could not be READ was recorded as a JUDGEMENT). A `|` scalar
-# preserves every byte, and `goal show --json`'s `.criterion` is therefore runnable as stored (AC①).
 criterion: |-
   node -e 'const fs=require("fs"),p=require("path");
   const die=(msg,cause)=>{console.error("NOT-EVALUATED: "+msg);console.error("CAUSE="+cause);process.exit(3)};
@@ -58,12 +52,6 @@ criterion: |-
   if(bad.length>0){console.error("UNMET: "+bad.length+" GOAL-927 arm(s) uncalibrated or killed at a bound they still declare: "+bad.join(" | "));process.exit(1)}
   console.log(JSON.stringify({scope:"GOAL-927",declared:declared.length,withdrawn}));
   '
-# THE CRITERION'S OWN BOUND (AC①). This criterion spawns a node child, so it is exactly the class
-# AC-1064 refuses to admit without a declaration — and the record it was replacing had none, i.e. the
-# arm judging bounds was itself unbounded. 60000 is 3 orders of magnitude above the measured cost
-# (see the task's Evidence: `time`, and the goal event's `durationMs`), so the declaration cannot be
-# the thing that ends a run; that is the point — a bound that is a LABEL is what arm ② reds.
-timeoutMs: 60000
 expect: Every GOAL-927 arm's longest measured run stays at or below 60% of its
   declared timeoutMs and no arm shows a run killed at its own bound; an
   unreadable carrier or zero declared bounds exits 3 instead of passing.
@@ -84,8 +72,14 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-31T08:54:58.099Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
   at: 2026-12-30T20:20:22.751Z
+timeoutMs: 60000
 ---
