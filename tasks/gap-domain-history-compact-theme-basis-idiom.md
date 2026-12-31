@@ -228,8 +228,10 @@ unit prompt's own bytes legitimately move with the version label), and the previ
 
 - `node --experimental-strip-types --test packages/quay/test/domain-history-layering.test.mjs` → 8/8
   pass, including L2 (base ← primitives ← derive ← surface ← task holds on the REAL tree) and L3 (no
-  file-level cycle). The repair adds no import: `task-codec.ts` only gains branches, and the new
-  fixture/test/checker code adds no cross-layer edge.
+  file-level cycle). The same module's exported scanner, run on the real tree, reads
+  `{evaluated:true, violations:0, cycles:0}` — i.e. **cycles=0 violations=0**. The repair adds no
+  import: `task-codec.ts` only gains branches, and the new fixture/test/checker code adds no
+  cross-layer edge.
 - L_G archguard: cycles=0 (`domain-history` scope `0c851681`, 16 packages, every package
   `cycleCount=0`, head `81bfa2d`) — the numeric reading for the ADR-007 dark axis.
 - Identity: `COMPACT_PROMPT_VERSION` `v6 → v7`, `COMPACT_CODEC_VERSION` `compact/v2 → compact/v3`,
