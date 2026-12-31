@@ -405,6 +405,16 @@ test("a stale source hash is RED (bindings are recomputed, not trusted)", (t) =>
   assert.match(res.stdout, /BINDING-HASH-MISMATCH/);
 });
 
+test("a hidden reference label embedded in the corpus is RED (AC-1117 label isolation)", (t) => {
+  const dir = mkTmp(t);
+  const records = makeRecords();
+  records.corpus[0].hidden_label = "adopt";
+  writeCarrier(dir, records);
+  const res = selftest(dir, "corpus");
+  assert.equal(res.status, EXIT.RED, res.stdout + res.stderr);
+  assert.match(res.stdout, /HIDDEN-LABEL-EMBEDDED/);
+});
+
 test("relabelled downstream results as ground truth is RED", (t) => {
   const dir = mkTmp(t);
   const records = makeRecords();

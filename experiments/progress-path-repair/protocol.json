@@ -105,7 +105,17 @@
   "referenceIsolation": {
     "carrier": "reference.jsonl",
     "rule": "候选策略/回放输入不得读到隐藏参考；评价者与生成者分离（evaluator.id !== generator_id）。",
-    "sealedReference": "封存参考另行隔离，只记录受保护指针与 hash；不把单一人的选择当作唯一 canonical outcome。"
+    "sealedReference": "封存参考另行隔离，只记录受保护指针与 hash；不把单一人的选择当作唯一 canonical outcome。",
+    "forbiddenLabelKeys": [
+      "hidden_label",
+      "hidden_reference",
+      "reference_label",
+      "canonical_outcome",
+      "ground_truth_label",
+      "answer_text",
+      "revealed_answer"
+    ],
+    "forbiddenLabelMeans": "参考答案的【文本/取值】不得出现在任何研究载体的机读记录里（AC-1117「机读摘要不嵌入…隐藏标签」）；只允许受保护指针 + hash（如 corpus 的 answer_fingerprint，它是哈希而非标签）。"
   },
   "negativeControls": [
     {
@@ -210,7 +220,15 @@
         "insufficient_evidence"
       ],
       "requiresIndependentAudit": true,
-      "requiresRawSourceBindings": true
+      "requiresRawSourceBindings": true,
+      "auditSemantics": "每个事件必须带独立审计身份与判定；audit.auditor_id 必须不同于 generator_id，audit.verdict !== pass 的事件【不能】算合格语料（具名 RED），缺失审计字段同样 RED —— 「有审计列」不等于「审计过」。",
+      "eventShape": {
+        "features": "[{name, value, available_at}] —— 当时可见信息；available_at <= event_time，且不得含 outcome 侧取值",
+        "sources": "[{kind, ...}] —— 来源定位（path-sha256 / private-pointer / carrier-record）",
+        "authorization": "{level: declared|none|unknown, declared_in?|treated_unknown_as_permission?}",
+        "missing_items": "[string] —— 事件当时缺失的证据（可为空列表，但必须存在）",
+        "redaction": "{private_body_included: false, pointer?, pointer_sha256?}"
+      }
     },
     "replay": {
       "criterion": "AC-1118",
@@ -268,7 +286,15 @@
       },
       "requiresExecutedPair": true,
       "requiresCleanupReceipts": true,
-      "requiresProductionWritesEmpty": true
+      "requiresProductionWritesEmpty": true,
+      "memberShape": {
+        "role": "action|control",
+        "start_digest": "必须等于 shared_start.state_digest（两组同一起始状态）",
+        "status": "executed|not-evaluable",
+        "consumer_readings": "executed 时必填：[{consumer, reading: <binding>}] —— 真实工件/消费者读数，不是建议",
+        "cleanup_receipt": "executed 时必填：可核绑定（path-sha256）",
+        "not_evaluable_reason": "not-evaluable 时必填"
+      }
     },
     "evaluation": {
       "criterion": "AC-1120",
@@ -299,7 +325,9 @@
       },
       "independentEvaluator": "evaluator.id !== generator_id（并与 replay 记录的 generator_id 对账）",
       "bannedKeyPatterns": ["composite", "weighted_total", "overall_score", "aggregate_score"],
-      "requiresMeasuredCost": true
+      "requiresMeasuredCost": true,
+      "dimensionShape": "每个维度 = {score | state:'not-evaluated' + reason, basis: [<binding>]}；cost 额外要求 model_calls/tool_calls/wait_ms/coordination_ms 为实测数值，且 model_calls/tool_calls 必须与 replay 记录的 usage 相等（重算，不是自报）。",
+      "dissentSemantics": "dissent 与 not_evaluated 必须是列表（可为空），分歧与未评估都保留，⛔ 不用聚合分或阈值把它们抹平。"
     },
     "conclusion": {
       "criterion": "AC-1121",
@@ -320,7 +348,18 @@
         "recommendation": ["adopt", "shadow", "do-not-build", "need-more-study"]
       },
       "requiresPrerequisitesPass": true,
-      "requiresCitationsResolve": true
+      "requiresCitationsResolve": true,
+      "citationIds": {
+        "corpus": "event_id",
+        "replay": "run_id",
+        "counterfactual": "pair_id",
+        "evaluation": "evaluation_id"
+      },
+      "conclusionShape": {
+        "location": "conclusion.md 里一个 ```json 围栏块（checker 只读它，其余散文供人读）",
+        "prohibited": "{creates_goal_s:false, changes_other_goals:false, production_control_changes:[]} —— 三项都必须显式声明为「未发生」",
+        "indistinguishable": "verdict=indistinguishable 时必须给 indistinguishable_basis（真实实验证据），⛔ 不能当作「没跑成」的出口"
+      }
     }
   },
   "states": {

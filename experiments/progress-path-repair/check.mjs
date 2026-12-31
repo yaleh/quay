@@ -321,6 +321,9 @@ function guardRecords(records, def, opts, protocol) {
   const reasons = [];
   let syntheticSeen = false;
   const forbidden = protocol?.informationBoundary?.redaction?.forbiddenKeys || [];
+  // AC-1117 的「隐藏标签不得进入机读摘要」：reference 的标签只允许以受保护指针/hash 存在，
+  // 一旦以标签键出现在载体里，候选就能读到本该隐藏的答案 ⇒ RED。
+  const labelKeys = protocol?.referenceIsolation?.forbiddenLabelKeys || [];
   for (const [i, rec] of records.entries()) {
     const tag = `record[${i}]`;
     if (!isObj(rec)) {
@@ -356,6 +359,13 @@ function guardRecords(records, def, opts, protocol) {
       reasons.push({
         code: "PRIVATE-BODY-EMBEDDED",
         detail: `${tag} embeds private session body at ${forbiddenHits.join(", ")} — 只允许脱敏摘要 + 受保护指针`,
+      });
+    }
+    const labelHits = findForbiddenKeys(rec, labelKeys);
+    if (labelHits.length) {
+      reasons.push({
+        code: "HIDDEN-LABEL-EMBEDDED",
+        detail: `${tag} carries a hidden reference label at ${labelHits.join(", ")} — 参考标签必须隔离，只能是受保护指针 + hash`,
       });
     }
   }
