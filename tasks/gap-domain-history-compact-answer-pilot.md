@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-compact-answer-pilot
 title: Bounded real-model pilot for compact domain answers before full Q8
-status: ready
+status: needs-human
 labels:
   - gap
   - domain-history
@@ -98,3 +98,20 @@ full Q8 and not Q9; the failed pilot does NOT admit the subsequent paid stage.
   and its witness live in `scripts/analysis/` and `plugin/test/`, so the domain layer graph is
   unchanged by construction and MEASURED, not assumed).
 - L_S goal-closure is NOT claimed: a failed diagnostic pilot is neither Q8 nor goal closure.
+
+## Blocker
+
+**2026-12-31T00:13:17.581Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 1/6，剩余未勾 5）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：ea0e7c41-3340-43bf-aa69-4051e24cc30c
+
+## Needs-Human
+
+**执行 2026-12-31T00:26:00Z — 停派终止（付费 pilot 实测失败；续做需人先裁定契约修复，⛔ 不是再派一个 worker）**
+
+- 阻碍原因：AC1/AC2 是**实测未满足**，⛔ 不是漏勾——本轮逐字复跑 `node scripts/analysis/domain-history-compact-pilot.mjs --check` 仍 **exit 1**（26 pass / 3 fail / 16 not-evaluated，`REQUIRED-ARMS 0/3 published`）。而本任务的 `## Touches` 与 DoD 同时禁止在本任务内改 prompt/codec/catalog/profile/model，也禁止一次失败后再花第二次钱（preflight `retries=0`；`domain-history-compact-pilot-produce.mjs --launch` 无 `--relaunch-reason` 即拒启动）。⇒ 缺的是一个**人的裁定**：`docs/evidence/domain-history-compact-pilot.md` §6 四选一——①让 `f…` 在 evidence 槽合法 / ②不再打印 `f…` / ③wrong-kind 用独立拒绝码 / ④离线加 fact-bearing fixture；裁完由契约 owner 改契约，再用 `--relaunch-reason` 重跑同一 pilot，才可能勾上 AC1/AC2。
+- 失败步/判词：上面 Blocker 的「续做只需验证并勾选 AC」是 AC 预检（`acShortCircuitVerdict`）的**通用措辞**，在本题属误判——缺口是真实证据缺口，不是「忘了打勾」。本轮（2026-12-31T00:17Z）复核的读数：分支 2 提交、与 develop 无分叉（`rev-list --count develop..HEAD`=2 / `HEAD..develop`=0）；AC3 的 `bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs` = **14/14 pass**（先在 worktree 重建 dist：`PREBUILT_DIST_STALE` 是 worktree 复制件的 mtime 现象，⛔ 不是本任务缺陷，也不是「测试红」）；`bash scripts/test.sh --for-task gap-domain-history-compact-answer-pilot --allow-thin` = **exit 0**；`anti-drift-touches-check` OK（5 个实际文件全在声明 Touches 内）；`registry-bare-filename-scan` PASS。⛔ 本轮**没有**发起任何模型调用（campaign 状态原样保留，可零成本复查/重放）。
+- run_id：wk-prod-anchor
+- 上一轮 session_id：ea0e7c41-3340-43bf-aa69-4051e24cc30c
