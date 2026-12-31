@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-compact-protocol-unreachable-on-run-path
 title: "domain-history: compact 契约已造好但运行路径无法选中它"
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -116,14 +116,6 @@ producer.runArgv        = [... "--model" "v4.1flash" "--answer-protocol" "compac
 - scripts/analysis/domain-history-real-evaluation-produce.mjs
 - plugin/test/domain-history-answer-protocol-on-run-path.test.mjs
 - tasks/gap-domain-history-compact-protocol-unreachable-on-run-path.md
-
-## Blocker
-
-**2026-12-31T13:35:48.170Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: semantic/domain-history layering violated in the real tree: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/domain-history-layering.test.mjs,packages/quay/test/domain-history-layering.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：d6858786-f91a-41c6-8bb8-aa71a78cbf2f
 
 ## 执行中：manager 直接修分层违规（非人工阻塞）
 
