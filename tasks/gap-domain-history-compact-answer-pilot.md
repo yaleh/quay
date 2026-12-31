@@ -16,6 +16,7 @@ extra:
 depends_on:
   - gap-domain-history-compact-answer-contract
   - gap-domain-history-compact-fact-citations
+  - gap-domain-history-compact-theme-basis-idiom
 goal_ac: AC-1108
 ---
 ## Proposal
@@ -174,6 +175,67 @@ tokens，unit 通过 / synthesis 被拒）是**已发生**的事实；本轮只�
 - 失败步/判词：`--check` exit 1 / `REQUIRED-ARMS 0/3 published` / `answer-theme-basis-mismatch: synthesis.themes[1].basis`（拒绝经独立复算为正确，属 model-error，prompt 缺口为**潜在**而非近因）。
 - run_id：wk-prod-anchor
 - session_id：ea0e7c41-3340-43bf-aa69-4051e24cc30c（上一次）；本轮 worker：ad9ab6
+- 复现（全部零模型）：`node scripts/analysis/domain-history-compact-pilot.mjs --check` ·
+  `bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs` ·
+  `node scripts/analysis/domain-history-compact-pilot-produce.mjs --assemble --out /tmp/x.json`
+
+## Round record — 2026-12-31T04:05Z: AC 逐条复验 + 第二次付费拒收的**受控对照**（⛔ 零模型调用；本任务已由实现依赖机械挡住）
+
+本轮**没有**发起任何模型调用；campaign 状态原样保留（`--check` 可无限次零成本重跑）。
+
+| AC | 本轮实测读数 | 判定 |
+|---|---|---|
+| AC1 | `node scripts/analysis/domain-history-compact-pilot.mjs --check` → **exit 1**，`26 pass / 3 fail / 16 not-evaluated`，`REQUIRED-ARMS 0/3 published`；三个 workspace 的 PREFLIGHT（`v6` / `compact/v2` 身份恒等）全 PASS，`wesep-js`/`quay` 仍是「只 preflight、从未启动」 | ⛔ 未满足（真实证据缺口，非漏勾） |
+| AC2 | 同上：`plantuml-js/COMMANDS` FAIL（`report status`=`failed`、`validate` `evaluated:false`）；`plantuml-js/SEMANTIC-REVIEW` FAIL（独立评审复算：拒收**正确** ⇒ 拒收即必需失败） | ⛔ 未满足 |
+| AC3 | `bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs` → **16/16 pass, 0 fail**（含 #15 `launchAuthorized`、#16 旧身份 preflight） | ✅ 已满足（早前已勾，本轮再验） |
+
+### 本轮的新读数：拒收的成因由「模型错误」收窄为「契约无法表达」
+
+上一轮把成因写成「模型把 theme key 当 basis」，并列的是一个**内存干预**对照（改字段后能解码）。
+本轮从**同一份付费原始字节**里取到了更强的对照 —— **同一条回复内的两张主题只差标签基数**：
+
+| 主题 | 它自己的 `labels` | 模型写的 `basis` | 结果 |
+|---|---|---|---|
+| `themes[0]` `milestone` | `["milestone"]`（**1** 个） | `{"kind":"label","value":"milestone"}` | ✅ 接受 |
+| `themes[1]` `gap-defect-layout` | `["gap","defect","layout"]`（**3** 个） | `{"kind":"label","value":"gap-defect-layout"}` | ⛔ `answer-theme-basis-mismatch` |
+
+被拒的那个值，**正是该主题自己 `labels` 数组用连字符拼起来的字符串**（`gap`+`defect`+`layout`），
+而该数组是模型**已经填对、且解码器已逐条按 frozen 行校验过**的。⇒ 模型并没有编造一个语料里不存在的
+标签（这修正了上一轮 §2b 的读法），它在**试图说出这个簇的三个标签**，因为契约里 `basis` 是**单数**
+`"<a label>"`、`labels` 是**数组**：多标签簇**没有合法拼法**——填其中任意一个是对簇的缩小陈述，
+填 `{"kind":"none"}` 又否认了 `labels` 刚声明的分组。同一条回复里单标签主题被正确处理，
+**唯一变化的变量是标签基数**，这把 §2c 的「prompt 潜在缺口」上调为这次拒收的**近因**。
+
+词表侧的同源缺口仍在：解码器已把「拼不对的边」与「语料没有的边」分开
+（`answer-edge-syntax-invalid` vs `answer-theme-basis-mismatch`），**label 一支没有对应分离** ——
+一个既不是任何 frozen 标签、也不是该主题标签集的 basis 值，现在只能落进同一个
+`answer-theme-basis-mismatch`（硬规则 3/3b）。
+
+### 本轮把「缺一个实现 owner」变成了**已立案的依赖**
+
+上一轮 Needs-Human 要求人先裁定契约修复，而本任务自己的 `## Touches` 与 DoD 明令**不得在此改
+prompt/codec** —— 于是它只能停在「等人」。本轮把那条裁定落成任务：
+**`gap-domain-history-compact-theme-basis-idiom`**（`todo`，`goal_ac: AC-1104`，
+`depends_on: gap-domain-history-compact-answer-contract`），带可跑 AC/DoD、具体 Touches 与离线见证要求。
+
+⇒ 本任务现在是 **`ready` + 一个未完成的 blocking 依赖**：worker-driver 按
+`computeInFlightTaskDispositions` 把它读作 *不可派*，**无需人来翻状态**；修复一落地，本任务自动回到
+可派，而下一轮唯一合法的续做是带**新的** `--relaunch-reason`（该修复即理由，Plan 9 口径）从
+`plantuml-js` 起重跑同一 campaign。⛔ 仍未勾任何 AC，仍未开第三次 campaign。
+
+写入面：本轮除本任务记录（ABI）外，只改 `docs/evidence/domain-history-compact-pilot.md`（§2 增补
+2d 受控对照；该文件**不被** `--check` 读取 —— `grep` 证明 checker 零引用，判据读数因此未变）。
+`scripts/**` 与 `docs/evidence/domain-history-compact-pilot.json` **零改动**：
+`anti-drift-touches-check` OK（5 个实际文件全在 Touches 内）、`registry-bare-filename-scan` PASS、
+`test.sh --for-task … --allow-thin` **exit 0**。
+
+## Needs-Human
+
+**执行 2026-12-31T04:05Z — 已被实现依赖机械挡住（⛔ 不是漏勾，也不是再派一个 worker 能解决）**
+
+- 阻碍原因：AC1/AC2 要求**三个** workspace 各一次**成功**的付费运行，实测仍 `REQUIRED-ARMS 0/3 published`（`--check` exit 1）。第二次付费 campaign 的 synthesis 被 `answer-theme-basis-mismatch` 拒收；本轮用**同一条回复内的单标签/多标签对照**证明缺的是**契约拼法**（多标签簇无法表达），而本任务无权改契约。该修复已立案为 `gap-domain-history-compact-theme-basis-idiom`（`todo`）并加进本任务 `depends_on` ⇒ 修复落地后本任务自动可派，无需人工翻状态。
+- 失败步/判词：`--check` exit 1 / `REQUIRED-ARMS 0/3 published` / `answer-theme-basis-mismatch: synthesis.themes[1].basis`（独立复算：拒收正确；近因是契约无法表达多标签 basis，而非模型读不懂标签）。
+- run_id：wk-prod-anchor
 - 复现（全部零模型）：`node scripts/analysis/domain-history-compact-pilot.mjs --check` ·
   `bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs` ·
   `node scripts/analysis/domain-history-compact-pilot-produce.mjs --assemble --out /tmp/x.json`
