@@ -2,7 +2,7 @@
 id: AC-1123
 title: GOAL-933 的进度路径计量器必须以本仓库的退出码词汇表达「无法评估」：check.mjs 输出 NOT-EVALUATED 时须 exit
   3，否则四条 AC 会被判成被违反的需求
-status: draft
+status: active
 kind: criterion
 goal: GOAL-933
 criterion: node -e "const cp=require('child_process');const
@@ -27,4 +27,15 @@ origin: "criteria[AC-1118..AC-1121] 本轮 verdict 全为 fail，reason 均为 `
   experiments/progress-path-repair/check.mjs 尚未遵守——其协议任务
   tasks/gap-progress-path-research-protocol.md 明确把「NOT-EVALUATED
   并返回非零」写成了实现要求，缺陷就是这样落地的。"
+activatedAt: 2026-12-31T19:29:59.858Z
+statusLog:
+  - at: 2026-12-31T19:29:59.858Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-31T19:29:59.857Z
 ---

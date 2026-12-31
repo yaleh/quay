@@ -126,7 +126,22 @@ import { verifyFactEntry } from "./fact-evidence.ts";
  *  to do with them. That is the same cost the repair refuses to pay by not raising
  *  `FACT_PRINT_LIMIT`, and the legacy (v4) contract is left on the prefix-only selection for the same
  *  reason: `taskSynthesisPrompt` prints no catalog, so it has no coverage obligation to satisfy. */
-export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v9";
+/** v10 (task gap-domain-history-bounded-view-claims; GOAL-932): the SHARED rule set now states what a
+ *  BOUNDED VIEW is, because the published reports read their own window as the corpus. Two rules, both
+ *  about material the prompt already prints — ⛔ neither relaxes a validator, and ⛔ no judgement moved:
+ *    · a section printed with `excerptTruncated: true` is a PREFIX, so a reply may not report
+ *      「the record does not state X」 on the strength of it (wesep-js `rep-20261231T161814Z-6139cd`
+ *      declared a COMPLETE 1854-char Verification section 「cut at 1855 chars」 and 「missing the AC4
+ *      exit code」 — char 600 lands mid-command and the report took its window for the corpus);
+ *    · a fact family prints `recordCount` beside rows that can be FEWER than it, so a stated count
+ *      comes from `recordCount` and ⛔ never from counting the printed rows (quay-cohort
+ *      `rep-20261231T155436Z-901771` read its 24-row sample as the family total: 「five attempts」 for
+ *      a frozen four-of-five, 「four landed … two failed」 for a frozen three-of-four).
+ *  ⛔ The bound itself is NOT raised (`FACT_PRINT_LIMIT` / `TASK_SECTION_EXCERPT_CHARS` are unchanged):
+ *  the repair is what the reply is TOLD about the window, not the window's size. The version moves
+ *  because the prompt BYTES move for BOTH passes — `COMPACT_RULES` is printed by the UNIT and the
+ *  GLOBAL prompt alike — so a shard cached under v9 must not be served as a reading of v10 (硬规则 3b). */
+export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v10";
 
 /** The answer schemas a v5 reply declares. Distinct from the v4 schema strings on purpose: a reply
  *  that declares v4 in a v5 slot is `answer-contract-mismatch`, not a shape error to be patched.
@@ -198,6 +213,12 @@ const COMPACT_RULES = [
   // a `f…` token the prompt had printed and the decoder refused it as if it were invented).
   "WHICH KIND GOES WHERE: `t…` ONLY in a task slot (`taskRef`, a relation `from`/`to`, a theme member, an edge endpoint). An `evidence` array takes `s…` and `f…` alike — a frozen span and a frozen fact are both admissible evidence. `f…` is ⛔ never an endpoint and `t…` is ⛔ never evidence. A known token used in the wrong slot is refused as a KIND MISMATCH, not as an unknown id.",
   "A fact supports a statement about a task ONLY if its own frozen record names that task (a task row's `goal_ac`, a commit's message link, an event's association). ⛔ A fact printed here for another task does not become evidence about this one.",
+  // ── A BOUNDED VIEW IS NOT THE CORPUS (task gap-domain-history-bounded-view-claims) ────────────
+  // Both rules below are about material this prompt ALREADY marks as bounded — a truncated section
+  // and a capped fact family — and the replies that broke them were green on every validator, because
+  // a negative existential about a window is not a false citation. ⛔ Neither rule relaxes a check.
+  "A section printed with `excerptTruncated: true` is a PREFIX of the frozen section — you are reading its first characters, not the whole of it. ⛔ Never report that the record does not say, never states, omits or leaves out something on the strength of a truncated excerpt: what sits past the window is NOT VISIBLE, and the honest reading of not-visible is `null` (or the item simply not made) — ⛔ never 「the source does not contain it」.",
+  "A fact family prints its own `recordCount` beside the rows this prompt prints for it, and those rows can be FEWER than that count. Any count you state comes from `recordCount`: ⛔ never count the rows printed here, and ⛔ never report the printed slice as the family's size.",
   "Domain structure belongs in the named fields (theme, member, relation, development, openItem). Do NOT encode structure in a `claims` array or in a free-text claim string.",
   "A theme's members keep the ORIGINAL label sets they carry in the frozen rows: a many-label member is not reduced to one label.",
   "Theme similarity alone does NOT merge two subjects: every member must be listed under the theme the reply means, with the labels that put it there.",
