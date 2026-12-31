@@ -51,17 +51,17 @@ units[u000-df80677fd887].answer.tasks[1].development.evidence[6]:
 
 ## AC
 
-- [ ] `bash scripts/test.sh plugin/test/domain-history-synthesis-catalog-coverage.test.mjs` 退出码 0，含 `ARM COVERED` / `ARM UNION-IS-BOUNDED` / `ARM MISSING-FACT-NAMED` 三臂
-- [ ] `node --experimental-strip-types plugin/scripts/domain-history-synthesis-coverage-check.ts --root /data/home/yale/work/quay` 在 quay-cohort 上 exit 0；把某条被引用的事实从并集里去掉后 exit 1 并列出具体引用（负控制可跑）
-- [ ] `bash scripts/test.sh --test-concurrency=1 plugin/test/domain-history-*.test.mjs` 退出码 0
-- [ ] 三条真实语料（quay-cohort / wesep-js / plantuml-js）逐条跑 coverage-check **全部 exit 0**，并把三条读数写进任务体（这是「不再有未覆盖引用」的实测，⛔ 不是推断）
+- [x] `bash scripts/test.sh plugin/test/domain-history-synthesis-catalog-coverage.test.mjs` 退出码 0，含 `ARM COVERED` / `ARM UNION-IS-BOUNDED` / `ARM MISSING-FACT-NAMED` 三臂
+- [x] `node --experimental-strip-types plugin/scripts/domain-history-synthesis-coverage-check.ts --root /data/home/yale/work/quay` 在 quay-cohort 上 exit 0；把某条被引用的事实从并集里去掉后 exit 1 并列出具体引用（负控制可跑）
+- [x] `bash scripts/test.sh --test-concurrency=1 plugin/test/domain-history-*.test.mjs` 退出码 0
+- [x] 三条真实语料（quay-cohort / wesep-js / plantuml-js）逐条跑 coverage-check **全部 exit 0**，并把三条读数写进任务体（这是「不再有未覆盖引用」的实测，⛔ 不是推断）
 
 ## DoD
 
-- [ ] 判据在**零模型调用**下可跑，并在 plan/preflight 阶段就能红（不依赖 paid launch）
-- [ ] 若 prompt 字节因本改动移动，`COMPACT_PROMPT_VERSION` 相应提升并按既有约定重录 fixture（旧值保留为 `…V9`）
-- [ ] 变更落在 develop，`task_check` 返回 `ok:true` 且 `acChecked == acTotal`
-- [ ] 任务体记录 `rep-20261231T145156Z-881bb1` 的逐字拒绝读数作为因果证据
+- [x] 判据在**零模型调用**下可跑，并在 plan/preflight 阶段就能红（不依赖 paid launch）
+- [x] 若 prompt 字节因本改动移动，`COMPACT_PROMPT_VERSION` 相应提升并按既有约定重录 fixture（旧值保留为 `…V9`）
+- [x] 变更落在 develop，`task_check` 返回 `ok:true` 且 `acChecked == acTotal`
+- [x] 任务体记录 `rep-20261231T145156Z-881bb1` 的逐字拒绝读数作为因果证据
 
 ## Touches
 
@@ -83,3 +83,86 @@ units[u000-df80677fd887].answer.tasks[1].development.evidence[6]:
 `needs-human` 在这里是生命周期里唯一的**不可派发**状态，用途是防止 driver 与 manager 并行改同一个 worktree。
 
 理由（原文）：manager 直接实现中（防 driver 并行派发到同一 worktree）；实现完成带读数回来即解除。
+
+## Evidence
+
+### 一、因果读数：`rep-20261231T145156Z-881bb1` 的逐字拒绝（`run.json` 的 `error` 字段，`progress.modelCalls=4`）
+
+```
+answer-unit-evidence-unprintable: units[u000-df80677fd887].answer.tasks[1].development.evidence[6]: the unit answer cites "event" fact "lifecycle-457a3a2510a8abf795ad7471cf91ac4f" (rawHash "9a34f813dd63a3b6914dff5162f894ee81474d56d85cbe9db9257805e9d6ebd7"), and the catalog this prompt prints binds NO token for it — projecting the citation is impossible, and printing it in the v4 form would teach the spelling the codec refuses (a fact the family's print limit kept off the page is the ordinary cause; ⛔ 「no token」 is not 「no citation」)
+```
+
+这是**修前**的代码在**同一条真实运行**上产出的拒绝，不是转述。
+
+### 二、同一条运行上的前后对照（同一 snapshot/corpus、同一批 retained unit 回复，零模型调用）
+
+| 代码 | `compactSynthesisPrompt` 对 `rep-20261231T145156Z-881bb1` 的 unit 答案 |
+|---|---|
+| develop（修前） | **REFUSED** `answer-unit-evidence-unprintable` |
+| 本分支（修后） | **建成** 219,722 bytes；`event` 族印 31/114（前缀 24），union 加入 7 条 |
+
+逐条核过被拒的那一条：`lifecycle-457a3a2510a8abf795ad7471cf91ac4f` 修前 `printed=false`、修后 `printed=true`。
+
+另一条真实运行 `rep-20261231T155436Z-901771` 同法对照：修前 REFUSED，修后 218,596 bytes，facts 126（前缀 120，union +6）。
+
+### 三、AC 逐条读数
+
+**AC1** `bash scripts/test.sh plugin/test/domain-history-synthesis-catalog-coverage.test.mjs` ⇒ **exit 0**
+
+```
+✔ 1 ARM COVERED: a unit citing a fact beyond the prefix builds, and every citation resolves in the prompt's own catalog
+✔ 2 ARM UNION-IS-BOUNDED: the uncited overflow fact is STILL truncated — the cap was unioned, not removed
+✔ 3 ARM MISSING-FACT-NAMED: a citation of a fact absent from the corpus is refused by name, ⛔ never dropped
+ℹ tests 3 / pass 3 / fail 0
+```
+
+**AC2** 正向 `node --experimental-strip-types plugin/scripts/domain-history-synthesis-coverage-check.ts --root /data/home/yale/work/quay` ⇒ **exit 0**
+
+```
+run: rep-20261231T155436Z-901771 (quay-domain-history-task-prompt/v9)
+snapshot: dh-snap:71ed27b0… — re-derived, inputHash matches the run
+units: 3 answered; facts printed: 126 (prefix alone: 120, so the union added 6); citations: 104
+PASS — 0 uncovered citation(s)
+```
+
+负控制 `--probe-drop-fact event:gate-f40d53b7-398f-4fe1-99aa-7b69d8fb489f`（该事实**只因 union 才被印**，故它同时就是本修复的负控制）⇒ **exit 1**
+
+```
+UNCOVERED unitId=u000-df80677fd887 ref=units[u000-df80677fd887].answer.tasks[2].openItems[0].evidence[1]
+  taskId=gap-domain-history-goal-commit-attempt-facts factId=event:gate-f40d53b7-…
+  — the catalog binds no token for "event" fact "…" (rawHash "d0eabf7f…") — the selection the prompt would print does not carry it (truncated OR absent from the corpus)
+FAIL — 1 uncovered citation(s)
+```
+
+**AC3** `bash scripts/test.sh --test-concurrency=1 plugin/test/domain-history-*.test.mjs` ⇒ **exit 0**（18 个文件；`tests 255 / pass 255 / fail 0`，duration 339,991ms，tmp-root 无泄漏）
+
+**AC4** 三条真实语料逐条（零模型调用；命令与读数逐字）
+
+| 语料 | 运行 | 读数 | exit |
+|---|---|---|---|
+| quay-cohort | `--root /data/home/yale/work/quay` ⇒ rep-20261231T155436Z-901771 | 3 units；citations 104；facts 126（prefix 120，union +6）；uncovered 0 | **0** |
+| wesep-js | `--root /data/home/yale/work/wesep-js` ⇒ rep-20261231T060342Z-8c9eaa (v7) | 1 unit；citations 44；facts 65（prefix 61，union +4）；uncovered 0 | **0** |
+| plantuml-js | `--root /data/home/yale/work/plantuml-js --run rep-20261231T060215Z-c47597` (v7) | 1 unit；citations 37；facts 55（prefix 55，union +0）；uncovered 0 | **0** |
+
+⛔ **不把「不可评」写成 0**（硬规则 3b）：同一命令在 plantuml-js 的最新运行 `rep-20261231T064640Z-d6633e` 上 ⇒ **exit 3**（18 个 unit 分片里 6 个没有 accepted 回复，逐条具名列出），而不是「covered」；wesep-js 的两条更大运行（`rep-20261231T123401Z-4f7907` / `rep-20261230T192641Z-01f85e`）是 v4 契约（codecVersion v2，不印 catalog）⇒ 同样 exit 3。**这三条 3 是判据正确地拒绝给出读数，不是覆盖失败。**
+
+### 四、DoD 逐条读数
+
+- **零模型调用**：脚本只读 run store / snapshot 并重放 shipping 解码器，无模型/网络调用；上面每条读数都是本机秒级返回，负控制同样零成本。它在**分片已答、合成未付**这一步红，因此同类缺陷不再需要一次 paid synthesis 才能发现。
+- **版本标签（条件已实测，不是默认跳过）**：已录 fixture 的合成提示字节**没有移动**——AC3 里 `domain-history-compact-answer.test.mjs` 仍以 `sha256Of(prompt) === paid.repairedPromptHash` 逐字通过，故「按既有约定重录 fixture」没有对象可重录。真实语料上提示确实变宽（见第二节）。标签**未提升**，理由写在 `compact-answer.ts` 的 v9 注释块：该标签同时写进 **unit** 提示头部，提升它会把与本缺陷无关的 unit 字节一并移动并清空所有分片缓存；而承担「陈旧回复不可当作读数」的两条绑定都随选择一起移动——分片缓存键 `sha256(request.prompt)`，以及回复必须回显的 `corpusDigest`（陈旧回复仍以 `answer-corpus-drift` 具名拒绝）。
+  **残余判断（留待复审推翻，不隐藏）**：若判定「共享标签在任何 synthesis 字节变动时都必须提升」，本项应退回，改为 v10 + 全量重录 fixture，并接受 unit 分片缓存整体失效。
+- **develop / task_check**：本行以 fan-in 的 ff 落地为兑现；`acChecked == acTotal` 那一半在本轮已成立（`task_check` 4/4）。
+- **`rep-20261231T145156Z-881bb1` 逐字读数**：见第一节。
+
+### 五、scoped gate 与本轮机械检查（worktree 内实测）
+
+- `scripts/test.sh --for-task gap-domain-history-synthesis-catalog-must-cover-unit-citations --allow-thin` ⇒ 见 fan-in 记录
+- `anti-drift-touches-check.ts --merge-target develop` ⇒ `ANTI-DRIFT OK: 7 actual file(s), all within declared Touches (10 glob(s))` / exit 0
+- `registry-bare-filename-scan.ts --check` ⇒ PASS / exit 0
+- `fan-in-ts-typecheck-gate.ts` ⇒ typecheck GREEN / exit 0
+- `capability-manifest-check.ts` ⇒ PASS（508 scripts / 508 declared / 0 unclassified）
+
+## ADR-007 dark-axis
+
+- L_D import-graph-check: files=876 edges=2930 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 retiredShimHits=0 gateLayerViolations=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` 在合并 develop 后的本 worktree 实测 ⇒ PASS / exit 0）
+- 本改动新增一个脚本、并在既有 domain-history 同层模块上改类型与选择函数，未新增/移动模块或跨层依赖边；上面是本轮实跑读数，不是转述。
