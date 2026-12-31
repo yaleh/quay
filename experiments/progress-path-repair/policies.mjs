@@ -58,7 +58,11 @@ export const GENERATOR_ID = "worker:gap-progress-path-policy-adapters";
 export const ADAPTER_VERSION = "policy-adapter-v1";
 
 export const STATE = { PASS: "PASS", RED: "RED", NOT_EVALUATED: "NOT-EVALUATED" };
-export const EXIT = { PASS: 0, RED: 1, NOT_EVALUATED: 2 };
+// 退出码词汇与 check.mjs / goal gate（acceptance-runner `r.code === 3 ? "declared"`）/ harness
+// （checker-cost-lib.sh `RUN_CHECKER_EXIT_NOT_EVALUATED=3`）同一套：NOT-EVALUATED=3，⛔ 不是 2
+// （2 归 usage）。本目录五个模块各持一份副本（check.mjs 的零依赖边界不许它 import 兄弟模块），
+// 由 plugin/test/progress-path-repair.test.mjs 的词汇一致性检查钉住 —— ⛔ 不得各自漂移。
+export const EXIT = { PASS: 0, RED: 1, NOT_EVALUATED: 3 };
 
 /** 解析层拒绝的具名错误。⛔ 不用「返回 null / 返回空对象」表示拒绝——那与「合格」同形（硬规则 3b）。 */
 export class PolicyError extends Error {
