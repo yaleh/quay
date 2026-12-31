@@ -69,27 +69,36 @@ import {
 import {
   REFERENCE_CATALOG_VERSION,
   buildReferenceCatalog,
+  catalogEntryOf,
   catalogIndexOf,
   resolveReference,
   verifySectionEntry,
   type CatalogSectionEntry,
   type ReferenceCatalog,
 } from "./reference-catalog.ts";
+import { verifyFactEntry } from "./fact-evidence.ts";
 
 // ── identity of this producer's bytes ──────────────────────────────────────────────────────
 
-/** The prompt version this contract ships. ⛔ A cache axis: v4 bytes and v5 bytes are different
- *  requests, so a v4 reply can never be served as this run's answer (and vice versa). */
-export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v5";
+/** The prompt version this contract ships. ⛔ A cache axis: v4 bytes and v6 bytes are different
+ *  requests, so a stored reply can never be served as this run's answer (and vice versa). `v6` is the
+ *  fact-citation repair (task gap-domain-history-compact-fact-citations): the ASK moved because the
+ *  rules now say which token KIND belongs in which slot, so the prompt bytes (and their hash) moved
+ *  with them. */
+export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v6";
 
 /** The answer schemas a v5 reply declares. Distinct from the v4 schema strings on purpose: a reply
- *  that declares v4 in a v5 slot is `answer-contract-mismatch`, not a shape error to be patched. */
+ *  that declares v4 in a v5 slot is `answer-contract-mismatch`, not a shape error to be patched.
+ *  ⛔ UNCHANGED by the fact-citation repair: the ANSWER SHAPE did not move (an `evidence` array of
+ *  tokens was always the shape); what moved is the decoder's READING of a `<t|s|f>` token, which is
+ *  the codec axis below. A reply recorded under v5 therefore still names the contract it answered. */
 export const COMPACT_UNIT_ANSWER_SCHEMA = "quay-domain-history-task-unit-answer/compact/v1";
 export const COMPACT_SYNTHESIS_ANSWER_SCHEMA = "quay-domain-history-task-synthesis/compact/v1";
 
 /** The codec's OWN version. Separate from the prompt version because a change to how a reply is
- *  READ is not a change to what is ASKED (Q8's lesson: the two move independently). */
-export const COMPACT_CODEC_VERSION = "quay-domain-history-task-codec/compact/v1";
+ *  READ is not a change to what is ASKED (Q8's lesson: the two move independently). `compact/v2` is
+ *  the repair that reads `f…` citations and separates a known-wrong-kind token from an unbound id. */
+export const COMPACT_CODEC_VERSION = "quay-domain-history-task-codec/compact/v2";
 
 /** The catalog schema a v5 reply echoes. Stated here so a stored reply names the contract it answered. */
 export const COMPACT_CATALOG_SCHEMA_VERSION = REFERENCE_CATALOG_VERSION;
@@ -139,10 +148,14 @@ const COMPACT_RULES = [
   "Answer with ONE JSON object and nothing else (no prose, no code fence).",
   "Cite evidence ONLY by the short `ref` tokens printed in the CATALOG. Copy a token as one unit; ⛔ never write a task id, a heading or a hash in an `evidence` array.",
   "A token has the shape `<t|s|f><tag>-<nn>`: `t…` names a task, `s…` names one frozen section, `f…` names one frozen fact. A token that is not printed in this prompt is refused by name — the runtime never guesses what a mistyped token meant.",
+  // ── WHERE EACH KIND MAY BE USED (stated once, consistently, because the paid pilot's reply cited
+  // a `f…` token the prompt had printed and the decoder refused it as if it were invented).
+  "WHICH KIND GOES WHERE: `t…` ONLY in a task slot (`taskRef`, a relation `from`/`to`, a theme member, an edge endpoint). An `evidence` array takes `s…` and `f…` alike — a frozen span and a frozen fact are both admissible evidence. `f…` is ⛔ never an endpoint and `t…` is ⛔ never evidence. A known token used in the wrong slot is refused as a KIND MISMATCH, not as an unknown id.",
+  "A fact supports a statement about a task ONLY if its own frozen record names that task (a task row's `goal_ac`, a commit's message link, an event's association). ⛔ A fact printed here for another task does not become evidence about this one.",
   "Domain structure belongs in the named fields (theme, member, relation, development, openItem). Do NOT encode structure in a `claims` array or in a free-text claim string.",
   "A theme's members keep the ORIGINAL label sets they carry in the frozen rows: a many-label member is not reduced to one label.",
   "Theme similarity alone does NOT merge two subjects: every member must be listed under the theme the reply means, with the labels that put it there.",
-  "A relation between two units needs at least TWO evidence tokens, one citing each side.",
+  "A relation between two units needs at least TWO evidence tokens, one citing each side. Repetition is not a second side: two tokens that name the SAME object (or one fact that happens to name both tasks) are one citation.",
   "Fields that do not apply are null (never \"\"), and a reading you did not make is null — never 0.",
   "Echo `catalogDigest` and `corpusDigest` VERBATIM from the header: they bind this answer to the exact material and catalog it was produced from.",
 ];
@@ -238,7 +251,7 @@ export function compactUnitPrompt(input: CompactUnitPromptInput): string {
         expectation: "<what the frozen material expects of this task>",
         interpretation: "<what the material shows about it>",
         currentBoundary: "<where the record stops>",
-        evidence: ["s<tag>-<nn>"],
+        evidence: ["s<tag>-<nn>", "f<tag>-<nn>"],
       },
       openItems: [{
         kind: "<the source's own kind, e.g. unfinished-task / needs-human-verification / documentation-gap>",
@@ -246,7 +259,7 @@ export function compactUnitPrompt(input: CompactUnitPromptInput): string {
         reason: "<why it is open, or null>",
         category: "<a grouping label, or null>",
         status: "<the source's own status word, or null>",
-        evidence: ["s<tag>-<nn>"],
+        evidence: ["s<tag>-<nn>", "f<tag>-<nn>"],
       }],
     }],
     relations: [{
@@ -344,7 +357,7 @@ export function compactSynthesisPrompt(input: CompactSynthesisPromptInput): stri
       labels: ["<the cluster's labels; each must appear on at least one member>"],
       members: [{ taskRef: "t<tag>-<nn>", labels: ["<that member's ORIGINAL labels for this theme>"] }],
       basis: { kind: "label | dependency-edge | none", value: "<a label, or one edge written \"t…->t…\" / \"t…→t…\", or null>" },
-      evidence: ["s<tag>-<nn>"],
+      evidence: ["s<tag>-<nn>", "f<tag>-<nn>"],
     }],
     relations: [{
       kind: "<the ORIGINAL kind>",
@@ -433,46 +446,74 @@ function taskIdOfRef(
   const resolved = resolveReference(catalog, ref, { shardId, echoedDigest: null, subject });
   if (isAnalyzerRefusal(resolved)) return resolved;
   if (resolved.value.kind !== "task") {
-    return refuseAnalyzer("answer-unknown-ref", subject, `reference ${JSON.stringify(ref)} binds a ${resolved.value.kind}, but a task token (\`t…\`) is required here`);
+    // ⛔ A KNOWN token of another kind is not 「unknown」: the catalog bound it, the prompt printed
+    // it, and the reply put it in a slot that asks for a task ENDPOINT. Saying `answer-unknown-ref`
+    // here would tell the model its id was invented when the runtime itself printed it.
+    return refuseAnalyzer(
+      "answer-ref-kind-mismatch",
+      subject,
+      `reference ${JSON.stringify(ref)} binds a ${resolved.value.kind} (it is this catalog's own token) but this slot takes a TASK endpoint (\`t…\`)`,
+    );
   }
   return { ok: true, value: resolved.value.taskId };
 }
 
-/** Resolve ONE section token into the v4 reference object the shipping codec verifies. The span and
- *  hash come from the CATALOG, but `verifySectionEntry` re-derives them against the corpus in hand
- *  first — so a mapping modified after the prompt was printed cannot smuggle a citation through. */
+/** The legacy-shaped evidence object ONE token names. `s…` resolves to the v4 section reference the
+ *  shipping codec already verifies; `f…` resolves to the FACT reference it verifies below. ⛔ Both
+ *  paths re-derive against the corpus in hand, so a mapping modified after the prompt was printed
+ *  cannot smuggle a citation through whichever kind it is. */
+type LegacyEvidenceEntry =
+  | { taskId: string; section: string; excerptHash: string }
+  | { source: string; factId: string; rawHash: string };
+
 function legacyRefOfToken(
   catalog: ReferenceCatalog,
   corpus: TaskCorpus,
   ref: unknown,
   subject: string,
   shardId: string,
-): AnalyzerOk<{ taskId: string; section: string; excerptHash: string }> | AnalyzerRefusal {
+): AnalyzerOk<LegacyEvidenceEntry> | AnalyzerRefusal {
   const resolved = resolveReference(catalog, ref, { shardId, echoedDigest: null, subject });
   if (isAnalyzerRefusal(resolved)) return resolved;
-  if (resolved.value.kind !== "section") {
-    return refuseAnalyzer("answer-unknown-ref", subject, `reference ${JSON.stringify(ref)} binds a ${resolved.value.kind}, but an evidence token (\`s…\`) is required here`);
+  if (resolved.value.kind === "section") {
+    const entry = resolved.value as CatalogSectionEntry;
+    const verified = verifySectionEntry(entry, corpus, subject);
+    if (isAnalyzerRefusal(verified)) return verified;
+    return { ok: true, value: { taskId: entry.taskId, section: entry.heading, excerptHash: entry.excerptHash } };
   }
-  const entry = resolved.value as CatalogSectionEntry;
-  const verified = verifySectionEntry(entry, corpus, subject);
-  if (isAnalyzerRefusal(verified)) return verified;
-  return { ok: true, value: { taskId: entry.taskId, section: entry.heading, excerptHash: entry.excerptHash } };
+  if (resolved.value.kind === "fact") {
+    // ── THE DEFECT THIS TASK FIXES was HERE: a bound, printed `f…` token was refused as
+    // `answer-unknown-ref` with 「an evidence token (`s…`) is required here」. The prompt publishes
+    // both kinds as citable; the decoder now resolves both, and the fact's OWN identity
+    // (source + factId + rawHash, re-derived from the frozen bytes) is carried into the shipping
+    // judge rather than being turned into a section or dropped.
+    const entry = resolved.value;
+    const verified = verifyFactEntry(entry, corpus, subject);
+    if (isAnalyzerRefusal(verified)) return verified;
+    return { ok: true, value: { source: entry.source, factId: entry.factId, rawHash: entry.rawHash } };
+  }
+  // A `t…` token in an EVIDENCE slot: known to this catalog, wrong kind for this slot.
+  return refuseAnalyzer(
+    "answer-ref-kind-mismatch",
+    subject,
+    `reference ${JSON.stringify(ref)} binds a task endpoint (it is this catalog's own token) but an evidence slot takes a frozen span or fact (\`s…\` or \`f…\`)`,
+  );
 }
 
 /** Resolve an evidence ARRAY. ⛔ No repair, no de-duplication, no filtering: the v4 judge decides how
- *  many references a slot needs and whether they cite distinct sides — this layer only says WHICH
- *  frozen spans the tokens name. */
+ *  many references a slot needs, whether they cite distinct sides and whether a fact's declared task
+ *  association covers the statement — this layer only says WHICH frozen objects the tokens name. */
 function legacyEvidenceOfTokens(
   catalog: ReferenceCatalog,
   corpus: TaskCorpus,
   value: unknown,
   subject: string,
   shardId: string,
-): AnalyzerOk<Array<{ taskId: string; section: string; excerptHash: string }>> | AnalyzerRefusal {
+): AnalyzerOk<LegacyEvidenceEntry[]> | AnalyzerRefusal {
   if (!Array.isArray(value)) {
-    return refuseAnalyzer("answer-shape-invalid", subject, "evidence must be an array of catalog tokens (e.g. [\"s7f3a12-03\"])");
+    return refuseAnalyzer("answer-shape-invalid", subject, "evidence must be an array of catalog tokens (e.g. [\"s7f3a12-03\"] or [\"f7f3a12-02\"])");
   }
-  const out: Array<{ taskId: string; section: string; excerptHash: string }> = [];
+  const out: LegacyEvidenceEntry[] = [];
   for (const [index, raw] of value.entries()) {
     const resolved = legacyRefOfToken(catalog, corpus, raw, `${subject}[${index}]`, shardId);
     if (isAnalyzerRefusal(resolved)) return resolved;
@@ -511,13 +552,16 @@ function translateRelation(
   for (const side of ["from", "to"] as const) {
     const value = raw[side];
     if (typeof value !== "string") continue;
-    if (value.trim().startsWith("t")) {
+    // A KNOWN token of this catalog is resolved (and refused by KIND if it is a fact or a section).
+    // ⛔ Anything the catalog does NOT bind is left untouched: in the global pass an endpoint may be
+    // a THEME KEY the reply itself minted, and whether that theme exists is the v4 judge's
+    // `answer-unknown-endpoint`. Position decides — a `f…`/`s…` token is a catalog token, never a
+    // theme key, so 「a fact used as an endpoint」 is a kind mismatch rather than an unknown endpoint.
+    if (catalogEntryOf(catalog, value) !== null) {
       const resolved = taskIdOfRef(catalog, value, `${subject}.${side}`, shardId);
       if (isAnalyzerRefusal(resolved)) return resolved;
       out[side] = resolved.value;
     }
-    // A NON-`t` endpoint is left untouched: in the global pass an endpoint may be a THEME KEY the
-    // reply itself minted, and whether that theme exists is the v4 judge's `answer-unknown-endpoint`.
   }
   if ("evidence" in raw) {
     const evidence = legacyEvidenceOfTokens(catalog, corpus, raw.evidence, `${subject}.evidence`, shardId);

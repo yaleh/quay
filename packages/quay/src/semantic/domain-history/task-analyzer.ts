@@ -130,6 +130,7 @@ import {
   type RawRelation,
   type RawTheme,
 } from "./task-codec.ts";
+import { evidenceRefOfFact } from "./fact-evidence.ts";
 import {
   COMPACT_CODEC_VERSION,
   COMPACT_PROMPT_VERSION,
@@ -758,14 +759,11 @@ export const MECHANICAL_FACT_CAP = 60;
 
 /** ONE frozen fact as an evidence reference. The locator names the fact's own SAFE id and the span
  *  is the fact's frozen `raw` bytes, so `rawHash` re-derives from the excerpt and a reader can check
- *  the citation without trusting this module. */
+ *  the citation without trusting this module. ⛔ The BUILDER lives in `fact-evidence.ts` because a
+ *  MODEL reply can now select the same fact (`f…` token): one fact must produce ONE citation, or the
+ *  mechanical projection and the answer codec would publish two addresses for one object. */
 function factEvidence(fact: DomainFact, scope: string, observedAt: TemporalReading): EvidenceRef {
-  return {
-    evidenceId: `ev:${fact.source}:${fact.factId}`,
-    locator: { workspaceScope: scope, source: fact.source as SourceKind, ref: fact.factId, selector: null },
-    spans: [{ start: 0, end: fact.raw.length, rawHash: fact.rawHash, excerpt: fact.raw, excerptHash: fact.rawHash }],
-    observedAt,
-  };
+  return evidenceRefOfFact(fact, { scope, observedAt });
 }
 
 function factSubject(fact: DomainFact): SubjectRef {

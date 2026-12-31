@@ -387,10 +387,13 @@ export function resolveReference(
     );
   }
   if (entry.kind !== kindLetter) {
+    // A token whose PREFIX says one kind but whose binding says another is a KIND MISMATCH, not an
+    // unknown id: the catalog bound it, so 「this id was never printed」 would be a false statement
+    // about the runtime's own table (硬规则 3b).
     return refuseAnalyzer(
-      "answer-unknown-ref",
+      "answer-ref-kind-mismatch",
       at,
-      `reference ${JSON.stringify(token)} is written as a ${kindLetter} id but binds a ${entry.kind}`,
+      `reference ${JSON.stringify(token)} is written as a ${kindLetter} id but binds a ${entry.kind} — a known token of the wrong kind, ⛔ not an unknown one`,
     );
   }
   return { ok: true, value: entry };

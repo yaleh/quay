@@ -86,7 +86,13 @@ export const LAYERS = {
   base: ["contract.ts"],
   primitives: ["registry.ts", "identity.ts", "analyzer.ts", "facts.ts"],
   derive: ["snapshot.ts", "query.ts", "legacy-import.ts"],
-  surface: ["capabilities.ts", "task-prompts.ts", "collection-service.ts", "reference-catalog.ts"],
+  surface: ["capabilities.ts", "task-prompts.ts", "collection-service.ts", "reference-catalog.ts", "fact-evidence.ts"],
+  // `fact-evidence.ts` (task gap-domain-history-compact-fact-citations) is the ONE home for fact
+  // citations: the `EvidenceRef` builder, its byte re-derivation, and the declared task-association
+  // reader. MEASURED at `surface`, not declared for convenience: it reads the corpus shape
+  // (`CorpusFact`/`TaskCorpus`) from `task-prompts.ts`, so surface is the lowest rank its own edges
+  // allow. It imports no `task-*` file and `task-codec.ts`/`task-analyzer.ts`/`compact-answer.ts`
+  // import it DOWNWARD, so the `task-*` cluster stays a sink.
   // `reference-catalog.ts` (task gap-domain-history-compact-answer-contract) binds the frozen
   // short-reference table a v5 prompt prints. It is MEASURED at `surface`, not declared there for
   // convenience: it reads the corpus SHAPE (`CorpusTask`/`CorpusSection`/`CorpusFact`/`TaskCorpus`)
