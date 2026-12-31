@@ -19,9 +19,9 @@ goal_ac: AC-1122
 
 ## Proposal
 
-### 一、触发读数（逐字，均可重跑；数据根 = `/data/home/yale/work/quay`，`git rev-parse --short HEAD` = `c31c54056`，branch `author`）
+### 一、触发读数（逐字，均可重跑；数据根 = `/data/home/yale/work/quay`，立案时 `git rev-parse --short HEAD` = `c31c54056`，branch `author`）
 
-判据原文取自 `node packages/quay/bin/quay.js goal show AC-1122 --json` 的 `.criterion`（1395 字节），⛔ 不手抄。
+判据原文取自 `node packages/quay/bin/quay.js goal show AC-1122 --json` 的 `.criterion`，⛔ 不手抄。
 
 1. **它今天 exit 0，读数是六条 AC 全绿**：
 
@@ -123,17 +123,75 @@ EXIT=0
 6. **原子替换**：meter 与其测试先落；随后经 goal store 写 AC-1122 的 `criterion:` + `timeoutMs`，读回。
 7. **求值根读数**：主检出与一个链接工作树各跑一次，证明数据根解析到 canonical store 而不是 cwd 快照。
 
+## 落地读数（本次交付，均可重跑）
+
+数据根 `/data/home/yale/work/quay`；分支 `task/gap-goal933-exit-closure-guard-counts-itself`（合并 develop 后）。
+
+**收紧（同一夹具 F1：其余五条全 draft + 该根无 `experiments/`）**
+
+```
+# 替换前（旧内联判据，逐字取自当时的 store 值）
+$ cd /tmp/gec-fixtures/F1 && sh <AC-1122.criterion.old>
+{"acs":6,"judgeable":["AC-1122"]}                        EXIT=0
+# 对照：只把那一条记录改名移走，其余一字未动
+$ cd /tmp/gec-fixtures/F1b && sh <AC-1122.criterion.old>
+UNMET: all 5 GOAL-933 AC(s) are unjudgeable — … AC-1117[draft,missing experiments/progress-path-repair/check.mjs] | … EXIT=1
+# 替换后（同一 F1）
+$ node scripts/analysis/goal-exit-closure.mjs --goal GOAL-933 --exclude AC-1122 --root /tmp/gec-fixtures/F1
+UNMET: … AC-1117[draft not-live:AC-1117:draft absent-carrier:AC-1117:experiments/progress-path-repair/check.mjs] | … EXIT=1
+```
+
+⇒ 暗集 `{}` → `{AC-1117,AC-1118,AC-1119,AC-1120,AC-1121}`：**只收紧，未放宽**。
+
+**四个缺陷夹具：旧判据全绿，新判据全红**
+
+| 夹具（构造） | 旧判据 | 新判据 |
+|---|---|---|
+| F2-retired（AC-1117 `retired` + 非空载体，其余 draft） | `{"acs":6,"judgeable":["AC-1117","AC-1122"]}` EXIT=0 | EXIT=1 `not-live:AC-1117:retired` |
+| F2-superseded | 同上 EXIT=0 | EXIT=1 `not-live:AC-1117:superseded` |
+| F2-needs-human | 同上 EXIT=0 | EXIT=1 `not-live:AC-1117:needs-human` |
+| F3（AC-1117 `active`，载体 **0 字节**） | 同上 EXIT=0 | EXIT=1 `empty-carrier:AC-1117:experiments/progress-path-repair/check.mjs` |
+| F4（AC-1117 `active`，`criterion:` 折行、载体**只在续行**、文件不存在） | 同上 EXIT=0 | EXIT=1 `absent-carrier:AC-1117:experiments/progress-path-repair/check.mjs` |
+
+**真实根（主检出 store）**
+
+```
+$ node scripts/analysis/goal-exit-closure.mjs --goal GOAL-933 --exclude AC-1122
+{"goal":"GOAL-933","acs":6,"judgeable":["AC-1117","AC-1118","AC-1119","AC-1120","AC-1121"],"excluded":["AC-1122"]}   EXIT=0
+# 自证（结构排除）：不给 --exclude，AC-1122 仍被排除并如实列出
+$ node scripts/analysis/goal-exit-closure.mjs --goal GOAL-933
+{…,"judgeable":["AC-1117","AC-1118","AC-1119","AC-1120","AC-1121"],"excluded":["AC-1122"]}   EXIT=0
+# cwd 无关：在 packages/ 子目录下跑，读的仍是 store
+$ cd packages && node ../scripts/analysis/goal-exit-closure.mjs --goal GOAL-933 --exclude AC-1122
+{…"judgeable":[五条]…}   EXIT=0
+```
+
+**store 值等价（W4 的正身）**：用 meter 自己的 YAML frontmatter 解析与 `node packages/quay/bin/quay.js goal list --json` 逐条比对 —— **442 条 AC 记录 442 条 `criterion` 逐字节相同**（`same:442,diff:0,parsefail:0`）；折行判据 379/442，即真 YAML 解析与 store 值一致，行首行不是。
+
+**只读自证**：主检出连跑两次前/后 `git status --porcelain goals/ tasks/` 逐字相同（前后均 0 条，sha256 `e3b0c442…b855`）；测试臂另在临时 git 仓里做同断言。
+
+**变红能力（每条臂都能取假，不是恒绿）**：逐条注入缺陷后重跑对应臂 —— 去掉结构自排除 ⇒ arm 2 红；`status !== "draft"` 布尔化 ⇒ arm 3 三个子臂全红；去掉尺寸检查 ⇒ arm 4 红；按 raw 首行读判据 ⇒ arm 5 + arm 9 红；用 cwd 代替 git 派生根 ⇒ arm 7 红。文件事后逐字节还原。
+
+**套件**：`bash scripts/test.sh plugin/test/goal-exit-closure.test.mjs` 15/15 通过（9 组臂）；`bash scripts/test.sh --for-task gap-goal933-exit-closure-guard-counts-itself --allow-thin` 47/47 通过，exit 0（合并 develop 后重跑）。
+
+**⚠️ 落地时序注记**：本任务的 `criterion:` 已指向 `scripts/analysis/goal-exit-closure.mjs`，而该文件只在本任务分支上；在主检出追上 develop（`syncDevelopToDoc`/语义兜底）之前，主检出的判据会被 `criterion-capability.ts` 的 `uncertifiable-executed-artifact` 判为 **not-evaluated（exit 3，非红非绿）**，而不是被误读为 UNMET。合并落地后自动恢复正常读数。
+
+## ADR-007 dark-axis
+
+- L_D import-graph-check: files=876 edges=2919 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 retiredShimHits=0 gateLayerViolations=0（本 worktree 合并 develop 后跑 `bash scripts/test.sh --for-task gap-goal933-exit-closure-guard-counts-itself --allow-thin` 的 early-import-graph-check，verdict=pass）
+- L_G archguard six-scopes: evaluated=6/6 entitySccCount=0 directoryCycleCount=0 verdict=PASS（`node --no-warnings --experimental-strip-types plugin/scripts/archguard-runner.ts --root <worktree>`，exit 0）
+
 ## AC
 
-- [ ] `node scripts/analysis/goal-exit-closure.mjs --goal GOAL-933 --exclude AC-1122` 在主检出 exit 0，`judgeable` 含 AC-1117..AC-1121 五条且**不含** AC-1122，`excluded:["AC-1122"]` 另行列出
-- [ ] 暗夹具（其余五条全 draft + 载体不在该根）：新判据 exit 1 且逐条命名 `not-live:`/`absent-carrier:`；旧判据在同一夹具 exit 0 且 `judgeable:["AC-1122"]` —— 两次读数贴进交付
-- [ ] 终态臂：`retired` / `superseded` / `needs-human` 三个夹具各 exit 1 且具名状态值（旧判据对同臂 exit 0，贴读数）
-- [ ] 载体臂：0 字节载体夹具 exit 1（`empty-carrier:<id>:<path>`）；同臂换成非空文件后 exit 0
-- [ ] store 读取臂：一条 `criterion:` 折行、载体只出现在续行的记录，meter 报 `absent-carrier:`（⛔ 不是「未点名载体」判绿）
-- [ ] 不可评估臂：非 git 根 / 无 `goals` / 该 goal 零条 AC 三个臂各 exit 3，且与 exit 1、exit 0 互斥
-- [ ] `bash scripts/test.sh plugin/test/goal-exit-closure.test.mjs` exit 0，输出显示 ≥8 个臂全过
-- [ ] `node packages/quay/bin/quay.js goal show AC-1122 --json` 的 `.criterion` 逐字等于新 meter 命令、记录带 `timeoutMs`、不再含 `node -e`（读回贴进交付）
-- [ ] 只读自证：meter 连跑两次后 `git status --porcelain goals/ tasks/` 与跑前逐字相同
+- [x] `node scripts/analysis/goal-exit-closure.mjs --goal GOAL-933 --exclude AC-1122` 在主检出 exit 0，`judgeable` 含 AC-1117..AC-1121 五条且**不含** AC-1122，`excluded:["AC-1122"]` 另行列出
+- [x] 暗夹具（其余五条全 draft + 载体不在该根）：新判据 exit 1 且逐条命名 `not-live:`/`absent-carrier:`；旧判据在同一夹具 exit 0 且 `judgeable:["AC-1122"]` —— 两次读数贴进交付
+- [x] 终态臂：`retired` / `superseded` / `needs-human` 三个夹具各 exit 1 且具名状态值（旧判据对同臂 exit 0，贴读数）
+- [x] 载体臂：0 字节载体夹具 exit 1（`empty-carrier:<id>:<path>`）；同臂换成非空文件后 exit 0
+- [x] store 读取臂：一条 `criterion:` 折行、载体只出现在续行的记录，meter 报 `absent-carrier:`（⛔ 不是「未点名载体」判绿）
+- [x] 不可评估臂：非 git 根 / 无 `goals` / 该 goal 零条 AC 三个臂各 exit 3，且与 exit 1、exit 0 互斥
+- [x] `bash scripts/test.sh plugin/test/goal-exit-closure.test.mjs` exit 0，输出显示 ≥8 个臂全过
+- [x] `node packages/quay/bin/quay.js goal show AC-1122 --json` 的 `.criterion` 逐字等于新 meter 命令、记录带 `timeoutMs`、不再含 `node -e`（读回贴进交付）
+- [x] 只读自证：meter 连跑两次后 `git status --porcelain goals/ tasks/` 与跑前逐字相同
 
 ## DoD
 
