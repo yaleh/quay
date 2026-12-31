@@ -117,3 +117,11 @@ concept_key 若要复发，必须先把这条测试改红。
 - `packages/quay/src/semantic/graph/graph-projection.ts`
 - `plugin/test/gate-script-base-adoption.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-parsecli-nine-divergent.md`
+
+## Blocker
+
+**2026-12-31T13:01:34.472Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: NEW directory cycle(s) under packages/quay/src: [[".","cli","fan-in","report","report/run-store","semantic/domain-history","semantic/graph","serve","serve/docs","serve/feat","serve/io","serve/pages","serve/store","serve/view"]] — read: [[".","cli","fan-in","report","report/run-store","semantic/domain-history","semantic/graph","serve","serve/docs","serve/feat","serve/io","serve/pages","serve/store","serve/view"]]; known shrink-only set: [] [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/pec-cockpit-handoff.test.mjs,plugin/test/pec-cockpit-handoff.test.mjs,packages/quay/test/directory-cycle.test.mjs,packages/quay/test/directory-cycle.test.mjs,packages/quay/test/directory-cycle.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：7c073df5-f73b-45ed-af08-a2465e044e42
