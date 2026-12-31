@@ -59,6 +59,7 @@ interface TaskFrontmatter {
   parent?: string | null;      // parent task id (relation edge)
   children?: string[];         // child task ids (relation edge)
   depends_on?: string[];       // prerequisite task ids (relation edge; top-level OR legacy extra)
+  lands_after?: string[];      // LANDING prerequisites (relation edge; TOP-LEVEL ONLY — gates the done flip)
   goal_ac?: string;            // owning goal AC id (task→AC linkage, G7; top-level single scalar, optional)
   extra?: {
     schema?: string;           // "v1" — the schema marker (grandfather boundary)
@@ -121,6 +122,65 @@ The round-trip is `task_write(depends_on)` → `store.write()` → `depends_on:`
 "gap-prereq-b"]` — and so does the ABI read face (`task_get` / `task_list`'s `task.depends_on`),
 because the store's view-model projects that same single rule. The write path (CAS, serialization,
 commit) is untouched by the projection.
+
+## `lands_after` — the LANDING-prerequisite relation (⛔ a second relation, never a second boolean)
+
+`depends_on` answers **"may this task start?"**. `lands_after` answers **"may this task's result
+land / be called done?"**. They are different questions about different edges, and a task may
+legitimately need the second without needing the first.
+
+```yaml
+---
+id: gap-progress-path-policy-adapters
+depends_on:                                     # start prerequisites — the dispatch gate reads these
+  - gap-progress-path-research-protocol
+  - gap-progress-path-temporal-corpus
+lands_after:                                    # LANDING prerequisites — the done flip reads these
+  - gap-progress-path-independent-reference
+---
+```
+
+**Why one field could not carry both** (task `gap-depends-on-landing-prerequisite-dimension`): a
+dispatch gate holding a single relation must take the STRICTER answer, so a landing-only
+prerequisite silently serialises work that could have run in parallel. Measured 2026-12-31 on the
+9-node `gap-progress-path-*` sub-DAG (24 edges): 17 true start-prerequisites, **4 landing-only**, 3
+redundant — and those 4 landing-only edges held a width-2 chain at a dispatched width of 1. The 4
+edges cannot simply be deleted: the constraint is real, it just binds later (the adapters do not
+*read* the independent reference; they must *prove at acceptance* that candidates cannot reach it),
+and deleting it would make 「尚未隔离」 and 「参考根本不存在」 the same observation — a negative control
+that passes for the wrong reason (硬规则 3b).
+
+**Two readings, two names — never one boolean:**
+
+| Reading | Relation(s) it reads | Consumer | Question |
+|---|---|---|---|
+| `depsReady` | `depends_on` (+ non-compound `parent`) | `ready-pool-check` → `eligible` (todo→ready) | may it enter the ready pool / be dispatched? |
+| `landingDepsReady` | `depsReady` **AND** `lands_after` | `worker-driver` `computeLandingState` (ready→done) | may it be flipped done? |
+
+⛔ `eligible` (the promotion conjunction) is keyed on `depsReady` **alone** — a landing prerequisite
+never withholds a promotion. ⛔ No consumer may derive one reading from the other: they are equal for
+a task declaring no `lands_after`, which is exactly why a difference must be *producible* (and is
+pinned by `plugin/test/dependency-landing-prerequisite.test.mjs` arm ①).
+
+**Three states, fail-closed** (`plugin/scripts/task-schema.ts` — `frontmatterLandsAfter` /
+`readLandsAfter` / `judgeLandsAfter`, the ONE implementation both consumers call):
+
+| Value | `status` | Landing verdict |
+|---|---|---|
+| field absent / `null` | `absent` | no constraint |
+| `[]` (empty list) | `declared` | **behaves identically to absent** (缺值 ≠ 有约束为真) |
+| `[id, …]` | `declared` | ready iff every id has landed (`done`) or been retired (`superseded`, its own set — ⛔ never merged into `done`) |
+| a scalar / a map / a list with a non-string element | `malformed` | **never ready** — a value this layer cannot read is ⛔ "no constraint" |
+| `extra: { lands_after: … }` (nested) | `malformed` | **never ready** — `lands_after` is top-level only; there is no legacy nested home (the field was born after the top-level rule) |
+
+An id that resolves to **no task at all** is `blocking`, not satisfied: 读不懂 ≠ 合格
+(`judgeDeps` maps an unreadable status to `blocking`).
+
+⚠️ Write face today: `lands_after` is read by the pool check, the driver and the docs, but the
+`task_write` ABI does **not** yet expose a top-level `lands_after` parameter (unlike `depends_on`) —
+`store.write()` would need it alongside `depends_on` in `packages/quay-native/src/mcp-server.ts`.
+Until then the field is authored in the task file's frontmatter directly (and a NESTED
+`extra.lands_after` is rejected as `malformed` rather than silently ignored).
 
 ## `task_write` and `goal_ac`
 

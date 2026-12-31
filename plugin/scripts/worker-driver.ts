@@ -130,7 +130,11 @@ import { TASK_STATUS } from "./task-status.ts";
 // P50/P95 走【唯一分位叶子】（dist-stats.ts）：nearest-rank 索引数学只在那里声明，
 // ⛔ 不在本文件再推导 `ceil(p·n)−1`（dist-stats-ssot.test.mjs ⑧b 按位置钉死这一点）。
 import { quantile } from "./dist-stats.ts";
-import { countAcCheckboxes, fetchTaskStatusAtRef, parseFrontmatterCompletely, frontmatterGoalAc, parseTask, readDependsOn, readTaskStatusAtRef } from "./task-schema.ts";
+// `readLandsAfter` / `judgeLandsAfter` = the LANDING-prerequisite relation (`lands_after`,
+// gap-depends-on-landing-prerequisite-dimension). The judgment is the schema layer's single
+// implementation — the same one ready-pool-check's `landingPrereqReadinessFor` calls, so the dispatch
+// reading and the landing reading of a prerequisite can never disagree (⛔ no second judge here).
+import { countAcCheckboxes, fetchTaskStatusAtRef, parseFrontmatterCompletely, frontmatterGoalAc, parseTask, readDependsOn, readTaskStatusAtRef, readLandsAfter, judgeLandsAfter } from "./task-schema.ts";
 // PROMPT-COMPACT packet 的 `## Touches` 读数走【唯一解析器】（touches-parser.ts，ADR-004 单一真相源）；
 // ⛔ 不在本文件再写一份 bullet 解析（两份解析器对同一行的判断会分叉）。
 import { extractTouchesSection, parseTouchEntries } from "./touches-parser.ts";
@@ -2545,11 +2549,20 @@ export function computeLandingState(
   }
 
   const status = readTaskStatus(root, taskId);
+  // ── LANDING PREREQUISITES (`lands_after`, gap-depends-on-landing-prerequisite-dimension) ────────
+  // A task whose `lands_after` prerequisite has NOT landed cannot be counted as landed, however
+  // complete its own work looks: the relation exists precisely because the acceptance of this task's
+  // result depends on the other one existing. This is the status-based branch — the branch that has no
+  // ff-result-derived `landedSha` and must therefore trust the task-side reading. (The `landedSha`
+  // branch above judges a MERGE that already happened by ancestry; it is a post-merge fact and this
+  // relation cannot re-litigate it — that would report a landed commit as unlanded.)
+  // Read through the SAME `judgeLandsAfter` the ready-pool reading uses (⛔ no second opinion).
+  const lands = landingPrereqVerdict(root, taskId);
   return verifyIndependently(
     {
       value: { status: TASK_STATUS.DONE, worktreePresent: false },
-      verifiedBy: "task status=done ∧ no leftover worktree (independent task-side read)",
-      failedReason: landingFailedReason(status, worktreePresent, taskId),
+      verifiedBy: "task status=done ∧ no leftover worktree ∧ lands_after prerequisites landed (independent task-side read)",
+      failedReason: landingFailedReason(status, worktreePresent, taskId, lands),
       notEvaluatedReason:
         status === null
           ? "task status unreadable (task file missing or unreadable)"
@@ -2559,6 +2572,8 @@ export function computeLandingState(
       // 证伪优先：任一独立量可读且证伪 ⇒ failed（⛔ 不等另一量）。
       if (status !== null && status !== TASK_STATUS.DONE) return false; // status 可读且 ≠ done
       if (worktreePresent === true) return false; // 残留 worktree
+      // 落地前置未落地 / 读不懂 ⇒ 证伪（两个方向都是「不能算落地」，理由各自具名）。
+      if (lands !== null && lands.ready === false) return false;
       // 证真：status=done ∧ 确认无残留。
       if (status === TASK_STATUS.DONE && worktreePresent === false) return true;
       // 读不到（status 或 worktree 读不到，且未证伪）⇒ not-evaluated（⛔ 不伪造成 failed）。
@@ -2567,13 +2582,43 @@ export function computeLandingState(
   );
 }
 
-/** 证伪理由（独立判据证伪落地时用：status≠done 或 残留 worktree，逐条拼）。 */
-function landingFailedReason(status: string | null, worktreePresent: boolean | null, taskId: string): string {
+/** 证伪理由（独立判据证伪落地时用：status≠done 或 残留 worktree 或落地前置未落地，逐条拼）。 */
+function landingFailedReason(
+  status: string | null,
+  worktreePresent: boolean | null,
+  taskId: string,
+  lands: { ready: boolean; reason: string | null } | null = null,
+): string {
   const parts: string[] = [];
   if (status !== null && status !== TASK_STATUS.DONE) parts.push(`task status=${status} (not done)`);
   else if (status === null) parts.push("task status unreadable");
   if (worktreePresent === true) parts.push(`leftover worktree task/${taskId} still present`);
+  // 落地前置：具名到【哪一个】前置（「落地前置未落地」不点名 = 读不出该做什么，同 blocker 投影纪律）。
+  if (lands !== null && lands.ready === false) parts.push(lands.reason ?? "lands_after prerequisite(s) not landed");
   return parts.join(" and ");
+}
+
+/** `lands_after` 的落地预判读数（gap-depends-on-landing-prerequisite-dimension）。
+ *
+ *  null = 读不出任务体（缺值 = 未查 ⇒ ⛔ 不伪装成「无约束」，也 ⛔ 不伪装成「证伪」——上层维持既有
+ *  三态：既未证真也未证伪 ⇒ not-evaluated）。
+ *
+ *  ⛔ 状态读源 = `readTaskStatus`（develop ref 的规范读法），与 ready-pool-check 的
+ *  `dependencyStatusReader` 同一条纪律：落地前置的「已落地」必须与派发前置的「已完成」是同一个读数。
+ *  ⛔ 判定本身走 `judgeLandsAfter`（task-schema.ts 单一实现），本文件不重写三分支。 */
+function landingPrereqVerdict(root: string, taskId: string): { ready: boolean; reason: string | null } | null {
+  let frontmatterRaw: string | null = null;
+  try {
+    const full = fs.readFileSync(path.join(root, "tasks", `${taskId}.md`), "utf8");
+    const m = full.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    frontmatterRaw = m ? m[1] : null;
+  } catch {
+    frontmatterRaw = null; // 任务体读不出 ⇒ 未评估，⛔ 不是「没有落地前置」
+  }
+  if (frontmatterRaw === null) return null;
+  const judged = judgeLandsAfter(readLandsAfter(frontmatterRaw), (depId) => readTaskStatus(root, depId));
+  // 无约束（absent / 空列表）⇒ ready，且 reason=null —— 既不阻塞也不编造理由。
+  return { ready: judged.ready, reason: judged.reason };
 }
 
 /** 把一条 outcome 追加写入指定文件（mkdir -p + appendFileSync，一行一 JSON）。
