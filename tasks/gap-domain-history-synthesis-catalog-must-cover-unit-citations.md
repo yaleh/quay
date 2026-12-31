@@ -154,15 +154,58 @@ FAIL — 1 uncovered citation(s)
 - **develop / task_check**：本行以 fan-in 的 ff 落地为兑现；`acChecked == acTotal` 那一半在本轮已成立（`task_check` 4/4）。
 - **`rep-20261231T145156Z-881bb1` 逐字读数**：见第一节。
 
-### 五、scoped gate 与本轮机械检查（worktree 内实测）
+### 五、scoped gate 与本轮机械检查（worktree 内实测，第二轮）
 
-- `scripts/test.sh --for-task gap-domain-history-synthesis-catalog-must-cover-unit-citations --allow-thin` ⇒ 见 fan-in 记录
+合并 develop（⇒ `a536b05db647f455c31a81a034f3b020c2be9ca3`）后：
+
+- `scripts/test.sh --for-task gap-domain-history-synthesis-catalog-must-cover-unit-citations --allow-thin` ⇒ **exit 0**，`tests 421 / pass 421 / fail 0`（duration 15,269ms；`tmp-root … created=3 reaped=3 leaked=0 evaluated=true`）。计划 215 个测试文件，含全部 18 个 `domain-history-*`。
 - `anti-drift-touches-check.ts --merge-target develop` ⇒ `ANTI-DRIFT OK: 7 actual file(s), all within declared Touches (10 glob(s))` / exit 0
-- `registry-bare-filename-scan.ts --check` ⇒ PASS / exit 0
-- `fan-in-ts-typecheck-gate.ts` ⇒ typecheck GREEN / exit 0
-- `capability-manifest-check.ts` ⇒ PASS（508 scripts / 508 declared / 0 unclassified）
+- `registry-bare-filename-scan.ts --check` ⇒ `PASS: … none in dead set (after=15)` / exit 0
+- `fan-in-ts-typecheck-gate.ts` ⇒ typecheck GREEN / exit 0（上一轮）
+- `capability-manifest-check.ts` ⇒ PASS（508 scripts / 508 declared / 0 unclassified）（上一轮）
+
+⛔ **一处必须说清的读数缺口（硬规则 3b）**：thin scoped set 把 `plugin/test/stdout-pipe-exit-guard.test.mjs` 列进了计划（`+ plugin/test/stdout-pipe-exit-guard.test.mjs`）却**没有实际执行它**（日志里没有它的任何 `✔ axis` 行，只出现在计划列表里）。所以那一轮的 421 绿**不能**当作「上轮的 suite 红已修好」的证据。它单独跑过：见第六节。
+
+### 六、本轮修复：新增脚本把 stdout-pipe 棘轮顶到 108→109（上轮 suite 红的唯一成因，已修）
+
+`plugin/test/stdout-pipe-exit-guard.test.mjs` 的 axis B 是一条**只降不升**的棘轮（`BASELINE_B = 108`）。上一轮新增的 `domain-history-synthesis-coverage-check.ts` 同时含 `process.exit(main(...))` 与 `process.stdout.write(JSON.stringify(...))`，计数 108 → 109，全量 suite 因此红：
+
+```
+AssertionError [ERR_ASSERTION]: 109 sites > baseline 108 — fix the new one (process.exitCode), do NOT raise the baseline
+…
+  domain-history-synthesis-coverage-check.ts
+  …
+```
+
+⚠️ **fan-in 的机械 delta-relatedness 把该失败判为 `UNRELATED`，那个判定在这里是错的**：棘轮按**目录**枚举 `plugin/scripts/*.ts`，不看 import 关系，所以任何新增脚本天然是候选 site；「失败测试不在本任务 Touches 里、一跳 import 不相交」恰恰是它看不见本任务的方式。真因在断言自己打出的名单里——`domain-history-synthesis-coverage-check.ts` 就在其中。
+
+修法按测试头部自己写的首选形式（⛔ 不动基线）：
+
+```ts
+process.exitCode = main(process.argv);   // 原：process.exit(main(process.argv))
+```
+
+这不只是让棘轮回绿，本身就修掉一个真缺陷：`--json` 走 `process.stdout`，对**管道**是异步刷写，`process.exit()` 会在同一 tick 掐掉未刷出的部分（正是该文件开头记录的 gap-ac305 缺陷类）。
+
+修后读数（逐条实测）：
+
+- 两条轴回到落地时的读数：`axisA=66 (baseline 66)` / `axisB=108 (baseline 108)` —— **基线未被抬高**
+- `bash scripts/test.sh plugin/test/stdout-pipe-exit-guard.test.mjs` ⇒ **exit 0**，`tests 6 / pass 6 / fail 0`（经真实 harness，不是裸 `node --test`）
+- 判据自身三态不变：正向 exit 0（citations 104 / facts 126，prefix 120 + union 6）；负控制 `--probe-drop-fact event:gate-f40d53b7-…` ⇒ exit 1 并逐条列出；plantuml-js `rep-20261231T064640Z-d6633e` ⇒ exit 3（`6 of 18 unit shard(s) have no ACCEPTED retained reply`，具名）
+- `--json` 经管道与落同一份文件字节一致：`file_bytes=472` / `pipe_bytes=472`，`cmp` 无差异
+- 无消费方依赖旧的 `process.exit()` 形式（全仓引用只有文档、catalog 声明与本文件自身）
 
 ## ADR-007 dark-axis
 
-- L_D import-graph-check: files=876 edges=2930 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 retiredShimHits=0 gateLayerViolations=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` 在合并 develop 后的本 worktree 实测 ⇒ PASS / exit 0）
+- L_D import-graph-check: files=876 edges=2930 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 retiredShimHits=0 gateLayerViolations=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` 在合并 develop 后的本 worktree 实测 ⇒ PASS / exit 0；第二轮已随 `--allow-thin` 的 scoped static tier 再跑一次）
 - 本改动新增一个脚本、并在既有 domain-history 同层模块上改类型与选择函数，未新增/移动模块或跨层依赖边；上面是本轮实跑读数，不是转述。
+
+## Blocker
+
+**2026-12-31T16:40:38.802Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 109 sites > baseline 108 — fix the new one (process.exitCode), do NOT raise the baseline: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/stdout-pipe-exit-guard.test.mjs,plugin/test/stdout-pipe-exit-guard.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：bbe395bd-212a-4326-a9b3-a29e753e55cd
+
+**已解除（2027-01-01，同一 worktree 续做）**：真因是本任务新增的 `domain-history-synthesis-coverage-check.ts` 自身是一个 axis-B site，不是环境噪声、也不是无关任务的红。入口按测试指定的 `process.exitCode = main(...)` 改掉后两条轴回到基线（66 / 108），`stdout-pipe-exit-guard.test.mjs` 经 `scripts/test.sh` 6/6 通过；基线未被抬高。逐条读数见第六节。

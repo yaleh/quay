@@ -28,6 +28,7 @@ import {
   sha256,
   visibleSnapshotHash,
 } from "../../experiments/progress-path-repair/check.mjs";
+import { writeSyntheticReferenceFixture } from "../../experiments/progress-path-repair/reference.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..", "..");
@@ -208,6 +209,12 @@ function writeCarrier(dir, records, { include = ["corpus", "replay", "counterfac
     const body = records[key].map((r) => JSON.stringify(r)).join("\n");
     fs.writeFileSync(path.join(dir, name), `${body}\n`, "utf8");
   }
+  // corpus claim 在 schemaVersion 2 之后带 reference 分支（AC-1117 的 reference 半边）：
+  // 合成语料要配一套【显式合成】的参考 + 封存参考 + 访问证明，否则"绿形态可达"就只覆盖了半个 claim。
+  // ⛔ 这些记录全部带 synthetic:true，验收态一律 RED（fixture-self-satisfaction 负控）。
+  if (include.includes("corpus")) {
+    writeSyntheticReferenceFixture(dir, records.corpus);
+  }
   if (include.includes("conclusion")) {
     const md = [
       "# 合成结论（仪器自检，不是研究证据）",
@@ -237,7 +244,11 @@ test("protocol.json parses and is the frozen carrier contract", () => {
   assert.equal(loaded.state, "ok", loaded.reason);
   const p = loaded.protocol;
   assert.equal(p.status, "frozen");
-  assert.equal(p.schemaVersion, 1);
+  // schemaVersion 与 schemaHistory 的最后一版必须一致（⛔ 不在这里写死数字：判据每升一版，
+  // 这里跟着 protocol 自己的记录走，才不会出现「测试记得 1、协议已经 2」的漂移）。
+  assert.ok(Array.isArray(p.schemaHistory) && p.schemaHistory.length > 0, "protocol must record its schema history");
+  assert.equal(p.schemaVersion, p.schemaHistory.at(-1).version);
+  assert.ok(p.schemaVersion >= 2, "R2 起 corpus claim 带 reference 分支");
   assert.deepEqual(Object.keys(p.claims).sort(), [...CLAIM_ORDER].sort());
   for (const claim of CLAIM_ORDER) {
     assert.ok(p.claims[claim].carrier, `${claim} declares a carrier`);
@@ -306,6 +317,8 @@ for (const claim of CLAIM_ORDER) {
 
 test("a damaged carrier is RED (exit 1), never conflated with NOT-EVALUATED", (t) => {
   const dir = mkTmp(t);
+  // 载体损坏时 reference 分支根本没有输入可对账（verifyReferenceBranch 只在 corpus 可读时运行），
+  // 因此这条测试仍然只测一件事：损坏 ⇒ RED 且 missing 为空。
   fs.writeFileSync(path.join(dir, "corpus.jsonl"), "{not json at all\n", "utf8");
   const res = acceptance(dir, "corpus");
   assert.equal(res.status, EXIT.RED, res.stdout + res.stderr);
