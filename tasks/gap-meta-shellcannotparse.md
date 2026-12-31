@@ -29,3 +29,5 @@ AC-1116 (GOAL-927, status active) is recorded `fail` every round although nothin
 - `goals/AC-1116-a-goal-927-acceptance-arm-whose-declared-timeoutms-is-too-sm.md`
 - `packages/quay/src/core/acceptance-runner.ts`
 - `tasks/gap-meta-shellcannotparse.md`
+- `packages/quay/test/acceptance.test.mjs`
+- `packages/quay/test/goal-gate-verdict-mapping.test.mjs`
