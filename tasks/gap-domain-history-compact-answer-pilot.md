@@ -239,3 +239,62 @@ prompt/codec** —— 于是它只能停在「等人」。本轮把那条裁定�
 - 复现（全部零模型）：`node scripts/analysis/domain-history-compact-pilot.mjs --check` ·
   `bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs` ·
   `node scripts/analysis/domain-history-compact-pilot-produce.mjs --assemble --out /tmp/x.json`
+## Needs-Human
+
+**执行 2026-12-31T03:47:56.299Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：worker-driver 连续 3 次 exited-not-landed 未落地（重试上限）
+- 失败步/判词：AC 未全勾（checked 1/6，剩余未勾 5）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：1114c823-11b8-46dc-bd03-f2aa8ddbc482
+
+## Relaunch handoff — the contract repair this pilot was blocked on has LANDED
+
+`gap-domain-history-compact-theme-basis-idiom` (this task's hard same-store dependency, the one its
+`## Needs-Human` above says 「修复落地后本任务自动可派」) landed the **multi-label basis idiom**. The
+campaign's refusal #2 was CORRECT and stays recorded; what was missing was a legal spelling, and the
+contract now prints one in BOTH the prompt and the codec.
+
+| axis | refused campaign (`rep-20261231T031432Z-6122a4`) | after the repair |
+|---|---|---|
+| prompt | `quay-domain-history-task-prompt/v6` | `quay-domain-history-task-prompt/v7` |
+| codec | `quay-domain-history-task-codec/compact/v2` | `quay-domain-history-task-codec/compact/v3` |
+| catalog | `quay-domain-history-reference-catalog/v1` | **unchanged** (the material did not move) |
+
+**`--relaunch-reason` — exact text (names the change and its identity; `--launch` requires ≥12 chars):**
+
+```
+contract repair gap-domain-history-compact-theme-basis-idiom landed: prompt v7 now declares the legal
+basis idiom for a multi-label theme — a label basis names ONE label that every member carries, and a
+cluster no single label covers says {"kind":"none","value":null} with its already-verified `labels`
+array carrying the grouping — and codec compact/v3 reads a label basis as three named outcomes
+(answer-basis-not-a-label / answer-basis-partial-label / answer-theme-basis-mismatch); the refused
+synthesis reply of rep-20261231T031432Z-6122a4 was replayed offline and still re-derives its recorded
+answer-theme-basis-mismatch from unchanged bytes, so this campaign measures the model rather than a
+rule the model could not state
+```
+
+**Mechanical consequences — ⛔ none of them re-opens this pilot's acceptance:**
+
+1. **The recorded campaign stays refused.** Its bytes, `rawHash`, the independent review and the
+   `26 pass / 3 fail / 16 not-evaluated` reading are byte-unchanged (sha256 before/after quoted in the
+   repair task's `## Evidence`). A replay is labelled a REPLAY and is ⛔ never a retroactive paid pass.
+2. **A NEW zero-model preflight is MANDATORY**, and it must be taken under `v7` + `compact/v3`: the
+   pilot's own PREFLIGHT arm rejects a preflight recorded under an older prompt/codec than the document
+   binds, and every preflight currently in the bundle is `v6` / `compact/v2`. The shard cache cannot
+   serve those either (identity is a cache axis: a v6 shard is absent under v7, not a hit).
+3. `--launch` still refuses without *this* `--relaunch-reason` (an existing campaign bundle is named),
+   and Plan 9 still forbids an automatic third campaign.
+4. This handoff ticks, relaxes and completes **nothing** here. It changes no AC/DoD wording, no
+   evidence, no verdict; it does not complete Q8, Q9 or GOAL-932.
+
+## Authorized v7 relaunch — 2026-12-31
+
+The human directly requested: “按建议推进。然后持续监测，发现阻塞立刻检查和推进。” This authorizes the implementation-bound next pilot campaign described in the existing Relaunch handoff, not unbounded repeated spending or any waiver. The pilot is NEEDS-REAUTHOR: its stopped run and retained worktree are still bound to prompt v6 / compact codec v2, while the theme-basis repair has actually landed on develop as afea042c4b40ac67fb1af4ad4b6675156d77aad4. The current source checker was independently run and reads 12/12 pass, including the fact and multi-label paths. The stopped failed v6 campaign remains failed historical evidence, not a new v7 evaluation.
+
+Return this task to todo through fresh expectedStatus CAS, preserving all existing dependencies, Plan, AC/DoD wording/checkboxes and every prior paid/refusal/review record. Before any new paid invocation, the assigned existing worker must reconcile its retained worktree with current authoritative develop through the normal merge path (preserving its own commits and evidence), verify prompt v7 / compact codec v3 or a later explicitly compatible repaired identity, provision prebuilt artifacts separately if needed, and obtain a NEW zero-model preflight under that exact identity. Never execute the retained v6 producer just because the old checker still runs.
+
+Use the exact concrete defect-fix relaunch reason already recorded in Relaunch handoff (theme-basis idiom, prompt v7/compact v3) for ONE bounded new campaign; no model/profile/provider change, no silently wider context/output/corpus or unknown estimate. Keep retries=0 and the same one-unit-plus-synthesis small-slice design per workspace. Run plantuml first; only its actual publication+validation success admits the two remaining preflighted small slices. Stop on a real required failure, retain all raw bytes/usage/refusal and diagnose it offline before proposing further spending. A new failure does not authorize an automatic fourth paid campaign, a new arbitrary contract or acceptance relaxation.
+
+Obtain the original required independent semantic review on actual published items and preserve claims/other-kind pointers and source task/goal stores. Tick only evidence-backed AC/DoD through normal execution; no checkbox changes belong to this administrative recovery. No manual worker or driver start/restart is part of it. Driver preflight at this action: worker and promotion alive=1, halted=false, pid 304593; these are timestamped readings, not permanent liveness claims. Q8 remains downstream of this pilot and Q9 remains downstream of full Q8.
+

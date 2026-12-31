@@ -80,12 +80,16 @@ import { verifyFactEntry } from "./fact-evidence.ts";
 
 // ── identity of this producer's bytes ──────────────────────────────────────────────────────
 
-/** The prompt version this contract ships. ⛔ A cache axis: v4 bytes and v6 bytes are different
+/** The prompt version this contract ships. ⛔ A cache axis: v4 bytes and v7 bytes are different
  *  requests, so a stored reply can never be served as this run's answer (and vice versa). `v6` is the
  *  fact-citation repair (task gap-domain-history-compact-fact-citations): the ASK moved because the
  *  rules now say which token KIND belongs in which slot, so the prompt bytes (and their hash) moved
- *  with them. */
-export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v6";
+ *  with them. `v7` is the multi-label basis repair (task gap-domain-history-compact-theme-basis-idiom):
+ *  the ASK moved again because the contract printed NO legal spelling for a theme whose members are
+ *  grouped by several labels — the paid pilot's `themes[1]` invented the hyphen-join of its own
+ *  `labels` array — and the rule below now says which spelling is legal. ⛔ It does not relax any
+ *  truth condition: a label basis still has to be carried by EVERY member. */
+export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v7";
 
 /** The answer schemas a v5 reply declares. Distinct from the v4 schema strings on purpose: a reply
  *  that declares v4 in a v5 slot is `answer-contract-mismatch`, not a shape error to be patched.
@@ -97,8 +101,13 @@ export const COMPACT_SYNTHESIS_ANSWER_SCHEMA = "quay-domain-history-task-synthes
 
 /** The codec's OWN version. Separate from the prompt version because a change to how a reply is
  *  READ is not a change to what is ASKED (Q8's lesson: the two move independently). `compact/v2` is
- *  the repair that reads `f…` citations and separates a known-wrong-kind token from an unbound id. */
-export const COMPACT_CODEC_VERSION = "quay-domain-history-task-codec/compact/v2";
+ *  the repair that reads `f…` citations and separates a known-wrong-kind token from an unbound id.
+ *  `compact/v3` is the multi-label basis repair: a `label` basis is now read as THREE readings
+ *  (`answer-basis-not-a-label` / `answer-basis-partial-label` / `answer-theme-basis-mismatch`) instead
+ *  of one, because 「not a label」, 「a real label that does not cover the cluster」 and 「no member
+ *  carries it」 are three different repairs. A v2 reply is therefore not servable as this codec's
+ *  answer: the axis below is part of every shard cache key and of every attempt's producer identity. */
+export const COMPACT_CODEC_VERSION = "quay-domain-history-task-codec/compact/v3";
 
 /** The catalog schema a v5 reply echoes. Stated here so a stored reply names the contract it answered. */
 export const COMPACT_CATALOG_SCHEMA_VERSION = REFERENCE_CATALOG_VERSION;
@@ -356,7 +365,7 @@ export function compactSynthesisPrompt(input: CompactSynthesisPromptInput): stri
       summary: "<one or two sentences>",
       labels: ["<the cluster's labels; each must appear on at least one member>"],
       members: [{ taskRef: "t<tag>-<nn>", labels: ["<that member's ORIGINAL labels for this theme>"] }],
-      basis: { kind: "label | dependency-edge | none", value: "<a label, or one edge written \"t…->t…\" / \"t…→t…\", or null>" },
+      basis: { kind: "label | dependency-edge | none", value: "<ONE label that every member carries (⛔ never several labels joined together), or one edge written \"t…->t…\" / \"t…→t…\", or null>" },
       evidence: ["s<tag>-<nn>", "f<tag>-<nn>"],
     }],
     relations: [{
@@ -379,7 +388,14 @@ export function compactSynthesisPrompt(input: CompactSynthesisPromptInput): stri
     "- This is the GLOBAL pass over the units listed above: a relation whose two endpoints sit in DIFFERENT units is exactly what this pass exists to record.",
     "- Every relation a unit pass recorded must be carried here UNCHANGED — same kind, direction, from, to, note and evidence tokens. The global pass REDUCES the units; ⛔ it does not rewrite or drop their readings.",
     "- Each theme names at least one label, and each of its members lists the frozen labels that put it there.",
-    "- If you group a theme by a label or a dependency edge, say so in `basis`; a theme grouped by nothing says `{\"kind\":\"none\",\"value\":null}`.",
+    // ── HOW A CLUSTER'S BASIS IS SPELLED (task gap-domain-history-compact-theme-basis-idiom) ──────
+    // The paid pilot's `themes[1]` was grouped by THREE labels (["gap","defect","layout"]) and had no
+    // legal spelling for that: a `label` basis under-stated it and `none` denied it, so the reply
+    // invented the hyphen-join of its own `labels` array and the codec refused it (correctly). The
+    // rule below is what makes the honest spelling expressible; ⛔ it does not weaken the check —
+    // a label basis still has to be carried by EVERY member.
+    "- A `label` basis names exactly ONE frozen label, and that label must be carried by EVERY member of the theme. It is ⛔ not the theme key, and ⛔ never several labels joined into one name: a theme whose `labels` are \"gap\", \"defect\" and \"layout\" does NOT have the basis \"gap-defect-layout\" — no member carries a label by that name, so that reading is refused.",
+    "- When no single label is carried by EVERY member — the ordinary case of a theme grouped by several labels — say `{\"kind\":\"none\",\"value\":null}`: the theme's own `labels` array carries the grouping, and the codec has already checked each of those labels against the members. A `none` basis therefore does ⛔ not mean 「grouped by nothing」; it means 「not grouped by one label or one edge」.",
     "- A `dependency-edge` basis names ONE frozen edge, exactly two non-empty task REFS joined by ONE arrow: either ASCII `->` or the Unicode right arrow `→` (e.g. `t7f3a12-01->t7f3a12-02`). Any other spelling is a format error; an edge the frozen corpus does not carry is a false claim.",
     "",
     "ANSWER SHAPE (a description, not a schema; the codec is the authority):",

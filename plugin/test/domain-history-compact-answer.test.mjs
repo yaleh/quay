@@ -39,6 +39,15 @@
 //                            pointer; zero model calls are reported by both.
 //   9 CHECKER-EXITS-0/1       `scripts/analysis/domain-history-compact-answer.mjs --check` exits 0
 //                             with every arm pass, and 1 under each injected control failure.
+//  10..15                     fact tokens, plan invariance, fact citations (positive + adverse),
+//                             fact-bearing synthesis, and the paid reply's offline REPLAY.
+//  16 MULTI-LABEL-BASIS       a cluster no single label covers decodes under the DECLARED idiom
+//                             (`{"kind":"none","value":null}`), while each wrong spelling names
+//                             itself — the paid pilot's invented hyphen-join among them. ⛔ The rule is
+//                             pinned in the PROMPT's own bytes as well as in the decoder.
+//  17 IDENTITY-MOVE           the ask moved (v6 → v7) and the reading moved (compact/v2 → compact/v3),
+//                             so a v6 reply is not a shard-cache hit and an older preflight fails the
+//                             pilot's identity comparison.
 //
 // Run: bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs
 //      (⛔ no test spawns a model, no test invokes a build, every workspace is an isolated mkdtemp)
@@ -73,6 +82,7 @@ const S = await import(mod("packages/quay/src/report/report-service.ts"));
 const RRS = await import(mod("packages/quay/src/report/report-run-store.ts"));
 const LP = await import(mod("packages/quay/src/report/run-store/latest-pointer.ts"));
 const RM = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
+const RS = await import(mod("packages/quay/src/report/run-store/model-shards.ts"));
 const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT_SCHEMA } = await import(
   mod("packages/quay/src/semantic/section-contract.ts")
 );
@@ -236,6 +246,60 @@ function adapterOf(snapshot, options = {}) {
   assert.equal(built.ok, true, `the task analyzer refused to construct: ${JSON.stringify(built).slice(0, 600)}`);
   return built.value;
 }
+
+/** A workspace carrying ONLY the given task rows (the multi-label witness): ⛔ no fact carriers, so
+ *  the arm under test is the BASIS reading and nothing else. The frozen snapshot is built from the
+ *  rows themselves, so nothing is written to `tasks/`. */
+function witnessWorkspace(tag, rows) {
+  const root = makeTmpDir(`compact-${tag}`);
+  fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, ".quay", "config.yml"),
+    [
+      "providers:",
+      "  native:",
+      "    enabled: true",
+      `    path: "${path.join(REPO_ROOT, "packages", "quay-native")}"`,
+      `    tasks_dir: "${path.join(root, "tasks")}"`,
+      "loop:",
+      "  merge_target: develop",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  const tasks = rows.map((task) => ({
+    id: task.id,
+    title: task.title,
+    status: task.status,
+    labels: task.labels,
+    depends_on: task.dependsOn,
+    goal_ac: task.goalAc,
+    body: task.body,
+  }));
+  return { root, tasks, tag };
+}
+
+/** Freeze a witness workspace with NO fact bundle (see {@link witnessWorkspace}). */
+function freezePlain(workspace) {
+  const frozen = SNAP.freezeDomainHistorySnapshot({
+    root: workspace.root,
+    provider: "native",
+    tasks: workspace.tasks.map((task) => ({ ...task })),
+    malformed: [],
+    carrier: null,
+    request: { ...SNAP.DEFAULT_SNAPSHOT_REQUEST },
+    tasksDir: null,
+    now: () => new Date(FIXTURE.recordedAt),
+  });
+  assert.equal(frozen.ok, true, `the witness snapshot freeze refused: ${JSON.stringify(frozen).slice(0, 600)}`);
+  const plan = SNAP.planFromFrozenSnapshot(frozen.snapshot, { root: workspace.root, now: () => new Date(FIXTURE.recordedAt) });
+  const bound = SNAP.bindPlanToSnapshot(frozen.snapshot, plan);
+  assert.equal(bound.ok, true, `the witness plan did not bind: ${JSON.stringify(bound).slice(0, 600)}`);
+  return bound.snapshot;
+}
+
+const sha256Of = (text) => crypto.createHash("sha256").update(text, "utf8").digest("hex");
 
 /** The header a shipped prompt prints, read back as the JSON object it is. ⛔ Not a regex over the
  *  text: the digest a reply must echo is READ from the prompt bytes the run actually sent. */
@@ -984,15 +1048,19 @@ test("9 CHECKER-EXITS-0/1: the criterion passes, and every injected control turn
     }
   };
   const paidPresent = paidReadable(paid.snapshotFile) && paidReadable(paid.replyFile);
-  if (paidPresent) {
+  // The second campaign's synthesis reply is a SEPARATE replay and a separate not-evaluated reading.
+  const basis = FIXTURE.paidBasisReplay;
+  const basisPresent = [basis.snapshotFile, basis.replyFile, basis.mapReplyFile].every(paidReadable);
+  const expectedUnmeasured = [...(paidPresent ? [] : ["PAID-REPLAY"]), ...(basisPresent ? [] : ["PAID-BASIS-REPLAY"])].sort();
+  if (paidPresent && basisPresent) {
     assert.equal(green.status, 0, `the criterion did not exit 0:\n${green.stdout}\n${green.stderr}`);
   } else {
     // ⛔ NOT-EVALUATED is its own outcome (硬规则 3b): the paid originals are not on this host, so the
     // replay arm says so instead of rendering 「replayed」 — and every OTHER arm must still be green.
     assert.equal(green.status, 3, `with the paid originals absent the criterion must report NOT-EVALUATED, not a silent pass:\n${green.stdout}\n${green.stderr}`);
     const report = JSON.parse(run(["--check", "--json"]).stdout);
-    const notEvaluated = report.arms.filter((arm) => arm.state === "not-evaluated").map((arm) => arm.arm);
-    assert.deepEqual(notEvaluated, ["PAID-REPLAY"], `an arm other than PAID-REPLAY was not-evaluated: ${JSON.stringify(notEvaluated)}`);
+    const notEvaluated = report.arms.filter((arm) => arm.state === "not-evaluated").map((arm) => arm.arm).sort();
+    assert.deepEqual(notEvaluated, expectedUnmeasured, `an arm other than the absent paid replays was not-evaluated: ${JSON.stringify(notEvaluated)}`);
     assert.equal(report.failed, 0, `the criterion failed an arm while reporting the paid replay as absent: ${JSON.stringify(report.arms.filter((arm) => arm.state === "fail"))}`);
   }
 
@@ -1007,6 +1075,13 @@ test("9 CHECKER-EXITS-0/1: the criterion passes, and every injected control turn
     "wrong-kind-as-unknown",
     "wrong-task-fact-binding",
     "frozen-hash-tampering",
+    // the multi-label basis repair's four adverse controls (task
+    // gap-domain-history-compact-theme-basis-idiom): each swallows ONE of the four label-basis
+    // readings and must turn MULTI-LABEL-BASIS red by name.
+    "multi-label-compound-acceptance",
+    "multi-label-unshared-acceptance",
+    "multi-label-partial-acceptance",
+    "multi-label-unreadable-acceptance",
   ]) {
     const red = run(["--check", "--inject-control-failure", control]);
     assert.equal(red.status, 1, `the injected control ${control} did NOT turn the criterion red (exit ${red.status})\n${red.stdout}\n${red.stderr}`);
@@ -1463,4 +1538,220 @@ test("15 PAID-REPLAY: the unchanged paid reply now decodes, and the recorded ori
   }
   // A REPLAY is not a model invocation.
   assert.equal(replayed.value.tasks.length > 0, true);
+});
+
+// ══ 16. MULTI-LABEL-BASIS ═══════════════════════════════════════════════════════════════════
+// THE DEFECT THIS REPAIRS (task gap-domain-history-compact-theme-basis-idiom): the paid synthesis
+// reply `rep-20261231T031432Z-6122a4` grouped one theme by three labels and wrote their hyphen-join
+// as its basis, because the contract printed NO legal spelling for a multi-label cluster. The
+// contract is repaired in TWO places at once — the ASK (prompt v7 states the idiom) and the READING
+// (three named refusals instead of one) — and this arm proves each half can be false.
+test("16 MULTI-LABEL-BASIS: a cluster no single label expresses decodes under the declared idiom, and every wrong spelling names itself", () => {
+  const witness = FIXTURE.multiLabelWitness;
+  assert.ok(witness, "the fixture carries no multi-label witness");
+  const workspace = witnessWorkspace("multi-label", witness.tasks);
+  const corpus = corpusOf(freezePlain(workspace));
+  const units = unitsOf(corpus);
+  const inputHash = "multi-label-run";
+  const catalog = CA.synthesisCatalogOf(corpus, inputHash);
+  const prompt = CA.compactSynthesisPrompt({
+    corpus,
+    inputHash,
+    units: units.map((unit) => ({ unitId: unit.unitId, taskIds: [...unit.taskIds], answer: null })),
+  });
+  const header = headerOf(prompt);
+
+  // ── (a) THE ASK CARRIES THE RULE. ⛔ A rule that lives only in `task-codec.ts` is the defect: the
+  //    model cannot obey an instruction the prompt never printed. Two lines are pinned as SOURCE
+  //    text, not paraphrased.
+  const instructionLines = prompt.split("\n").filter((line) => line.startsWith("- "));
+  const everyMemberLine = instructionLines.filter((line) => line.includes("must be carried by EVERY member"));
+  const multiLabelLines = instructionLines.filter((line) => line.includes("no single label is carried by EVERY member") && line.includes("\"kind\":\"none\""));
+  assert.equal(everyMemberLine.length, 1, `the synthesis prompt does not state the single-label rule: ${JSON.stringify(instructionLines.filter((line) => line.includes("basis")))}`);
+  assert.equal(multiLabelLines.length, 1, `the synthesis prompt does not state the multi-label idiom: ${JSON.stringify(instructionLines.filter((line) => line.includes("basis")))}`);
+  assert.match(everyMemberLine[0], /never several labels joined into one name/);
+  const promptHash = sha256Of(prompt);
+  console.log(`# MULTI-LABEL-BASIS prompt ${CA.COMPACT_PROMPT_VERSION} hash=${promptHash}`);
+  console.log(`#   rule(1): ${everyMemberLine[0].trim()}`);
+  console.log(`#   rule(2): ${multiLabelLines[0].trim()}`);
+
+  // ── the payload builder: ONE theme, everything but `basis` held fixed ──────────────────────
+  const sectionToken = (taskId) => {
+    const entry = catalog.sections.find((candidate) => candidate.taskId === taskId);
+    assert.ok(entry, `the catalog binds no section for ${taskId}`);
+    return entry.ref;
+  };
+  const themeOf = (cluster, basis) => ({
+    key: cluster.key,
+    title: `the ${cluster.key} cluster`,
+    summary: "the frozen rows that carry these labels",
+    labels: [...cluster.labels],
+    members: cluster.members.map((taskId) => {
+      const task = corpus.byId.get(taskId);
+      assert.ok(task, `the witness corpus does not carry ${taskId}`);
+      return { taskRef: taskToken(catalog, taskId), labels: [...task.labels] };
+    }),
+    basis,
+    evidence: [sectionToken(cluster.members[0])],
+  });
+  const decodeThemes = (themes) => CA.decodeCompactSynthesisAnswer({
+    shardId: TP.TASK_SYNTHESIS_SHARD_ID,
+    corpus,
+    catalog,
+    units: units.map((unit) => ({ unitId: unit.unitId, taskIds: [...unit.taskIds], answer: null })),
+    text: JSON.stringify({
+      schema: CA.COMPACT_SYNTHESIS_ANSWER_SCHEMA,
+      shardId: TP.TASK_SYNTHESIS_SHARD_ID,
+      corpusDigest: header.corpusDigest,
+      catalogDigest: catalog.digest,
+      themes,
+      relations: [],
+    }),
+  });
+  const readingOf = (themes) => {
+    const result = decodeThemes(themes);
+    return isOk(result) ? "accepted" : result.code;
+  };
+
+  // ── (b) POSITIVE ARM: the declared idiom. Every member carries all three labels, so no single
+  //    label EXPRESSES the cluster; `none` plus the already-verified `labels` array does.
+  const shared = witness.clusters.shared;
+  const positive = decodeThemes([themeOf(shared, shared.legalBasis)]);
+  assert.equal(isOk(positive), true, `the declared multi-label idiom did not decode: ${describe(positive)}`);
+  assert.deepEqual(positive.value.themes[0].labels, shared.labels);
+  assert.equal(positive.value.themes[0].basis.kind, "none");
+  assert.equal(positive.value.themes[0].basis.value, null);
+  const payloadDigest = sha256Of(JSON.stringify(positive.value));
+  console.log(`# MULTI-LABEL-BASIS accepted payload digest=${payloadDigest}`);
+
+  // ── (c) ADVERSE ARM: the retained spelling, everything else IDENTICAL. The hyphen-join names a
+  //    label no member carries, so it is the FACT reading `answer-theme-basis-mismatch`.
+  const adverseThemes = [themeOf(shared, { kind: "label", value: shared.inventedBasis })];
+  const adverse = decodeThemes(adverseThemes);
+  assert.equal(isOk(adverse), false, "the invented hyphen-join was ACCEPTED as a label basis");
+  assert.equal(adverse.code, "answer-theme-basis-mismatch", `the invented compound read as ${describe(adverse)}`);
+  assert.equal(adverse.subject, "synthesis.themes[0].basis");
+  assert.match(adverse.reason, /is grouped by label "gap-defect-layout" but member "witness-core" does not carry it/);
+  console.log(`# MULTI-LABEL-BASIS refused code=${adverse.code} (${shared.inventedBasis})`);
+  // ⛔ the two arms differ in `basis` and in NOTHING else
+  const strip = (theme) => {
+    const copy = JSON.parse(JSON.stringify(theme));
+    delete copy.basis;
+    return copy;
+  };
+  assert.deepEqual(strip(adverseThemes[0]), strip([themeOf(shared, shared.legalBasis)][0]), "the two arms differ in more than `basis`");
+
+  // ── (d) A REAL LABEL THAT DOES NOT COVER THE CLUSTER: a third reading, not 「mismatch」 — a legal
+  //    spelling of THIS cluster exists (name a shared label, or say none), and the reason says so.
+  const partialCluster = witness.clusters.partial;
+  const partial = decodeThemes([themeOf(partialCluster, { kind: "label", value: partialCluster.partialLabel })]);
+  assert.equal(isOk(partial), false, "a label carried by only SOME members was ACCEPTED as the cluster's basis");
+  assert.equal(partial.code, "answer-basis-partial-label", `a partially-carried label read as ${describe(partial)}`);
+  assert.match(partial.reason, /carried by 1 of 2 members/);
+  assert.match(partial.reason, /"kind":"none"/);
+  // …and the SAME cluster decodes under the declared idiom, so the arm is not 「this cluster is bad」
+  assert.equal(readingOf([themeOf(partialCluster, partialCluster.legalBasis)]), "accepted", "the partially-shared cluster has no legal spelling");
+
+  // ── (e) A FROZEN LABEL THAT NO MEMBER OF THE CLUSTER CARRIES (still the FACT reading)
+  const notCarried = readingOf([themeOf(shared, { kind: "label", value: witness.clusters.notCarriedLabel })]);
+  assert.equal(notCarried, "answer-theme-basis-mismatch", `a frozen label no member carries read as ${notCarried}`);
+
+  // ── (f) UNREADABLE BASIS VALUES ARE THEIR OWN READING: ⛔ not a generic shape error, and ⛔ not
+  //    folded into 「mismatch」 (a value the codec cannot read is not evidence about the corpus).
+  const unreadable = [];
+  for (const candidate of witness.clusters.unreadableValues) {
+    const reading = readingOf([themeOf(shared, { kind: "label", value: candidate.value })]);
+    assert.equal(reading, "answer-basis-not-a-label", `${JSON.stringify(candidate.value)} (${candidate.why}) read as ${reading}`);
+    unreadable.push(`${JSON.stringify(candidate.value)}=${reading}`);
+  }
+  console.log(`# MULTI-LABEL-BASIS unreadable: ${unreadable.join(", ")}`);
+
+  // ── (g) THE FOUR READINGS ARE DISTINCT. If any two collapse, the repair lost its enumeration.
+  const readings = new Set([adverse.code, partial.code, notCarried, "answer-basis-not-a-label"]);
+  assert.equal(readings.size, 3, `the label-basis readings collapsed: ${JSON.stringify([...readings])}`);
+  assert.equal(readingOf([themeOf(shared, shared.legalBasis)]), "accepted");
+});
+
+// ══ 17. IDENTITY-MOVE ═══════════════════════════════════════════════════════════════════════
+// The repair moves BOTH axes (the ask and the reading), so a stored v6 reply can never be served as
+// this contract's answer — and the pilot's run/preflight identity comparison keeps rejecting an
+// older preflight. ⛔ Zero model calls: the identity is read from the shipping constants and the
+// shard cache is exercised through its own writer/reader.
+test("17 IDENTITY-MOVE: the ask moved to v7 and the reading to compact/v3, so a v6 reply is not servable", () => {
+  const paid = FIXTURE.paidReplay;
+  const replay = FIXTURE.paidBasisReplay;
+
+  // ── the identities themselves
+  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v7");
+  assert.equal(CA.COMPACT_CODEC_VERSION, "quay-domain-history-task-codec/compact/v3");
+  assert.equal(TA.TASK_DOMAIN_PROMPT_VERSION_COMPACT, CA.COMPACT_PROMPT_VERSION, "the adapter reports another prompt version than the contract");
+  assert.equal(TA.TASK_DOMAIN_CODEC_VERSION_COMPACT, CA.COMPACT_CODEC_VERSION, "the adapter reports another codec version than the contract");
+  // the anchor is UNCHANGED: the catalog did not move (a basis READING moved, not the material)
+  assert.equal(CA.COMPACT_CATALOG_SCHEMA_VERSION, RC.REFERENCE_CATALOG_VERSION);
+
+  const readable = (file) => {
+    try {
+      return fs.statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  };
+
+  // ── (a) THE ASK MOVED: the recorded v6 prompt hash is not the bytes this contract prints now.
+  if (readable(paid.snapshotFile)) {
+    const snapshot = JSON.parse(fs.readFileSync(paid.snapshotFile, "utf8"));
+    const corpus = TP.buildTaskCorpus(snapshot, { basis: "observed", precision: "second", at: snapshot.frozenAt, interval: null });
+    const unit = TP.planTaskUnits(corpus.tasks.map((task) => task.taskId)).find((candidate) => candidate.shardId === paid.unitShardId);
+    assert.ok(unit, "the paid reply's unit cannot be re-derived from the paid snapshot");
+    const promptHash = sha256Of(CA.compactUnitPrompt({ corpus, unit, inputHash: paid.inputHash }));
+    assert.equal(promptHash, paid.repairedPromptHash, "the fixture does not record THIS identity's prompt bytes");
+    assert.notEqual(promptHash, paid.repairedPromptHashV6, "the ask did NOT move — a v6 reply would still be served as this contract's answer");
+    console.log(`# IDENTITY-MOVE ${paid.unitShardId}: v6=${paid.repairedPromptHashV6}\n#   v7=${paid.repairedPromptHash}`);
+  }
+
+  // ── (b) A v6 REPLY IS NOT SERVABLE, and the miss is the IDENTITY — not an empty cache. The
+  //    shipping shard cache is written under the OLD identity and read under the NEW one.
+  const shard = { shardId: "task:synthesis", promptHash: sha256Of("multi-label-run prompt") };
+  const identityOf = (promptVersion, codecVersion) => ({
+    kind: DOMAIN_KIND,
+    schema: "quay-domain-history-report/v2",
+    codecVersion,
+    promptVersion,
+    model: "model:replay:witness",
+    planFingerprint: "plan-fingerprint-witness",
+    inputHash: "input-hash-witness",
+  });
+  const v6 = identityOf("quay-domain-history-task-prompt/v6", "quay-domain-history-task-codec/compact/v2");
+  const v7 = identityOf(CA.COMPACT_PROMPT_VERSION, CA.COMPACT_CODEC_VERSION);
+  const keyV6 = RS.analyzerShardCacheKey(v6, shard);
+  const keyV7 = RS.analyzerShardCacheKey(v7, shard);
+  assert.notEqual(keyV6, keyV7, "the two identities share one shard cache key — a v6 answer WOULD be served");
+  const root = makeTmpDir("compact-identity");
+  RS.writeAnalyzerShard(root, {
+    schema: RS.ANALYZER_SHARD_SCHEMA,
+    key: keyV6,
+    identity: v6,
+    shardId: shard.shardId,
+    shardKind: "reduce",
+    level: 1,
+    payload: { themes: [], relations: [] },
+    digest: sha256Of(JSON.stringify({ themes: [], relations: [] })),
+    rawText: "{}",
+    recordedAt: FIXTURE.recordedAt,
+  });
+  const asV7 = RS.readAnalyzerShard(root, v7, keyV7);
+  const asV6 = RS.readAnalyzerShard(root, v6, keyV6);
+  assert.equal(asV7.state, "absent", `a v6 shard answered under the v7 identity (${asV7.state})`);
+  assert.equal(asV6.state, "ok", "the control read failed — the miss above is not evidence about the identity");
+
+  // ── (c) THE PILOT'S PREFLIGHT/RUN IDENTITY COMPARISON KEEPS REJECTING AN OLDER PREFLIGHT: the
+  //    campaign declares v6/compact/v2 and the shipped adapter no longer does.
+  if (replay !== undefined && readable(replay.runFile)) {
+    const run = JSON.parse(fs.readFileSync(replay.runFile, "utf8"));
+    assert.equal(run.analyzer.promptVersion, replay.promptVersion, "the campaign's recorded prompt version moved — history was rewritten");
+    assert.equal(run.analyzer.codecVersion, replay.codecVersion, "the campaign's recorded codec version moved — history was rewritten");
+    assert.notEqual(run.analyzer.promptVersion, TA.TASK_DOMAIN_PROMPT_VERSION_COMPACT, "an older preflight would pass the identity comparison");
+    assert.notEqual(run.analyzer.codecVersion, TA.TASK_DOMAIN_CODEC_VERSION_COMPACT, "an older preflight would pass the codec comparison");
+    console.log(`# IDENTITY-MOVE campaign ${replay.runId}: ${run.analyzer.promptVersion} + ${run.analyzer.codecVersion} ≠ shipped ${CA.COMPACT_PROMPT_VERSION} + ${CA.COMPACT_CODEC_VERSION}`);
+  }
 });

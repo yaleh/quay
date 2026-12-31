@@ -175,6 +175,15 @@ export type AnalyzerRefusalCode =
   | "answer-fabricated-coverage"
   | "answer-unlabelled-member"
   | "answer-theme-basis-mismatch"
+  // ── A LABEL BASIS IS THREE READINGS, NOT ONE (task gap-domain-history-compact-theme-basis-idiom) ──
+  // The third refusal below is the one the paid pilot's second campaign actually hit: a theme whose
+  // members are grouped by SEVERAL labels has no single label to name, and the contract printed no
+  // legal spelling for it, so the reply invented the hyphen-join of its own `labels` array
+  // (`gap-defect-layout`). Keeping these apart is the whole repair: 「this value is not a label」
+  // (format), 「this label is real but does not cover the cluster」 (fact, and a legal spelling
+  // exists) and 「no member carries it」 (fact, invented/foreign) are three different repairs.
+  | "answer-basis-not-a-label"
+  | "answer-basis-partial-label"
   // A SYNTAX reading and a FACT reading are different readings (Q8): a basis value the codec cannot
   // PARSE is not evidence that the corpus lacks the edge. Folding the two made a `A → B` reply report
   // 「the frozen corpus carries no dependency edge」 — blaming the data for the parser (硬规则 3b).
