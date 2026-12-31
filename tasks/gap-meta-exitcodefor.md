@@ -69,7 +69,11 @@ noargs exit=2 · bogus-claim exit=2 · selftest-no-root exit=2 · selftest-on-fr
 
 **观察项（非本任务阻塞，硬规则 12）**：`plugin/scripts/checker-io.ts` 的 `driverResultToExit` 仍把 `not-evaluated → 2`，其头注释自称「与 usage 共用 exit 2 是遗留表层，归 gap-not-evaluated-harness-third-state 处置」——而该任务已 done 且 harness 已统一到 3。本文件（check.mjs）按协议只 import `node:` 内建模块，**不能**走那条 .ts 桥，故本任务不改它；这条残留是同一原则的另一个适用点，应另立任务处置，不作本任务的前置（发生率 1，未测量）。
 
-**ADR-007 暗轴**：- 该轴仍暗,理由:本改动只改五个模块里 `EXIT` 字面量的取值与测试断言，零 import 边增删/重定向（`git diff` 只含 `const` 初始化值与断言），且本 worktree 内无 archguard 产物 ⇒ L_D/L_G 无可信增量读数。
+**ADR-007 暗轴（逐轴实读，2027-01-01；轴取直接量，非代理量）**
+
+- L_D code:doc — docLines=0 codeLines=129 ratio=0.000 verdict=PASS（`phase-declare.ts --ld-reading` 读本任务自身 `git diff --numstat develop...HEAD`，六文件全为 .mjs）
+
+- L_G：该轴仍暗,理由:本 worktree 无 `.archguard/query/manifest.json`，`readDirectoryCycleReading()` 返回 6/6 scope NOT-EVALUATED、totalCycleCount=null（⛔ 不是 0 条环）；且本改动只改五个模块里 `EXIT` 字面量的取值与测试断言，零 import 边增删/重定向（`git diff` 只含 `const` 初始化值与断言）⇒ L_G 无可信增量读数。
 
 ## Touches
 - `experiments/progress-path-repair/check.mjs`
@@ -79,3 +83,11 @@ noargs exit=2 · bogus-claim exit=2 · selftest-no-root exit=2 · selftest-on-fr
 - `experiments/progress-path-repair/reference.mjs`
 - `plugin/test/progress-path-repair.test.mjs`
 - `tasks/gap-meta-exitcodefor.md`
+
+## Blocker
+
+**2026-12-31T20:31:03.202Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
+- run_id：wk-prod-anchor
+- session_id：952cafea-67a8-4d4f-acc6-44447ba152ff
