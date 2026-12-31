@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-package-semantic-graph-split-did-not-d
 title: "architecture-analysis: Commit 4fafa8377 (2026-12-28, 'extract
   semantic/graph/ so the semantic package is no longer one size-qualified god
   package') raised the number of size-qualif"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
