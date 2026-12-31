@@ -2,7 +2,7 @@
 id: gap-meta-declaresrecordtimeoutms
 title: Bring the spawning-criterion deadline guard into the tree that judges
   AC-1114, and declare that record's timeoutMs
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
