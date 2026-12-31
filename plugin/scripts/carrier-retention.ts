@@ -61,7 +61,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGzip, gunzipSync } from "node:zlib";
 import { parse as parseYaml } from "yaml";
-import { flagValue, isDirectEntry } from "./gate-script-base.ts";
+import { isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
 
 // ── the six carriers (the census population — hard rule 3: enumerated, never a boolean) ─────────
 export const ROUND_CARRIERS = [
@@ -857,21 +857,52 @@ interface Options {
   json: boolean;
 }
 
-export function parseCli(argv: string[]): Options | { error: string } {
-  const carriers: string[] = [];
-  let root = process.env.QUAY_ROOT || process.cwd();
-  let dryRun = false, json = false;
-  let liveMaxBytes: number | null = null, liveMaxDays: number | null = null;
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--root") { const v = flagValue(argv, "--root"); if (!v) return { error: "--root needs a value" }; root = v; }
-    else if (a === "--carrier") { const v = flagValue(argv, "--carrier"); if (!v) return { error: "--carrier needs a value" }; carriers.push(v); }
-    else if (a === "--live-max-bytes") { const v = flagValue(argv, "--live-max-bytes"); const n = v ? Number(v) : NaN; if (!Number.isFinite(n) || n <= 0) return { error: "--live-max-bytes needs a positive number" }; liveMaxBytes = Math.floor(n); }
-    else if (a === "--live-max-days") { const v = flagValue(argv, "--live-max-days"); const n = v ? Number(v) : NaN; if (!Number.isFinite(n) || n <= 0) return { error: "--live-max-days needs a positive number" }; liveMaxDays = Math.floor(n); }
-    else if (a === "--dry-run") dryRun = true;
-    else if (a === "--json") json = true;
-  }
-  return { root, carriers: carriers.length ? carriers : [...ROUND_CARRIERS], dryRun, liveMaxBytes, liveMaxDays, json };
+// The flag table is DATA, parsed by the ONE shared parser (`gate-script-base.parseArgs`) — finding
+// `parsecli-nine-divergent` (routine `semantic-dedup-scan`, runId `semantic-dedup-scan-1798717507069`):
+// this file used to hand-roll a token loop with its own `{error}` convention. `unknown: "reject"` is
+// declared explicitly (an undeclared mode inherits `"accept"`, which stores a typo'd flag AND eats the
+// token after it as its value — 硬规则 3b), and `errors`/`help` are `"return"` because THIS module owns
+// the exit codes (3 = usage) and the usage text.
+export function parseCli(argv: string[]): Options | { error: string } | { help: true } {
+  const parsed = baseParseArgs(["node", "carrier-retention", ...argv], {
+    minArgs: 0,
+    usage: "[--root <dir>] [--carrier <basename>]... [--live-max-bytes <n>] [--live-max-days <n>] [--dry-run] [--json]",
+    help: "return",
+    errors: "return",
+    unknown: "reject",
+    flags: {
+      root: { type: "string" },
+      carrier: { type: "string[]" },
+      "live-max-bytes": { type: "string" },
+      "live-max-days": { type: "string" },
+      "dry-run": { type: "boolean" },
+      json: { type: "boolean" },
+    },
+  });
+  if (parsed.help) return { help: true };
+  if (parsed.error) return { error: parsed.error };
+  if (parsed.args.length > 0) return { error: `unknown argument: ${parsed.args[0]}` };
+  const str = (v: string | boolean | undefined): string | undefined => (typeof v === "string" ? v : undefined);
+  /** A positive byte/day count; `""` (flag present with no value) and non-numbers are usage errors. */
+  const positive = (raw: string | undefined, flag: string): number | null | { error: string } => {
+    if (raw === undefined) return null;
+    const n = Number(raw);
+    if (raw === "" || !Number.isFinite(n) || n <= 0) return { error: `${flag} needs a positive number` };
+    return Math.floor(n);
+  };
+  const liveMaxBytes = positive(str(parsed.flags["live-max-bytes"]), "--live-max-bytes");
+  if (liveMaxBytes !== null && typeof liveMaxBytes !== "number") return liveMaxBytes;
+  const liveMaxDays = positive(str(parsed.flags["live-max-days"]), "--live-max-days");
+  if (liveMaxDays !== null && typeof liveMaxDays !== "number") return liveMaxDays;
+  const carriers = parsed.lists?.carrier ?? [];
+  return {
+    root: str(parsed.flags.root) || (process.env.QUAY_ROOT || process.cwd()),
+    carriers: carriers.length ? carriers : [...ROUND_CARRIERS],
+    dryRun: parsed.flags["dry-run"] === true,
+    liveMaxBytes,
+    liveMaxDays,
+    json: parsed.flags.json === true,
+  };
 }
 
 /** The default `--dry-run` projection when the workspace configures no `retention:` policy: 8 MiB.
@@ -938,9 +969,8 @@ export async function run(opts: Options): Promise<number> {
 }
 
 if (isDirectEntry(import.meta, process.argv[1], "carrier-retention")) {
-  const argv = process.argv.slice(2);
-  if (argv.includes("--help") || argv.includes("-h")) { process.stdout.write(USAGE); process.exit(0); }
-  const parsed = parseCli(argv);
+  const parsed = parseCli(process.argv.slice(2));
+  if ("help" in parsed) { process.stdout.write(USAGE); process.exit(0); }
   if ("error" in parsed) { process.stderr.write(`carrier-retention: ${parsed.error}\n${USAGE}`); process.exit(3); }
   run(parsed).then((code) => process.exit(code)).catch((e) => {
     process.stderr.write(`carrier-retention: ${(e as Error).message}\n`);

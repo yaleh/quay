@@ -77,7 +77,7 @@ import { quantile } from "./dist-stats.ts";
 import { classifyFinalState, type StateClass } from "./rework-predictors.ts";
 // ONE Touches parser (ADR-004 single source).
 import { parseTouchEntries, extractTouchesSection } from "./touches-parser.ts";
-import { isDirectEntry } from "./gate-script-base.ts";
+import { isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
 import { canonicalJson, canonicalValue } from "./canonical-json-lib.ts";
 
 // ── constants ─────────────────────────────────────────────────────────────────────────────────────
@@ -1971,50 +1971,62 @@ interface Args {
   noWrite: boolean;
 }
 
+// Finding `parsecli-nine-divergent` (routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1798717507069`): the token loop is gone; the flag TABLE goes to the ONE shared
+// parser (`gate-script-base.parseArgs`) and what remains is only what the parser must not own
+// (`<id>=<root>`, the live-vs-snapshot rules, the ISO window). `help`/`errors` are `"return"` because
+// this module owns the usage TEXT and the exit codes; `unknown: "reject"` is declared explicitly (the
+// inherited `"accept"` default stores a typo'd flag AND eats the next token as its value — 硬规则 3b).
 function parseCli(argv: string[]): Args | { help: true } | { error: string } {
+  const parsed = baseParseArgs(["node", "execution-throughput-profile", ...argv], {
+    minArgs: 0,
+    usage: "--project <id>=<root> [--project ...] [--end <ISO>] [--window-hours <n>] [--snapshot-out <dir>] [--snapshot-in <dir>] [--out-json <file>] [--out-md <file>] [--json] [--no-write] [--help]",
+    help: "return",
+    errors: "return",
+    unknown: "reject",
+    flags: {
+      project: { type: "string[]" },
+      end: { type: "string" },
+      "window-hours": { type: "string" },
+      "snapshot-out": { type: "string" },
+      "snapshot-in": { type: "string" },
+      "out-json": { type: "string" },
+      "out-md": { type: "string" },
+      json: { type: "boolean" },
+      "no-write": { type: "boolean" },
+    },
+  });
+  if (parsed.help) return { help: true };
+  if (parsed.error) return { error: parsed.error };
+  if (parsed.args.length > 0) return { error: `unknown flag: ${parsed.args[0]}` };
+  const str = (v: string | boolean | undefined): string | undefined => (typeof v === "string" ? v : undefined);
   const projects: { id: string; root: string }[] = [];
-  let endRaw: string | null = null;
+  const endRaw = str(parsed.flags.end) ?? null;
   let windowHours = DEFAULT_WINDOW_HOURS;
-  let snapshotOut: string | null = null;
-  let snapshotIn: string | null = null;
-  let outJson: string | null = null;
-  let outMd: string | null = null;
-  let json = false;
-  let noWrite = false;
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    const take = (): string | null => (i + 1 < argv.length ? argv[++i] : null);
-    if (a === "--help" || a === "-h") return { help: true };
-    else if (a === "--project") {
-      const v = take();
-      if (!v) return { error: "--project needs <id>=<root>" };
-      const eq = v.indexOf("=");
-      if (eq <= 0) return { error: `--project needs <id>=<root>, got ${v}` };
-      projects.push({ id: v.slice(0, eq), root: v.slice(eq + 1) });
-    } else if (a === "--end") {
-      endRaw = take();
-      if (!endRaw) return { error: "--end needs an ISO timestamp" };
-    } else if (a === "--window-hours") {
-      const v = take();
-      const n = Number(v);
-      if (!Number.isFinite(n) || n <= 0) return { error: `--window-hours needs a positive number, got ${v}` };
-      windowHours = n;
-    } else if (a === "--snapshot-out") {
-      snapshotOut = take();
-      if (!snapshotOut) return { error: "--snapshot-out needs a directory" };
-    } else if (a === "--snapshot-in") {
-      snapshotIn = take();
-      if (!snapshotIn) return { error: "--snapshot-in needs a directory" };
-    } else if (a === "--out-json") {
-      outJson = take();
-      if (!outJson) return { error: "--out-json needs a file" };
-    } else if (a === "--out-md") {
-      outMd = take();
-      if (!outMd) return { error: "--out-md needs a file" };
-    } else if (a === "--json") json = true;
-    else if (a === "--no-write") noWrite = true;
-    else return { error: `unknown flag: ${a}` };
+  const snapshotOut = str(parsed.flags["snapshot-out"]) ?? null;
+  const snapshotIn = str(parsed.flags["snapshot-in"]) ?? null;
+  const outJson = str(parsed.flags["out-json"]) ?? null;
+  const outMd = str(parsed.flags["out-md"]) ?? null;
+  const json = parsed.flags.json === true;
+  const noWrite = parsed.flags["no-write"] === true;
+  for (const raw of parsed.lists?.project ?? []) {
+    if (!raw) return { error: "--project needs <id>=<root>" };
+    const eq = raw.indexOf("=");
+    if (eq <= 0) return { error: `--project needs <id>=<root>, got ${raw}` };
+    projects.push({ id: raw.slice(0, eq), root: raw.slice(eq + 1) });
   }
+  const endGiven = parsed.flags.end !== undefined;
+  if (endGiven && !endRaw) return { error: "--end needs an ISO timestamp" };
+  const windowRaw = str(parsed.flags["window-hours"]);
+  if (windowRaw !== undefined) {
+    const n = Number(windowRaw);
+    if (windowRaw === "" || !Number.isFinite(n) || n <= 0) return { error: `--window-hours needs a positive number, got ${windowRaw}` };
+    windowHours = n;
+  }
+  if (parsed.flags["snapshot-out"] !== undefined && !snapshotOut) return { error: "--snapshot-out needs a directory" };
+  if (parsed.flags["snapshot-in"] !== undefined && !snapshotIn) return { error: "--snapshot-in needs a directory" };
+  if (parsed.flags["out-json"] !== undefined && !outJson) return { error: "--out-json needs a file" };
+  if (parsed.flags["out-md"] !== undefined && !outMd) return { error: "--out-md needs a file" };
   if (snapshotIn && snapshotOut) return { error: "--snapshot-in and --snapshot-out are mutually exclusive" };
   if (snapshotIn && projects.length) return { error: "--project is live-mode only; a snapshot already names its projects" };
   if (!snapshotIn && projects.length === 0) return { error: "live mode needs at least one --project <id>=<root>" };

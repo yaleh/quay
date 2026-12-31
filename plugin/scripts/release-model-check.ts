@@ -49,7 +49,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
-import { isDirectEntry, compileGlobPattern, GLOB_DIALECTS } from "./gate-script-base.ts";
+import { isDirectEntry, compileGlobPattern, GLOB_DIALECTS, parseArgs as baseParseArgs } from "./gate-script-base.ts";
 import { git, nonEmptyLines } from "./git-runner.ts";
 
 // ── the declared model (a shipped twin of packages/quay/src/core/config.ts's reader) ─────────────
@@ -407,30 +407,38 @@ const USAGE =
   "      4 = not-configured (no release: section — ⛔ NOT a pass) | 2 = usage/environment error.\n" +
   "⛔ With no arguments this is a USAGE ERROR; it never judges process.cwd() implicitly.";
 
+// Finding `parsecli-nine-divergent` (routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1798717507069`): the token loop is gone; the flag TABLE goes to the ONE shared
+// parser (`gate-script-base.parseArgs`), which also owns the `--help` arm — that arm is `"return"`
+// (a SUCCESS path: exit 0, usage on stdout, zero business side effect) because `main` owns the usage
+// TEXT, and `errors` is `"return"` because `main` owns the exit-code vocabulary (0/1/3/4/2).
+// `unknown: "reject"` is declared explicitly (the inherited `"accept"` default stores a typo'd flag
+// AND eats the next token as its value — 硬规则 3b).
 function parseCli(
   argv: string[]
 ): { root: string; json: boolean; printGlobs: boolean; printModel: boolean } | "help" | null {
-  let root = "";
-  let json = false;
-  let printGlobs = false;
-  let printModel = false;
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--root") {
-      root = argv[++i] ?? "";
-      if (root === "") return null;
-    } else if (a === "--json") json = true;
-    else if (a === "--print-globs") printGlobs = true;
-    else if (a === "--print-model") printModel = true;
-    // `--help` is a SUCCESS path (exit 0, usage on stdout, zero business side effect) — the
-    // contract every `-check.ts` shares (plugin/test/help-contract-incompatible-behaviors AC1).
-    // ⛔ Do not fold it into the `null` (usage-error, exit 2) path: that made a harness asking
-    // "what are your flags?" read a failure and was the exact red this file introduced.
-    else if (a === "--help" || a === "-h") return "help";
-    else return null;
-  }
+  const parsed = baseParseArgs(["node", "release-model-check", ...argv], {
+    minArgs: 0,
+    usage: "--root <repo> [--json] | --print-globs|--print-model --root <repo> | --help",
+    help: "return",
+    errors: "return",
+    unknown: "reject",
+    flags: {
+      root: { type: "string" },
+      json: { type: "boolean" },
+      "print-globs": { type: "boolean" },
+      "print-model": { type: "boolean" },
+    },
+  });
+  // ⛔ Do not fold `--help` into the `null` (usage-error, exit 2) path: that made a harness asking
+  // "what are your flags?" read a failure and was the exact red this file introduced.
+  if (parsed.help) return "help";
+  // An unrecognized flag, a stray positional, or a usage error all keep the existing `null` reading
+  // (exit 2). `--root` with no value is a usage error rather than an implicit cwd.
+  if (parsed.error || parsed.args.length > 0) return null;
+  const root = parsed.flags.root === undefined ? "" : typeof parsed.flags.root === "string" ? parsed.flags.root : "";
   if (root === "") return null;
-  return { root, json, printGlobs, printModel };
+  return { root, json: parsed.flags.json === true, printGlobs: parsed.flags["print-globs"] === true, printModel: parsed.flags["print-model"] === true };
 }
 
 function emitReading(reading: MeterReading, json: boolean): number {
