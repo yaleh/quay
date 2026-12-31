@@ -1,7 +1,7 @@
 ---
 id: GOAL-926
 title: Cross-machine Claim safety in Worker Driver and fan-in
-status: active
+status: needs-human
 kind: goal
 origin: User-approved follow-up to the achieved Claim protocol in GOAL-924;
   independent scope for Worker Driver admission, generation-safe landing,
@@ -11,6 +11,11 @@ statusLog:
   - at: 2026-12-21T04:26:40.827Z
     from: draft
     to: active
+    actor: goal-cli
+    reason: ""
+  - at: 2026-12-31T13:02:58.985Z
+    from: active
+    to: needs-human
     actor: goal-cli
     reason: ""
 branch: true
@@ -28,3 +33,9 @@ Goal 使用 `branch: true`，所有实现和 checker 先落到 `goal/GOAL-926`�
 
 ## 退出条件
 AC-1033..AC-1041 全部 achieved；其中 AC-1041 必须有来自上述同一项目多 checkout 实际开发流的可复核报告，且包括并发 admission、重叠 Touches 拒绝、disjoint control、续租/过期回收、旧 generation 的 release/result/landing 负控、fan-in 成功路径，以及 shadow 与实际决定对照且无第二次 Claim。Goal branch merge 由用户在独立验证完成后决定；本 Goal 不自动 merge。
+
+## 用户安排暂缓 — 2026-12-31
+
+用户安排暂缓，等待恢复/验证与整合决定。
+
+本次仅按本会话用户明确指令将本 Goal 从 active 记为 needs-human，并追加本说明。不改 GOAL-926 的 AC 和历史证据，不合并或删除 Goal 分支，不停止任何 driver；不将暂缓解释为已完成、退役或验收豁免。原范围、退出条件、隔离验证、真实报告与用户决定整合的义务全部保留。恢复本 Goal、执行验证及整合 Goal 分支分别依照届时明确的用户决定处理；本次不自动恢复、不做验证或分支整合。
