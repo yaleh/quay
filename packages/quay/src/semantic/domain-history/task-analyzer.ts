@@ -360,16 +360,24 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
 
   /** The frozen reference catalog for ONE shard of THIS run. Memoized per (inputHash, shardId)
    *  because the prompt and the decoder must resolve the SAME table — deriving it twice would make
-   *  「the token the prompt printed」 and 「the token the codec accepts」 two different catalogs. */
+   *  「the token the prompt printed」 and 「the token the codec accepts」 two different catalogs.
+   *
+   *  ⚠️ The SYNTHESIS catalog's fact selection depends on the ANSWERED units (the family prefix ∪
+   *  every fact a unit cited — task gap-domain-history-synthesis-catalog-must-cover-unit-citations),
+   *  so its derivation must see the same `context` the prompt did, and it is NOT memoized on
+   *  (inputHash, shardId): a catalog built from a prefix-only selection would carry a different
+   *  `digest`, and the reply echoing the prompt's own `catalogDigest` would then be refused
+   *  `answer-catalog-drift` — a refusal this runtime caused, not the model. */
   const catalogs = new Map<string, ReferenceCatalog>();
-  const catalogForShard = (shardId: string, inputHash: string): ReferenceCatalog | null => {
+  const catalogForShard = (shardId: string, inputHash: string, context?: AnalyzerShardContext): ReferenceCatalog | null => {
+    const unit = unitOfShard(shardId);
+    if (unit === null) {
+      return shardId === TASK_SYNTHESIS_SHARD_ID ? synthesisCatalogOf(corpus, inputHash, synthesisUnitsOf(context)) : null;
+    }
     const key = `${inputHash}\u0000${shardId}`;
     const cached = catalogs.get(key);
     if (cached !== undefined) return cached;
-    const unit = unitOfShard(shardId);
-    const built = unit !== null
-      ? unitCatalogOf(corpus, unit, inputHash)
-      : shardId === TASK_SYNTHESIS_SHARD_ID ? synthesisCatalogOf(corpus, inputHash) : null;
+    const built = unitCatalogOf(corpus, unit, inputHash);
     if (built !== null) catalogs.set(key, built);
     return built;
   };
@@ -417,7 +425,7 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
   // token was ever printed, so there is nothing bounded to say — the method is therefore ABSENT
   // there, and the runtime falls back to today's behaviour byte for byte.
   const repairOf = (request: AnalyzerShardRepairInput): AnalyzerOk<AnalyzerShardRepair> | AnalyzerRefusal => {
-    const catalog = catalogForShard(request.shard.shardId, request.input.inputHash);
+    const catalog = catalogForShard(request.shard.shardId, request.input.inputHash, request.context);
     if (catalog === null) {
       return refuseAnalyzer(
         "repair-lineage-unrebuildable",
@@ -567,7 +575,7 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
           ? decodeCompactSynthesisAnswer({
               shardId: shard.shardId,
               corpus,
-              catalog: catalogForShard(shard.shardId, input.inputHash),
+              catalog: catalogForShard(shard.shardId, input.inputHash, context),
               units: synthesisUnitsOf(context),
               text,
             })
