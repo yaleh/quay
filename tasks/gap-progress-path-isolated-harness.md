@@ -30,7 +30,7 @@ goal_ac: AC-1118
 隔离工装在真实回放路径中强制执行授权、截断、参考隔离与副作用边界；成功、失败、取消和清理状态都有与实际运行绑定的记录。夹具证明保护能力而不冒充真实实验结果。
 
 ## Touches
-- experiments/progress-path-repair/harness.mjs
-- experiments/progress-path-repair/runner-protocol.json
-- plugin/test/progress-path-harness.test.mjs
+- experiments/progress-path-repair/harness.mjs (new)
+- experiments/progress-path-repair/runner-protocol.json (new)
+- plugin/test/progress-path-harness.test.mjs (new)
 - tasks/gap-progress-path-isolated-harness.md
