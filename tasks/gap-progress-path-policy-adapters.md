@@ -1,7 +1,7 @@
 ---
 id: gap-progress-path-policy-adapters
 title: R3 四臂策略适配器：现有机制、checklist、路径修复与效果反馈
-status: ready
+status: done
 labels:
   - gap
 parent: null
