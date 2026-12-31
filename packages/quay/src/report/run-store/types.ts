@@ -20,7 +20,7 @@ import type { ReportRunProvenance } from "../../core/profile-roles.ts";
 // ledger record must carry the SAME shape the runtime received from the adapter, and a second
 // declaration here would be a second place for it to drift (task
 // gap-domain-history-corrective-retry-on-refusal).
-import type { AnalyzerShardRepairLineage } from "../../semantic/domain-history/analyzer.ts";
+import type { AnalyzerShardRepairLineage, AnalyzerAnswerProtocol } from "../../semantic/domain-history/analyzer.ts";
 
 /** THE REPAIR LINEAGE a repaired attempt's ledger record carries (see
  *  {@link AnalyzerShardRepairLineage}). `null`/absent ⇔ the attempt sent the shard's own bytes. */
@@ -384,6 +384,14 @@ export interface AnalyzerRunState {
   codecVersion: string;
   promptVersion: string;
   implementation: AnalyzerImplementation;
+  /** WHICH ANSWER CONTRACT this run's ACCEPTED plan was built under (task
+   *  gap-domain-history-compact-protocol-unreachable-on-run-path). ABSENT ⇔ a manifest written
+   *  before this axis existed, which reads as `"v4"` — the only contract such a plan can have been
+   *  shaped by (硬规则 6: nothing back-fills it, and the absence is a reading, not a default).
+   *  An EXECUTION that would speak a different contract than the one recorded here is refused BY
+   *  NAME (`answer-protocol-mismatch`), ⛔ never 「execute wins」: the shard identity this run's cache
+   *  keys were minted under (`cacheIdentity.promptVersion`/`codecVersion`) moves WITH this axis. */
+  answerProtocol?: AnalyzerAnswerProtocol;
   /** HOW the shard answers are carried. `replay` ⇔ recorded answers (zero model calls);
    *  `model` ⇔ the shared async caller port (the runtime's attempt/retry/usage path). */
   transport: { mode: AnalyzerTransport; reason: string };

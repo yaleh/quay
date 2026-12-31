@@ -42,6 +42,7 @@ import {
 import {
   DOMAIN_ANALYZER_KIND,
   resolveAnalyzerAdapter,
+  type AnalyzerAnswerProtocol,
   type AnalyzerAdapterRegistry,
   type AnalyzerFrozenInput,
   type AnalyzerPlan,
@@ -74,6 +75,12 @@ export interface DomainGenerationInput {
   factContext?: Omit<Partial<DomainFactContext>, "root" | "scope" | "selectedTaskIds">;
   /** The caller's planner budget (an ACCEPTED budget), ⛔ never an invented default. */
   budget?: Partial<AnalyzerPlannerBudget>;
+  /** WHICH ANSWER CONTRACT the plan is DERIVED under (task
+   *  gap-domain-history-compact-protocol-unreachable-on-run-path). Omitted ⇒ `"v4"`, the contract
+   *  every existing artifact re-plans under. ⛔ It is not a cosmetic label: the protocol moves every
+   *  shard's `promptHash` and therefore the plan FINGERPRINT, so a plan built without it cannot be
+   *  executed as compact (the run's `handoff-plan-mismatch` would refuse it — by name, at prepare). */
+  answerProtocol?: AnalyzerAnswerProtocol;
   now?: () => Date;
 }
 
@@ -86,6 +93,16 @@ export type DomainGenerationResult =
       plan: AnalyzerPlan;
       /** The family states the analyzer's prompts will print, in the frozen order. */
       factFamilies: Array<{ source: string; state: string; records: number | null }>;
+      /** WHICH PRODUCER CONTRACT this plan was derived under, read off the adapter that BUILT it
+       *  (⛔ never re-stated from the input): the two version axes are what a run's cache identity
+       *  and every attempt record is keyed on, so a plan that cannot name them cannot be handed
+       *  over honestly. `answerProtocol` moves this triple TOGETHER (v4 ⇒ /prompt/v4 + /codec/v2). */
+      identity: {
+        registrationId: string;
+        promptVersion: string;
+        codecVersion: string;
+        answerProtocol: AnalyzerAnswerProtocol;
+      };
     }
   | {
       ok: false;
@@ -156,7 +173,12 @@ export function prepareDomainGeneration(
 
   // ── 4. THE ANALYZED PLAN, from the artifact's OWN rows and facts ────────────────────────────
   const source = domainSnapshotFrozenSource(snapshot);
-  const generator = resolveAnalyzerAdapter(registry, DOMAIN_ANALYZER_KIND, source);
+  // The protocol travels into the PER-RUN factory: the plan's shard hashes are a function of the
+  // prompt bytes, so a plan built under one contract may not be executed under the other. Absent ⇒
+  // the factory's own v4 default (⛔ never `{answerProtocol: "v4"}` here: the absence is what keeps
+  // the pre-change plan fingerprint byte-identical).
+  const protocol = input.answerProtocol === "compact" ? "compact" : input.answerProtocol === "v4" ? "v4" : null;
+  const generator = resolveAnalyzerAdapter(registry, DOMAIN_ANALYZER_KIND, source, protocol === null ? null : { answerProtocol: protocol });
   if (generator.ok !== true) return { ok: false, stage: "adapter", code: generator.code, reason: generator.reason };
   const frozenInput = generator.value.buildFrozenInput(source);
   if (frozenInput.ok !== true) return { ok: false, stage: "input", code: frozenInput.code, reason: frozenInput.reason };
@@ -173,6 +195,19 @@ export function prepareDomainGeneration(
     facts,
     frozenInput: frozenInput.value,
     plan: planned.value,
+    // READ OFF the adapter that really built the plan (its own two version axes), ⛔ not re-stated
+    // from `input`: an adapter that ignored the request would otherwise be described as if it had
+    // honoured it (硬规则 3b).
+    identity: {
+      registrationId: generator.value.registrationId,
+      promptVersion: generator.value.promptVersion,
+      codecVersion: generator.value.codecVersion,
+      // READ OFF THE GENERATOR, ⛔ not inferred from `promptVersion`: comparing a version string
+      // against the compact module's constant made this SURFACE layer import a TASK-layer file
+      // (`compact-answer.ts`), which the domain layering forbids — and a version comparison is the
+      // wrong axis anyway (a contract can move a prompt version without changing contracts).
+      answerProtocol: generator.value.answerProtocol ?? "v4",
+    },
     factFamilies: (facts?.families ?? []).map((family) => ({ source: family.source, state: family.state, records: family.recordCount })),
   };
 }
