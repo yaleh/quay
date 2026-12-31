@@ -308,7 +308,67 @@ export interface PromptFacts {
   families: PromptFactFamily[];
 }
 
-function promptFactsOf(facts: CorpusFacts | null, select: (fact: CorpusFact) => boolean): PromptFacts | null {
+/** WHICH of a family's (already selected + factId-sorted) facts ONE prompt PRINTS.
+ *
+ *  ── THE DEFECT THIS UNION REPLACES (task
+ *     gap-domain-history-synthesis-catalog-must-cover-unit-citations) ───────────────────────────
+ *  The selection used to be `selected.slice(0, FACT_PRINT_LIMIT)` — a prefix, per family, of a
+ *  `selected` that the GLOBAL pass filled with EVERY fact. So the synthesis prompt always hit the
+ *  cap and printed a PREFIX, while a unit prompt (which selects far fewer) printed its whole slice.
+ *  A unit could therefore legitimately cite a fact the global prompt bound NO token for, and
+ *  「carry the unit's relation unchanged」 became impossible to satisfy: measured on
+ *  `rep-20261231T145156Z-881bb1` (compact, v9), the global prompt BUILD refused
+ *  `answer-unit-evidence-unprintable` for the `event` fact `lifecycle-457a3a…` (ordinal 47 of 114,
+ *  i.e. a fact the prefix kept off the page).
+ *
+ *  ⇒ the selection is now the family's first `FACT_PRINT_LIMIT` **UNION every fact a UNIT answer
+ *  actually cites**, re-sorted by `factId` so the order stays deterministic. ⛔ The cap is NOT
+ *  raised: `FACT_PRINT_LIMIT` is shared with the UNIT prompts (`promptFactsOf` is the ONE builder),
+ *  so raising it would move every unit prompt's bytes for a defect that has nothing to do with the
+ *  cap's size. ⛔ And the union is bounded by what the units actually CITED — never 「every fact that
+ *  names a task」, which would print whole families.
+ *
+ *  `cited === null` ⇔ the caller asked for the plain prefix (the UNIT prompts, unchanged). */
+function printedSelectionOf(selected: readonly CorpusFact[], cited: ReadonlySet<string> | null, source: string): CorpusFact[] {
+  const kept = selected.slice(0, FACT_PRINT_LIMIT);
+  if (cited === null) return kept;
+  // Only the OVERFLOW can be added: a cited fact inside the prefix is already printed, and
+  // de-duplicating by identity keeps a fact from appearing twice when it is both.
+  const overflow = selected.slice(FACT_PRINT_LIMIT).filter((fact) => cited.has(`${source}:${fact.factId}`));
+  if (overflow.length === 0) return kept;
+  return kept.concat(overflow).sort((a, b) => (a.factId < b.factId ? -1 : a.factId > b.factId ? 1 : 0));
+}
+
+/** The `source:factId` key of every FACT a unit ANSWER cites.
+ *
+ *  Read BY POSITION (硬规则 2): a decoded answer's evidence is the `{locator, spans}` object the
+ *  shipping codec builds (`evidenceRefOfSection` / `evidenceRefOfFact`), and nothing else in a
+ *  decoded answer has that shape — a summary or a note that MENTIONS a fact id is not a citation.
+ *  `source === "task"` is a SECTION locator (bound by the catalog's task rows), so it contributes no
+ *  fact key. An `answer` of `null` (a unit that has not been answered yet) cites nothing — ⛔ it is
+ *  never read as 「an empty answer」 that would make the union empty on its behalf. */
+export function citedFactKeysOf(units: ReadonlyArray<SynthesisUnitInput> | null | undefined): Set<string> {
+  const keys = new Set<string>();
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const entry of value) walk(entry);
+      return;
+    }
+    if (!isPlainRecord(value)) return;
+    if (isPlainRecord(value.locator) && Array.isArray(value.spans)) {
+      const source = typeof value.locator.source === "string" ? value.locator.source : null;
+      const ref = typeof value.locator.ref === "string" ? value.locator.ref : null;
+      if (source !== null && source !== "task" && ref !== null) keys.add(`${source}:${ref}`);
+      // ⛔ No descent into the evidence object itself: a span carries hashes, never citations.
+      return;
+    }
+    for (const entry of Object.values(value)) walk(entry);
+  };
+  for (const unit of units ?? []) walk(unit?.answer ?? null);
+  return keys;
+}
+
+function promptFactsOf(facts: CorpusFacts | null, select: (fact: CorpusFact) => boolean, cited?: ReadonlySet<string>): PromptFacts | null {
   if (facts === null) return null;
   return {
     schema: "quay-domain-history-task-facts/v1",
@@ -319,7 +379,7 @@ function promptFactsOf(facts: CorpusFacts | null, select: (fact: CorpusFact) => 
         .filter(select)
         .slice()
         .sort((a, b) => (a.factId < b.factId ? -1 : a.factId > b.factId ? 1 : 0));
-      const printed = selected.slice(0, FACT_PRINT_LIMIT).map((fact) => ({
+      const printed = printedSelectionOf(selected, cited === undefined ? null : cited, family.source).map((fact) => ({
         factId: fact.factId,
         source: fact.source,
         summary: fact.summary,
@@ -352,9 +412,16 @@ export function unitFactMaterial(corpus: TaskCorpus, taskIds: readonly string[])
 }
 
 /** The fact material the GLOBAL prompt prints: every family, its whole (bounded-print) content —
- *  the synthesis judges cross-task relationships, so a task-scoped view would hide them. */
-export function synthesisFactMaterial(corpus: TaskCorpus): PromptFacts | null {
-  return promptFactsOf(corpus.facts, () => true);
+ *  the synthesis judges cross-task relationships, so a task-scoped view would hide them.
+ *
+ *  `units` is the reduce's OWN INPUT and the selection DEPENDS on it: a fact a unit already cited is
+ *  printed even when the family's `FACT_PRINT_LIMIT` prefix would not reach it (see
+ *  {@link printedSelectionOf} — without it 「carry the unit's relation unchanged」 is unsatisfiable).
+ *  ⛔ The parameter is REQUIRED so a caller cannot omit it and silently get the prefix-only material,
+ *  which is the drift the catalog and the printed block would then share while the answer cites a
+ *  fact neither of them bound. */
+export function synthesisFactMaterial(corpus: TaskCorpus, units: ReadonlyArray<SynthesisUnitInput>): PromptFacts | null {
+  return promptFactsOf(corpus.facts, () => true, citedFactKeysOf(units ?? []));
 }
 
 // ── the plan: deterministic batches + one global pass ─────────────────────────────────────
@@ -719,7 +786,16 @@ export function taskSynthesisPrompt(input: TaskSynthesisPromptInput): string {
     .slice()
     .sort((a, b) => (a.unitId < b.unitId ? -1 : a.unitId > b.unitId ? 1 : 0))
     .map((unit) => ({ unitId: unit.unitId, taskIds: [...unit.taskIds], answer: unit.answer === null || unit.answer === undefined ? null : withoutLocatorScope(unit.answer) }));
-  const facts = synthesisFactMaterial(input.corpus);
+  // ── WHY THIS (legacy) CONTRACT PASSES NO UNITS (task
+  //    gap-domain-history-synthesis-catalog-must-cover-unit-citations) ────────────────────────────
+  // The union that the compact contract needs exists because a compact citation is a TOKEN the prompt
+  // printed: a citation whose token was never printed cannot be written at all. This contract has no
+  // catalog — its evidence is TRANSCRIBED (`{taskId, section, excerptHash}` / a fact ref) and verified
+  // against the CORPUS, not against what was printed — so a unit citation here is expressible whether
+  // or not its fact was printed, and there is no coverage obligation to satisfy. Widening this prompt
+  // would move every stored v4 recording's `corpusDigest` (measured: the union adds 10 facts on the
+  // quay cohort and 4 on wesep-js) for a defect this contract does not have.
+  const facts = synthesisFactMaterial(input.corpus, []);
   const header = {
     prompt: TASK_PROMPT_VERSION,
     pass: "task-synthesis",
