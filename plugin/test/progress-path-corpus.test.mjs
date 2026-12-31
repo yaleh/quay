@@ -242,7 +242,10 @@ test("AC1: a missing required field makes the claim fail by name (non-zero)", (t
 
 test("AC4: each control class has a production event whose source hashes verify against the repo", () => {
   const records = readCorpus();
-  const controls = ["progress", "normal_wait", "scientific_no_go", "user_parked", "insufficient_evidence"];
+  // AC 点名的五类 + protocol 要求的两类都必须在语料里有【生产】样本（各一条即可）。
+  // positive=progress · normal-wait=normal_wait · actual-no-go=scientific_no_go
+  // user-parking=user_parked · not-evaluated=not_evaluated · 另有 insufficient_evidence。
+  const controls = ["progress", "normal_wait", "scientific_no_go", "user_parked", "not_evaluated", "insufficient_evidence"];
   for (const cls of controls) {
     const hits = records.filter((r) => r.outcome_class === cls && r.split && Array.isArray(r.sources));
     assert.ok(hits.length >= 1, `control class ${cls} has no event`);
