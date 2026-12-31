@@ -32,7 +32,13 @@ goal_ac: AC-1119
 可重建子集的真实配对执行和消费端证据已留存，隔离及清理由独立读取核验；不可执行子集保留明确 not-evaluated 说明。不得把计划变更后的副本结果表述为原事件 ground truth。
 
 ## Touches
-- experiments/progress-path-repair/run-counterfactual.mjs
-- experiments/progress-path-repair/counterfactual-records.jsonl
-- plugin/test/progress-path-counterfactual.test.mjs
+- experiments/progress-path-repair/run-counterfactual.mjs (new)
+- experiments/progress-path-repair/counterfactual-records.jsonl (new)
+- plugin/test/progress-path-counterfactual.test.mjs (new)
 - tasks/gap-progress-path-counterfactual-experiment.md
+
+## 授权状态
+
+- **未授权**。反事实实验若需调用付费模型，必须**另行**冻结批次并获批，⛔ 不得复用 R5 的 `batch-r5-20261231`。
+- 可定义批次的时点：本任务的依赖（含 R5）落地、且 R5 的真实 run records 可用之后。
+- 当前状态 = **待外部**。它不是 done，也不是「not-evaluated 即终态」。
