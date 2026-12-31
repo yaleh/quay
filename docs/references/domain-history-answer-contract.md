@@ -1,6 +1,6 @@
 # The domain-history answer contract — the v5 short-reference protocol
 
-Status: **shipped** (`quay-domain-history-task-prompt/v9`, `…-task-codec/compact/v3`,
+Status: **shipped** (`quay-domain-history-task-prompt/v10`, `…-task-codec/compact/v3`,
 `quay-domain-history-reference-catalog/v1`).
 Criterion: `node scripts/analysis/domain-history-compact-answer.mjs --check`.
 Witness: `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs`.
@@ -318,11 +318,41 @@ of v9 (硬规则 3b), so it must not be served as one.
 
 ---
 
+## 5e. A bounded view may not be reported as a complete corpus
+
+Three PUBLISHED reports passed every validator — resolving citations, exact bytes, intact provenance
+— and an independent semantic review still found **13 adverse items** across them. The common cause
+is one: the model was shown a **bounded** view and was free to conclude as if it had seen everything.
+
+| bounded view | what a reply then claimed | what the corpus actually carries |
+|---|---|---|
+| `TASK_SECTION_EXCERPT_CHARS = 600` (a section's prefix) | 「the record never states the AC4 exit code」 | the section is a complete 1854 chars and states it — the refuting clause in another report begins at char 637 of 788, i.e. 37 past the wall |
+| `FACT_PRINT_LIMIT = 24` per family, with `recordCount` printed beside it | 「five attempts, three of them non-landed」 | the family holds five attempts, **four** of them non-landed or failed |
+| facts selected **by task association** | 「no release event or package version exists」 | seven versioned release commits (`release: v0.3.1` … `v0.5.3`), unlinked, hence visible in no window |
+
+v10 adds two rules to `COMPACT_RULES` (printed by BOTH passes):
+
+- a section marked `excerptTruncated: true` is a PREFIX — ⛔ never conclude that the record does not
+  say something from it; not-visible is not the same as not-there (硬规则 6);
+- where a family's printed rows are fewer than its `recordCount`, any count a reply states comes from
+  `recordCount`, ⛔ never from counting the rows that were printed.
+
+**No judgement moved**: `FACT_PRINT_LIMIT`, `TASK_SECTION_EXCERPT_CHARS` and every validator are
+untouched. The rules constrain the LEGITIMACY of a claim, not the check that judges it.
+
+**The residual this does *not* fix, stated rather than hidden:** a fact whose frozen record names no
+task is invisible to the unit pass (selection is by task association) and generally falls outside the
+synthesis pass's 24-per-family window. The rules turn「the record contains no such thing」into honest
+silence, ⛔ they do not make those records appear in the report. A report's silence about a corpus
+subject is a stated limitation of the reading, not a claim that the subject is absent.
+
+---
+
 ## 6. Version axes
 
 | axis | v4 | v5 (fact-citation repair → multi-label basis repair → synthesis-shape repair → units[] projection) |
 |---|---|---|
-| prompt | `quay-domain-history-task-prompt/v4` | `quay-domain-history-task-prompt/v9` |
+| prompt | `quay-domain-history-task-prompt/v4` | `quay-domain-history-task-prompt/v10` |
 | codec | `quay-domain-history-task-codec/v2` | `quay-domain-history-task-codec/compact/v3` |
 | unit answer schema | `…task-unit-answer/v1` | `…task-unit-answer/compact/v1` |
 | synthesis schema | `…task-synthesis/v1` | `…task-synthesis/compact/v1` |
