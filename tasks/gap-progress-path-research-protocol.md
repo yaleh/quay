@@ -34,4 +34,5 @@ goal_ac: AC-1117
 - experiments/progress-path-repair/protocol.json (new)
 - experiments/progress-path-repair/check.mjs (new)
 - plugin/test/progress-path-repair.test.mjs (new)
+- .quay/suite-bucket-reattribution.jsonl
 - tasks/gap-progress-path-research-protocol.md
