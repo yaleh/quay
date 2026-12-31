@@ -68,7 +68,9 @@ import {
 // The runtime decides WHETHER a refused decode gets a repair attempt; the TABLE that says which
 // refusals are repairable, and the bytes of the note, live in the domain slice (this layer may not
 // know what a catalog token is). `isRepairableRefusal` is the whole family decision.
-import { isRepairableRefusal } from "../semantic/domain-history/refusal-repair.ts";
+// `isBlindRetryableRefusal` is the SECOND, independent decision: whether a byte-identical re-ask is
+// worth its cost at all (task gap-domain-history-refusal-retry-classification).
+import { isRepairableRefusal, isBlindRetryableRefusal } from "../semantic/domain-history/refusal-repair.ts";
 import { TASK_DOMAIN_ANALYZER_FACTORY } from "../semantic/domain-history/task-analyzer.ts";
 import {
   domainSnapshotFrozenSource,
@@ -1887,12 +1889,21 @@ async function answerAnalyzerShard(args: {
       // The reason stays in `lastError`'s prefix by being carried on the ledger record's own
       // `repair: null` asymmetry — see the arm in plugin/test/domain-history-corrective-retry.
     }
-    // A transport terminal is retryable when it names a transport-class failure; a malformed answer
-    // is retryable only on a model transport (a replay's recorded bytes would decode identically).
+    // A transport terminal is retryable when it names a transport-class failure. A DECODE refusal is
+    // retryable only on a model transport AND only for a FORM defect (`isBlindRetryableRefusal`): a
+    // replayed shard's recorded bytes would decode identically, and a semantic refusal re-asked
+    // byte-identically is a re-roll until it passes — the thing Plan 6f forbids one layer up. That
+    // second condition is not a refinement: the Q8 run `rep-20261231T102225Z-52c050` spent 159,288
+    // tokens on a second synthesis attempt whose request hash EQUALLED the first's.
     const retryable = failureCode === "THREW" || RETRYABLE_ANALYZER_TERMINALS.has(failureCode ?? "");
-    const decodeRetryable = failureCode !== null && !retryable && !NON_RETRYABLE_ANALYZER_TERMINALS.has(failureCode) && args.adapter.transport.mode === "model";
-    // ONCE THE REPAIR IS SPENT, further attempts are the blind re-ask this loop always had: the
-    // repair is a single correction, ⛔ never a corrected-ask loop.
+    const decodeRetryable = failureCode !== null
+      && !retryable
+      && !NON_RETRYABLE_ANALYZER_TERMINALS.has(failureCode)
+      && args.adapter.transport.mode === "model"
+      && isBlindRetryableRefusal(failureCode);
+    // ONCE THE REPAIR IS SPENT, the shard goes back to its OWN request — but only a FORM defect is
+    // sent again (`decodeRetryable` above). A spent `reference`/`fidelity` repair leaves no attempt
+    // worth its cost: the same question was already asked twice with the same material.
     if (repairUsed) {
       activeRequest = args.request;
       repairLineage = null;
