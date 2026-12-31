@@ -53,6 +53,15 @@ const ROOT = path.resolve(HERE, "..", "..");
 const CLI = path.join(ROOT, "packages", "quay", "bin", "quay.ts");
 const PLUGIN_ROOT = path.join(ROOT, "plugin");
 const KIND = "domain-history";
+// ── THE ANSWER CONTRACT THIS PRODUCER ASKS FOR (task
+//    gap-domain-history-compact-protocol-unreachable-on-run-path) ─────────────────────────────
+// The compact contract (frozen reference catalog + token selection) shipped across six tasks and NO
+// run could reach it: the plan was derived from the factory's v4 default and `report run` carried no
+// protocol axis, so the recorded producer identity stayed `…-task-prompt/v4` + `…-task-codec/v2`.
+// Declared ONCE here and passed to BOTH halves — the plan build and the `report run` argv — because
+// the plan's shard hashes are built under it and a run that executed the other contract would be
+// refused at prepare (`handoff-plan-mismatch`), ⛔ never silently re-planned.
+const ANSWER_PROTOCOL = "compact";
 
 const load = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href);
 const sha256 = (value) => crypto.createHash("sha256").update(value).digest("hex");
@@ -344,6 +353,7 @@ async function produce(spec) {
     tasksDir,
     ...(spec.facts === false ? { facts: false } : {}),
     budget: { ...ACCEPTED_BUDGET },
+    answerProtocol: ANSWER_PROTOCOL,
   });
   if (!generated.ok) throw new Error(`${generated.stage} refused: ${generated.code}: ${generated.reason}`);
   const frozen = { ok: true, snapshot: generated.snapshot };
@@ -430,6 +440,20 @@ async function produce(spec) {
     note: spec.note,
     root,
     override: spec.override ?? null,
+    // ── WHICH ANSWER CONTRACT BOTH HALVES ASKED FOR ─────────────────────────────────────────
+    // `identity` is read OFF the adapter that really built this plan (⛔ not re-stated from the
+    // request): it is what the run's cache identity and every attempt record will be keyed on, so
+    // a reader can tell a compact plan from a v4 one WITHOUT launching anything. `runArgv` is the
+    // exact argv the run half will use, recorded so the flag cannot be dropped silently.
+    producer: {
+      requested: ANSWER_PROTOCOL,
+      answerProtocol: generated.identity.answerProtocol,
+      registrationId: generated.identity.registrationId,
+      promptVersion: generated.identity.promptVersion,
+      codecVersion: generated.identity.codecVersion,
+      runArgv: ["report", "run", "--kind", KIND, "--domain-handoff", "<handoff.json>", "--model", spec.namespace, "--answer-protocol", ANSWER_PROTOCOL, "--root", "<root>", "--json"],
+      note: "the plan above was derived under this contract, so `report run` MUST be given the same one: a different protocol re-derives every shard's promptHash, and prepare refuses the mismatch by name (handoff-plan-mismatch) instead of executing a plan nobody reviewed",
+    },
     // The five non-task families the collectors actually read (⛔ never 「all families exist」).
     facts: {
       mode: generated.facts === null ? "task-only" : "factful",
@@ -533,14 +557,29 @@ async function produce(spec) {
       elapsedMs: Date.now() - t0,
     };
     writeJson(path.join(bundleDir, "producer.json"), bundle);
-    process.stdout.write(JSON.stringify({ id: spec.id, state: "plan-only", bundle: path.join(bundleDir, "producer.json"), tasks: snapshot.tasks.length, shards: plan.shardCount, estimate: plan.estimatedTokens }) + "\n");
+    process.stdout.write(JSON.stringify({
+      id: spec.id,
+      state: "plan-only",
+      bundle: path.join(bundleDir, "producer.json"),
+      tasks: snapshot.tasks.length,
+      shards: plan.shardCount,
+      estimate: plan.estimatedTokens,
+      // The contract this plan was derived under, on the ONE line a reader sees first — the
+      // measured defect was that every run recorded /v4 + /v2 while the compact protocol shipped.
+      producer: {
+        answerProtocol: base.producer.answerProtocol,
+        promptVersion: base.producer.promptVersion,
+        codecVersion: base.producer.codecVersion,
+        runArgv: base.producer.runArgv,
+      },
+    }) + "\n");
     return bundle;
   }
 
   // ── 3. the PUBLIC CLI run, with REAL model calls ────────────────────────────────────────
   const runsDir = path.join(runtimeRoot, "reports", "runs");
   const runsBefore = new Set(fs.existsSync(runsDir) ? fs.readdirSync(runsDir) : []);
-  const runExecuted = runCli(root, ["report", "run", "--kind", KIND, "--domain-handoff", handoffFile, "--model", spec.namespace, "--root", root, "--json"], {
+  const runExecuted = runCli(root, ["report", "run", "--kind", KIND, "--domain-handoff", handoffFile, "--model", spec.namespace, "--answer-protocol", ANSWER_PROTOCOL, "--root", root, "--json"], {
     env: { QUAY_REPORT_ANALYZER_REPLAY: "" },
   });
   const runsAfter = fs.existsSync(runsDir) ? fs.readdirSync(runsDir) : [];

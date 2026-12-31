@@ -1100,9 +1100,16 @@ export const TASK_DOMAIN_ANALYZER_FACTORY = {
     // shard-cache model axis is the launcher/model this run will really use (⛔ never a shared
     // `model:unstated`). An omitted value leaves the adapter's own NAMED unresolved identity.
     const modelIdentity = typeof options?.modelIdentity === "string" && options.modelIdentity.trim() !== "" ? options.modelIdentity : null;
+    // ── WHICH ANSWER CONTRACT (task gap-domain-history-compact-protocol-unreachable-on-run-path) ──
+    // The runtime's protocol axis reaches the SHIPPING constructor here. ⛔ `"v4"`/absent is passed as
+    // NOTHING (the constructor's own default), so the pre-change bytes, schemas and cache axes are
+    // untouched; only an explicit `"compact"` moves the prompt, the codec and the two version axes
+    // together. Without this line the compact protocol shipped but no run could ever reach it.
+    const answerProtocol = options?.answerProtocol === "compact" ? "compact" : null;
     const built = createTaskDomainAnalyzer({
       snapshot: artifact as DomainHistorySnapshot,
       transport: "model",
+      ...(answerProtocol === null ? {} : { answerProtocol }),
       ...(modelIdentity === null ? {} : { modelIdentity }),
     });
     if (isAnalyzerRefusal(built)) return built;
