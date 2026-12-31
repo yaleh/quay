@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-package-semantic-domain-history-418-en
 title: "architecture-analysis: Directory created 2026-12-30 (d3bb12aa3) and
   absent from the recorded 2026-12-25 baseline; in ~2 days it reached 17 files /
   418 entities / 16,839 LOC with 5 "
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
