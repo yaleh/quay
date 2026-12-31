@@ -221,6 +221,16 @@ export type AnalyzerRefusalCode =
   // into a v5 slot (or the reverse). ⛔ Neither a shape error nor corpus drift: the two contracts
   // share the corpus binding on purpose, so only the DECLARED contract can tell them apart.
   | "answer-contract-mismatch"
+  // ── A BUILD-SIDE READING, NOT A REPLY'S (task
+  //    gap-domain-history-synthesis-units-printed-in-v4-citation-form) ─────────────────────────────
+  // The compact GLOBAL prompt prints each unit's decoded answer, and every citation in it must be
+  // printed as the `s…`/`f…` token THIS catalog binds — otherwise 「carry the unit's relation
+  // unchanged」 is unsatisfiable (a v4 citation is what the codec refuses). When a unit answer cites
+  // an object this prompt's catalog binds no token for (a fact the family print limit kept off the
+  // page), there is nothing honest to print: the two available spellings are 「invent a token」 and
+  // 「print the v4 form the rules forbid」, and BOTH are the defect. So the prompt is NOT built.
+  // ⛔ Never a silent fallback to the v4 form, and ⛔ never a silently dropped citation.
+  | "answer-unit-evidence-unprintable"
   // ── THE REPAIR LINEAGE A STORED SHARD CARRIES (task gap-domain-history-corrective-retry-on-
   //    refusal). A repaired acceptance is stored WITH the refusal that caused it, so a replay can
   //    REBUILD the exact repair prompt instead of trusting the payload. A lineage that no longer

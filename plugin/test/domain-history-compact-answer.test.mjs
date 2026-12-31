@@ -1697,7 +1697,7 @@ test("16 MULTI-LABEL-BASIS: a cluster no single label expresses decodes under th
 // this contract's answer — and the pilot's run/preflight identity comparison keeps rejecting an
 // older preflight. ⛔ Zero model calls: the identity is read from the shipping constants and the
 // shard cache is exercised through its own writer/reader.
-test("17 IDENTITY-MOVE: the ask moved to v8 and the reading to compact/v3, so a v6/v7 reply is not servable", () => {
+test("17 IDENTITY-MOVE: the ask moved to v9 and the reading to compact/v3, so a v6/v7/v8 reply is not servable", () => {
   const paid = FIXTURE.paidReplay;
   const replay = FIXTURE.paidBasisReplay;
 
@@ -1706,7 +1706,11 @@ test("17 IDENTITY-MOVE: the ask moved to v8 and the reading to compact/v3, so a 
   // ANSWER SHAPE stopped teaching two spellings the codec refuses; ⛔ no judgement moved, only the
   // example. The version moves because the prompt BYTES moved, so a v7-cached shard cannot be served
   // as a v8 reading.
-  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v8");
+  // v9 (task gap-domain-history-synthesis-units-printed-in-v4-citation-form): the GLOBAL pass's
+  // `units[].answer` block prints every citation as the token its own catalog binds instead of the
+  // decoded v4 evidence object — the spelling the rules forbid and Q8's round-10 reduce copied.
+  // ⛔ Still no judgement: the decoder accepts exactly the tokens it accepted before.
+  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v9");
   assert.equal(CA.COMPACT_CODEC_VERSION, "quay-domain-history-task-codec/compact/v3");
   assert.equal(TA.TASK_DOMAIN_PROMPT_VERSION_COMPACT, CA.COMPACT_PROMPT_VERSION, "the adapter reports another prompt version than the contract");
   assert.equal(TA.TASK_DOMAIN_CODEC_VERSION_COMPACT, CA.COMPACT_CODEC_VERSION, "the adapter reports another codec version than the contract");
@@ -1721,9 +1725,9 @@ test("17 IDENTITY-MOVE: the ask moved to v8 and the reading to compact/v3, so a 
     }
   };
 
-  // ── (a) THE ASK MOVED: the recorded prompt hash is THIS identity's, and it is neither the v6 nor
-  //    the v7 one — a reply cached under either older label is not a reading of the shipping ask.
-  //    ⛔ The v8 move touches only the shared `COMPACT_PROMPT_VERSION` label: the unit catalog did
+  // ── (a) THE ASK MOVED: the recorded prompt hash is THIS identity's, and it is neither the v6, the
+  //    v7 nor the v8 one — a reply cached under any older label is not a reading of the shipping ask.
+  //    ⛔ The v9 move touches only the shared `COMPACT_PROMPT_VERSION` label: the unit catalog did
   //    not move (`paid.catalogDigest` is unchanged), so no unit-level judgement moved with it.
   if (readable(paid.snapshotFile)) {
     const snapshot = JSON.parse(fs.readFileSync(paid.snapshotFile, "utf8"));
@@ -1734,7 +1738,8 @@ test("17 IDENTITY-MOVE: the ask moved to v8 and the reading to compact/v3, so a 
     assert.equal(promptHash, paid.repairedPromptHash, "the fixture does not record THIS identity's prompt bytes");
     assert.notEqual(promptHash, paid.repairedPromptHashV6, "the ask did NOT move — a v6 reply would still be served as this contract's answer");
     assert.notEqual(promptHash, paid.repairedPromptHashV7, "the ask did NOT move — a v7 reply would still be served as this contract's answer");
-    console.log(`# IDENTITY-MOVE ${paid.unitShardId}: v6=${paid.repairedPromptHashV6}\n#   v7=${paid.repairedPromptHashV7}\n#   v8=${paid.repairedPromptHash}`);
+    assert.notEqual(promptHash, paid.repairedPromptHashV8, "the ask did NOT move — a v8 reply would still be served as this contract's answer");
+    console.log(`# IDENTITY-MOVE ${paid.unitShardId}: v6=${paid.repairedPromptHashV6}\n#   v7=${paid.repairedPromptHashV7}\n#   v8=${paid.repairedPromptHashV8}\n#   v9=${paid.repairedPromptHash}`);
   }
 
   // ── (b) A v6 REPLY IS NOT SERVABLE, and the miss is the IDENTITY — not an empty cache. The

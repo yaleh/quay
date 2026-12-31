@@ -1,6 +1,6 @@
 # The domain-history answer contract — the v5 short-reference protocol
 
-Status: **shipped** (`quay-domain-history-task-prompt/v8`, `…-task-codec/compact/v3`,
+Status: **shipped** (`quay-domain-history-task-prompt/v9`, `…-task-codec/compact/v3`,
 `quay-domain-history-reference-catalog/v1`).
 Criterion: `node scripts/analysis/domain-history-compact-answer.mjs --check`.
 Witness: `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs`.
@@ -8,7 +8,10 @@ Task: `tasks/gap-domain-history-compact-answer-contract.md` (GOAL-932 / AC-1104)
 the multi-label basis repair: `tasks/gap-domain-history-compact-theme-basis-idiom.md`;
 the one bounded corrective retry (§6b): `tasks/gap-domain-history-corrective-retry-on-refusal.md`;
 the synthesis ANSWER SHAPE repair (v7 → v8, §5c):
-`tasks/gap-domain-history-synthesis-shape-teaches-unrefusable-spelling.md`.
+`tasks/gap-domain-history-synthesis-shape-teaches-unrefusable-spelling.md`;
+the `units[]` citation projection (v8 → v9, §5d):
+`tasks/gap-domain-history-synthesis-units-printed-in-v4-citation-form.md`
+(witness: `bash scripts/test.sh plugin/test/domain-history-synthesis-units-print-tokens.test.mjs`).
 
 This document is the READABLE half of the contract. The executable half is the codec; where the two
 disagree, **the codec is the authority** — a document that drifts from it is a defect, not a spec.
@@ -124,12 +127,13 @@ them into one "bad reference" would hide three ( epistemological rule 3/3b ).
 | `answer-ref-reassigned` | the token resolves, but its object no longer re-derives from the corpus | the **mapping was modified** after the prompt was printed |
 | `answer-catalog-drift` | the echoed `catalogDigest` is not this catalog's | the reply answers an **incompatible catalog** |
 
-Plus two that are not about a token:
+Plus three that are not about a token:
 
 | code | when |
 |---|---|
 | `answer-contract-mismatch` | the reply declares the **other** answer contract (a v4 reply in a v5 slot, or the reverse) |
 | `answer-catalog-absent` | the decode was handed **no** catalog at all — it says so instead of resolving nothing and passing |
+| `answer-unit-evidence-unprintable` | (a BUILD-side reading, ⛔ not a reply's) a unit answer cites an object the GLOBAL prompt's catalog binds **no token** for, so the prompt cannot print that citation in the one legal spelling — see §5d |
 
 **Why a kind mismatch is not 「unknown」.** The paid pilot's reply cited `f497486-19` — a token the
 prompt had printed and the catalog had bound — and the decoder answered `answer-unknown-ref`, 「an
@@ -267,11 +271,58 @@ of v8 (硬规则 3b), so it must not be served as one.
 
 ---
 
+## 5d. The `units[]` block must not teach a spelling the codec refuses
+
+The same family as §5c, with a DIFFERENT carrier: not the `ANSWER SHAPE` block, but the **material**
+the global pass is asked to reduce. The GLOBAL prompt prints each unit's **decoded** answer so the
+reduce can carry the unit's relations unchanged — and a decoded answer's evidence is a **v4 object**:
+
+```json
+{"evidenceId": "ev:…",
+ "locator": {"source": "task", "ref": "<taskId>", "selector": "<heading>"},
+ "spans": [{"excerptHash": "…"}], "observedAt": {…}}
+```
+
+while the SAME prompt's rules demand that a citation be one of the `s…`/`f…` tokens it printed, and
+its synthesis rule demands that every unit relation be carried unchanged **including its evidence**.
+So 「carry it unchanged」 was **unsatisfiable as printed**: re-reading the answer breaks the rule,
+copying it earns a refusal.
+
+Measured: Q8 round 10 (`.quay/reports/runs/rep-20261231T135329Z-4e0ce0`, prompt `v8`) —
+
+| attempt | verdict | why |
+|---|---|---|
+| 1 | `answer-relation-drift` | the reduce re-worded a unit relation's `note` |
+| 2 (with the repair note) | `answer-unknown-ref` on `synthesis.relations[5].evidence[0]` = `gap-domain-history-shared-report-runtime#4801-f42d03385cd3` | the model **copied** a `taskId#hash` out of the `units[]` block |
+
+Both ids and hashes were REAL — they exist in the frozen corpus. The prompt taught a spelling the
+codec forbids, which is the §5c defect one layer down.
+
+v9 projects the block instead of copying it: every evidence reference in `units[].answer` is resolved
+and printed as the token **this** prompt's catalog binds for that (task, heading) or fact — the same
+projection `taskRefs` already performs, over the same catalog (⛔ no second mapping table, no second
+catalog). 「Carry it unchanged」 becomes both satisfiable and the only correct action.
+
+* **No judgement moved.** The decoder is untouched: it still accepts only tokens and still refuses a
+  `taskId#hash` (§4).
+* **The binding did not move.** The prompt's `corpusDigest` is still derived from the **decoded**
+  answers, because the reply is judged against those and a token's meaning is the frozen object it
+  names. A digest over the printed spelling would bind a reply to a FORMAT.
+* **A citation with no token is a NAMED refusal**, not a fallback: if a unit answer cites an object
+  this prompt's catalog binds no token for (the ordinary case is a fact the family's print limit kept
+  off the page), the build refuses `answer-unit-evidence-unprintable` and prints **no** prompt. ⛔ A
+  silent fallback to the v4 form would re-introduce exactly the spelling this section removes.
+
+The version moved to `…/v9` because the prompt BYTES moved; a shard cached under v8 is not a reading
+of v9 (硬规则 3b), so it must not be served as one.
+
+---
+
 ## 6. Version axes
 
-| axis | v4 | v5 (fact-citation repair → multi-label basis repair → synthesis-shape repair) |
+| axis | v4 | v5 (fact-citation repair → multi-label basis repair → synthesis-shape repair → units[] projection) |
 |---|---|---|
-| prompt | `quay-domain-history-task-prompt/v4` | `quay-domain-history-task-prompt/v8` |
+| prompt | `quay-domain-history-task-prompt/v4` | `quay-domain-history-task-prompt/v9` |
 | codec | `quay-domain-history-task-codec/v2` | `quay-domain-history-task-codec/compact/v3` |
 | unit answer schema | `…task-unit-answer/v1` | `…task-unit-answer/compact/v1` |
 | synthesis schema | `…task-synthesis/v1` | `…task-synthesis/compact/v1` |
@@ -295,6 +346,11 @@ of v8 (硬规则 3b), so it must not be served as one.
   that a v6/compact-v2 shard is not a hit for a v7/compact-v3 request (the identity is part of the
   shard cache key AND of every attempt's producer record, so an older preflight is rejected by the
   pilot's own identity comparison rather than being silently accepted).
+* The synthesis-shape repair (`v7 → v8`, §5c) and the `units[]` projection (`v8 → v9`, §5d) each moved
+  the **prompt** axis ALONE. Both changed what the GLOBAL pass prints, and neither touched the codec or
+  the catalog: the material, the tokens and every truth condition were the same before and after, so a
+  stored reply still echoes the same `catalogDigest` — what cannot be reused is a **shard** produced
+  against the older prompt bytes.
 * **Historical artifacts are untouched.** Old reports and raw replies stay readable and replay under
   the contract they declared; cache invalidation deletes history. That is why `answerProtocol`
   defaults to `"legacy"` — every stored artifact in this workspace declared it — and why new
