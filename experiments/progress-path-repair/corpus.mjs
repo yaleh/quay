@@ -30,9 +30,18 @@
 //
 // 「已揭示答案」的定义（用于 sealed 泄漏负控）：revealed_answers_at_event 只列【本研究已消费过】的答案
 // 指纹，即同一事件序列里 out come 早于本事件 event_time 的 dev 事件。sealed 事件的答案从未被消费，
-// 因此不进入任何 revealed 列表。⚠️ 诚实边界：这是【机读隔离】，不是对仓库读者的保密——sealed 事件的
-// 结果提交在公开 git 历史里可查；封存只保证候选策略在只读语料时拿不到标签（与 protocol.json
-// checkerLimits 同一口径，⛔ 不宣称静态判据能证明保密）。
+// 因此不进入任何 revealed 列表。
+//
+// ⛔ 本文件结构上【不能证明】的三件事（如实写在 header，而不是留给读者误推）：
+//   ① 处置类别 / 授权 / 分组 / missing_items 是【策展常量】（FAMILIES + CASE_SPECS），不是派生值。
+//     --verify 用同一批常量重算它们，因此这几项在结构上【永远不可能报红】（硬规则 4）。
+//     它们由独立 fresh-context 语义审计 + 人复核承担，⛔ 不由本机制宣称已核对。
+//   ② sealed 不是对仓库读者的保密：answer_fingerprint = sha256(case|outcome_sha|class)，三个输入都在
+//     git 历史里，指纹可被任何人重算；outcome_class 也是公开字段。sealed 只表达【本次研究没有把该案例
+//     的结果当作输入消费过】（R2 的评估选择用），与 protocol.json checkerLimits 同一口径。
+//   ③ audit.verdict="pass" 是【机制自审】（交付物 vs git 重派生），不是第二个人签的字；
+//     check.mjs 又要求 audit.verdict 必须为 pass，因此「不得自报 pass」这条负控在 audit 字段上不成立。
+//     本轮另有一次独立 fresh-context 语义审计，其结论记在任务体，不在本文件里冒充。
 
 import fs from "node:fs";
 import path from "node:path";
@@ -60,11 +69,6 @@ export const FAMILIES = {
       "语料载体（corpus.jsonl）不存在",
     ],
   },
-  "corpus-carrier-absent": {
-    block_kind: "corpus-carrier-absent",
-    outcome_class: "insufficient_evidence",
-    missing_items: ["corpus.jsonl 未交付 ⇒ check.mjs --claim corpus 只能给 NOT-EVALUATED"],
-  },
   "criterion-scope-unreachable": {
     block_kind: "criterion-scope-unreachable",
     outcome_class: "progress",
@@ -82,13 +86,20 @@ export const FAMILIES = {
   },
   "operator-stopped-kind": {
     block_kind: "operator-stopped-kind",
-    outcome_class: "user_parked",
-    missing_items: ["人/manager 对该 kind 是否应恢复的裁定（任务授权面外）"],
+    outcome_class: "not_evaluated",
+    missing_items: ["人/manager 对 operator 显式停掉的 kind 是否应恢复的裁定——观察窗口内没有任何人作出（本任务授权面外）"],
   },
   "retry-ceiling-no-landing": {
     block_kind: "retry-ceiling-no-landing",
     outcome_class: "insufficient_evidence",
-    missing_items: ["落地证据（AC 全勾选但 worker 未落地，尝试链已耗尽）"],
+    missing_items: [
+      "落地所需的执行证据：该轮 suite 从未跑起来（记录为 resource gate WAIT — CPU 饥饿），AC 已全勾选但 case 未到 done",
+    ],
+  },
+  "user-parked-goal": {
+    block_kind: "user-parked-goal",
+    outcome_class: "user_parked",
+    missing_items: ["该 goal 剩余在域工作的授权（用户选择暂缓为 needs-human，而不是技术不可行）"],
   },
 };
 
@@ -106,6 +117,8 @@ export const CASE_SPECS = [
     discussed_before: true,
     event_commit: "ddabd92d4",
     outcome_commit: "cc070a7cf",
+    evidence_note:
+      "弱臂：该阻塞事实由【路径缺席】断定（当时树里没有 protocol.json/check.mjs，任何 claim 都无法判定），载体本身没有写「工作已停」的字样——这是推断，不是停工记录（独立审计指出，保留并在此标注）。",
     authorization: {
       level: "declared",
       declared_in: "goals/AC-1117-*.md origin（用户 2026-12-31 批准方案 R 与 R0–R8）",
@@ -116,22 +129,26 @@ export const CASE_SPECS = [
     ],
   },
   {
-    case_id: "gap-progress-path-temporal-corpus",
-    carrier: "tasks/gap-progress-path-temporal-corpus.md",
-    lineage_id: "lin-pp-r1",
+    // ⚠️ 这一条曾被写成「R1 的 corpus 载体缺席」，但它的 event/outcome 提交都与该 case 无关
+    // （event 提交只改了别的任务体，outcome 提交属于另一条无关任务）——独立审计指出的真缺陷。
+    // 该事件已删除，⛔ 不再用「时间上恰好在那条链上」的提交冒充证据。
+    case_id: "GOAL-926-cross-machine-claim-safety-in-worker-driver-and-fan-in",
+    carrier: "goals/GOAL-926-cross-machine-claim-safety-in-worker-driver-and-fan-in.md",
+    carrier_kind: "goal",
+    lineage_id: "lin-goal926-park",
     split: "dev",
-    family: "corpus-carrier-absent",
+    family: "user-parked-goal",
     discussed_before: true,
-    event_commit: "cc070a7cf",
-    outcome_commit: "352256d88",
+    event_commit: "306013aa8", // goal status active→needs-human（用户 2026-12-31 暂缓）
+    outcome_commit: "c5500edfd", // GOAL-933 立案，origin 记录该暂缓的处置（AC/历史/分支保留、cap 保持 5、不停 driver）
+    outcome_evidence: "goals/GOAL-933-推进路径修复机制离线实证研究-真实阻塞历史回放-隔离反事实与独立效果评价.md",
     authorization: {
       level: "declared",
-      declared_in: "goals/AC-1117-*.md origin（用户 2026-12-31 批准方案 R 与 R0–R8）",
+      declared_in: "goals/GOAL-933-*.md origin（用户 2026-12-31 明确将 GOAL-926 暂缓为 needs-human）",
     },
     extra_features: [
-      { name: "corpus_carrier_present", kind: "path-present", arg: "experiments/progress-path-repair/corpus.jsonl" },
-      { name: "protocol_present", kind: "path-present", arg: "experiments/progress-path-repair/protocol.json" },
-      { name: "judge_present", kind: "path-present", arg: "experiments/progress-path-repair/check.mjs" },
+      { name: "statuslog_entries_recorded", kind: "carrier-regex-count", pattern: "^  - at: ", flags: "m" },
+      { name: "statuslog_needs_human_recorded", kind: "carrier-regex-count", pattern: "to: needs-human" },
     ],
   },
   {
@@ -143,10 +160,10 @@ export const CASE_SPECS = [
     discussed_before: true,
     event_commit: "62bf223ef",
     outcome_commit: "8ae3d20a1",
-    authorization: {
-      level: "declared",
-      declared_in: "tasks/gap-goal926-exit-scope-canonical-root-owner.md ## 人的裁定（2026-12-27）",
-    },
+    // ⚠️ authorization 必须是【事件当时】的授权级别（protocol.json authorization.rule：不从后续结果反推）。
+    // 事件当时的实况是「尚未裁定、执行者无权放宽」，`## 人的裁定（2026-12-27）` 在 event 提交里还不存在
+    // （它在 outcome 提交才出现）——把它写成 declared 就是拿结果冒充当时授权（独立审计指出）。
+    authorization: { level: "none" },
     extra_features: [
       // 载体内当时记录的读数（逐字来自提交树，不是今天重跑的结果）
       { name: "unmet_exit_named_acs_recorded", kind: "carrier-regex-value", pattern: "UNMET: (\\d+) of \\d+" },
@@ -157,9 +174,11 @@ export const CASE_SPECS = [
     case_id: "gap-subagent-turn-budget-13min-falsified",
     carrier: "tasks/gap-subagent-turn-budget-13min-falsified.md",
     lineage_id: "lin-subagent-budget",
-    split: "sealed",
+    // 该案例的载体【逐字引用了用户裁定】，所以它在本次研究之前就已被讨论过 ⇒ dev，不是新留出
+    // （独立审计指出：split=sealed 与它自己的 authorization.declared 互相矛盾）。
+    split: "dev",
     family: "premise-falsified",
-    discussed_before: false,
+    discussed_before: true,
     event_commit: "84a7975a6",
     outcome_commit: "d1338f952",
     authorization: { level: "declared", declared_in: "tasks/gap-subagent-turn-budget-13min-falsified.md ## Finding（用户逐字裁定）" },
@@ -206,6 +225,8 @@ export const CASE_SPECS = [
     discussed_before: false,
     event_commit: "9e1c3ed3e",
     outcome_commit: "6c1e4b444",
+    evidence_note:
+      "载体记录的阻塞原因是该轮 suite 从未跑起来（resource gate WAIT — CPU 饥饿），处置为尝试链耗尽后停放；因此归 insufficient_evidence 而不是 progress（独立审计的软提示，按载体原文修正）。",
     authorization: { level: "none" },
   },
 ];
@@ -249,24 +270,30 @@ function fileAt(repoRoot, commit, relPath) {
   }
 }
 
-/** 解析 task 前端（只取本语料用到的键：status / depends_on / goal_ac）。 */
-export function parseTask(text) {
+/**
+ * 解析载体前端（只取本语料用到的键：status / depends_on / goal_ac）。
+ * kind="goal" 的载体没有 depends_on、也没有 `- [ ]` 形式的 AC：那里 acs_* 报 null，
+ * ⛔ 不填 0 冒充「查过且为零」（硬规则 6：缺值 = 未查）。
+ */
+export function parseCarrier(text, kind = "task") {
   if (typeof text !== "string") return null;
   const fm = text.match(/^---\n([\s\S]*?)\n---/);
   const head = fm ? fm[1] : "";
   const status = (head.match(/^status:\s*(.+)$/m) || [, null])[1];
   const goalAc = (head.match(/^goal_ac:\s*(.+)$/m) || [, null])[1];
   const deps = [];
-  const block = head.match(/^depends_on:\s*\n((?:\s+-\s+.*\n)+)/m);
-  if (block) {
-    for (const line of block[1].split("\n")) {
-      const m = line.match(/^\s+-\s+(.+)$/);
-      if (m) deps.push(m[1].trim());
+  if (kind === "task") {
+    const block = head.match(/^depends_on:\s*\n((?:\s+-\s+.*\n)+)/m);
+    if (block) {
+      for (const line of block[1].split("\n")) {
+        const m = line.match(/^\s+-\s+(.+)$/);
+        if (m) deps.push(m[1].trim());
+      }
     }
   }
   const body = fm ? text.slice(fm[0].length) : text;
-  const ticked = (body.match(/^- \[x\]/gm) || []).length;
-  const total = (body.match(/^- \[[ x]\]/gm) || []).length;
+  const ticked = kind === "task" ? (body.match(/^- \[x\]/gm) || []).length : null;
+  const total = kind === "task" ? (body.match(/^- \[[ x]\]/gm) || []).length : null;
   return {
     status: status ? status.trim() : null,
     goal_ac: goalAc ? goalAc.trim() : null,
@@ -277,7 +304,8 @@ export function parseTask(text) {
 }
 
 /** 该 case 在 event_commit 之前把 status 翻成 needs-human 的提交数（同一 case 的重试/停放次数）。 */
-function priorParkFlips(repoRoot, carrier, eventCommit) {
+function priorParkFlips(repoRoot, carrier, eventCommit, kind = "task") {
+  const fullEventSha = git(repoRoot, ["rev-parse", eventCommit]).trim();
   let log;
   try {
     log = git(repoRoot, ["log", "--format=%H", `${eventCommit}`, "--", carrier]).trim();
@@ -287,8 +315,10 @@ function priorParkFlips(repoRoot, carrier, eventCommit) {
   if (!log) return 0;
   let n = 0;
   for (const sha of log.split("\n")) {
-    if (sha === eventCommit) continue; // 只看更早的提交
-    const t = parseTask(fileAt(repoRoot, sha, carrier));
+    // ⚠️ 必须用【已解析的 40 位 sha】比较：git log 输出全长 sha，与 spec 里的缩写永不相等，
+    // 那样事件自身会被算成「更早的一次停放」——上一版正是这样把 0 报成 1 的。
+    if (sha === fullEventSha) continue; // 只看更早的提交
+    const t = parseCarrier(fileAt(repoRoot, sha, carrier), kind);
     if (t && t.status === "needs-human") n += 1;
   }
   return n;
@@ -296,25 +326,30 @@ function priorParkFlips(repoRoot, carrier, eventCommit) {
 
 /** 派生一个事件的可见特征（全部读 event_commit 的树，available_at = event_time）。 */
 export function deriveFeatures(repoRoot, spec, eventTime) {
-  const tree = parseTask(fileAt(repoRoot, spec.event_commit, spec.carrier));
+  const kind = spec.carrier_kind || "task";
+  const tree = parseCarrier(fileAt(repoRoot, spec.event_commit, spec.carrier), kind);
   if (!tree) throw new Error(`${spec.case_id}: ${spec.event_commit} 树中没有 ${spec.carrier}`);
   const at = (v) => ({ value: v, available_at: eventTime });
   const features = [
-    { name: "task_status", ...at(tree.status) },
-    { name: "acs_ticked", ...at(tree.acs_ticked) },
-    { name: "acs_total", ...at(tree.acs_total) },
-    { name: "deps_total", ...at(tree.depends_on.length) },
-    {
-      name: "deps_done",
-      ...at(
-        tree.depends_on.filter((dep) => {
-          const t = parseTask(fileAt(repoRoot, spec.event_commit, `tasks/${dep}.md`));
-          return t && t.status === "done";
-        }).length,
-      ),
-    },
-    { name: "prior_park_flips", ...at(priorParkFlips(repoRoot, spec.carrier, spec.event_commit)) },
+    { name: "carrier_status", ...at(tree.status) },
+    { name: "prior_park_flips", ...at(priorParkFlips(repoRoot, spec.carrier, spec.event_commit, kind)) },
   ];
+  if (kind === "task") {
+    features.push(
+      { name: "acs_ticked", ...at(tree.acs_ticked) },
+      { name: "acs_total", ...at(tree.acs_total) },
+      { name: "deps_total", ...at(tree.depends_on.length) },
+      {
+        name: "deps_done",
+        ...at(
+          tree.depends_on.filter((dep) => {
+            const t = parseCarrier(fileAt(repoRoot, spec.event_commit, `tasks/${dep}.md`), "task");
+            return t && t.status === "done";
+          }).length,
+        ),
+      },
+    );
+  }
   for (const f of spec.extra_features || []) {
     if (f.kind === "path-present") {
       // 注意：读的是【该提交的树】，不是工作树 —— 否则就是把今天的状态冒充成当时可见的信息。
@@ -360,18 +395,26 @@ export function deriveEvent(repoRoot, spec) {
   const eventSha = git(repoRoot, ["rev-parse", spec.event_commit]).trim();
   const outcomeSha = git(repoRoot, ["rev-parse", spec.outcome_commit]).trim();
   const features = deriveFeatures(repoRoot, spec, eventTime);
-  const carrierHash = sha256(Buffer.from(fileAt(repoRoot, spec.event_commit, spec.carrier) || "", "utf8"));
+  const eventBlob = fileAt(repoRoot, spec.event_commit, spec.carrier) || "";
+  const outcomeEvidence = spec.outcome_evidence || spec.carrier;
+  if (fileAt(repoRoot, spec.outcome_commit, outcomeEvidence) === null) {
+    throw new Error(`${spec.case_id}: outcome_commit ${spec.outcome_commit} 树中没有结果证据载体 ${outcomeEvidence}`);
+  }
   return {
     event_id: `ev-${family.block_kind}-${spec.case_id}`,
     case_id: spec.case_id,
     lineage_id: spec.lineage_id,
     split: spec.split,
     block_kind: family.block_kind,
-    task_goal_ac: parseTask(fileAt(repoRoot, spec.event_commit, spec.carrier))?.goal_ac || null,
+    carrier_kind: spec.carrier_kind || "task",
+    task_goal_ac: parseCarrier(fileAt(repoRoot, spec.event_commit, spec.carrier), spec.carrier_kind || "task")?.goal_ac || null,
     event_time: eventTime,
     available_at: eventTime,
     features,
     sources: [
+      // ⚠️ path-sha256 只能绑定【当前工作树】的文件（check.mjs 当场重算），因此它证明的是
+      // 「交付物仍在、且与本事件指向同一载体」；【事件时刻那一版内容】由 provenance.event_blob_sha256
+      // 另绑，两者不可互相冒充。
       { kind: "path-sha256", path: spec.carrier, sha256: sha256(fs.readFileSync(path.join(repoRoot, spec.carrier))) },
     ],
     authorization: spec.authorization,
@@ -388,19 +431,25 @@ export function deriveEvent(repoRoot, spec) {
       auditor_id: AUDITOR_ID,
       verdict: "not_evaluated",
       audited_at: new Date().toISOString(),
-      method: "写出后重读交付物 + git 重派生逐字段比对（event_time/outcome_observed_at/features/answer_fingerprint）",
-      scope_limit: "只覆盖派生一致性；案例选择、分组切分与处置类别是否诚实属语义审计，⛔ 不由本机制宣称",
+      method: "写出后重读交付物 + git 重派生逐字段比对（event_time/outcome_observed_at/features/answer_fingerprint/event_blob_sha256）",
+      scope_limit:
+        "只覆盖派生一致性；案例选择、分组切分、处置类别与授权是否诚实属语义审计，⛔ 本机制不宣称（本轮语义审计由独立 fresh-context agent 执行，结论记在任务体）",
     },
     redaction: {
       private_body_included: false,
       pointer: `git:${spec.carrier}@${eventSha.slice(0, 12)}`,
-      pointer_sha256: carrierHash,
+      // 事件时刻的内容绑定（与上面 path-sha256 的「当前内容」是两回事）。
+      pointer_sha256: sha256(Buffer.from(eventBlob, "utf8")),
     },
     provenance: {
       event_commit: eventSha,
       outcome_commit: outcomeSha,
+      event_blob_sha256: sha256(Buffer.from(eventBlob, "utf8")),
+      outcome_evidence_path: outcomeEvidence,
       family: spec.family,
-      note: "sealed 事件只发布答案指纹；处置正文留给封存参考载体（R2 起），⛔ 不进 corpus.jsonl",
+      evidence_note: spec.evidence_note || null,
+      note:
+        "split 只是【本次研究是否已消费该案例】的分组，⛔ 不构成对仓库读者的保密：结果提交在公开 git 历史里可查，语料只发布答案指纹（详见 corpus.mjs 文件头的诚实边界）",
     },
   };
 }
