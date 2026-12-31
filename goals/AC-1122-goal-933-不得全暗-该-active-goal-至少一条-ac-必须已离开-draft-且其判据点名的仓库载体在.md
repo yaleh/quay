@@ -1,7 +1,7 @@
 ---
 id: AC-1122
 title: GOAL-933 不得全暗：该 active goal 至少一条 AC 必须已离开 draft，且其判据点名的仓库载体在求值根可解析
-status: draft
+status: active
 kind: criterion
 goal: GOAL-933
 criterion: "node -e 'const fs=require(\"fs\"),path=require(\"path\");let
@@ -36,4 +36,15 @@ origin: "`criteria` AC-1117/1118/1119/1120/1121 (all goal=GOAL-933) are
   exit set is dark; the divergence layer structurally cannot report this (its
   kinds cover only achieved/active ACs), and AC-1113 under GOAL-932 is the
   existing precedent for exactly this shape."
+activatedAt: 2026-12-31T15:30:06.701Z
+statusLog:
+  - at: 2026-12-31T15:30:06.701Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-31T15:30:06.701Z
 ---

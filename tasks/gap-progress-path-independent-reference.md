@@ -1,7 +1,7 @@
 ---
 id: gap-progress-path-independent-reference
 title: R2 独立隐藏参考：合法动作、阻塞事实及评分规则与候选隔离
-status: todo
+status: ready
 labels:
   - gap
 parent: null
@@ -27,7 +27,7 @@ goal_ac: AC-1117
 独立参考的实际记录、来源及访问隔离证明已经存在并可由 corpus claim 重算；评分规则允许合法动作集合和公开分歧，不把缺乏参考误记成正确。不得将测试夹具中的参考当成实际研究参考。
 
 ## Touches
-- experiments/progress-path-repair/reference.mjs
-- experiments/progress-path-repair/reference.jsonl
-- plugin/test/progress-path-reference.test.mjs
+- experiments/progress-path-repair/reference.mjs (new)
+- experiments/progress-path-repair/reference.jsonl (new)
+- plugin/test/progress-path-reference.test.mjs (new)
 - tasks/gap-progress-path-independent-reference.md

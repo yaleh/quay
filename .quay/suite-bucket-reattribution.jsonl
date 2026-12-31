@@ -197,3 +197,4 @@
 {"file": "plugin/test/worker-driver-fan-in-s10.test.mjs", "judgment": "M", "mechanism": "S+M", "signal": ["concurrency"]}
 {"file": "plugin/test/worker-driver-fan-in-s11.test.mjs", "judgment": "M", "mechanism": "S+M", "signal": []}
 {"file":"plugin/test/progress-path-repair.test.mjs","judgment":"M","mechanism":"S","signal":[]}
+{"file":"plugin/test/progress-path-corpus.test.mjs","judgment":"M","mechanism":"S","signal":[]}
