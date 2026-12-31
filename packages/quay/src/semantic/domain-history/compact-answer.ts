@@ -62,6 +62,7 @@ import {
   unitFactMaterial,
   type CorpusFact,
   type CorpusTask,
+  type PromptFacts,
   type SynthesisUnitInput,
   type TaskCorpus,
   type TaskUnit,
@@ -107,6 +108,24 @@ import { verifyFactEntry } from "./fact-evidence.ts";
  *  attempts 1 and 2). ⛔ No judgement changed: the decoder still accepts only tokens and still
  *  refuses a `taskId#hash`. The version moves because the prompt BYTES moved — a shard cached under
  *  v8 must not be served as a reading of v9 (硬规则 3b). */
+/** ── v9 STAYS v9 AFTER THE CATALOG-COVERAGE REPAIR (task
+ *     gap-domain-history-synthesis-catalog-must-cover-unit-citations), AND THIS IS WHY ───────────
+ *  That repair moves the GLOBAL prompt's FACT SELECTION for the corpora where a unit answer cites a
+ *  fact past the family's `FACT_PRINT_LIMIT` prefix (measured with
+ *  `plugin/scripts/domain-history-synthesis-coverage-check.ts`: the union adds 10 facts on the quay
+ *  cohort, 4 on wesep-js, 0 on either plantuml-js run). So the prompt bytes DO move — and the version
+ *  still does not, because the two axes that make a stale reply unservable BOTH move with the
+ *  selection, while the shared `COMPACT_PROMPT_VERSION` label does not cover the synthesis prompt
+ *  alone:
+ *    · the shard cache is keyed on `sha256(request.prompt)` (`report-service.ts` → `analyzerShardCacheKey`),
+ *      so the wider synthesis prompt is a MISS, not a hit, and
+ *    · the binding the reply must echo — `corpusDigest`, which folds the printed FACT material — moves
+ *      with it, so a replayed v9-prefix reply is refused `answer-corpus-drift` BY NAME.
+ *  ⛔ Bumping the label instead would move the bytes of EVERY prompt — including every UNIT prompt,
+ *  which this repair does not touch — and evict the whole shard cache for a change that has nothing
+ *  to do with them. That is the same cost the repair refuses to pay by not raising
+ *  `FACT_PRINT_LIMIT`, and the legacy (v4) contract is left on the prefix-only selection for the same
+ *  reason: `taskSynthesisPrompt` prints no catalog, so it has no coverage obligation to satisfy. */
 export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v9";
 
 /** The answer schemas a v5 reply declares. Distinct from the v4 schema strings on purpose: a reply
@@ -229,13 +248,26 @@ export function unitCatalogOf(corpus: TaskCorpus, unit: TaskUnit, inputHash: str
   });
 }
 
-export function synthesisCatalogOf(corpus: TaskCorpus, inputHash: string): ReferenceCatalog {
+export function synthesisCatalogOf(corpus: TaskCorpus, inputHash: string, units: ReadonlyArray<SynthesisUnitInput>): ReferenceCatalog {
+  return synthesisCatalogOfMaterial(corpus, inputHash, synthesisFactMaterial(corpus, units ?? []));
+}
+
+/** The synthesis catalog built from a fact selection the CALLER already made. ⛔ This is the seam
+ *  that keeps the catalog and the prompt's FACTS block from drifting: `compactSynthesisPromptResult`
+ *  computes the selection ONCE (`synthesisFactMaterial`) and hands the SAME object to both. A second
+ *  `synthesisFactMaterial` call would produce a second selection, and 「the material the model was
+ *  shown」 and 「the tokens it may cite」 would then be two different tables while both looked right
+ *  (硬规则 5b; measured cause of `answer-unit-evidence-unprintable` on
+ *  `rep-20261231T145156Z-881bb1`). Exported for the same reason the zero-model coverage check
+ *  (`plugin/scripts/domain-history-synthesis-coverage-check.ts`) must bind the catalog the prompt
+ *  WOULD print — including when it is asked to bind one a probe deliberately leaves facts out of. */
+export function synthesisCatalogOfMaterial(corpus: TaskCorpus, inputHash: string, material: PromptFacts | null): ReferenceCatalog {
   return buildReferenceCatalog({
     corpus,
     shardId: TASK_SYNTHESIS_SHARD_ID,
     inputHash,
     taskIds: corpus.tasks.map((task) => task.taskId),
-    facts: printedFacts(corpus, synthesisFactMaterial(corpus)),
+    facts: printedFacts(corpus, material),
   });
 }
 
@@ -480,7 +512,12 @@ export interface CompactSynthesisPromptInput {
  *  cannot print (see the projection block above). The value form exists so the refusal is a READING
  *  and not an exception wherever a caller can propagate it. */
 export function compactSynthesisPromptResult(input: CompactSynthesisPromptInput): AnalyzerOk<string> | AnalyzerRefusal {
-  const catalog = synthesisCatalogOf(input.corpus, input.inputHash);
+  // ── ONE SELECTION, TWO READERS (task gap-domain-history-synthesis-catalog-must-cover-unit-citations) ──
+  // The FACTS block the model reads and the CATALOG it may cite are two views of the SAME selection:
+  // the family prefix UNION every fact a unit answer cites. Computed HERE, once, and handed to both —
+  // the catalog is built from this very object, ⛔ never from a second `synthesisFactMaterial` call.
+  const facts = synthesisFactMaterial(input.corpus, input.units);
+  const catalog = synthesisCatalogOfMaterial(input.corpus, input.inputHash, facts);
   const tasks = [...input.corpus.tasks].sort((a, b) => (a.taskId < b.taskId ? -1 : a.taskId > b.taskId ? 1 : 0));
   const units: unknown[] = [];
   for (const unit of [...input.units].slice().sort((a, b) => (a.unitId < b.unitId ? -1 : a.unitId > b.unitId ? 1 : 0))) {
@@ -488,7 +525,6 @@ export function compactSynthesisPromptResult(input: CompactSynthesisPromptInput)
     if (isAnalyzerRefusal(projected)) return projected;
     units.push({ unitId: unit.unitId, taskRefs: unit.taskIds.map((taskId) => taskRefFor(catalog, taskId)), answer: projected.value });
   }
-  const facts = synthesisFactMaterial(input.corpus);
   const header = {
     prompt: COMPACT_PROMPT_VERSION,
     pass: "task-synthesis",

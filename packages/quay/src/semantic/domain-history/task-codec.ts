@@ -892,7 +892,11 @@ export function checkSynthesisPayload(input: SynthesisCheckInput): AnalyzerOk<De
   // THE BINDING COVERS THE REDUCE'S WHOLE INPUT: the digested corpus AND the map readings the
   // global prompt printed beside it. A synthesis recorded against other unit readings (a different
   // relation note, a different citation) is `answer-corpus-drift`, ⛔ never 「this run's answer」.
-  const expectedDigest = corpusDigestOf(input.corpus.tasks.map(promptTaskOf), false, input.units, synthesisFactMaterial(input.corpus));
+  // ⚠️ The FACT material is part of that binding and its SELECTION depends on the units (the family
+  // prefix ∪ every fact a unit cited — task gap-domain-history-synthesis-catalog-must-cover-unit-
+  // citations), so the digest must be re-derived from the SAME `input.units` the prompt printed.
+  // ⛔ Re-deriving it from a prefix-only selection would refuse every honest reply by name.
+  const expectedDigest = corpusDigestOf(input.corpus.tasks.map(promptTaskOf), false, input.units, synthesisFactMaterial(input.corpus, input.units));
   if (payload.corpusDigest !== expectedDigest) {
     return refuseAnalyzer(
       "answer-corpus-drift",
