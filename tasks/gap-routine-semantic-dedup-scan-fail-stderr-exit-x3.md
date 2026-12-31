@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-fail-stderr-exit-x3
 title: "semantic-dedup-scan: Three copies of the same program-prefixed stderr
   message plus process.exit(code) helper, while gate-script-base.ts already
   exports makeCliFail(prefix, asJson) "
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
