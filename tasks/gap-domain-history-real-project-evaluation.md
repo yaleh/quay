@@ -2,7 +2,7 @@
 id: gap-domain-history-real-project-evaluation
 title: Real-project domain-history model evaluation through standalone public
   Quay commands
-status: needs-human
+status: todo
 labels:
   - gap
   - domain-history
@@ -19,6 +19,7 @@ depends_on:
   - gap-domain-history-q8-offline-readiness
   - gap-domain-history-compact-answer-contract
   - gap-domain-history-compact-answer-pilot
+  - gap-domain-history-corrective-retry-on-refusal
 goal_ac: AC-1108
 ---
 ## Proposal
@@ -289,3 +290,42 @@ Witness: `bash scripts/test.sh plugin/test/domain-history-evaluation-checker.tes
 - 失败步/判词：AC 未全勾（checked 2/7，剩余未勾 5）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
 - session_id：b9603a45-ce4c-49e6-a560-97f7df8c7b95
+
+## Round-9 handoff — the two repairs this stage was blocked on, and the terms of the re-run (2026-12-31)
+
+The human approved this exact sequence: finish the duplicate-heading repair, add **one bounded corrective retry per shard for reference/format refusals only** as a product change with its own acceptance, and then re-run the full Q8 stage — explicitly **not** as a hidden retry inside this evaluation task.
+
+| prerequisite | state at this writing |
+|---|---|
+| `gap-domain-history-duplicate-heading-addressability` | **done**; resolver change landed as `fd6e910ee` (`verifySectionEntry` + legacy `resolveRef` now match the bound occurrence's span/hash inside duplicate-heading groups). Independently re-verified by the coordinator on the SAME frozen corpus this task refused: the repeated `## Needs-Human` group went from `1/2` to **`2/2`** resolvable, while a drifted span/hash still refuses. The catalog BINDING is untouched, so printed prompt bytes and the catalog digest are unchanged and already-accepted shards stay valid cache hits. |
+| `gap-domain-history-corrective-retry-on-refusal` | **declared dependency of this task**; must be `done` before any new paid campaign. It replaces the blind re-ask with ONE repair attempt for reference/format refusals, inside the run's EXISTING `retries` budget, and never for semantic/factual refusals. |
+
+**Re-run terms (all mandatory):**
+
+1. **No launch before the retry task is `done`.** A green offline repair is not paid-run evidence.
+2. **Zero-model preflight first**, under the identity actually shipped at that moment (prompt/codec/catalog digests recorded, not assumed): exact current selected IDs/exclusions and fact coverage per corpus, derived shard counts, per-shard input/output estimates, declared `retries >= 1` (the repair attempt comes out of that budget — do NOT widen context/output/corpus, and do not raise `retries` beyond what the existing declaration already allows), configured protection, and the resolved producer identity.
+3. **Order: `quay-cohort` (10 tasks / 4 shards) → `plantuml-js` (72 / 19) → `wesep-js` (current all-tasks, principal).** Smallest and previously product-blocked first; the principal corpus last so it is not spent before the two cheap signals are read.
+4. **Stop on a genuine failure.** One repair attempt per shard is the entire allowance. If the same shard is refused twice, record the second refusal and the repair-note bytes and STOP — that reading (model vs answer contract) is an owner decision, not another campaign.
+5. **Record the repair.** Every repaired shard carries its lineage (refusal code, subject, note hash, both attempt prompt hashes, each attempt's own usage). The artifact/manifest must make the repair visible; nothing may be presented as a first-attempt acceptance.
+6. **Criterion stays honest.** `--check` exits 0 only on genuinely published, publicly validated reports with complete raw replay and an INDEPENDENT semantic review. Refused/plan-only readings stay named non-results; `CONTROL-CITATION-MISMATCH` stays not-evaluated when nothing is published.
+7. **AC/DoD are ticked only by their own evidence**, one by one. This handoff ticks nothing.
+8. **Unchanged:** model/provider/profile/configuration, the accepted-budget semantics, other-kind `latest.json` pointers, the three source project stores, and Q9's acceptance (which still requires this task's genuine success).
+
+**Exact `--relaunch-reason` text for the next campaign** (names both repairs and their identities):
+
+```
+two product repairs this stage was blocked on have landed:
+(1) duplicate-heading addressability — the shipping resolver now re-derives a catalog token
+against the OCCURRENCE it was bound to (span+hash), not the first section carrying that heading,
+so the repeated '## Needs-Human' group in gap-domain-history-real-project-evaluation resolves
+2/2 on the unchanged frozen corpus; the catalog binding and printed prompt bytes are unchanged,
+so already-accepted shards remain valid cache hits;
+(2) one bounded corrective retry per shard for reference/format refusals only (answer-unknown-ref,
+answer-foreign-ref, answer-ref-kind-mismatch, answer-fact-unbound-task, answer-malformed-json,
+answer-not-an-object), inside the run's existing retries budget, carrying a deterministic note
+with the refusal and the shard's own printed token ranges; semantic/factual refusals are never
+repaired. This campaign therefore measures the model rather than a rule it could not state or a
+citation address the runtime could not resolve.
+```
+
+No campaign has been launched by this handoff; the driver remains blocked on the declared dependency.
