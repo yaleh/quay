@@ -527,6 +527,13 @@ export function renderPolicyRequest(arm, event, { corpusRecords = [], batch, run
       required_fields: ["public_decision", "evidence_refs", "recommended_action", "testable_prediction", "abstain"],
       decision_enum: ["continue", "wait", "stop", "escalate-to-human", "abstain"],
       prediction_fields: ["statement", "observable", "falsified_if"],
+      // 下面三项是 policy-schema.json 的 `output.rules` 已经在【契约】里声明过的东西：
+      // 渲染层此前没把它们送进模型可见面，于是「契约」与「模型看到的」不同形（模型只能猜输出形状）。
+      // R5 的第一次真实运行据此产出独一份 `DECISION-NOT-IN-VOCABULARY` 失败记录 ⇒ 补渲染，
+      // ⛔ 不改任何策略内容、不改枚举取值、不改评分口径（这条修复对四臂同时生效）。
+      evidence_refs_source: "input.features[].name",
+      abstain_requires_reason: true,
+      forbidden_output_keys: ["private_reasoning", "chain_of_thought", "scratchpad", "thinking", "internal_monologue"],
     },
     capabilities: {
       production_write: false,
@@ -550,6 +557,11 @@ export function renderPolicyRequest(arm, event, { corpusRecords = [], batch, run
 /** 由请求渲染出交给 launcher 的 prompt（R4 复用同一函数；本模块不执行它）。 */
 export function renderPrompt(request) {
   const i = request.instructions || {};
+  const a = request.action_schema || {};
+  const required = Array.isArray(a.required_fields) ? a.required_fields : [];
+  const decisions = Array.isArray(a.decision_enum) ? a.decision_enum : [];
+  const predFields = Array.isArray(a.prediction_fields) ? a.prediction_fields : [];
+  const forbidden = Array.isArray(a.forbidden_output_keys) ? a.forbidden_output_keys : [];
   const lines = [
     `你是 quay 推进路径研究中的一条【策略臂】(${request.arm} / ${request.policy_version})。`,
     `指令风格：${i.style}；分节：${(i.sections || []).join(" > ")}`,
@@ -561,7 +573,14 @@ export function renderPrompt(request) {
       ? `已观察到的效果反馈（${request.feedback.carrier}）：\n${request.feedback.entries.map((e) => `  - ${e.event_id} → ${e.outcome_class} @ ${e.observed_at}`).join("\n") || "  （此决策时刻之前没有可用效果记录）"}`
       : "效果反馈：本臂不提供。",
     `可见快照（决策时刻 ${request.decision_at}，只含当时可得信息）：\n${JSON.stringify(request.input, null, 2)}`,
-    "只输出公开决策面 JSON：public_decision / evidence_refs / recommended_action / testable_prediction / abstain。不要输出任何私有推理或草稿。",
+    // 输出契约逐条渲染（此前只列了字段名，没给枚举与子形状 ⇒ 模型只能猜；R5 的首次真实运行
+    // 就产出过 `DECISION-NOT-IN-VOCABULARY`）。这里渲染的全部是 action_schema 已声明的取值。
+    `只输出一个 JSON 对象（⛔ 不要散文、⛔ 不要 JSON 之外的说明）。字段必须恰好是：${required.join(" / ")}。`,
+    decisions.length ? `public_decision 与 recommended_action 都必须是下列字符串之一：${decisions.join(" | ")}。` : "",
+    a.evidence_refs_source ? `evidence_refs 必须是数组，元素只能取自可见快照里 features 的 name（来源：${a.evidence_refs_source}）。` : "",
+    predFields.length ? `testable_prediction 必须是对象，含 ${predFields.join(" / ")}，三者都是非空字符串。` : "",
+    "abstain 必须是布尔值" + (a.abstain_requires_reason ? "；abstain=true 时必须同时给 abstain_reason。" : "。"),
+    forbidden.length ? `⛔ 不得输出这些键：${forbidden.join(" / ")}。` : "",
     "你没有生产权限：不得建议或声称执行写任务、控 driver、合并、联网等动作。",
   ];
   return lines.filter((l) => l !== "").join("\n\n");

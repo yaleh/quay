@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import {
   EXIT,
   STATE,
+  SUPPORTED_PROTOCOL_VERSIONS,
   evaluateClaim,
   isMarkedNonCausalSimulation,
   loadRunnerProtocol,
@@ -180,8 +181,12 @@ function judgeReplay(dir) {
 
 // ── AC1：缺运行收据 ⇒ 非零退出 ──────────────────────────────────────────────────────────────
 
-test("check --claim replay: 运行收据缺失时以非零退出，并具名该载体", () => {
-  const out = runCheck(["--claim", "replay", "--json"]);
+test("check --claim replay: 运行收据缺失时以非零退出，并具名该载体", (t) => {
+  // R5 之后冻结载体里【已经有】replay-records.jsonl，所以这条负控不能再靠「真载体恰好没有它」；
+  // 在一份删掉该载体的副本上判，读数与生产载体的当前交付状态解耦。
+  const dir = copyCarriers(t);
+  fs.rmSync(path.join(dir, "replay-records.jsonl"));
+  const out = runCheck(["--claim", "replay", "--json", "--carrier-root", dir]);
   assert.equal(out.status, EXIT.NOT_EVALUATED, `没有 replay-records.jsonl 时必须非零退出（实际 ${out.status}）`);
   const payload = JSON.parse(out.stdout);
   assert.equal(payload.state, STATE.NOT_EVALUATED);
@@ -679,7 +684,12 @@ test("判定与工装都不写脏冻结载体目录（只读纪律）", () => {
 
 test("runner 契约与协议声明一致（两份正本不得漂移）", () => {
   const protocol = JSON.parse(fs.readFileSync(path.join(CARRIER_ROOT, "protocol.json"), "utf8"));
-  assert.equal(protocol.schemaVersion, 4);
+  // ⛔ 不写死版本数字：后续 R 轮会继续升版本，断言改为「本 checker 支持它」+「history 里记了它」。
+  assert.ok(SUPPORTED_PROTOCOL_VERSIONS.includes(protocol.schemaVersion), `checker 不支持 protocol v${protocol.schemaVersion}`);
+  assert.ok(
+    protocol.schemaHistory.some((h) => h.version === protocol.schemaVersion),
+    "schemaVersion 必须在 schemaHistory 里有记录（升判据 = 明确记录）",
+  );
   const rb = protocol.claims.replay.runReceiptBranch;
   assert.ok(rb, "protocol 必须声明 runReceiptBranch");
   assert.equal(path.basename(rb.protocolCarrier), "runner-protocol.json");

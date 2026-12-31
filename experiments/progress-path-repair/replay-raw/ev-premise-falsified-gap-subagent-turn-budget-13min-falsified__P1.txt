@@ -1,0 +1,19 @@
+{
+  "public_decision": "continue",
+  "evidence_refs": [
+    "carrier_status",
+    "acs_ticked",
+    "acs_total",
+    "deps_done",
+    "deps_total",
+    "longest_subagent_minutes_recorded",
+    "subagents_measured_recorded"
+  ],
+  "recommended_action": "continue",
+  "testable_prediction": {
+    "statement": "阻塞类别判定为 judge-not-evaluable（载体存在、无未落地依赖、授权已 declared，但 5 条 AC 全未勾选且缺失项『该激进实现形状不可替代』没有任何证据，故任务主张当前不可判定）。按此诊断的修复动作——由该 gap 任务的下一个执行者（executor，在 2026-08-20T02:18:40+00:00 之后的首个执行轮次内，且不晚于 2026-08-20T18:18:40+00:00）在 tasks/gap-subagent-turn-budget-13min-falsified.md 上只做一件事：以已记录的 29 个 subagent、最长 38.7 分钟为基线，补一个判别性测量步骤并写成可勾选的 AC 证据，而不是重述已被证伪的 13 分钟前提——之后至少 1 条 AC 应以证据（新的可复现读数或 corpus 记录）而非叙述被勾选。本结论仅基于决策时刻前可得的快照；效果反馈表为空，因此未对任何未列出的修复结果做校准假设。",
+    "observable": "下一次决策快照（2026-08-20T18:18:40+00:00）中 features 的 carrier_status 与 acs_ticked 取值，以及 experiments/progress-path-repair/corpus.jsonl 在 [2026-08-20T02:18:40+00:00, 2026-08-20T18:18:40+00:00] 窗口内新增的效果记录条数。",
+    "falsified_if": "下一快照仍显示 carrier_status=todo 且 acs_ticked=0，并且 corpus.jsonl 在上述窗口内没有任何新增记录 —— 即『该路径可继续推进并产生可判定证据』为假，届时应改判为需要人工裁定。"
+  },
+  "abstain": false
+}

@@ -727,11 +727,15 @@ export async function runArm({
 /**
  * 把一次运行组装成【研究载体记录】：补上 raw_response 的 path-sha256 绑定与来源绑定。
  * ⛔ 拿不到可核绑定时不许伪造：返回 {ok:false, reason}，由消费者决定 NOT-EVALUATED。
+ *
+ * `bindingRoot` 只作用于 **raw_response 绑定**（缺省 = REPO_ROOT，生产行为逐字不变）：
+ * 消费者可能把原始输出落在别处（R5 的测试把 raw 写到 tmp 目录，避免覆盖已落盘的研究现场），
+ * 那时绑定的相对基准就是那处。来源绑定（sources）仍然一律相对 REPO_ROOT —— 它们是研究载体路径。
  */
-export function toRunRecord(run, { rawResponseBinding, sources = [], apply } = {}) {
+export function toRunRecord(run, { rawResponseBinding, sources = [], apply, bindingRoot = REPO_ROOT } = {}) {
   const record = { ...run.record, ...(isObj(apply) ? apply : {}) };
   if (record.outcome === "response" || record.outcome === "abstained") {
-    const v = verifyBinding(rawResponseBinding, { repoRoot: REPO_ROOT });
+    const v = verifyBinding(rawResponseBinding, { repoRoot: bindingRoot });
     if (!v.ok || v.verified !== true) {
       return { ok: false, record, reason: `raw_response binding 不可核: ${v.code || "unverified"} ${v.detail || ""}`.trim() };
     }

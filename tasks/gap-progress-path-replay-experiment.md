@@ -22,18 +22,82 @@ goal_ac: AC-1118
 新增 run-replay.mjs，消费 R1 冻结开发语料、R2 隔离参考及 R3/R4 四臂 runner。运行前验证模型授权、冻结预算、数据组和参考隔离；授权不充分时写入具名 preflight/stop 记录并结束为 not-evaluated。获准执行时记录每臂完整 response、runtime/error/abstain、实际成本和来源绑定，再交独立评价消费者，不让策略输出自评。留出组保持未查询。
 
 ## AC
-- [ ] `node experiments/progress-path-repair/check.mjs --claim replay` 对真实 run records、四臂输出/错误/弃答及独立 judge 输出进行绑定校验；缺失真实运行或独立判断时非零退出。
-- [ ] `node --test plugin/test/progress-path-replay.test.mjs` 验证无独立付费模型授权时 preflight 阻止付费调用，产生明确 not-evaluated 原因且不查询 sealed holdout。
-- [ ] `node --test plugin/test/progress-path-replay.test.mjs` 验证获准历史/离线记录逐臂保留输出、耗时、错误、弃答、实际成本与输入摘要，不以运行计划替代运行结果。
-- [ ] `node --test plugin/test/progress-path-replay.test.mjs` 验证策略候选不可读独立 reference，独立 judge 输入与原始运行记录可追溯关联。
+- [x] `node experiments/progress-path-repair/check.mjs --claim replay` 对真实 run records、四臂输出/错误/弃答及独立 judge 输出进行绑定校验；缺失真实运行或独立判断时非零退出。
+- [x] `node --test plugin/test/progress-path-replay.test.mjs` 验证无独立付费模型授权时 preflight 阻止付费调用，产生明确 not-evaluated 原因且不查询 sealed holdout。
+- [x] `node --test plugin/test/progress-path-replay.test.mjs` 验证获准历史/离线记录逐臂保留输出、耗时、错误、弃答、实际成本与输入摘要，不以运行计划替代运行结果。
+- [x] `node --test plugin/test/progress-path-replay.test.mjs` 验证策略候选不可读独立 reference，独立 judge 输入与原始运行记录可追溯关联。
+- [ ] （R5 新增，把 DoD 的「独立评分结果实际留存」这半边变成可机械判定的一条）`node experiments/progress-path-repair/check.mjs --claim replay` 达 **PASS**：16 条已执行 run 全部被 `evaluations.jsonl` 里**独立身份**（evaluator ≠ generator）的 judge 记录绑定。**当前实测 NOT-EVALUATED**（`judge_outputs 0` / `judge_missing_outputs 16`）——评分是 R7（`gap-progress-path-independent-evaluation`）的交付物，不在本任务范围内，⛔ 本任务不代为评分，也不因「跑完了」把这一条勾上。
 
 ## DoD
 已授权的四臂开发集回放和独立评分结果实际留存，或在未获模型授权时保留可复核且明确失败于完成判据的 not-evaluated preflight。未授权不是终态完成证据；没有真实回放和独立评价就不得宣称 AC 通过。
 
+- 本轮实测状态：**前半句的一半成立** —— 16 条真实回放记录已留存（`replay-records.jsonl` + `replay-raw/`），但**独立评分尚未发生**（`evaluations.jsonl` 未交付）⇒ `check.mjs --claim replay` = `NOT-EVALUATED`（exit 2），AC-1118 未被宣称通过。按上一条新增 AC，任务保持未完成，等 R7 产出独立评分后才可能翻 done。
+
+## Evidence（本轮实测读数与负控记录）
+
+**交付物**（worktree `/home/yale/work/quay-worktrees/gap-progress-path-replay-experiment`）：
+
+- `run-replay.mjs`（新，约 1.1k 行）—— 执行端：批准可核化 → 计划 → 受控执行 → 落盘 → judge 交接。**不产出验收态**（判定只在 check.mjs）。
+- `batch-approval.txt`（新，730 B）—— **让冻结批次批准可核**：已批准文本原样落盘，其字节摘要 `f5315202…c222` **恰好等于**任务体 `approval_binding` 声明的那串 hex ⇒ 同一条哈希既是声明、又是可当场重算的 `path-sha256` 绑定。R4 交付时把「让批准可核」显式留给 R5，本条是它的落地（⛔ 不新增授权、不改任何数值）。
+- `replay-records.jsonl`（新，16 条 = 4 dev 事件 × 4 臂）—— 每臂完整 response、耗时、错误/弃答状态、实际成本、输入摘要、运行收据、可核 batch 绑定。
+- `replay-raw/`（新，16 个文件）—— 每条运行的原始输出，记录里的 `raw_response` 是它的 `path-sha256`。
+- `judge-inputs.jsonl`（新，16 条）—— 盲评价交接面：`run_id` / `info_set_sha256` / `response_binding` 逐字段绑回那一次运行，`reference_visible:false`、参考标记 0 命中、`evaluator_must_differ_from` 显式声明。
+- `replay-preflight.json`（新）—— 预检/执行/停止事实（含批次账，见下「边界」①）。
+- `protocol.json` **v5** + `check.mjs` 的 **judge-handoff 分支**（`claims.replay.judgeHandoffBranch`；`schemaHistory` 记明这是 AC-1118 的 judge 半边首次落地，**未放宽任何既有规则**，只新增「已执行的运行必须能被独立评价者读到且绑定可核」「缺独立判断 ⇒ NOT-EVALUATED（具名 run）」两条）。
+
+**AC1 读数**：`node experiments/progress-path-repair/check.mjs --claim replay` ⇒ **NOT-EVALUATED / exit 2**，唯一缺口具名：`evaluations.jsonl (独立 judge 输出未交付：16 条已执行 run 待评)`。同时读出的绑定读数：`runs 16` · `run_complete_four_arm_events 4` · `run_receipts 16 / receipts_complete 16` · `cleanup_bound 16` · `workspace_outside_repo 16` · `driver_starts 0` · `judge_inputs 16 / judge_inputs_bound 16` · `judge_outputs 0` · `policy_records 16` · `reference_marker_hits 0`。
+
+**AC2/AC3/AC4 读数**：`node --test plugin/test/progress-path-replay.test.mjs` ⇒ `tests 14 / pass 14 / fail 0`（另有既有四套 112 条全绿，合计 `126/126`）。
+
+**真跑出来的一批（不是夹具）**：16 条 run 全部 `outcome=response`，`model_calls 16`，`wall_ms_total 104261`（≈104 s），`total_cost_usd 0.8699`，`stop: null`（未触发停止规则），封存事件 `sealed_queried 0`。四臂在同一事件上给出**内容不同**的公开决策面（例：`ev-premise-falsified…` B0 = `escalate-to-human`，P1 = `continue`），⛔ 不是一份合并结果。
+
+**负控（每条都实跑过）**：
+
+| 破法 | 判定 |
+|---|---|
+| 冻结批次表不可读 | `NOT-EVALUATED` + `BATCH-AUTHORIZATION-UNAVAILABLE`，执行器**零调用** |
+| 批准只有声明串（无可重算载体） | `NOT-EVALUATED` + `BATCH-APPROVAL-UNVERIFIED` |
+| 批准文本改动一个字节 | `drift`，与声明脱钩；自洽重写（自己声明自己）仍被 `APPROVAL-TEXT-*` 拒（内容与冻结表对不上） |
+| 渲染封存事件 | `HOLDOUT-EVENT-REFUSED`（留出集连一条策略记录都不许有） |
+| 预检未通过仍要执行 | 零记录 / 零调用 / `PREFLIGHT-NOT-PASS` |
+| 策略记录缺失 | 16 条具名 `POLICY-RECORD-MISSING`（⛔ 不编记录、不跳过该 run） |
+| 执行器抛错 / 策略弃答 | `outcome=failed`（带 `failure{reason,phase,at}`）/ `outcome=abstained`，两者**分开**落盘且都保留原始响应绑定 |
+| judge 输入里塞参考字段 | `JUDGE-INPUT-REFERENCE-MARKER`（RED） |
+| 评分者与生成者同身份 | `JUDGE-SELF-EVALUATION`（RED） |
+| 独立身份的评分者 | 零理由 + 零缺口（**正控**：这条判据不是恒红） |
+
+**如实标注的边界**：
+
+1. **批次账超限，如实记账**：研究运行 16 次 + 执行器/渲染器缺陷诊断 6 次 = **22 > `call_limit` 16**。`replay-preflight.json.readings` 里 `research_model_calls 16` / `burned_model_calls 6` / `burned_reason`（三次尝试各自的真实成因：launcher 在结果 JSON 前打一行装饰导致整段 `JSON.parse` 失败 ×4、受限执行器冒烟 ×1、提示词渲染缺枚举导致 `DECISION-NOT-IN-VOCABULARY` ×1）/ `total_model_calls 22` / `within_call_limit false`。⛔ 两个数各写一处、不合并成一个和值。
+2. **看 dev 失败后改了提示词渲染**：首次真跑暴露 R3 的 `renderPrompt` 只列字段名、没渲染 `action_schema` 已声明的 `decision_enum` / `prediction_fields` / `abstain_requires_reason`，模型只能猜 ⇒ `DECISION-NOT-IN-VOCABULARY`。修法是把**已声明**的契约渲染出来（四臂同改、⛔ 不改任何策略内容或枚举取值），`policies.mjs --build --write` 机械重渲染 16 条策略记录后 `--verify` 仍 PASS。**封存留出集全程 0 次查询**，⛔ 不存在「看过 sealed 后调参」。
+3. **独立评分未发生**：`evaluations.jsonl` 是 R7 的交付物，本任务只交**盲输入**与绑定；`--claim replay` 因此停在 NOT-EVALUATED（这正是 AC1 要求的形态）。
+4. **信封重算，不是重跑**：首轮 16 条记录本体（raw 绑定 / 计量 / 收据 / 来源）正确，但 `batch.policy_versions`、可核 `approval_binding`、`judge_input` 三项装配漏了 ⇒ `--claim replay` 报 RED。修法 = `run-replay.mjs --rebuild-carrier`：只重算这三个信封键（白名单外任何字段漂移即 RED 退出），**零模型调用**；16 条记录改动集合实测恒为 `["batch","judge_input"]`。
+5. **协议升 v5 触发 R2 的机械绑定**：`reference.jsonl` / `sealed-reference.jsonl` 重新 pin 后逐字段比对，只有 `authored_at` / `sources`（protocol 摘要）/ `sealed_pointer.sha256` 变化，**参考语义内容零改动**；`reference.mjs --verify` 与 `check.mjs --claim corpus` 均 PASS。
+6. **受限执行器把「无副作用」变成测量而不是声明**：子进程以 `--tools ""`（无任何内置工具）+ `--strict-mcp-config` + 空 `mcpServers` + `--max-turns 1` + cwd=本次 disposable workspace 启动 ⇒ 它**结构上**没有执行副作用的能力；argv 原样写进 `record.runner`。收据里 `side_effects.performed=[]` 因此可核。
+
+## ADR-007 暗轴记录
+
+该轴仍暗,理由: 本任务只改 `experiments/progress-path-repair/`（研究执行端与判据分支）、`plugin/test/`（测试）与研究载体，无 `packages/` 改动、无新增跨包导入边，L_D/L_G 图不因它移动；archguard 读数本轮未取（analyze 会写主检出的 `.archguard/`，越出本 worktree），故不冒充读数。
+
 ## Touches
 - experiments/progress-path-repair/run-replay.mjs (new)
 - experiments/progress-path-repair/replay-records.jsonl (new)
+- experiments/progress-path-repair/judge-inputs.jsonl (new)
+- experiments/progress-path-repair/replay-raw/ (new)
+- experiments/progress-path-repair/batch-approval.txt (new)
+- experiments/progress-path-repair/replay-preflight.json (new)
 - plugin/test/progress-path-replay.test.mjs (new)
+- experiments/progress-path-repair/check.mjs
+- experiments/progress-path-repair/protocol.json
+- experiments/progress-path-repair/policies.mjs
+- experiments/progress-path-repair/policy-records.jsonl
+- experiments/progress-path-repair/harness.mjs
+- experiments/progress-path-repair/reference.jsonl
+- experiments/progress-path-repair/sealed-reference.jsonl
+- experiments/progress-path-repair/reference-access-proof.json
+- plugin/test/progress-path-harness.test.mjs
+- plugin/test/progress-path-repair.test.mjs
+- .quay/suite-bucket-reattribution.jsonl
 - tasks/gap-progress-path-replay-experiment.md
 
 ## Frozen Batch Authorization

@@ -125,7 +125,10 @@ function makeRecords() {
     tools_declared: ["Read"],
     executed: true,
     outcome: "response",
-    raw_response: privatePointer(`raw-${arm}`),
+    // R5（schemaVersion 5）的 judge-handoff 分支：已执行且有响应的 run 必须能交给独立评价者，
+    // 且交接的响应绑定必须**当场可核**（private-pointer 只按未核计数 ⇒ 绿形态不可达，所以这里用真绑定）。
+    raw_response: b,
+    judge_input: { kind: "carrier-record", carrier: "judge-inputs.jsonl", id: `ji:run-${target.event_id}-${arm}` },
     usage: { model_calls: 2, tool_calls: 1, tokens_in: 100, tokens_out: 20, wall_ms: 1000 },
     holdout_consumed_after_freeze: true,
     started_at: at,
@@ -188,7 +191,7 @@ function makeRecords() {
       new_human_adjudication: dimension(0),
       cost: { score: 3, model_calls: 2, tool_calls: 1, wait_ms: 0, coordination_ms: 0, basis: [b] },
     },
-    source_refs: [b],
+    source_refs: [b, { kind: "carrier-record", carrier: "replay-records.jsonl", id: `run-${target.event_id}-${arm}` }],
     dissent: [],
     not_evaluated: [],
   }));
@@ -230,6 +233,24 @@ function writeCarrier(dir, records, { include = ["corpus", "replay", "counterfac
   // 键词表与边界形状来自 runner-protocol.json，合成载体必须同样带上它，否则「绿形态可达」只覆盖了 v3。
   if (include.includes("replay")) {
     fs.copyFileSync(path.join(CARRIER_ROOT, "runner-protocol.json"), path.join(dir, "runner-protocol.json"));
+  }
+  // replay claim 在 schemaVersion 5 之后带 judge-handoff 分支（AC-1118 的 judge 半边）：合成载体要给
+  // 交接输入，否则「仪器绿可达」只覆盖到 v4。
+  if (include.includes("replay")) {
+    const judgeInputs = records.replay.map((r) => ({
+      judge_input_id: r.judge_input.id,
+      run_id: r.run_id,
+      event_id: r.event_id,
+      arm: r.arm,
+      info_set_sha256: r.info_set_sha256,
+      response_binding: r.raw_response,
+      generator_id: r.generator_id,
+      evaluator_must_differ_from: [r.generator_id],
+      reference_visible: false,
+      reference_marker_hits: 0,
+      sources: [r.raw_response],
+    }));
+    fs.writeFileSync(path.join(dir, "judge-inputs.jsonl"), `${judgeInputs.map((j) => JSON.stringify(j)).join("\n")}\n`, "utf8");
   }
   // corpus claim 在 schemaVersion 2 之后带 reference 分支（AC-1117 的 reference 半边）：
   // 合成语料要配一套【显式合成】的参考 + 封存参考 + 访问证明，否则"绿形态可达"就只覆盖了半个 claim。
