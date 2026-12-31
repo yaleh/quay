@@ -70,6 +70,11 @@ Q8 第 10 轮的 quay-cohort 运行（`.quay/reports/runs/rep-20261231T135329Z-4
 - plugin/test/fixtures/domain-history-compact-answer.json
 - docs/references/domain-history-answer-contract.md
 - tasks/gap-domain-history-synthesis-units-printed-in-v4-citation-form.md
+- packages/quay/src/semantic/domain-history/analyzer.ts
+- plugin/test/domain-history-synthesis-shape-agrees-with-validator.test.mjs
+- plugin/test/domain-history-corrective-retry.test.mjs
+
+以上三项为机械必需：`analyzer.ts` 承载新具名拒绝码 `answer-unit-evidence-unprintable`（`AnalyzerRefusalCode` 是闭合联合，别处无法声明）；另两个测试文件钉住 `COMPACT_PROMPT_VERSION` 字面量与「把 unit 关系按 locator 映射成 token」的既有辅助函数，v9 使它们必须同步（前者断言的意义未变、只是值移动；后者的辅助函数被更强的不变量取代）。
 
 ## 执行中：manager 直接实现（非人工阻塞）
 
