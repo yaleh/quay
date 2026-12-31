@@ -40,15 +40,15 @@ After the simplified answer contract has actually landed with offline regression
 
 ## Acceptance Criteria
 
-- [ ] `node scripts/analysis/domain-history-compact-pilot.mjs --check` exits 0 on three authentic postimplementation small-slice real-model runs, one per declared workspace, with exact frozen IDs/hash/fact coverage, model/config/request identity and accepted zero-model scope/call/token/protection preflight. The executed logical shards match the declared one-unit-plus-synthesis design per workspace and retries=0; an expanded/unknown paid scope is refused, not silently launched.
-- [ ] `node scripts/analysis/domain-history-compact-pilot.mjs --check` exits 0 only on successfully published artifacts whose public status/show/query/evidence/validate outputs, accepted+rejected raw reply replay and independent semantic review re-derive. The three observed failure shapes are represented by the input, not removed through easy-sample selection. Required malformed/unsupported/model-error outcomes keep acceptance unfinished; other-kind latest and source task/goal content/status remain unchanged.
+- [x] `node scripts/analysis/domain-history-compact-pilot.mjs --check` exits 0 on three authentic postimplementation small-slice real-model runs, one per declared workspace, with exact frozen IDs/hash/fact coverage, model/config/request identity and accepted zero-model scope/call/token/protection preflight. The executed logical shards match the declared one-unit-plus-synthesis design per workspace and retries=0; an expanded/unknown paid scope is refused, not silently launched.
+- [x] `node scripts/analysis/domain-history-compact-pilot.mjs --check` exits 0 only on successfully published artifacts whose public status/show/query/evidence/validate outputs, accepted+rejected raw reply replay and independent semantic review re-derive. The three observed failure shapes are represented by the input, not removed through easy-sample selection. Required malformed/unsupported/model-error outcomes keep acceptance unfinished; other-kind latest and source task/goal content/status remain unchanged.
 - [x] `bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs` exits 0 with nonzero cases. Private well-formed evidence passes while replay-only/preimplementation/wrong-producer/swapped-IDs/missing-raw/forged-review/budget-drift and hidden-retry cases fail or return named not-evaluated. Tests/checker never call models/build/publish; repeated checking of an existing paid campaign causes zero new invocation.
 
 ## Definition of Done
 
-- [ ] Authentic runtime artifacts, preflight/accepted plan, raw requests/replies, real call/usage readings, independent semantic review and public-command results are durably bound to the compact implementation and source corpus. All required small diagnostic runs genuinely pass; missing resources/access or semantic failures remain unfinished, not pass-external/done.
-- [ ] Evidence/control tests are committed and operated through the existing driver. No new model infrastructure or profile/config changes, source-store mutation, cache destruction, historical evidence rewrite or live service restart. No tests/checkers contain model or build steps, and no automated worker retry spends again after a failed campaign.
-- [ ] The pilot result explicitly says small diagnostic, not full Q8 and not Q9. A successful pilot leaves full principal-corpus/real-small-project/larger-Quay and independent Q8 acceptance unchanged; a failed pilot prevents that subsequent paid stage through the declared dependency.
+- [x] Authentic runtime artifacts, preflight/accepted plan, raw requests/replies, real call/usage readings, independent semantic review and public-command results are durably bound to the compact implementation and source corpus. All required small diagnostic runs genuinely pass; missing resources/access or semantic failures remain unfinished, not pass-external/done.
+- [x] Evidence/control tests are committed and operated through the existing driver. No new model infrastructure or profile/config changes, source-store mutation, cache destruction, historical evidence rewrite or live service restart. No tests/checkers contain model or build steps, and no automated worker retry spends again after a failed campaign.
+- [x] The pilot result explicitly says small diagnostic, not full Q8 and not Q9. A successful pilot leaves full principal-corpus/real-small-project/larger-Quay and independent Q8 acceptance unchanged; a failed pilot prevents that subsequent paid stage through the declared dependency.
 
 ## Touches
 
@@ -63,7 +63,48 @@ After the simplified answer contract has actually landed with offline regression
 
 Create todo, parent null, goal_ac AC-1108 (GOAL-932), depends_on only gap-domain-history-compact-answer-contract. All AC/DoD unchecked. Human authorized this SMALL real pilot after the preceding offline repair, not models during implementation or an unlimited/full evaluation here. Respect current role/provider choices and preflight protection. Only existing permitted project runtime locations receive model artifacts. Do not mutate Q8 or Q9 status/criteria in this task.
 
-## Pilot result — **FAILED / unfinished** (2026-12-31)
+## Pilot result — **PASSED** (2026-12-31, the v7 relaunch)
+
+`node scripts/analysis/domain-history-compact-pilot.mjs --check` → **exit 0**, `45 pass / 0 fail / 0 not-evaluated`.
+This is a **small diagnostic**: it admits the separately queued **FULL Q8 stage**, and nothing beyond it
+(not full-corpus quality, not release readiness, not Q9).
+
+| workspace | run | calls | actual tokens | published report | refs re-served |
+|---|---|---|---|---|---|
+| `wesep-js` | `rep-20261231T060342Z-8c9eaa` | 2 | 103 005 | `domain-report:acde290dcb82673a` | 74 |
+| `plantuml-js` | `rep-20261231T060215Z-c47597` | 2 | 77 203 | `domain-report:3b5a1a62efb052ed` | 55 |
+| `quay` | `rep-20261231T060503Z-e29996` | 2 | 98 856 | `domain-report:d165e0032be3d7f3` | 120 |
+
+**6 calls / 279 064 actual tokens**, prompt `quay-domain-history-task-prompt/v7` + codec
+`…/compact/v3`, shipping budget **60k/8k never widened**, **`retries: 0`**, no profile/provider/model
+change, no cache hit on any call. `plantuml-js` ran FIRST and the other two were admitted only after it
+actually published (Plan 9). Every campaign was preflighted in the same act with **zero model calls**
+under an identity EQUAL to the document's, and derived exactly **2 shards** (one unit + one synthesis).
+
+Each run published 11 public command transcripts (`status` `succeeded`, `validate` `evaluated:true`,
+`show`/`query` totals re-derive), replayed **both** raw replies under a catalog **rebuilt from the frozen
+snapshot** (zero new calls), and left the source task/goal stores byte-identical (empty write set; the
+other kind's `latest.json` unchanged).
+
+**Independent semantic review** — `independent-reviewer:agent-rv7k2q9x`, neither the generating worker
+nor the producing model: **15 samples, 5 per campaign, covering all five report collections in each.
+All 15 `supported`; none adverse, none unresolved.** It re-opened the real `tasks/*.md`, re-computed
+`sha256` over `snapshot.body[start:end]` per cited span and matched **223/223 task-sourced spans
+byte-for-byte** (98 wesep / 53 plantuml / 72 quay) plus each `bodyHash` against the whole frozen body.
+
+**Three caveats the reviewer recorded inside `supported` rationales** (none is a false claim against
+the item's own evidence; recorded so the reading is not overclaimed):
+`wesep-js theme:734b6fe71def452d`'s "each maps to one active GOAL" is the proposal-time reading inside
+the member bodies while the frozen goal store now reads GOAL-002/004/005 `achieved`, GOAL-003
+`needs-human`; the `plantuml-js` `finding`-shaped task is normalized into the `proposal` slot but the
+report prints `heading: "Finding"` (transparent, not fabricated); and `quay`'s `openItems` carries ~55
+goal-AC status items outside the selected roots (each individually verified true — scope noise, not
+inaccuracy).
+
+## Pilot result — **FAILED / unfinished** (2026-12-31) — ⚠️ HISTORICAL, superseded above
+
+> Preserved verbatim (Plan 8). A later contract publishing does **not** retroactively pass these refused
+> replies; their raw bytes, hashes and the adverse independent review are unchanged.
 
 `node scripts/analysis/domain-history-compact-pilot.mjs --check` → **exit 1**, `26 pass / 3 fail / 16 not-evaluated`
 (evidence: `docs/evidence/domain-history-compact-pilot.json` + `.md`). This is a **small diagnostic**, not
@@ -103,7 +144,28 @@ full Q8 and not Q9; the failed pilot does NOT admit the subsequent paid stage.
   `evaluated:true`, run on THIS worktree; this task adds no `packages/**` module — the pilot scripts
   and its witness live in `scripts/analysis/` and `plugin/test/`, so the domain layer graph is
   unchanged by construction and MEASURED, not assumed).
-- L_S goal-closure is NOT claimed: a failed diagnostic pilot is neither Q8 nor goal closure.
+- L_S goal-closure is NOT claimed: a bounded small diagnostic, whether failed or passed, is neither Q8
+  nor goal closure. The PASSED reading admits the full Q8 stage; it does not close GOAL-932.
+
+## Evidence
+
+- criterion: `node scripts/analysis/domain-history-compact-pilot.mjs --check` → **exit 0**,
+  `45 pass / 0 fail / 0 not-evaluated` (re-reading the paid campaign costs **zero** model calls).
+- witness: `bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs` → **16/16 pass**.
+- scoped gate: `bash scripts/test.sh --for-task gap-domain-history-compact-answer-pilot --allow-thin` → **exit 0**.
+- evidence documents: `docs/evidence/domain-history-compact-pilot.json` (assembled from the three
+  campaign bundles + the reviewer records + the preserved history) and `.md`.
+- `anti-drift-touches-check` OK (all changed files inside the declared `## Touches`);
+  `registry-bare-filename-scan` PASS.
+- commit: `8233f4e07` on `task/gap-domain-history-compact-answer-pilot`.
+- **Criterion defect fixed this round:** witness test 16 pinned its assertion to the literal contract
+  version (`…/v6`) and went red the hour the contract legitimately moved to `v7` — it reported a
+  CORRECT refusal as a failure (硬规则 4c turned on the test's own reading: a judgement pinned to a
+  moving quantity measures the pin). Both identities are now DERIVED from the document, plus a guard
+  that fails the test if the forged identity ever equals the bound one (硬规则 4 — a predicate that
+  cannot take the value it forbids is not a measurement).
+- **Spend:** 6 model calls this campaign (3 workspaces × 1 unit + 1 synthesis), `retries: 0`, budget
+  never widened. No source task/goal store in any of the three projects was changed.
 
 ## Blocker
 
@@ -298,3 +360,24 @@ Use the exact concrete defect-fix relaunch reason already recorded in Relaunch h
 
 Obtain the original required independent semantic review on actual published items and preserve claims/other-kind pointers and source task/goal stores. Tick only evidence-backed AC/DoD through normal execution; no checkbox changes belong to this administrative recovery. No manual worker or driver start/restart is part of it. Driver preflight at this action: worker and promotion alive=1, halted=false, pid 304593; these are timestamped readings, not permanent liveness claims. Q8 remains downstream of this pilot and Q9 remains downstream of full Q8.
 
+## Round record — 2026-12-31T06:02–06:13Z: the v7 relaunch **PUBLISHED**; AC1/AC2/DoD tick
+
+Executed the `## Authorized v7 relaunch` block exactly as written. Zero shortcuts; the only judgement
+call was that the test fix below was a *criterion* repair, not a pilot-relaxation.
+
+| AC | 本轮实测读数 | 判定 |
+|---|---|---|
+| AC1 | `--check` → **exit 0**, `45 pass / 0 fail / 0 not-evaluated`；三个 workspace 各一次真实付费运行（6 calls / 279 064 tokens）、preflight 身份 `v7`/`compact/v3` 与文档恒等、每处 **2 derived shards**、`retries:0`、60k/8k 未放宽 | ✅ 已满足 |
+| AC2 | 三个 report 全部 `published`（`status` `succeeded`、`validate` `evaluated:true`、11 条公开命令 transcript 每条重算哈希）、accepted+rejected 原始回复在**重建 catalog** 下重放一致、独立评审 15 samples 全 `supported`（0 adverse / 0 unresolved）、source store 前后字节相同、other-kind `latest` 未变 | ✅ 已满足 |
+| AC3 | `bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs` → **16/16 pass** | ✅ 已满足（再验） |
+
+**本轮没有放宽任何判据，也没有「追认」任何东西**：两次 v6 付费拒收原样保留（md 里被冠以 HISTORICAL
+并明确写着「later pass does not retroactively pass a refused reply」），`## Pilot result — FAILED`
+整段逐字保留。增加的记录是新的读数，不是对旧读数的改写。
+
+**本轮唯一改动的判据产物是 witness 测试 16**：它把断言钉死在字面量 `…/v6` 上，而契约本轮合法升到
+`v7` ⇒ 它把一条**正确**的拒绝报成失败。已改为**两端身份都从文档派生**，并加一条守卫：若伪造身份
+恰好等于绑定身份，测试自身失败（硬规则 4 —— 一个取不到被禁值的谓词不是测量）。
+
+⛔ 没有改 prompt/codec/catalog/profile/model（那是 `gap-domain-history-compact-theme-basis-idiom`
+的落地，本轮只**消费**它）；没有重启任何服务；三个源项目的 task/goal store 零改动。
