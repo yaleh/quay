@@ -31,7 +31,7 @@ extra:
 
 - [ ] `node --experimental-strip-types plugin/scripts/ready-pool-check.ts --root /data/home/yale/work/quay --json` 的候选对象里同时存在 `depsReady` 与 `landingDepsReady` 两个独立字段，且对至少一个候选二者取值不同（证明它们没有被同一布尔代替）。
 - [ ] `node --test plugin/test/dependency-landing-prerequisite.test.mjs` 通过，且覆盖：①`lands_after` 指向未完成前置 ⇒ `depsReady=true` 且 `landingDepsReady=false`；②该前置翻 done 后两者同时 true；③`lands_after` 指向不存在的任务 id ⇒ 该候选**不得**被判为可落地（读不懂不得伪装成通过）；④空 `lands_after` 与字段缺席行为一致（缺值 ≠ 有约束为真）。
-- [ ] 把 `gap-progress-path-policy-adapters` 的 `independent-reference` 依赖从 `depends_on` 迁到 `lands_after` 后，`ready-pool-check` 对该任务的 `depsReady` 变为 true（证明派发门真的松开），而其落地判据仍要求 reference 已落地。
+- [ ] 把 `gap-progress-path-policy-adapters` 的 `independent-reference` 依赖从 `depends_on` 迁到 `lands_after` 后，`ready-pool-check` 对该任务的 `depsReady` 变为 true（证明派发门真的松开），而其落地判据仍要求 reference 已落地 <!-- dedup-ref:inline --> 。
 - [ ] `node --test plugin/test/ready-pool-check.test.mjs` 与 `node --test plugin/test/worker-driver.test.mjs`（若存在）保持通过，证明既有 `depends_on` 语义未被改写。
 
 ## DoD
@@ -46,3 +46,4 @@ extra:
 - docs/references/task-schema-canonical.md
 - plugin/test/dependency-landing-prerequisite.test.mjs (new)
 - tasks/gap-depends-on-landing-prerequisite-dimension.md
+- tasks/gap-progress-path-policy-adapters.md
