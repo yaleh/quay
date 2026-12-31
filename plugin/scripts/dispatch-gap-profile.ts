@@ -101,7 +101,7 @@ import { expandDeclaredTouches } from "./concurrent-batch-scheduler.ts";
 import { judgeDeps } from "./driver-filters.ts";
 // ONE task parser (frontmatter + body split, depends_on incl. the legacy extra-nested form).
 import { parseTask, parseFrontmatterCompletely, frontmatterStatus } from "./task-schema.ts";
-import { isDirectEntry } from "./gate-script-base.ts";
+import { isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
 import { canonicalJson } from "./canonical-json-lib.ts";
 
 // ── constants ─────────────────────────────────────────────────────────────────────────────────────
@@ -1883,35 +1883,58 @@ Flags:
 Exit: 0 = produced (not-evaluated faces live in the artifact); 2 = usage error.
 ⛔ read-only: no task, gate event or production carrier is ever written.`;
 
+// Finding `parsecli-nine-divergent` (routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1798717507069`): the token loop below is gone — the flag TABLE goes to the ONE
+// shared parser (`gate-script-base.parseArgs`), and everything left here is semantics the parser is
+// not allowed to own (`<id>=<root>` splitting, ISO parsing, the "at least one project" rule).
+// `help`/`errors` are `"return"` because this module owns the usage TEXT and the exit code, and
+// `unknown: "reject"` is declared explicitly (the inherited `"accept"` default stores a typo'd flag
+// AND eats the next token as its value — 硬规则 3b).
 function parseCli(argv: string[]): any {
-  const out: any = { projects: [], json: false, noWrite: false, outJson: null, outMd: null };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--help" || a === "-h") return { help: true };
-    else if (a === "--json") out.json = true;
-    else if (a === "--no-write") out.noWrite = true;
-    else if (a === "--project") {
-      const v = argv[++i];
-      if (!v) return { error: "--project requires <id>=<root>" };
-      const eq = v.indexOf("=");
-      if (eq <= 0) return { error: `--project expects <id>=<root>, got "${v}"` };
-      out.projects.push({ id: v.slice(0, eq), root: v.slice(eq + 1) });
-    } else if (a === "--end") {
-      const v = argv[++i];
-      const ms = parseIsoMs(v);
-      if (ms === null) return { error: `--end expects an ISO timestamp, got "${v}"` };
-      out.endMs = ms;
-    } else if (a === "--window-hours") {
-      const v = Number(argv[++i]);
-      if (!Number.isFinite(v) || v <= 0) return { error: `--window-hours expects a positive number, got "${argv[i]}"` };
-      out.windowHours = v;
-    } else if (a === "--out-json") {
-      out.outJson = argv[++i] ?? null;
-      if (!out.outJson) return { error: "--out-json requires a path" };
-    } else if (a === "--out-md") {
-      out.outMd = argv[++i] ?? null;
-      if (!out.outMd) return { error: "--out-md requires a path" };
-    } else return { error: `unknown flag "${a}"` };
+  const parsed = baseParseArgs(["node", "dispatch-gap-profile", ...argv], {
+    minArgs: 0,
+    usage: "--project <id>=<root> [--project ...] [--end <ISO>] [--window-hours <n>] [--out-json <file>] [--out-md <file>] [--json] [--no-write] [--help]",
+    help: "return",
+    errors: "return",
+    unknown: "reject",
+    flags: {
+      project: { type: "string[]" },
+      end: { type: "string" },
+      "window-hours": { type: "string" },
+      "out-json": { type: "string" },
+      "out-md": { type: "string" },
+      json: { type: "boolean" },
+      "no-write": { type: "boolean" },
+    },
+  });
+  if (parsed.help) return { help: true };
+  if (parsed.error) return { error: parsed.error };
+  if (parsed.args.length > 0) return { error: `unknown flag "${parsed.args[0]}"` };
+  const out: any = { projects: [], json: parsed.flags.json === true, noWrite: parsed.flags["no-write"] === true, outJson: null, outMd: null };
+  const str = (v: string | boolean | undefined): string | undefined => (typeof v === "string" ? v : undefined);
+  for (const raw of parsed.lists?.project ?? []) {
+    if (!raw) return { error: "--project requires <id>=<root>" };
+    const eq = raw.indexOf("=");
+    if (eq <= 0) return { error: `--project expects <id>=<root>, got "${raw}"` };
+    out.projects.push({ id: raw.slice(0, eq), root: raw.slice(eq + 1) });
+  }
+  const endRaw = str(parsed.flags.end);
+  if (endRaw !== undefined) {
+    const ms = parseIsoMs(endRaw);
+    if (ms === null) return { error: `--end expects an ISO timestamp, got "${endRaw}"` };
+    out.endMs = ms;
+  }
+  const windowRaw = str(parsed.flags["window-hours"]);
+  if (windowRaw !== undefined) {
+    const v = Number(windowRaw);
+    if (windowRaw === "" || !Number.isFinite(v) || v <= 0) return { error: `--window-hours expects a positive number, got "${windowRaw}"` };
+    out.windowHours = v;
+  }
+  for (const [flag, key] of [["out-json", "outJson"], ["out-md", "outMd"]] as const) {
+    const v = str(parsed.flags[flag]);
+    if (v === undefined) continue;
+    if (!v) return { error: `--${flag} requires a path` };
+    out[key] = v;
   }
   if (out.projects.length === 0) return { error: "at least one --project <id>=<root> is required" };
   if (out.endMs === undefined) {

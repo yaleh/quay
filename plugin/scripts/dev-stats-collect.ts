@@ -68,7 +68,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { repoRoot } from "./repo-root.ts";
 import { git as runGit } from "./git-runner.ts";
-import { isDirectEntry } from "./gate-script-base.ts";
+import { isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
 
 /** README 里标记块的起止行（判据逐字匹配这两行）。 */
 export const MARK_START = "<!-- dev-stats:start -->";
@@ -346,33 +346,51 @@ const USAGE = `用法:
       生成逐字节相同）；--check 比对「重算值 vs 块内值」，漂移时 exit 1 且 stderr 带
       CAUSE=stats-drift。`;
 
-function parseCli(argv: string[]): Cli {
-  let mode: Cli["mode"] | null = null;
-  let root = "";
-  let readme = "";
-  let ref: string | null = null;
-  let json = false;
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--help" || a === "-h") {
-      process.stdout.write(USAGE + "\n");
-      process.exit(0);
-    } else if (a === "--json") json = true;
-    else if (a === "--write") mode = "write";
-    else if (a === "--check") mode = "check";
-    else if (a === "--ref") ref = argv[++i] ?? "";
-    else if (a === "--root") root = argv[++i] ?? "";
-    else if (a === "--readme") readme = argv[++i] ?? "";
-    else throw new Error(`unknown argument: ${a}`);
+// Finding `parsecli-nine-divergent` (routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1798717507069`): this file hand-rolled a token loop that THREW its own
+// errors and inline-exited on `--help`. It now hands a flag TABLE to the ONE shared parser:
+//   · `errors: "return"` — a usage error comes back as `parsed.error` and is re-thrown here, so
+//     `main`'s existing catch (stderr message + USAGE, exit 2) is unchanged;
+//   · `help: "return"`    — `--help` comes back as `help:true` and `main` prints the SAME multi-line
+//     USAGE it always did, then returns 0 (⛔ no inline `process.exit`: a same-tick exit truncates
+//     pipe writes);
+//   · `unknown: "reject"` — declared explicitly (an omitted mode inherits `"accept"`, which stores a
+//     typo'd flag AND eats the next token as its value — 硬规则 3b).
+function parseCli(argv: string[]): Cli | { help: true } {
+  const parsed = baseParseArgs(["node", "dev-stats-collect", ...argv], {
+    minArgs: 0,
+    usage: "--json [--ref <commit>] [--root <dir>] | --write [--ref <commit>] [--root <dir>] [--readme <path>] | --check [--json] [--root <dir>] [--readme <path>]",
+    help: "return",
+    errors: "return",
+    unknown: "reject",
+    flags: {
+      json: { type: "boolean" },
+      write: { type: "boolean" },
+      check: { type: "boolean" },
+      ref: { type: "string" },
+      root: { type: "string" },
+      readme: { type: "string" },
+    },
+  });
+  if (parsed.help) return { help: true };
+  if (parsed.error) throw new Error(parsed.error);
+  if (parsed.args.length > 0) throw new Error(`unknown argument: ${parsed.args[0]}`);
+  // Two different mode selectors used to be last-wins (argv order is not visible in a flag bag) —
+  // "could not tell which mode was meant" is a usage error, never a silent pick (硬规则 3b).
+  if (parsed.flags.write === true && parsed.flags.check === true) {
+    throw new Error("--write and --check are mutually exclusive");
   }
-  // 缺省是**只读**的 --json：⛔ 无参运行绝不写 README（--write 必须显式）。
-  if (!mode) mode = "json";
+  const str = (v: string | boolean | undefined): string => (typeof v === "string" ? v : "");
+  const mode: Cli["mode"] = parsed.flags.write === true ? "write" : parsed.flags.check === true ? "check" : "json";
+  const root = str(parsed.flags.root);
+  const readme = str(parsed.flags.readme);
+  const ref = str(parsed.flags.ref);
   return {
     mode,
     root: root ? path.resolve(root) : repoRoot(),
     readme: readme ? path.resolve(readme) : "",
     ref: ref || null,
-    json,
+    json: parsed.flags.json === true,
   };
 }
 
@@ -382,13 +400,17 @@ function fail(code: 1 | 2, cause: string, detail: string): never {
 }
 
 function main(argv: string[]): number {
-  let cli: Cli;
+  let parsed: Cli | { help: true };
   try {
-    cli = parseCli(argv);
+    parsed = parseCli(argv);
   } catch (e: any) {
     process.stderr.write(`${e?.message ?? e}\n${USAGE}\n`);
     return 2;
   }
+  // `--help` ⇒ usage on stdout, exit 0, NO business side effect (the shared help contract). Returned
+  // rather than inline-exited so a piped stdout is flushed by the normal process exit.
+  if ("help" in parsed) { process.stdout.write(USAGE + "\n"); return 0; }
+  const cli = parsed;
   const readmePath = cli.readme || path.join(cli.root, README_REL);
   const readmeExists = fs.existsSync(readmePath);
   const readmeText = readmeExists ? fs.readFileSync(readmePath, "utf8") : "";

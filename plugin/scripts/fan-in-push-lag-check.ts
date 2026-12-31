@@ -43,7 +43,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import YAML from "yaml";
-import { appendJsonlLineStrict, isDirectEntry } from "./gate-script-base.ts";
+import { appendJsonlLineStrict, isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
 import { writeDocDevelopSyncEvent } from "./driver-filters.ts";
 import { resolveKernelShellSibling } from "./driver-runtime.ts";
 
@@ -536,23 +536,52 @@ const USAGE = `用法: node --experimental-strip-types fan-in-push-lag-check.ts 
 
 interface Cli { root: string; branch: string; remote: string; roundIntervalMs: number; measureOnly: boolean; json: boolean }
 
-function parseCli(argv: string[]): Cli | { error: string } {
-  const c: Cli = { root: process.cwd(), branch: "develop", remote: "origin", roundIntervalMs: DEFAULT_ROUND_INTERVAL_MS, measureOnly: false, json: false };
-  for (let i = 2; i < argv.length; i++) {
-    const a = argv[i];
-    const next = (): string | null => (i + 1 < argv.length ? argv[++i] : null);
-    if (a === "--root") { const v = next(); if (!v) return { error: "--root needs a value" }; c.root = v; }
-    else if (a === "--branch") { const v = next(); if (!v) return { error: "--branch needs a value" }; c.branch = v; }
-    else if (a === "--remote") { const v = next(); if (!v) return { error: "--remote needs a value" }; c.remote = v; }
-    else if (a === "--round-interval-ms") {
-      const v = next(); const n = Number(v);
-      if (v === null || !Number.isInteger(n) || n <= 0) return { error: `--round-interval-ms needs a positive integer (got ${v})` };
-      c.roundIntervalMs = n;
-    }
-    else if (a === "--measure-only") c.measureOnly = true;
-    else if (a === "--json") c.json = true;
-    else if (a === "--help" || a === "-h") { process.stdout.write(USAGE + "\n"); process.exit(0); }
-    else return { error: `unknown argument: ${a}` };
+// Finding `parsecli-nine-divergent` (routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1798717507069`): the token loop is gone; the flag TABLE goes to the ONE shared
+// parser (`gate-script-base.parseArgs`). `argv` here is the WHOLE `process.argv` (the shared parser
+// slices 2 itself, which is where this loop's `i = 2` came from). `help`/`errors` are `"return"`
+// because `main` owns the usage text and the exit-code vocabulary (0/1/2/3 in the file header);
+// `unknown: "reject"` is declared explicitly (the inherited `"accept"` default stores a typo'd flag
+// AND eats the next token as its value — 硬规则 3b).
+function parseCli(argv: string[]): Cli | { error: string } | { help: true } {
+  const parsed = baseParseArgs(argv, {
+    minArgs: 0,
+    usage: "[--root <repo>] [--branch <b>] [--remote <r>] [--round-interval-ms <n>] [--measure-only] [--json] [--help]",
+    help: "return",
+    errors: "return",
+    unknown: "reject",
+    flags: {
+      root: { type: "string" },
+      branch: { type: "string" },
+      remote: { type: "string" },
+      "round-interval-ms": { type: "string" },
+      "measure-only": { type: "boolean" },
+      json: { type: "boolean" },
+    },
+  });
+  if (parsed.help) return { help: true };
+  if (parsed.error) return { error: parsed.error };
+  if (parsed.args.length > 0) return { error: `unknown argument: ${parsed.args[0]}` };
+  const str = (v: string | boolean | undefined): string => (typeof v === "string" ? v : "");
+  const c: Cli = {
+    root: process.cwd(),
+    branch: "develop",
+    remote: "origin",
+    roundIntervalMs: DEFAULT_ROUND_INTERVAL_MS,
+    measureOnly: parsed.flags["measure-only"] === true,
+    json: parsed.flags.json === true,
+  };
+  for (const [flag, key] of [["root", "root"], ["branch", "branch"], ["remote", "remote"]] as const) {
+    if (parsed.flags[flag] === undefined) continue;
+    const v = str(parsed.flags[flag]);
+    if (!v) return { error: `--${flag} needs a value` };
+    c[key] = v;
+  }
+  if (parsed.flags["round-interval-ms"] !== undefined) {
+    const raw = str(parsed.flags["round-interval-ms"]);
+    const n = Number(raw);
+    if (!raw || !Number.isInteger(n) || n <= 0) return { error: `--round-interval-ms needs a positive integer (got ${raw})` };
+    c.roundIntervalMs = n;
   }
   return c;
 }
@@ -566,6 +595,12 @@ export function exitCodeFor(verdict: PushLagVerdict): number {
 
 export function main(argv: string[]): number {
   const parsed = parseCli(argv);
+  // `--help` ⇒ usage on stdout, exit 0, and ⛔ no git touched (the contract every `-check.ts` shares;
+  // this arm is reached BEFORE any repo resolution, exactly as the inline exit used to be).
+  if ("help" in parsed) {
+    process.stdout.write(USAGE + "\n");
+    return 0;
+  }
   if ("error" in parsed) {
     process.stderr.write(`fan-in-push-lag-check: ${parsed.error}\n`);
     return 2;

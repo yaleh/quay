@@ -50,7 +50,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { isDirectEntry } from "./gate-script-base.ts";
+import { isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
 import { QUAY_DIR, VERIFICATION_ROUND_REL } from "./quay-state-paths.ts";
 
 /** Declared tolerance (percent) for `mem_peak_mb × 1 MiB` vs the cgroup `peakBytes`. See the header. */
@@ -473,58 +473,60 @@ interface CliOptions {
   json: boolean;
 }
 
+// Finding `parsecli-nine-divergent` (routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1798717507069`): the token loop is gone; the flag TABLE goes to the ONE shared
+// parser (`gate-script-base.parseArgs`). The help arm is `"return"` on BOTH sides: the parser reports
+// `help:true` instead of exiting, and this function serves the usage itself and returns `null` =
+// "help was served" — ⛔ nothing here may terminate the process (this file writes its verdict to
+// stdout, and a same-tick exit truncates pipe writes — gap-ac305-sh-census-json-pipe-exit-truncation).
+// `errors` is `"return"` so a usage error is re-thrown here with this file's own wording, which
+// `main` catches (exit 2); `unknown: "reject"` is declared explicitly (the inherited `"accept"`
+// default stores a typo'd flag AND eats the next token as its value — 硬规则 3b).
 function parseCli(argv: string[]): CliOptions | null {
+  const parsed = baseParseArgs(["node", "suite-round-memory-projection-check", ...argv], {
+    minArgs: 0,
+    usage: "--root <workspace> [--check] [--window <n|all>] [--ledger <file>] [--evidence-dir <dir>] [--json]",
+    help: "return",
+    errors: "return",
+    unknown: "reject",
+    flags: {
+      check: { type: "boolean" },
+      root: { type: "string" },
+      window: { type: "string" },
+      ledger: { type: "string" },
+      "evidence-dir": { type: "string" },
+      json: { type: "boolean" },
+    },
+  });
+  if (parsed.help) {
+    process.stdout.write(usage() + "\n");
+    return null;
+  }
+  if (parsed.error) throw new Error(parsed.error);
+  if (parsed.args.length > 0) throw new Error(`unknown argument: ${parsed.args[0]}`);
+  // `--check` is a documented no-op (the command is always read-only) and needs no branch.
+  const str = (v: string | boolean | undefined): string => (typeof v === "string" ? v : "");
   let root = process.cwd();
+  if (parsed.flags.root !== undefined) {
+    const v = str(parsed.flags.root);
+    if (v === "") throw new Error("--root requires a value");
+    root = v;
+  }
   let window: number | "all" = "all";
-  let ledgerPath: string | undefined;
-  let evidenceDir: string | undefined;
-  let json = false;
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    const next = argv[i + 1];
-    switch (a) {
-      case "--help":
-      case "-h":
-        // ⛔ Do NOT terminate the process from in here: this file writes its verdict to stdout, and a
-        // same-tick exit truncates pipe writes (gap-ac305-sh-census-json-pipe-exit-truncation). Return
-        // `null` = "help was served"; `main` then sets `process.exitCode` and lets Node flush + end.
-        process.stdout.write(usage() + "\n");
-        return null;
-      case "--check":
-        break; // documented check mode; the command is always read-only
-      case "--root":
-        if (next === undefined) throw new Error("--root requires a value");
-        root = next;
-        i++;
-        break;
-      case "--window": {
-        if (next === undefined) throw new Error("--window requires a value");
-        if (next !== "all") {
-          const n = Number(next);
-          if (!Number.isInteger(n) || n <= 0) throw new Error(`--window must be a positive integer or "all", got ${JSON.stringify(next)}`);
-          window = n;
-        }
-        i++;
-        break;
-      }
-      case "--ledger":
-        if (next === undefined) throw new Error("--ledger requires a value");
-        ledgerPath = next;
-        i++;
-        break;
-      case "--evidence-dir":
-        if (next === undefined) throw new Error("--evidence-dir requires a value");
-        evidenceDir = next;
-        i++;
-        break;
-      case "--json":
-        json = true;
-        break;
-      default:
-        throw new Error(`unknown argument: ${a}`);
+  if (parsed.flags.window !== undefined) {
+    const v = str(parsed.flags.window);
+    if (v === "") throw new Error("--window requires a value");
+    if (v !== "all") {
+      const n = Number(v);
+      if (!Number.isInteger(n) || n <= 0) throw new Error(`--window must be a positive integer or "all", got ${JSON.stringify(v)}`);
+      window = n;
     }
   }
-  return { root, window, ledgerPath, evidenceDir, json };
+  const ledgerPath = parsed.flags.ledger === undefined ? undefined : str(parsed.flags.ledger);
+  if (ledgerPath === "") throw new Error("--ledger requires a value");
+  const evidenceDir = parsed.flags["evidence-dir"] === undefined ? undefined : str(parsed.flags["evidence-dir"]);
+  if (evidenceDir === "") throw new Error("--evidence-dir requires a value");
+  return { root, window, ledgerPath, evidenceDir, json: parsed.flags.json === true };
 }
 
 function formatRow(c: RowCheck): string {

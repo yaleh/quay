@@ -175,7 +175,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
-import { helpExit, isDirectEntry, readFileOrNull } from "./gate-script-base.ts";
+import { helpExit, isDirectEntry, parseArgs as baseParseArgs, readFileOrNull } from "./gate-script-base.ts";
 // The registry's location has ONE owner (select-static-checks-for-touches.ts's REGISTRY_REL_CANDIDATES,
 // derived from REGISTRY_BASENAME). Read it, ⛔ never re-spell the literal here (hard rule 5b).
 import { REGISTRY_REL_CANDIDATES } from "./select-static-checks-for-touches.ts";
@@ -1121,47 +1121,56 @@ interface Parsed {
   onlyCsv: string;
   metaInject: string;
   usageError: boolean;
+  /** `--help` / `-h` seen anywhere in argv (the shared parser's `help:"return"` arm). */
+  help: boolean;
 }
 
+/** The five command selectors, as DATA (the flag table is handed to the ONE shared parser). */
+const CMD_FLAGS: ReadonlyArray<[flag: string, cmd: Parsed["cmd"]]> = [
+  ["list", "list"],
+  ["run", "run"],
+  ["check", "check"],
+  ["selftest", "selftest"],
+  ["check-changed", "check-changed"],
+];
+
+// Finding `parsecli-nine-divergent` (routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1798717507069`): this file hand-rolled its own token loop with a
+// `usageError:boolean` convention. It now hands a flag TABLE to `gate-script-base.parseArgs`.
+// ⛔ `unknown: "reject"` is declared explicitly — an omitted mode inherits `"accept"`, which stores a
+// typo'd flag AND consumes the following token as its value (硬规则 3b). `errors`/`help` are
+// `"return"` because this module owns its exit codes and its usage TEXT (read from the file header).
 export function parseCli(argv: string[]): Parsed {
-  const p: Parsed = { cmd: "", json: false, root: defaultRepoRoot(), onlyCsv: "", metaInject: "", usageError: false };
-  for (let i = 0; i < argv.length; i++) {
-    switch (argv[i]) {
-      case "--list":
-        p.cmd = "list";
-        break;
-      case "--run":
-        p.cmd = "run";
-        break;
-      case "--check":
-        p.cmd = "check";
-        break;
-      case "--selftest":
-        p.cmd = "selftest";
-        break;
-      case "--check-changed":
-        p.cmd = "check-changed";
-        break;
-      case "--only":
-        i++;
-        p.onlyCsv = `${p.onlyCsv ? `${p.onlyCsv},` : ""}${argv[i] ?? ""}`;
-        break;
-      case "--json":
-        p.json = true;
-        break;
-      case "--repo-root":
-        i++;
-        p.root = argv[i] ?? "";
-        break;
-      case "--meta-inject":
-        i++;
-        p.metaInject = argv[i] ?? "";
-        break;
-      default:
-        p.usageError = true;
-        break;
-    }
-  }
+  const parsed = baseParseArgs(["node", "checker-mutation-check", ...argv], {
+    minArgs: 0,
+    usage: "--list [--json] | --run [--json] | --check | --selftest | --check-changed [--repo-root <dir>] [--meta-inject <mode>] [--only <case>]...",
+    help: "return",
+    errors: "return",
+    unknown: "reject",
+    flags: {
+      ...Object.fromEntries(CMD_FLAGS.map(([flag]) => [flag, { type: "boolean" as const }])),
+      only: { type: "string[]" },
+      json: { type: "boolean" },
+      "repo-root": { type: "string" },
+      "meta-inject": { type: "string" },
+    },
+  });
+  const p: Parsed = { cmd: "", json: parsed.flags.json === true, root: defaultRepoRoot(), onlyCsv: "", metaInject: "", usageError: false, help: parsed.help === true };
+  if (p.help) return p;
+  // An unknown flag, a stray positional token, or a usage error from the shared parser all mean the
+  // same thing here: `dieUsage()` owns the message and the exit code (2), so the parser's own text is
+  // deliberately not forwarded (that would be a SECOND usage vocabulary).
+  if (parsed.error || parsed.args.length > 0) p.usageError = true;
+  // The old loop was LAST-WINS across the five selectors (`--list --run` ⇒ run). Order is not visible
+  // in a flag bag, so two DIFFERENT selectors are now a usage error rather than a silent pick —
+  // 硬规则 3b: "could not tell which command was meant" must not come back shaped like a command.
+  const chosen = CMD_FLAGS.filter(([flag]) => parsed.flags[flag] === true);
+  if (chosen.length > 1) p.usageError = true;
+  else if (chosen.length === 1) p.cmd = chosen[0]![1];
+  if (parsed.lists?.only) p.onlyCsv = parsed.lists.only.join(",");
+  const str = (v: string | boolean | undefined): string => (typeof v === "string" ? v : "");
+  if (parsed.flags["repo-root"] !== undefined) p.root = str(parsed.flags["repo-root"]);
+  if (parsed.flags["meta-inject"] !== undefined) p.metaInject = str(parsed.flags["meta-inject"]);
   // --check-changed derives its own narrowing from the delta; an explicit --only would silently
   // override it (fail-closed on the ambiguous combination rather than picking one).
   if (p.cmd === "check-changed" && p.onlyCsv !== "") p.usageError = true;
@@ -1177,10 +1186,12 @@ function dieUsage(): never {
 
 export async function main(argv: string[]): Promise<number> {
   const args = argv.slice(2);
-  // The bash checked ONLY $1 (`--help` must be the first argument) — preserved.
-  if (args[0] === "--help" || args[0] === "-h") helpExit(usageText());
-
   const p = parseCli(args);
+  // `--help` is a SUCCESS path (usage on stdout, exit 0, zero business side effect). It is read from
+  // the shared parser now, so it is recognized anywhere in argv rather than only as $1 — the old
+  // `$1`-only rule made `--check --help` exit 2 (a harness asking "what are your flags?" read a
+  // failure); the help contract's direction is usage-first, exit 0.
+  if (p.help) helpExit(usageText());
   if (p.usageError) dieUsage();
   const ctx = makeCtx(p.root);
   const m = buildManifest(ctx);
