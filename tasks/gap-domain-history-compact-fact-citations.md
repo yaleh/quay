@@ -34,18 +34,76 @@ Fix the concrete implementation mismatch exposed by the compact pilot: the promp
 
 ## Acceptance Criteria
 
-- [ ] `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs` exits 0 with real fact-bearing unit and synthesis cases. Printed valid `s…`/`f…` refs resolve to the exact frozen task/fact spans with correct source/scope/hash and statement association. Public artifact validate/query/evidence re-derive those citations; task-only/legacy replay still works. Wrong-task/foreign/unprinted/corrupt/reassigned facts and insufficient relation-side evidence fail by name.
-- [ ] `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs` exits 0. Known wrong-kind references produce a distinct kind-mismatch reading; genuinely unbound IDs remain unknown. Same catalog/prompt selection is used at generation and decoding, affected version/cache axes are honest and history is retained. Existing malformed/false-reference/authority/producer/envelope/raw/latest protections remain unchanged.
-- [ ] `node scripts/analysis/domain-history-compact-answer.mjs --check` exits 0 only after exercising actual shipping fact-citation pipeline. Named controls for section-only regression, wrong-kind-as-unknown, wrong-task fact binding and frozen-hash tampering each turn their own arm nonpass. The paid original snapshot/reply/hash and original refusal are preserved; offline replay is labelled replay and is not a paid pilot pass. Any newly uncovered genuine reply defect is recorded rather than repaired in the historical bytes.
+- [x] `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs` exits 0 with real fact-bearing unit and synthesis cases. Printed valid `s…`/`f…` refs resolve to the exact frozen task/fact spans with correct source/scope/hash and statement association. Public artifact validate/query/evidence re-derive those citations; task-only/legacy replay still works. Wrong-task/foreign/unprinted/corrupt/reassigned facts and insufficient relation-side evidence fail by name.
+- [x] `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs` exits 0. Known wrong-kind references produce a distinct kind-mismatch reading; genuinely unbound IDs remain unknown. Same catalog/prompt selection is used at generation and decoding, affected version/cache axes are honest and history is retained. Existing malformed/false-reference/authority/producer/envelope/raw/latest protections remain unchanged.
+- [x] `node scripts/analysis/domain-history-compact-answer.mjs --check` exits 0 only after exercising actual shipping fact-citation pipeline. Named controls for section-only regression, wrong-kind-as-unknown, wrong-task fact binding and frozen-hash tampering each turn their own arm nonpass. The paid original snapshot/reply/hash and original refusal are preserved; offline replay is labelled replay and is not a paid pilot pass. Any newly uncovered genuine reply defect is recorded rather than repaired in the historical bytes.
 
 ## Definition of Done
 
-- [ ] The production code, durable fact-bearing witnesses and strengthened existing checker are committed and run through the existing driver/fan-in; record exact source revisions, original failure/control and repaired per-item evidence readings. No new generator, duplicated fact store or directory/type cycle is introduced; architecture readings or unmeasured axes are explicit.
-- [ ] No live model or profile changes, no nested builds in tests/checkers, no alteration/deletion of paid originals, source-project stores or other-kind latest. All required offline acceptance passes without dropping facts/citations or weakening truth/association checks. Offline repair does not complete the small pilot, full Q8, Q9 or GOAL-932.
+- [x] The production code, durable fact-bearing witnesses and strengthened existing checker are committed and run through the existing driver/fan-in; record exact source revisions, original failure/control and repaired per-item evidence readings. No new generator, duplicated fact store or directory/type cycle is introduced; architecture readings or unmeasured axes are explicit.
+- [x] No live model or profile changes, no nested builds in tests/checkers, no alteration/deletion of paid originals, source-project stores or other-kind latest. All required offline acceptance passes without dropping facts/citations or weakening truth/association checks. Offline repair does not complete the small pilot, full Q8, Q9 or GOAL-932.
+
+## Evidence
+
+**Original failure — the paid bytes, unchanged.** `rep-20261230T234925Z-84fc45`, unit
+`task:units:u000-7ce1947e031a`, raw reply sha256
+`e53c3e91c112d8713f291a2a1bc354d174850e73d8a2d328f7d8308825a1e947` (5380 chars), pre-repair prompt
+`cb61d723b3f428a180c2428582f4f80ebf548b945b85b70174a5e55de125624c`, catalog
+`0a86222e2d43c827018c3c9ef2da41386a3dc6bb27c28c4558243c3d6e29324e`. Decode refused
+`answer-unknown-ref` at `unit.tasks[0].development.evidence[3]`: 「reference "f497486-19" binds a fact,
+but an evidence token (`s…`) is required here」 — the runtime called KNOWN a token its own prompt had
+printed.
+
+**Discriminating control only.** Removing the 23 fact citations from an in-memory copy of that reply
+made the section-only reading accept. That located the fact branch as the single blocker; it was never
+recorded as a repaired evaluation and the paid bytes were never edited.
+
+**Repaired readings (offline, zero model calls).**
+- `worker-driver --verify-run`: scoped gate `bash scripts/test.sh --for-task
+  gap-domain-history-compact-fact-citations --allow-thin` → exit 0, `classification: green` (86.1 s,
+  0 failures).
+- `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs` → 15/15. New arms:
+  **12 FACT-CITATIONS-UNIT** (the printed `f…` token resolves to the frozen fact: source / scope /
+  `[0, raw.length)` span / `rawHash` / `excerpt`; v4 and v5 decode BYTE-IDENTICALLY; the published
+  development carries it and `report evidence` re-derives the frozen bytes; a factless corpus answers
+  `answer-unknown-fact`); **13 FACT-CITATION-ADVERSE** (wrong-task `answer-fact-unbound-task`,
+  unprinted `answer-unknown-ref`, foreign `answer-foreign-ref`, corrupt `answer-fact-hash-mismatch`,
+  reassigned `answer-ref-reassigned`, cross-scope `answer-cross-scope-ref`, known-wrong-kind
+  `answer-ref-kind-mismatch` ≠ unknown, both-kinds `answer-shape-invalid` — seven distinct codes);
+  **14 FACT-SYNTHESIS** (fact-bearing global pass accepted; one multi-task fact is ONE citation and
+  cannot satisfy a two-sided relation; two distinct citations accepted; a citation that does not name
+  the endpoint is `answer-multi-evidence-missing`); **15 PAID-REPLAY**.
+- The fact material is REAL: the fixture writes `goals/`, `.quay/gate-events.jsonl`, a lifecycle
+  transition, raw worker-outcome rows and a real git repository (including a commit naming TWO task
+  files), and `collectDomainFacts` collects the bundle those carriers imply.
+- `node scripts/analysis/domain-history-compact-answer.mjs --check` → exit 0, 10/10 arms
+  (FACT-CITATIONS, FACT-ADVERSE, PAID-REPLAY added). Each new injected control turns its OWN arm red:
+  `section-only-regression` → FACT-CITATIONS, `frozen-hash-tampering` → FACT-CITATIONS,
+  `wrong-kind-as-unknown` → FACT-ADVERSE, `wrong-task-fact-binding` → FACT-ADVERSE (exit 1 each); the
+  five pre-existing controls are unchanged.
+- Sibling guards re-run green: `domain-history-facts` 20/20, `domain-history-query` 12/12,
+  `domain-history-task-analysis` 17/17, `domain-history-offline-readiness` 4/4, the whole
+  `plugin/test/domain-history-*.test.mjs` family 213/213, layering guard 8/8.
+
+**Paid reply, REPLAYED (labelled replay; ⛔ not a pilot pass).** The unchanged raw bytes decode under
+catalog `0a86222e…` and resolve **23** fact citations (`f497486-19` → the event fact it binds). No
+second genuine defect surfaced, so none had to be recorded; the original refusal remains in the paid
+record and in the fixture.
+
+**Architecture (ADR-007).**
+- L_D archguard: cycles=0 (scope `fb53a2fd` = `packages/quay/src/semantic/domain-history`, 404
+  entities / 1612 relations, read with `/data/home/yale/work/archguard/dist/cli`).
+- L_G archguard: god_packages=1 (the domain directory reads as one `(root)` package, 16 files / 404
+  entities — pre-existing; this task adds exactly one leaf, `fact-evidence.ts`, whose measured layer
+  is `surface` in `packages/quay/test/domain-history-layering.test.mjs`, so the `task-*` cluster stays
+  a sink and no directory/type cycle is introduced).
+
+**Source revisions.** Implementation `4de93b970`; develop merged in `3032a1539`.
 
 ## Touches
 
 - packages/quay/src/semantic/domain-history/compact-answer.ts
+- packages/quay/src/semantic/domain-history/analyzer.ts
 - packages/quay/src/semantic/domain-history/reference-catalog.ts
 - packages/quay/src/semantic/domain-history/task-codec.ts
 - packages/quay/src/semantic/domain-history/task-prompts.ts
