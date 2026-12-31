@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-compact-fact-citations
 title: Fix compact fact citations end to end and distinguish wrong-kind references
-status: todo
+status: ready
 labels:
   - gap
   - defect
