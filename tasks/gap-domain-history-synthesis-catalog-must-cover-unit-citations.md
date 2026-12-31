@@ -235,3 +235,13 @@ process.exitCode = main(process.argv);
 - 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 1 条现存判据被误判为非只读 —— 这把闸在生产上会开始拒绝真判据 [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=packages/quay/test/goal-store.test.mjs]
 - run_id：wk-prod-anchor
 - session_id：1fc68262-658a-491f-91e0-836983702dc6
+
+**已解除（2027-01-01，同一 worktree 续做第三轮）**：这条红**不是本任务引入的**，是 develop 状态滞后。失败判据 `能力闸 AC8(生产面) — 本仓库真 goals 树零误报` 读**活的 `goals/` 树**，而 develop 上的 AC-1122（active）把判据改成 `node scripts/analysis/goal-exit-closure.mjs …` —— 该载体脚本在 develop 的 `cacda5872` 上落地，但本 worktree 上一次合并 develop 是 01:09，尚未含它，于是能力闸正确地把这条真实判据判成 `not-evaluated`（`uncertifiable-executed-artifact`），生产面断言因此报「1 条被误判」。**重新合并 develop 后载体到场，`node --test packages/quay/test/goal-store.test.mjs` ⇒ 107/107 pass、fail 0。** 相关性与否的独立依据：该测试文件不在本任务 `## Touches`，其直接 import 与本任务 delta 不相交（机械 relatedness 判 UNRELATED），本任务 delta 亦未触碰能力闸实现。⛔ 未放宽该断言、未抬高基线。
+
+**本轮（第三轮）复验读数**（develop 合并至 `536d8480c` 后，worktree 内实测）：
+- `scripts/test.sh --for-task gap-domain-history-synthesis-catalog-must-cover-unit-citations --allow-thin` ⇒ **exit 0**，`tests 421 / pass 421 / fail 0`，`tmp-root … created=3 reaped=3 leaked=0 evaluated=true`
+- `worker-driver.ts --verify-run` ⇒ `classification:"green"` / exitCode 0 / mustFix [] / wallMs 78116
+- `anti-drift-touches-check.ts --merge-target develop` ⇒ `ANTI-DRIFT OK: 7 actual file(s), all within declared Touches (10 glob(s))` / exit 0
+- `registry-bare-filename-scan.ts --check` ⇒ `PASS … none in dead set (after=15)` / exit 0
+- AC2/AC4 三条真实语料重跑（零模型调用）：quay-cohort `rep-20261231T172824Z-8b1ed5`(v10) 3 units / facts 147（prefix 120，union +27）/ citations 170 / uncovered 0 ⇒ exit 0；wesep-js `rep-20261231T161814Z-6139cd`(v9) 12 units / facts 200（prefix 120，union +80）/ citations 418 ⇒ exit 0；plantuml-js `rep-20261231T060215Z-c47597`(v7) 1 unit / facts 55（union +0）/ citations 37 ⇒ exit 0
+- AC2 负控制 `--probe-drop-fact event:gate-f40d53b7-398f-4fe1-99aa-7b69d8fb489f` ⇒ **exit 1**，点名 `unitId=u000-df80677fd887 ref=units[u000-df80677fd887].answer.tasks[2].development.evidence[5] factId=event:gate-f40d53b7-…`（判据能取假）
