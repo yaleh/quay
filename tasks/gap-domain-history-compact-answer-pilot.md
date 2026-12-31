@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-compact-answer-pilot
 title: Bounded real-model pilot for compact domain answers before full Q8
-status: ready
+status: needs-human
 labels:
   - gap
   - domain-history
@@ -239,3 +239,11 @@ prompt/codec** —— 于是它只能停在「等人」。本轮把那条裁定�
 - 复现（全部零模型）：`node scripts/analysis/domain-history-compact-pilot.mjs --check` ·
   `bash scripts/test.sh plugin/test/domain-history-compact-pilot-checker.test.mjs` ·
   `node scripts/analysis/domain-history-compact-pilot-produce.mjs --assemble --out /tmp/x.json`
+## Needs-Human
+
+**执行 2026-12-31T03:47:56.299Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：worker-driver 连续 3 次 exited-not-landed 未落地（重试上限）
+- 失败步/判词：AC 未全勾（checked 1/6，剩余未勾 5）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：1114c823-11b8-46dc-bd03-f2aa8ddbc482
