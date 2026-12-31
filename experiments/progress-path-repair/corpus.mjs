@@ -33,15 +33,20 @@
 // 因此不进入任何 revealed 列表。
 //
 // ⛔ 本文件结构上【不能证明】的三件事（如实写在 header，而不是留给读者误推）：
-//   ① 处置类别 / 授权 / 分组 / missing_items 是【策展常量】（FAMILIES + CASE_SPECS），不是派生值。
-//     --verify 用同一批常量重算它们，因此这几项在结构上【永远不可能报红】（硬规则 4）。
-//     它们由独立 fresh-context 语义审计 + 人复核承担，⛔ 不由本机制宣称已核对。
-//   ② sealed 不是对仓库读者的保密：answer_fingerprint = sha256(case|outcome_sha|class)，三个输入都在
-//     git 历史里，指纹可被任何人重算；outcome_class 也是公开字段。sealed 只表达【本次研究没有把该案例
-//     的结果当作输入消费过】（R2 的评估选择用），与 protocol.json checkerLimits 同一口径。
-//   ③ audit.verdict="pass" 是【机制自审】（交付物 vs git 重派生），不是第二个人签的字；
-//     check.mjs 又要求 audit.verdict 必须为 pass，因此「不得自报 pass」这条负控在 audit 字段上不成立。
-//     本轮另有一次独立 fresh-context 语义审计，其结论记在任务体，不在本文件里冒充。
+//   ① 处置类别 / 授权级别 / 分组 / discussed_before / missing_items，以及【每条事件的 event_commit 与
+//     outcome_commit 的选点】，都是【策展常量】（FAMILIES + CASE_SPECS），不是派生值。--verify 用同一批
+//     常量重算它们，因此这几项在结构上【永远不可能报红】（硬规则 4）。它们由独立 fresh-context 语义
+//     审计（两轮，结论记在任务体 `## Evidence`）+ 人复核承担，⛔ 不由本机制宣称已核对。
+//   ② sealed 不是对仓库读者的保密：answer_fingerprint =
+//     sha256("resolution|" + case_id + "|" + <outcome 40 位 sha> + "|" + outcome_class) 取前 32 位 hex，
+//     三个输入都在 git 历史里，指纹可被任何人重算；outcome_class 也是公开字段。sealed 只表达
+//     【本次研究没有把该案例的结果当作输入消费过】（R2 的评估选择用），与 protocol.json
+//     checkerLimits 同一口径。
+//   ③ audit.verdict="pass" 是【机制自审】（写出后重读交付物 vs git 重派生），不是第二个人签的字；
+//     而且冻结的 judge 强制要求该字段为 pass（不是 pass 即 RED），因此 judge 输出里那条
+//     `self-reported-verdict: enforced` 【不覆盖】 audit 这个嵌套字段——它对顶层 status/verdict/result
+//     有效，对 audit 无效。这是 judge 侧已知口径差，本文件不改冻结判据，只如实记录；真正的复核来自
+//     上面①所说的独立审计。
 
 import fs from "node:fs";
 import path from "node:path";
@@ -144,7 +149,11 @@ export const CASE_SPECS = [
     outcome_evidence: "goals/GOAL-933-推进路径修复机制离线实证研究-真实阻塞历史回放-隔离反事实与独立效果评价.md",
     authorization: {
       level: "declared",
-      declared_in: "goals/GOAL-933-*.md origin（用户 2026-12-31 明确将 GOAL-926 暂缓为 needs-human）",
+      // 引用必须指向【事件提交里就存在】的那一处：GOAL-926 载体自己在同一提交里写了
+      // `## 用户安排暂缓 — 2026-12-31`（"本次仅按本会话用户明确指令…"）。⛔ 不引 GOAL-933
+      // 的 origin——那份文档由【结果提交】创建，拿它当「事件当时授权」正是本轮修掉的缺陷。
+      declared_in:
+        "goals/GOAL-926-cross-machine-claim-safety-in-worker-driver-and-fan-in.md ## 用户安排暂缓 — 2026-12-31（同一提交内）",
     },
     extra_features: [
       { name: "statuslog_entries_recorded", kind: "carrier-regex-count", pattern: "^  - at: ", flags: "m" },
@@ -433,7 +442,7 @@ export function deriveEvent(repoRoot, spec) {
       audited_at: new Date().toISOString(),
       method: "写出后重读交付物 + git 重派生逐字段比对（event_time/outcome_observed_at/features/answer_fingerprint/event_blob_sha256）",
       scope_limit:
-        "只覆盖派生一致性；案例选择、分组切分、处置类别与授权是否诚实属语义审计，⛔ 本机制不宣称（本轮语义审计由独立 fresh-context agent 执行，结论记在任务体）",
+        "只覆盖派生一致性；案例选择、提交选点、分组切分、处置类别与授权是否诚实属语义审计，⛔ 本机制不宣称——那部分由独立 fresh-context 审计两轮复核，结论记在 task gap-progress-path-temporal-corpus 的 `## Evidence`",
     },
     redaction: {
       private_body_included: false,
