@@ -130,6 +130,7 @@ verdict stay exactly as they are; a repaired contract does not retroactively pas
 - plugin/test/domain-history-offline-readiness.test.mjs
 - scripts/analysis/domain-history-compact-answer.mjs
 - scripts/analysis/domain-history-task-analysis.mjs
+- tasks/gap-domain-history-compact-answer-pilot.md
 - docs/references/domain-history-answer-contract.md
 - docs/evidence/domain-history-compact-pilot.md
 - tasks/gap-domain-history-compact-theme-basis-idiom.md
