@@ -17,10 +17,17 @@
 //                          `retries + 1` attempts — the repair is not a licence to re-roll.
 //  3 RETRIES-ZERO          a run prepared with `retries: 0` makes ONE attempt and sends NO note: the
 //                          repair spends the SAME declared budget, ⛔ never a widened one.
-//  4 NON-REPAIRABLE        a factual refusal (`answer-unlabelled-member`) is re-asked BYTE-IDENTICALLY,
-//                          exactly as today, and no note is ever attached to it.
-//  5 TABLE                 the refusal families are ONE table: exactly six codes are repairable, every
-//                          enumerated factual code is not, and an UNLISTED code is not (fail-closed).
+//  4 ARM SEMANTIC        a factual refusal (`answer-unlabelled-member`) is asked EXACTLY ONCE: a
+//                          semantic refusal carries no new information on a byte-identical re-ask,
+//                          so it is never re-rolled (task gap-domain-history-refusal-retry-
+//                          classification — the Q8 attempt that cost 159,288 tokens this way).
+//  4b ARM FORM           a malformed reply IS still re-asked byte-identically (its re-emission can
+//                          genuinely differ) — the negative control that the change did not widen.
+//  4c ARM FIDELITY       a `answer-relation-drift` refusal is REPAIRED: attempt 2 carries the
+//                          fidelity note, copies the unit's own printed relation, and publishes.
+//  5 TABLE                 the refusal families are ONE table: exactly eight codes are repairable,
+//                          every enumerated factual code is not, each repairable code has an
+//                          EXPLICIT note kind, and an UNLISTED code is neither (fail-closed).
 //  6 NOTE-BOUNDED          the note is deterministic for one (refusal, catalog), carries no frozen
 //                          corpus content (no heading, no excerpt, no digest), and its reason is
 //                          length-capped.
@@ -422,13 +429,16 @@ test("3 retries: 0 yields ONE attempt and NO note — the repair never widens th
   assert.equal(ledger[0].repair ?? null, null);
 });
 
-// ══ 4. A NON-REPAIRABLE REFUSAL IS RE-ASKED BYTE-IDENTICALLY ═══════════════════════════════════
+// ══ 4. A SEMANTIC REFUSAL IS ASKED ONCE — IT IS NEVER BLIND-RE-ASKED ═══════════════════════════
 
-test("4 a factual refusal (answer-unlabelled-member) is re-asked byte-identically and is never repaired", async () => {
+test("4 ARM SEMANTIC: a factual refusal is asked EXACTLY ONCE — never blind-re-asked", async () => {
   const ws = makeWorkspace("non-repairable");
   const snapshot = freezeBound(ws);
   const plan = acceptedPlanOf(adapterOf(snapshot), snapshot);
-  const prepared = prepareRun(ws, snapshot, plan, 1);
+  // `retries: 2` on purpose: the claim below is that the FIRST refusal terminates the shard even
+  // with a second attempt still in the declared budget. With `retries: 1` the two readings would be
+  // indistinguishable from 「the cap ran out」 — 硬规则 3b.
+  const prepared = prepareRun(ws, snapshot, plan, 2);
   const synthesisShardId = TP.TASK_SYNTHESIS_SHARD_ID;
 
   const call = callerFor({
@@ -445,17 +455,170 @@ test("4 a factual refusal (answer-unlabelled-member) is re-asked byte-identicall
   assert.equal(result.run.phase, "failed");
   assert.match(String(result.error), /answer-unlabelled-member/, `the refusal is not the factual one: ${result.error}`);
   const here = shardCalls(call.calls, synthesisShardId);
-  assert.equal(here.length, 2, "the run declared retries: 1, so the shard is asked twice");
-  assert.equal(here[1].prompt, here[0].prompt, "a NON-repairable refusal must re-ask BYTE-IDENTICALLY (today's behaviour)");
+  assert.equal(here.length, 1, "a semantic refusal must NOT be re-asked: a byte-identical re-ask cannot carry new information");
   const ledger = result.run.modelCalls.filter((record) => record.callId === synthesisShardId);
-  assert.equal(ledger.length, 2);
-  assert.deepEqual(ledger.map((record) => record.terminal), ["answer-unlabelled-member", "answer-unlabelled-member"]);
-  for (const record of ledger) assert.equal(record.repair ?? null, null, "a factual refusal must never carry repair lineage");
+  assert.equal(ledger.length, 1, `exactly one attempt must be LEDGERED, found ${ledger.length}`);
+  assert.equal(ledger[0].terminal, "answer-unlabelled-member");
+  assert.equal(ledger[0].repair ?? null, null, "a factual refusal must never carry repair lineage");
 });
 
-// ══ 5. THE TABLE: EXACTLY SIX REPAIRABLE CODES, EVERYTHING ELSE FAILS CLOSED ══════════════════
+// ══ 4b. ARM FORM: THE NEGATIVE CONTROL — A MALFORMED REPLY IS STILL RE-ASKED ══════════════════
 
-test("5 the refusal families are ONE table: six repairable codes, everything else not", () => {
+test("4b ARM FORM: a malformed reply is REPAIRED once, then still BLIND-RE-ASKED — never dropped", async () => {
+  const ws = makeWorkspace("form-retry");
+  const snapshot = freezeBound(ws);
+  const plan = acceptedPlanOf(adapterOf(snapshot), snapshot);
+  // `retries: 2` ⇒ three attempts: ① malformed (repairable) → ② the REPAIR ask, also malformed
+  // (the repair is now spent) → ③ the blind re-ask of the shard's own bytes, which answers.
+  const prepared = prepareRun(ws, snapshot, plan, 2);
+  const synthesisShardId = TP.TASK_SYNTHESIS_SHARD_ID;
+
+  const call = callerFor({
+    mutate: ({ header, calls }) => {
+      if (header.pass !== "task-synthesis") return null;
+      return shardCalls(calls, synthesisShardId).length <= 2 ? "the reply is prose about an answer, not an answer object" : null;
+    },
+  });
+  const result = await execute(ws, prepared, snapshot, call.call);
+
+  assert.equal(result.run.phase, "succeeded", `the form retry did not recover: ${result.error ?? ""}`);
+  const here = shardCalls(call.calls, synthesisShardId);
+  assert.equal(here.length, 3, `a FORM defect must still consume the declared attempts, found ${here.length} call(s)`);
+  assert.notEqual(here[1].prompt, here[0].prompt, "the first re-ask is the REPAIR (it carries a note)");
+  assert.equal(here[2].prompt, here[0].prompt, "once the repair is spent, a FORM defect is re-asked BYTE-IDENTICALLY");
+  const ledger = result.run.modelCalls.filter((record) => record.callId === synthesisShardId);
+  assert.deepEqual(ledger.map((record) => record.terminal), ["answer-malformed-json", "answer-malformed-json", "ok"]);
+  assert.equal(ledger[1].repair?.refusal?.code, "answer-malformed-json", "attempt 2 is the repair of attempt 1");
+  assert.equal(ledger[2].repair ?? null, null, "the blind re-ask carries no lineage");
+});
+
+// ══ 4b2. ARM FORM AT THE AC'S OWN BUDGET: `retries: 1` BUYS THE SECOND ASK ═════════════════════
+//
+// 4b runs `retries: 2` on purpose — three attempts are the ONLY way to reach the blind re-ask of a
+// REPAIRABLE form code — so 4b alone does NOT pay AC-4's literal figure (`retries: 1` ⇒ 2 calls,
+// 硬规则 4c: a criterion must be paid by a reading that survives the change of shape). This arm is
+// that figure and nothing wider: with ONE declared retry the malformed shard is asked exactly
+// twice, the second being the repair ask, and the shard then fails BY NAME — no third ask exists.
+
+test("4b2 ARM FORM at the AC's own budget: retries:1 pays exactly two asks", async () => {
+  const ws = makeWorkspace("form-retry-one");
+  const snapshot = freezeBound(ws);
+  const plan = acceptedPlanOf(adapterOf(snapshot), snapshot);
+  const prepared = prepareRun(ws, snapshot, plan, 1);
+  const synthesisShardId = TP.TASK_SYNTHESIS_SHARD_ID;
+
+  const call = callerFor({
+    // EVERY synthesis attempt is prose: attempt 1 is the defect, attempt 2 (the repair ask) repeats
+    // it, and the declared budget is then spent.
+    mutate: ({ header }) => (header.pass === "task-synthesis" ? "the reply is prose about an answer, not an answer object" : null),
+  });
+  const result = await execute(ws, prepared, snapshot, call.call);
+
+  const here = shardCalls(call.calls, synthesisShardId);
+  assert.equal(here.length, 2, `retries:1 must buy exactly two asks for a FORM defect, found ${here.length}`);
+  const ledger = result.run.modelCalls.filter((record) => record.callId === synthesisShardId);
+  assert.deepEqual(ledger.map((record) => record.terminal), ["answer-malformed-json", "answer-malformed-json"]);
+  assert.equal(ledger[1].repair?.refusal?.code, "answer-malformed-json", "the second ask is the FORM repair, not a blind re-send");
+  assert.equal(result.run.phase, "failed", `with the declared budget spent the shard must fail, got ${result.run.phase}`);
+  assert.match(String(result.error), /answer-malformed-json/, `the failure is not the shard's own code: ${result.error}`);
+});
+
+// ══ 4c. ARM FIDELITY: A DRIFTED RELATION IS REPAIRED FROM THE UNIT'S OWN PRINTED ANSWER ═════════
+
+/** The relation ONE unit records, in the compact wire shape (`from`/`to` = task tokens, `evidence`
+ *  = citation tokens). Both endpoints live in the SAME unit, so the cross-unit two-side floor does
+ *  not apply. */
+function unitRelationReply(header) {
+  return {
+    kind: "precedes",
+    direction: "forward",
+    from: header.tasks[0].ref,
+    to: header.tasks[1].ref,
+    labels: [],
+    note: "the unit's own reading of this link",
+    evidence: [header.tasks[0].sections[0].ref, header.tasks[1].sections[0].ref],
+  };
+}
+
+/** The CATALOG TOKEN one decoded evidence locator was printed as. A unit answer is DECODED (its
+ *  `locator.ref` is the resolved task id, its `selector` the heading), so carrying it back into the
+ *  compact wire means looking the token up in the catalog this prompt printed — exactly the copy a
+ *  model performs. ⛔ No token is invented: an unmatched locator fails the arm. */
+function tokenOfLocator(header, locator) {
+  const hit = (header.catalog?.refs ?? []).find((entry) =>
+    entry.kind === "section" && entry.taskId === locator.ref && entry.heading === locator.selector);
+  assert.ok(hit, `no catalog token names ${JSON.stringify(locator)}`);
+  return hit.ref;
+}
+
+/** The task TOKEN for a resolved task id, from the same printed catalog. */
+function tokenOfTask(header, taskId) {
+  const hit = (header.catalog?.refs ?? []).find((entry) => entry.kind === "task" && entry.taskId === taskId);
+  assert.ok(hit, `no catalog token names task ${JSON.stringify(taskId)}`);
+  return hit.ref;
+}
+
+/** The note half of a repaired prompt — everything from the marker down. */
+function notePartOf(prompt) {
+  const at = prompt.indexOf(RR.REPAIR_NOTE_MARKER);
+  assert.notEqual(at, -1, "the repaired prompt carries no note");
+  return prompt.slice(at);
+}
+
+test("4c ARM FIDELITY: a drifted relation is repaired — attempt 2 copies the unit's own reading", async () => {
+  const ws = makeWorkspace("fidelity-repair");
+  const snapshot = freezeBound(ws);
+  const plan = acceptedPlanOf(adapterOf(snapshot), snapshot);
+  const prepared = prepareRun(ws, snapshot, plan, 1);
+  const synthesisShardId = TP.TASK_SYNTHESIS_SHARD_ID;
+
+  const call = callerFor({
+    mutate: ({ header, calls }) => {
+      if (header.pass !== "task-synthesis") {
+        const reply = unitReply(header);
+        // A one-task unit cannot carry a relation; the plan puts both witness rows in one unit.
+        if (header.tasks.length >= 2) reply.relations = [unitRelationReply(header)];
+        return JSON.stringify(reply);
+      }
+      const source = (header.units ?? []).find((unit) => Array.isArray(unit.answer?.relations) && unit.answer.relations.length > 0);
+      assert.ok(source, "no unit answer carries the relation the global pass must reduce");
+      const recorded = source.answer.relations[0];
+      // ⛔ The reduce carries the relation with the unit's OWN note — this is the legal reading. The
+      // locators are DECODED, so both endpoints and every citation are carried back as the TOKENS
+      // this prompt printed (the same copy a model performs), ⛔ never as an invented id.
+      const carried = {
+        kind: recorded.kind,
+        direction: recorded.direction,
+        from: tokenOfTask(header, recorded.fromRef),
+        to: tokenOfTask(header, recorded.toRef),
+        labels: Array.isArray(recorded.labels) ? recorded.labels : [],
+        note: recorded.note,
+        evidence: (recorded.evidence ?? []).map((ref) => tokenOfLocator(header, ref.locator)),
+      };
+      const reply = synthesisReply(header);
+      // FIRST synthesis attempt RE-WORDS the note (the unit's relation with a different note).
+      reply.relations = [shardCalls(calls, synthesisShardId).length === 1 ? { ...carried, note: `${carried.note} — re-worded by the reduce` } : carried];
+      return JSON.stringify(reply);
+    },
+  });
+  const result = await execute(ws, prepared, snapshot, call.call);
+
+  const here = shardCalls(call.calls, synthesisShardId);
+  assert.equal(here.length, 2, `a fidelity refusal must be REPAIRED (2 asks), found ${here.length}`);
+  assert.notEqual(here[1].prompt, here[0].prompt, "the repaired attempt must not be a byte-identical re-ask");
+  const note = notePartOf(here[1].prompt);
+  assert.match(note, /answer-relation-drift/, "the note does not name the refusal it answers");
+  assert.match(note, /FIDELITY to the unit readings/, "the note is not the FIDELITY body");
+  assert.doesNotMatch(note, /[tsf][0-9a-f]{6}-[0-9]{2}/, "a fidelity note must print no catalog token — it corrects copying, not reference-finding");
+  const ledger = result.run.modelCalls.filter((record) => record.callId === synthesisShardId);
+  assert.deepEqual(ledger.map((record) => record.terminal), ["answer-relation-drift", "ok"]);
+  assert.equal(ledger[1].repair?.refusal?.code, "answer-relation-drift", "the repaired attempt carries no lineage");
+  assert.equal(result.run.phase, "succeeded", `the repaired run did not publish: ${result.error ?? ""}`);
+});
+
+// ══ 5. THE TABLE: EXACTLY EIGHT REPAIRABLE CODES, EACH WITH ITS OWN NOTE KIND, ELSE FAIL CLOSED ══
+
+test("5 the refusal families are ONE table: eight repairable codes, each with a note kind", () => {
   const expected = [
     "answer-unknown-ref",
     "answer-foreign-ref",
@@ -463,6 +626,8 @@ test("5 the refusal families are ONE table: six repairable codes, everything els
     "answer-fact-unbound-task",
     "answer-malformed-json",
     "answer-not-an-object",
+    "answer-relation-drift",
+    "answer-omitted-relation",
   ].sort();
   assert.deepEqual([...RR.REPAIRABLE_REFUSAL_CODES].sort(), expected, "the repairable family moved");
   assert.equal(Object.keys(RR.REFUSAL_REPAIR_TABLE).length, expected.length + RR.NON_REPAIRABLE_REFUSAL_CODES.length);
@@ -470,12 +635,31 @@ test("5 the refusal families are ONE table: six repairable codes, everything els
   for (const code of RR.NON_REPAIRABLE_REFUSAL_CODES) {
     assert.equal(RR.refusalFamily(code), "not-repairable", `${code} must not be repairable`);
   }
+  // EVERY repairable code states WHICH correction its note makes — ⛔ never a silent default, because
+  // a `reference` note attached to a fidelity refusal would tell the model to hunt for a token that
+  // is not its problem.
+  assert.deepEqual(Object.keys(RR.REPAIR_NOTE_KIND).sort(), expected, "a repairable code has no explicit note kind");
+  for (const code of ["answer-relation-drift", "answer-omitted-relation"]) {
+    assert.equal(RR.repairNoteKind(code), "fidelity", `${code} must take the fidelity note`);
+  }
+  for (const code of expected.filter((entry) => !["answer-relation-drift", "answer-omitted-relation"].includes(entry))) {
+    assert.equal(RR.repairNoteKind(code), "reference", `${code} must take the reference note`);
+  }
+  // THE SECOND, INDEPENDENT DECISION: a blind re-ask is worth its cost only for a FORM defect.
+  assert.deepEqual([...RR.BLIND_RETRY_REFUSAL_CODES].sort(), ["answer-invalid", "answer-malformed-json", "answer-not-an-object", "answer-shape-invalid", "answer-truncated"]);
+  for (const code of ["answer-relation-drift", "answer-omitted-relation", "answer-unknown-ref", "answer-unlabelled-member"]) {
+    assert.equal(RR.isBlindRetryableRefusal(code), false, `${code} must never be blind-re-asked`);
+  }
   // FAIL-CLOSED: a code nobody classified is not repairable — including a code that does not exist.
   for (const code of ["answer-a-code-that-does-not-exist", "answer-incomplete-unit", "THREW", "TIMEOUT", ""]) {
     assert.equal(RR.refusalFamily(code), "not-repairable", `${JSON.stringify(code)} must fail closed`);
+    assert.equal(RR.repairNoteKind(code), null, `${JSON.stringify(code)} must have NO note kind`);
+    assert.equal(RR.isBlindRetryableRefusal(code), false, `${JSON.stringify(code)} must not be blind-re-asked`);
   }
   assert.equal(RR.refusalFamily(null), "not-repairable");
   assert.equal(RR.refusalFamily(undefined), "not-repairable");
+  assert.equal(RR.repairNoteKind(null), null);
+  assert.equal(RR.isBlindRetryableRefusal(undefined), false);
 });
 
 // ══ 6. THE NOTE: DETERMINISTIC, BOUNDED, AND CARRYING NO FROZEN CONTENT ═══════════════════════

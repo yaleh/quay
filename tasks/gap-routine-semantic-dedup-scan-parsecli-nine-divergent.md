@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-parsecli-nine-divergent
 title: "semantic-dedup-scan: Nine flag scanners with four error conventions
   ({error}, null, {ok:false}, throw), three help conventions (inline
   process.exit(0), help:true, null) and two arg"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed

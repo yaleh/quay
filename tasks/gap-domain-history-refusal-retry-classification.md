@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-refusal-retry-classification
 title: "domain-history: 语义类拒绝不得盲重问，保真类拒绝可修复"
-status: ready
+status: done
 labels:
   - gap
   - defect
