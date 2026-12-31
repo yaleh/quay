@@ -417,8 +417,15 @@ function resolveRef(value: unknown, subject: string, index: number, corpus: Task
   if (!task) {
     return refuseAnalyzer("answer-unknown-task", at, `task ${JSON.stringify(ref.taskId)} is not in the frozen corpus the prompt printed`);
   }
-  const section = task.sections.find((candidate) => candidate.heading === ref.section && candidate.excerptHash !== null);
-  if (!section) {
+  // ── ONE HEADING, MANY OCCURRENCES (task gap-domain-history-duplicate-heading-addressability) ──
+  // A frozen task body can carry the SAME heading twice (the real corpus's
+  // `gap-domain-history-real-project-evaluation` has two `## Needs-Human` sections). A v4-style
+  // citation names (taskId, heading, excerptHash) and NOT a position, so the occurrence must be
+  // decided by the HASH the reply carries — `find(heading)` would hand every citation of that
+  // heading the FIRST occurrence and refuse a correct citation of the second one as
+  // `answer-excerpt-mismatch`, a false claim about the reply's bytes.
+  const candidates = task.sections.filter((candidate) => candidate.heading === ref.section && candidate.excerptHash !== null);
+  if (candidates.length === 0) {
     return refuseAnalyzer(
       "answer-missing-ref",
       at,
@@ -428,18 +435,32 @@ function resolveRef(value: unknown, subject: string, index: number, corpus: Task
   if (ref.excerptHash === null) {
     return refuseAnalyzer("answer-unresolved-ref", at, `the reference does not carry the excerptHash of ${JSON.stringify(ref.section)} — a citation without a hash cannot be checked`);
   }
-  const frozenHash = section.excerptHash as string;
   // Accept the raw-span hash the prompt printed, OR the section's canonical content hash (the
   // contract's own `DomainTaskSection.contentHash`) — the two name the SAME frozen section, and a
   // caller that copies either is citing the right bytes. Anything else is a mismatch.
-  const canonical = section.contentHash === null ? null : section.contentHash.replace(/^sha256:/, "");
-  if (ref.excerptHash !== frozenHash && ref.excerptHash !== canonical) {
+  const canonicalOf = (candidate: CorpusSection): string | null =>
+    candidate.contentHash === null ? null : candidate.contentHash.replace(/^sha256:/, "");
+  const matches = candidates.filter((candidate) => {
+    if (ref.excerptHash === candidate.excerptHash) return true;
+    const canonical = canonicalOf(candidate);
+    return canonical !== null && ref.excerptHash === canonical;
+  });
+  if (matches.length === 0) {
+    const carried = candidates
+      .map((candidate) => `${String(candidate.excerptHash).slice(0, 12)}…`)
+      .join(", ");
     return refuseAnalyzer(
       "answer-excerpt-mismatch",
       at,
-      `excerptHash ${JSON.stringify(ref.excerptHash)} is neither the frozen excerpt hash (${frozenHash.slice(0, 12)}…) nor the section's canonical content hash (${String(canonical).slice(0, 12)}…) of ${JSON.stringify(ref.section)} — a cited excerpt must hash the bytes it points at`,
+      `excerptHash ${JSON.stringify(ref.excerptHash)} is neither the frozen excerpt hash nor the section's canonical content hash of ANY of the ${candidates.length} frozen section(s) heading ${JSON.stringify(ref.section)} in ${JSON.stringify(ref.taskId)} (carried: ${carried}) — a cited excerpt must hash the bytes it points at`,
     );
   }
+  // MORE THAN ONE match is only possible when two occurrences of one heading carry BYTE-IDENTICAL
+  // excerpts: their excerpt hashes are equal by construction, and a v4 citation carries nothing that
+  // could tell them apart. The frozen corpus order decides (a stated, deterministic rule), and the
+  // bytes such a citation quotes are the same either way. ⛔ It is never a rescan for 「a section
+  // with this heading」 — every candidate already matched the hash the reply carried.
+  const section = matches[0];
   return { ok: true, value: evidenceRefOfSection(corpus, ref.taskId, section, ref.section, index) };
 }
 

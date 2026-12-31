@@ -493,6 +493,12 @@ function legacyRefOfToken(
   if (isAnalyzerRefusal(resolved)) return resolved;
   if (resolved.value.kind === "section") {
     const entry = resolved.value as CatalogSectionEntry;
+    // ── THE TOKEN NAMES AN OCCURRENCE, NOT A HEADING (task
+    //    gap-domain-history-duplicate-heading-addressability): a corpus may carry the SAME heading
+    //    more than once, and each occurrence has its OWN token, span and excerpt hash. Verifying the
+    //    occurrence the token was bound to (task + heading + span + hash) is what makes the Nth
+    //    occurrence addressable; the carrier handed to the v4 judge below then names it by
+    //    (taskId, heading, excerptHash), which the shipping codec resolves to the same occurrence.
     const verified = verifySectionEntry(entry, corpus, subject);
     if (isAnalyzerRefusal(verified)) return verified;
     return { ok: true, value: { taskId: entry.taskId, section: entry.heading, excerptHash: entry.excerptHash } };

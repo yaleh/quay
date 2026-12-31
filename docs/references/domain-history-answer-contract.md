@@ -83,6 +83,29 @@ heading is still **printed** in the prompt — as source data to read, not as a 
 * The catalog is **exclusive**: a token absent from it is not a reading, and no prefix search, case
   folding or trimming is applied to "find" one.
 
+### A token names one OCCURRENCE, never a heading
+
+A frozen body can carry the **same heading more than once** — the real corpus's
+`gap-domain-history-real-project-evaluation` has two `## Needs-Human` sections. The catalog prints
+**one token per occurrence**, each bound to its own span and excerpt hash, and a token is re-derived
+against **the occurrence it was bound to** (task + heading + start/end + excerpt hash). ⛔ The rule is
+not "some section with that heading exists", and it is not "the first section with that heading":
+
+* `find(section => section.heading === token.heading)` answers every token of a repeated heading with
+  the **first** occurrence, so the 2nd..Nth occurrence could never re-derive and were reported as
+  `answer-ref-reassigned` — a false claim that the mapping changed after the prompt was printed (Q8
+  round 7, token `s688440-29`).
+* Under the **legacy v4** shape a citation carries `(taskId, section, excerptHash)` and no position,
+  so the occurrence is decided by **the hash the reply carries**, across *all* sections sharing that
+  heading. A genuine mismatch is still `answer-excerpt-mismatch`, a heading the corpus lacks is still
+  `answer-missing-ref`, and a citation with no hash is still `answer-unresolved-ref`.
+* The only case a v4-shaped citation cannot discriminate is two occurrences of one heading with
+  **byte-identical excerpts** (equal excerpt hashes by construction). The frozen corpus order then
+  decides, deterministically, and the quoted bytes are the same either way.
+* Printing (catalog, prompt, digests) does not move: the identity was already carried by the entries'
+  spans and hashes, so a resolver repair leaves `catalogDigest` and the prompt bytes unchanged and the
+  already-accepted shards stay cache hits.
+
 ---
 
 ## 4. The four reference refusals, and the other two

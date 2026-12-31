@@ -48,6 +48,15 @@
 //  17 IDENTITY-MOVE           the ask moved (v6 → v7) and the reading moved (compact/v2 → compact/v3),
 //                             so a v6 reply is not a shard-cache hit and an older preflight fails the
 //                             pilot's identity comparison.
+//  18 DUPLICATE-HEADING-ADDRESSABLE  a heading repeated THREE times in one body is addressable per
+//                             OCCURRENCE: each printed token re-derives to ITS OWN span/hash through
+//                             both contracts; drifting one occurrence refuses exactly that token while
+//                             its siblings still resolve; a hash no occurrence carries, a heading the
+//                             corpus lacks and a hash-less citation keep three DIFFERENT names.
+//  19 ROUND7-REPLAY           Q8 round 7's retained refusal (`answer-ref-reassigned` on the SECOND
+//                             `## Needs-Human` occurrence of the real frozen corpus) now decodes from
+//                             its UNCHANGED bytes to that second span, with the prompt/catalog
+//                             identity and the recorded refusal untouched. ⛔ A replay, not a paid pass.
 //
 // Run: bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs
 //      (⛔ no test spawns a model, no test invokes a build, every workspace is an isolated mkdtemp)
@@ -1051,8 +1060,16 @@ test("9 CHECKER-EXITS-0/1: the criterion passes, and every injected control turn
   // The second campaign's synthesis reply is a SEPARATE replay and a separate not-evaluated reading.
   const basis = FIXTURE.paidBasisReplay;
   const basisPresent = [basis.snapshotFile, basis.replyFile, basis.mapReplyFile].every(paidReadable);
-  const expectedUnmeasured = [...(paidPresent ? [] : ["PAID-REPLAY"]), ...(basisPresent ? [] : ["PAID-BASIS-REPLAY"])].sort();
-  if (paidPresent && basisPresent) {
+  // The round-7 replay needs the frozen quay-cohort snapshot AND the retained refusal's raw bytes.
+  const round7 = FIXTURE.round7Refusal;
+  const real = FIXTURE.realDuplicateHeading;
+  const round7Present = [real.snapshotFile, round7.replyFile].every(paidReadable);
+  const expectedUnmeasured = [
+    ...(paidPresent ? [] : ["PAID-REPLAY"]),
+    ...(basisPresent ? [] : ["PAID-BASIS-REPLAY"]),
+    ...(round7Present ? [] : ["ROUND7-REPLAY"]),
+  ].sort();
+  if (paidPresent && basisPresent && round7Present) {
     assert.equal(green.status, 0, `the criterion did not exit 0:\n${green.stdout}\n${green.stderr}`);
   } else {
     // ⛔ NOT-EVALUATED is its own outcome (硬规则 3b): the paid originals are not on this host, so the
@@ -1082,6 +1099,9 @@ test("9 CHECKER-EXITS-0/1: the criterion passes, and every injected control turn
     "multi-label-unshared-acceptance",
     "multi-label-partial-acceptance",
     "multi-label-unreadable-acceptance",
+    // the duplicate-heading repair's control: the FIRST-MATCH-BY-HEADING resolver this task replaces
+    // must turn DUPLICATE-HEADING red.
+    "first-match-by-heading",
   ]) {
     const red = run(["--check", "--inject-control-failure", control]);
     assert.equal(red.status, 1, `the injected control ${control} did NOT turn the criterion red (exit ${red.status})\n${red.stdout}\n${red.stderr}`);
@@ -1754,4 +1774,219 @@ test("17 IDENTITY-MOVE: the ask moved to v7 and the reading to compact/v3, so a 
     assert.notEqual(run.analyzer.codecVersion, TA.TASK_DOMAIN_CODEC_VERSION_COMPACT, "an older preflight would pass the codec comparison");
     console.log(`# IDENTITY-MOVE campaign ${replay.runId}: ${run.analyzer.promptVersion} + ${run.analyzer.codecVersion} ≠ shipped ${CA.COMPACT_PROMPT_VERSION} + ${CA.COMPACT_CODEC_VERSION}`);
   }
+});
+
+// ══ 18. DUPLICATE-HEADING-ADDRESSABLE ═══════════════════════════════════════════════════════
+// THE DEFECT (task gap-domain-history-duplicate-heading-addressability): the frozen catalog prints
+// ONE TOKEN PER OCCURRENCE, but both resolvers re-derived a section by its HEADING — so the 2nd..Nth
+// occurrence of a repeated heading could never resolve (`answer-ref-reassigned`, a false claim that
+// the mapping changed after the prompt was printed) and a v4 citation of it read
+// `answer-excerpt-mismatch` against the FIRST occurrence's hash. The shared corpus has no repeated
+// heading at all, so this arm runs on FIXTURE.duplicateHeadingWitness: ONE body, THREE
+// `## Needs-Human` sections, three DISTINCT excerpts.
+test("18 DUPLICATE-HEADING-ADDRESSABLE: each occurrence of a repeated heading is its own address, through both contracts", () => {
+  const witness = FIXTURE.duplicateHeadingWitness;
+  assert.ok(witness, "the fixture carries no duplicate-heading witness");
+  const corpus = corpusOf(freezePlain(witnessWorkspace("duplicate-heading", witness.tasks)));
+  const task = corpus.byId.get(witness.taskId);
+  assert.ok(task, `the witness corpus does not carry ${witness.taskId}`);
+  const frozen = task.sections.filter((section) => section.heading === witness.heading && section.excerptHash !== null);
+  assert.equal(frozen.length, witness.occurrences, `the witness body froze ${frozen.length} occurrence(s) of ${JSON.stringify(witness.heading)}`);
+  assert.equal(
+    new Set(frozen.map((section) => section.excerptHash)).size,
+    frozen.length,
+    "two occurrences share an excerpt hash — the witness cannot show that a citation names ONE of them",
+  );
+
+  const unit = TP.planTaskUnits([witness.taskId], 1)[0];
+  const inputHash = "duplicate-heading-run";
+  const catalog = CA.unitCatalogOf(corpus, unit, inputHash);
+  const group = catalog.sections.filter((entry) => entry.taskId === witness.taskId && entry.heading === witness.heading);
+  assert.equal(group.length, witness.occurrences, "the catalog did not print one token per occurrence");
+  assert.equal(new Set(group.map((entry) => entry.ref)).size, group.length, "two occurrences were bound to the SAME token");
+
+  // ── (a) EVERY printed token re-derives, and each to ITS OWN frozen span/hash ────────────────
+  for (const [index, entry] of group.entries()) {
+    const verified = RC.verifySectionEntry(entry, corpus, "duplicate-heading");
+    assert.equal(isOk(verified), true, `${entry.ref} did not re-derive: ${describe(verified)}`);
+    assert.equal(verified.value.section.start, frozen[index].start, `${entry.ref} resolved to the WRONG occurrence (start)`);
+    assert.equal(verified.value.section.end, frozen[index].end, `${entry.ref} resolved to the WRONG occurrence (end)`);
+    assert.equal(verified.value.section.excerptHash, frozen[index].excerptHash, `${entry.ref} resolved to the WRONG occurrence (hash)`);
+  }
+
+  // ── (b) BOTH contracts cite the LAST occurrence and land on THAT span ───────────────────────
+  const last = group[group.length - 1];
+  const legacyHeader = headerOf(TP.taskUnitPrompt({ unit, corpus, inputHash }));
+  const compactHeader = headerOf(CA.compactUnitPrompt({ unit, corpus, inputHash }));
+
+  // ONE citation, ONE reading: the arm is about WHICH frozen occurrence a citation names, so the
+  // rest of the unit answer is held constant and no fact bundle is involved.
+  const reading = (expectation) => ({ expectation, interpretation: "what the frozen material shows", currentBoundary: "where the record stops" });
+  const compactPayload = (token) => ({
+    schema: CA.COMPACT_UNIT_ANSWER_SCHEMA,
+    shardId: unit.shardId,
+    unitId: unit.unitId,
+    corpusDigest: compactHeader.corpusDigest,
+    catalogDigest: catalog.digest,
+    tasks: [{
+      taskRef: taskToken(catalog, witness.taskId),
+      themeKeys: [],
+      claimedStatus: null,
+      development: { ...reading("what the task is expected to do"), evidence: [token] },
+      openItems: [],
+    }],
+    relations: [],
+  });
+  // ⛔ The v4 shape carries no position: the occurrence is decided by the HASH the reply carries.
+  const legacyPayload = (ref) => ({
+    schema: TP.TASK_UNIT_ANSWER_SCHEMA,
+    shardId: unit.shardId,
+    unitId: unit.unitId,
+    corpusDigest: legacyHeader.corpusDigest,
+    tasks: [{
+      taskId: witness.taskId,
+      themeKeys: [],
+      claimedStatus: null,
+      development: { ...reading("what the task is expected to do"), evidence: [ref] },
+      openItems: [],
+    }],
+    relations: [],
+  });
+
+  const compactDecoded = CA.decodeCompactUnitAnswer({ shardId: unit.shardId, unit, corpus, catalog, text: JSON.stringify(compactPayload(last.ref)) });
+  assert.equal(isOk(compactDecoded), true, `a v5 reply citing the LAST occurrence did not decode: ${describe(compactDecoded)}`);
+
+  const legacyDecoded = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: JSON.stringify(legacyPayload({ taskId: witness.taskId, section: witness.heading, excerptHash: last.excerptHash })) });
+  assert.equal(isOk(legacyDecoded), true, `a v4 reply citing the LAST occurrence's hash did not decode: ${describe(legacyDecoded)}`);
+
+  const compactSpan = compactDecoded.value.tasks[0].development.evidence[0].spans[0];
+  const legacySpan = legacyDecoded.value.tasks[0].development.evidence[0].spans[0];
+  for (const [label, span] of [["v5", compactSpan], ["v4", legacySpan]]) {
+    assert.equal(span.start, last.start, `the ${label} citation of ${last.ref} landed on the WRONG occurrence (start)`);
+    assert.equal(span.end, last.end, `the ${label} citation of ${last.ref} landed on the WRONG occurrence (end)`);
+    assert.equal(span.excerptHash, last.excerptHash, `the ${label} citation of ${last.ref} carries another occurrence's hash`);
+  }
+  // …and the two contracts produce the SAME EvidenceRef for the same occurrence.
+  assert.deepEqual(compactDecoded.value, legacyDecoded.value, "the two contracts decoded ONE occurrence into two different payloads");
+
+  // ── (c) ALTERING ONE occurrence refuses EXACTLY that token; its siblings still resolve ──────
+  const middle = group[1];
+  const withMiddle = (patch) => ({ ...catalog, sections: catalog.sections.map((entry) => (entry.ref === middle.ref ? { ...entry, ...patch } : entry)) });
+  for (const [label, patch] of [["span", { start: middle.start + 1 }], ["hash", { excerptHash: "0".repeat(64) }]]) {
+    const mutated = withMiddle(patch);
+    const drifted = RC.verifySectionEntry(mutated.sections.find((entry) => entry.ref === middle.ref), corpus, "duplicate-heading");
+    assert.equal(isOk(drifted), false, `an occurrence whose ${label} no longer matches the corpus still resolved`);
+    assert.equal(drifted.code, "answer-ref-reassigned", `a genuine mapping change read as ${describe(drifted)}`);
+    for (const sibling of [group[0], group[group.length - 1]]) {
+      assert.equal(isOk(RC.verifySectionEntry(sibling, corpus, "duplicate-heading")), true, `altering ${middle.ref} also broke its sibling ${sibling.ref}`);
+    }
+    // end-to-end: the decoder refuses THAT token and still accepts a sibling's
+    const target = compactPayload(middle.ref);
+    const refused = CA.decodeCompactUnitAnswer({ shardId: unit.shardId, unit, corpus, catalog: mutated, text: JSON.stringify(target) });
+    assert.equal(isOk(refused), false, `the decoder ACCEPTED ${middle.ref} whose ${label} no longer matches the corpus`);
+    assert.equal(refused.code, "answer-ref-reassigned", `expected answer-ref-reassigned, got ${describe(refused)}`);
+    const sibling = compactPayload(last.ref);
+    const stillFine = CA.decodeCompactUnitAnswer({ shardId: unit.shardId, unit, corpus, catalog: mutated, text: JSON.stringify(sibling) });
+    assert.equal(isOk(stillFine), true, `altering ${middle.ref} (${label}) refused its sibling ${last.ref}: ${describe(stillFine)}`);
+  }
+
+  // ── (d) the OTHER refusals keep their own names (⛔ not folded into a resolution reading) ───
+  const wrongHashRead = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: JSON.stringify(legacyPayload({ taskId: witness.taskId, section: witness.heading, excerptHash: "0".repeat(64) })) });
+  assert.equal(isOk(wrongHashRead), false, "a citation whose hash no occurrence carries was ACCEPTED");
+  assert.equal(wrongHashRead.code, "answer-excerpt-mismatch", `expected answer-excerpt-mismatch, got ${describe(wrongHashRead)}`);
+
+  const missingRead = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: JSON.stringify(legacyPayload({ taskId: witness.taskId, section: "No-Such-Heading", excerptHash: last.excerptHash })) });
+  assert.equal(isOk(missingRead), false, "a citation of a heading the corpus lacks was ACCEPTED");
+  assert.equal(missingRead.code, "answer-missing-ref", `expected answer-missing-ref, got ${describe(missingRead)}`);
+
+  const unresolvedRead = TC.decodeUnitAnswer({ shardId: unit.shardId, unit, corpus, text: JSON.stringify(legacyPayload({ taskId: witness.taskId, section: witness.heading, excerptHash: null })) });
+  assert.equal(isOk(unresolvedRead), false, "a citation with no hash was ACCEPTED");
+  assert.equal(unresolvedRead.code, "answer-unresolved-ref", `expected answer-unresolved-ref, got ${describe(unresolvedRead)}`);
+
+  const codes = [wrongHashRead.code, missingRead.code, unresolvedRead.code, "answer-ref-reassigned"];
+  assert.equal(new Set(codes).size, codes.length, `two defects shared one code: ${JSON.stringify(codes)}`);
+});
+
+// ══ 19. ROUND7-REPLAY ═══════════════════════════════════════════════════════════════════════
+// Q8 round 7 refused the whole `quay-cohort` run with `answer-ref-reassigned` on `s688440-29` — the
+// SECOND `## Needs-Human` occurrence of `gap-domain-history-real-project-evaluation`. This arm
+// replays the RETAINED raw bytes over the FROZEN snapshot. ⛔ A REPLAY: zero model calls, none of the
+// paid bytes / snapshot / record edited, and the accepted shards stay cache hits because the prompt
+// and catalog identity do not move.
+test("19 ROUND7-REPLAY: the frozen corpus's repeated heading is addressable and the retained refusal now resolves", () => {
+  const real = FIXTURE.realDuplicateHeading;
+  const replay = FIXTURE.round7Refusal;
+  assert.ok(real && replay, "the fixture carries no real-corpus duplicate-heading record");
+  const readable = (file) => {
+    try {
+      return fs.statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  };
+  if (!readable(real.snapshotFile) || !readable(replay.replyFile)) {
+    // NOT-EVALUATED (硬规则 3b): the round-7 originals are not on this host, so the replay did not run.
+    // ⛔ It is NOT reported as 「replayed successfully」 and it is NOT a failure of the repair.
+    assert.equal(real.required, false, "the fixture says the round-7 snapshot is required, but it is absent");
+    assert.equal(replay.required, false, "the fixture says the round-7 reply is required, but it is absent");
+    return;
+  }
+
+  const snapshot = JSON.parse(fs.readFileSync(real.snapshotFile, "utf8"));
+  assert.equal(snapshot.snapshotId, real.snapshotId, "the frozen snapshot is not the one the refusal was earned against");
+  const corpus = TP.buildTaskCorpus(snapshot, { basis: "observed", precision: "second", at: snapshot.frozenAt, interval: null });
+  const unit = TP.planTaskUnits(corpus.tasks.map((task) => task.taskId)).find((candidate) => candidate.shardId === real.shardId);
+  assert.ok(unit, `the refused shard ${real.shardId} cannot be re-derived from the frozen snapshot`);
+
+  // ── the identity the repair must NOT move ──────────────────────────────────────────────────
+  const catalog = CA.unitCatalogOf(corpus, unit, real.inputHash);
+  assert.equal(catalog.digest, real.catalogDigest, "the catalog digest moved — already-accepted shards would stop being cache hits");
+  const prompt = CA.compactUnitPrompt({ corpus, unit, inputHash: real.inputHash });
+  assert.equal(sha256Of(prompt), real.promptSha256, "the prompt bytes moved — already-accepted shards would stop being cache hits");
+  assert.ok(prompt.includes(replay.citedToken), `the repaired prompt no longer prints ${replay.citedToken}`);
+
+  // ── EVERY occurrence of the repeated heading re-derives to ITS OWN span ─────────────────────
+  const group = catalog.sections.filter((entry) => entry.taskId === real.taskId && entry.heading === real.heading);
+  assert.equal(group.length, real.occurrences.length, `the frozen corpus binds ${group.length} token(s) for ${real.occurrences.length} recorded occurrence(s)`);
+  for (const expected of real.occurrences) {
+    const entry = group.find((candidate) => candidate.ref === expected.ref);
+    assert.ok(entry, `the catalog no longer binds ${expected.ref}`);
+    assert.deepEqual([entry.start, entry.end], [expected.start, expected.end], `${expected.ref} now binds another span`);
+    assert.equal(entry.excerptHash, expected.excerptHash, `${expected.ref} now binds another excerpt hash`);
+    const verified = RC.verifySectionEntry(entry, corpus, "round-7");
+    assert.equal(isOk(verified), true, `${expected.ref} did not re-derive: ${describe(verified)}`);
+    assert.deepEqual([verified.value.section.start, verified.value.section.end], [expected.start, expected.end], `${expected.ref} re-derived to the WRONG occurrence`);
+  }
+
+  // ── the retained reply, replayed from its OWN bytes ─────────────────────────────────────────
+  const record = JSON.parse(fs.readFileSync(replay.replyFile, "utf8"));
+  assert.equal(sha256Of(record.rawText), replay.rawTextSha256, "the retained reply's bytes MOVED — the original was altered");
+  assert.equal(record.rawText.length, replay.rawChars, "the retained reply's length moved");
+  assert.deepEqual(
+    { code: record.refusal?.code, subject: record.refusal?.subject, reason: record.refusal?.reason },
+    replay.originalRefusal,
+    "the recorded original refusal was altered — history is not a defect to edit away",
+  );
+
+  // ── the CONTROL: drifting ONE occurrence discriminates, and drifting the OTHER does not ─────
+  const citedEntry = group.find((entry) => entry.ref === replay.citedToken);
+  const otherEntry = group.find((entry) => entry.ref !== replay.citedToken);
+  const drift = (entry) => ({ ...catalog, sections: catalog.sections.map((candidate) => (candidate.ref === entry.ref ? { ...candidate, end: candidate.end + 1 } : candidate)) });
+  const citedDrift = CA.decodeCompactUnitAnswer({ shardId: replay.shardId, unit, corpus, catalog: drift(citedEntry), text: record.rawText });
+  assert.equal(isOk(citedDrift), false, `drifting the cited occurrence ${citedEntry.ref} still decoded the reply`);
+  assert.equal(citedDrift.code, "answer-ref-reassigned", `expected answer-ref-reassigned, got ${describe(citedDrift)}`);
+  const otherDrift = CA.decodeCompactUnitAnswer({ shardId: replay.shardId, unit, corpus, catalog: drift(otherEntry), text: record.rawText });
+  assert.equal(isOk(otherDrift), true, `drifting the UNCITED occurrence ${otherEntry.ref} broke the replay: ${describe(otherDrift)}`);
+
+  // ── REPLAY: the unchanged bytes now decode, and the refused citation lands on occurrence #2 ─
+  const replayed = CA.decodeCompactUnitAnswer({ shardId: replay.shardId, unit, corpus, catalog, text: record.rawText });
+  assert.equal(isOk(replayed), true, `the unchanged round-7 reply still does not decode: ${describe(replayed)}`);
+  const citations = replayed.value.tasks
+    .flatMap((task, index) => [...task.development.evidence, ...task.openItems.flatMap((item) => item.evidence)].map((ref) => ({ index, ref })))
+    .filter((entry) => entry.ref.spans[0].start === replay.citedSpan[0] && entry.ref.spans[0].end === replay.citedSpan[1]);
+  assert.ok(citations.length > 0, `no decoded citation lands on span ${replay.citedSpan.join("..")} — ${replay.citedToken} resolved elsewhere`);
+  assert.equal(citations[0].index, replay.citedTaskIndex, `the citation landed on unit.tasks[${citations[0].index}], the recorded refusal was at unit.tasks[${replay.citedTaskIndex}]`);
+  assert.equal(citations[0].ref.spans[0].excerptHash, citedEntry.excerptHash, `${replay.citedToken} resolved to another occurrence's excerpt hash`);
+  assert.notEqual(citations[0].ref.spans[0].start, group[0].start, "the citation landed on the FIRST occurrence — the defect was not repaired");
+  console.log(`# ROUND7-REPLAY ${replay.runId}: ${replay.citedToken} → unit.tasks[${citations[0].index}] span ${replay.citedSpan.join("..")} (was ${replay.originalRefusal.code})`);
 });
