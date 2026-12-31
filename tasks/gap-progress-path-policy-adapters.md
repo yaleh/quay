@@ -29,7 +29,7 @@ goal_ac: AC-1118
 四臂适配器及其版本化输入输出契约实际可执行，参考隔离、相同可见条件和无生产权限均由负控验证。策略记录由真实实验载体产生；定义存在或 fixture 输出不等于回放完成。
 
 ## Touches
-- experiments/progress-path-repair/policies.mjs
-- experiments/progress-path-repair/policy-schema.json
-- plugin/test/progress-path-policies.test.mjs
+- experiments/progress-path-repair/policies.mjs (new)
+- experiments/progress-path-repair/policy-schema.json (new)
+- plugin/test/progress-path-policies.test.mjs (new)
 - tasks/gap-progress-path-policy-adapters.md
