@@ -237,7 +237,7 @@ The dispatch again read 「续做只需验证并勾选 AC」. AC1–AC3 still **
 
 Whole 3,985-task store NOT launched: `plan-unbuildable: the shard needs 2562232 token(s) but the budget allows 60000`.
 
-- **`quay-cohort` — a NEW PRODUCT DEFECT (validator), re-derived.** `RC.verifySectionEntry` resolves a catalog section by `heading` with `find()`. The task `gap-domain-history-real-project-evaluation` carries **two** `## Needs-Human` sections, so the catalog prints two tokens (`s688440-27`, `s688440-29`) and the second can **never** re-derive — the refusal reports that lookup ambiguity as 「the mapping was changed after the prompt was printed」 (硬规则 3b). The model picked a REAL token of a REAL section. Proven mechanically by a NEW arm `<ev>/REF-ADDRESSABILITY`, which runs the shipping resolver over every duplicate-heading group in the FROZEN corpus (`1/2 tokens resolve`), with `plantuml-js` (0 groups) as the discrimination control. The defect lives in `packages/quay/src/semantic/domain-history/reference-catalog.ts` — `packages/**` is outside this task's Touches, so it was **not** fixed here.
+- **`quay-cohort` — a NEW PRODUCT DEFECT (validator), re-derived.** `RC.verifySectionEntry` resolves a catalog section by `heading` with `find()`. The task `gap-domain-history-real-project-evaluation` carries **two** `## Needs-Human` sections, so the catalog prints two tokens (`s688440-27`, `s688440-29`) and the second can **never** re-derive — the refusal reports that lookup ambiguity as 「the mapping was changed after the prompt was printed」 (硬规则 3b). The model picked a REAL token of a REAL section. Proven mechanically by a NEW arm `<ev>/REF-ADDRESSABILITY`, which runs the shipping resolver over every duplicate-heading group in the FROZEN corpus (`1/2 tokens resolve`), with `plantuml-js` (0 groups) as the discrimination control. The defect lives in `packages/quay/src/semantic/domain-history/reference-catalog.ts` — `packages/**` is outside this task's Touches, so it was **not fixed here**.
 - **`plantuml-js` — a MODEL error, re-derived.** At shard `u012` the catalog printed `sf41e72-01` … `sf41e72-28`; the reply cited `sf41e72-32`, absent from both the catalog and the regenerated prompt bytes (0 hits). 12 of 19 shards had already been accepted; attempt 2 was byte-identical, so retrying cannot help.
 - **`wesep-js` was deliberately NOT launched**: it carries a task with three `## Needs-Human` headings (`gap-target-activity-gate-calibration`), so it is exposed to the same defect, and with `quay-cohort` already refused no outcome could turn the criterion green this round. Its principal-corpus arm stays **unproven, not refuted**; ~251k tokens were not spent to confirm a defect already proven.
 - **Producer fix (in Touches)**: a refused run used to crash the producer before it wrote a bundle; it now records a `refused-real-run` bundle (paid calls, retained raw bytes, named code). A new zero-model `--record-run <runId>` mode recorded the quay-cohort run **without paying again** (`--record-run rep-20261231T064200Z-3d03c9`, modelCalls 0).
@@ -395,3 +395,52 @@ No campaign has been launched by this handoff; the driver remains blocked on the
 所以先停放在 `needs-human`，理由记在这里：**防止并发执行者**。评估与复核完成后，本任务会带着真实读数回到 `ready`/`done`，届时该状态才重新有意义。
 
 ⚠️ 这是机制缺口，记下来备立任务：**生命周期没有"由非 driver 执行者在做"这一态** —— `todo` 会在分钟级被自动晋升回 `ready`，于是"我想自己做完、别派发"这件事在现有状态集里**不可表达**，只能借用 `needs-human`。⛔ 不要因此把 `needs-human` 读成"有人在等人工决定"。
+
+## 第 10 轮实测结果（2026-12-31，未通过——如实记录）
+
+### 三项真实运行全部 PUBLISHED
+
+| 评估 | 协议 | 调用 | tokens | 结果 |
+|---|---|---|---|---|
+| quay-cohort | compact v8→v9 | 4 | ~130k | succeeded，`reportValidated:true` |
+| wesep-js | compact v9 | 15 | 567,433 | succeeded（45 tasks / 13 shards） |
+| plantuml-js | compact v9 | 22 | 894,993 | succeeded（72 tasks / 19 shards） |
+
+这是本 program 首次让三项都产出真实发布报告。此前所有运行都停在 v4 协议或构建期拒绝上。
+
+### 独立语义复核找到了校验器抓不到的错
+
+| 报告 | 样本 | supported | adverse |
+|---|---|---|---|
+| quay-cohort（v9） | 29 | 25 | 4 |
+| wesep-js（v9） | 25 | 22 | 3 |
+| plantuml-js（v9） | 17 | 11 | 6 |
+| quay-cohort（v10 重跑） | 34 | 25 | 9 |
+
+**共同机制：模型对「只给它看了一部分」的材料下总体结论。** 三个变体，均有实测偏移：
+
+1. 节选窗口 `TASK_SECTION_EXCERPT_CHARS = 600`——被否定的子句在 788 字符那节的**第 637 字符**、在 1535 字符那节的**第 1087 字符**；报告挂的是整节引用，所以引用看起来完整而读数停在 600。
+2. 事实打印上限 `FACT_PRINT_LIMIT = 24`（`recordCount` 同时印着）——模型数印出的行报成总数。
+3. **无任务关联的事实对所有层不可见**（`links: []` 的 7 条 release 记录）：plantuml 报告因此断言"冻结事实中没有任何发布事件、包版本"。
+
+### 已修并验证的部分
+
+- v10 规则（禁止从有界视角断言不存在 / 禁止数样本）⇒ 重审确认**变体 2 消失、计数全对**。
+- 内部一致性注记（`answer-theme-basis-mismatch` 可修复）⇒ 重审确认**主题 labels/members 矛盾消失**。
+- 完整修复链（拒绝分类、v8 形状、compact 可达、v9 units token、catalog 覆盖+零成本覆盖判据、形式类注记）均已带见证提交，串行等待 fan-in。
+
+### 仍然不通过的原因（本轮未解决）
+
+- **变体 1 仍出现**（4 条）：规则写在 prompt 里，模型仍然从 600 字符前缀推断计数（"two HARD RED runs"实为一次、"Both AC are ticked"实为五条）。
+- **`depends_on` 方向颠倒 9 条里 3 条**：反向违约自身 note 与冻结 `dependsOn` 字段；校验器只验引用可解析与 hash，不验方向。
+- **两条最伤的**："冻结 attempt 行里没有失败原因"——而事实投影**从不打印** `process.failureReason` / `fanIn.reason`，被引用的行里恰恰写着失败原因。这是变体 3 在事实侧的实例。
+
+### 结论：本任务**不通过**，且不得以「三项 PUBLISHED」代替
+
+AC3 要求独立复核的样本支持本评估。复核给出的 adverse 是具名的、可复算的。按本任务的 AC/DoD 定义，**发布不等于正确**，因此保持 `needs-human`，不勾 AC1–AC3。
+
+### 剩余工作（下一轮起点，不是结论）
+
+1. 让「投影未打印的字段」可被问到：attempt 事实需带 `process.failureReason` / `fanIn.reason`，或报告必须声明该项目不可judge。
+2. `depends_on` 方向与冻结 `dependsOn` 的一致性需要一个真判据（现有校验器不验方向）。
+3. 节选窗口的推断问题：规则无效，需要机制（令模型无法从截断前缀得出计数，或令计数类断言必须引用 `recordCount` 而拒绝其它来源）。
