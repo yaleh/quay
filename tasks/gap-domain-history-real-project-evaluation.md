@@ -220,3 +220,40 @@ The human directly requested: “按推荐路线走：先立答案契约简化�
 <!-- dedup-ref --> The concrete sequence is gap-domain-history-compact-answer-contract (implementation + zero-model offline regression), then gap-domain-history-compact-answer-pilot (bounded actual model compliance), then THIS full gap-domain-history-real-project-evaluation, then the unchanged gap-domain-history-release-standalone-verification. The first two are hard top-level dependencies of this task alongside its prior prerequisites; no prerequisite points backwards to this task and no cross-repository ID is introduced. Returning this task to todo arms only the ordinary post-prerequisite promotion path, never a direct ready/done transition or immediate paid invocation. No recovery or driver action is performed by this text alone; fresh ABI CAS and state/readback record the actual administrative action.
 
 2026-12-31 clarification: the sixth-round statement that answer-shape option (2) has no owner is HISTORICAL and is now superseded by the registered owners gap-domain-history-compact-answer-contract and gap-domain-history-compact-answer-pilot. Their acceptance is distinct from full Q8 and does not activate or achieve AC-1108.
+
+## Round 7 (2026-12-31, seventh worker round): full Q8 executed under the compact contract — one NEW product defect, one model error, still no publication
+
+The dispatch again read 「续做只需验证并勾选 AC」. AC1–AC3 still **cannot** be ticked: `--check` honestly exits 1, its ONLY failing arm being `REQUIRED-ARMS`. What changed is that this round **actually executed the full Q8 stage** (the step the human's route named after the passed pilot), and its blocker is no longer purely model-side.
+
+**Prerequisites verified before any spend**: `gap-domain-history-compact-answer-contract` done + `gap-domain-history-compact-answer-pilot` done (45 pass / 0 fail on three workspaces). The shipping per-run factory builds the LEGACY contract and the public CLI has no protocol flag, so the producer now DECLARES the compact protocol axis (`answerProtocol: "compact"`) and mints the run through the same runtime entry points the CLI's `report run` calls; every READ is the public CLI verbatim. New checker arm `<ev>/PROTOCOL` re-reads the manifest's cache identity and fails an undeclared/mislabelled contract.
+
+| evaluation | corpus | tasks → shards | outcome | calls / tokens |
+|---|---|---|---|---|
+| `quay-cohort` | the 10 declared GOAL-932 roots | 10 → 4 | **refused** `answer-ref-reassigned` | 3 / 144,428 |
+| `plantuml-js` | all 72 tasks | 72 → 19 | **refused** `answer-unknown-ref` | 14 / 445,760 |
+| `wesep-js` | all 39 current tasks | 39 → 11 | **preflight only, NOT launched** (see below) | 0 |
+| `quay-larger-plan` | the 104-task GOAL-9xx cohort | 104 → 27 | **plan only** | 0 |
+
+Whole 3,985-task store NOT launched: `plan-unbuildable: the shard needs 2562232 token(s) but the budget allows 60000`.
+
+- **`quay-cohort` — a NEW PRODUCT DEFECT (validator), re-derived.** `RC.verifySectionEntry` resolves a catalog section by `heading` with `find()`. The task `gap-domain-history-real-project-evaluation` carries **two** `## Needs-Human` sections, so the catalog prints two tokens (`s688440-27`, `s688440-29`) and the second can **never** re-derive — the refusal reports that lookup ambiguity as 「the mapping was changed after the prompt was printed」 (硬规则 3b). The model picked a REAL token of a REAL section. Proven mechanically by a NEW arm `<ev>/REF-ADDRESSABILITY`, which runs the shipping resolver over every duplicate-heading group in the FROZEN corpus (`1/2 tokens resolve`), with `plantuml-js` (0 groups) as the discrimination control. The defect lives in `packages/quay/src/semantic/domain-history/reference-catalog.ts` — `packages/**` is outside this task's Touches, so it was **not** fixed here.
+- **`plantuml-js` — a MODEL error, re-derived.** At shard `u012` the catalog printed `sf41e72-01` … `sf41e72-28`; the reply cited `sf41e72-32`, absent from both the catalog and the regenerated prompt bytes (0 hits). 12 of 19 shards had already been accepted; attempt 2 was byte-identical, so retrying cannot help.
+- **`wesep-js` was deliberately NOT launched**: it carries a task with three `## Needs-Human` headings (`gap-target-activity-gate-calibration`), so it is exposed to the same defect, and with `quay-cohort` already refused no outcome could turn the criterion green this round. Its principal-corpus arm stays **unproven, not refuted**; ~251k tokens were not spent to confirm a defect already proven.
+- **Producer fix (in Touches)**: a refused run used to crash the producer before it wrote a bundle; it now records a `refused-real-run` bundle (paid calls, retained raw bytes, named code). A new zero-model `--record-run <runId>` mode recorded the quay-cohort run **without paying again** (`--record-run rep-20261231T064200Z-3d03c9`, modelCalls 0).
+- **Criterion / tests this round**: `node scripts/analysis/domain-history-real-evaluation.mjs --check` → exit `1`, **144 pass / 1 fail / 5 not-evaluated** (the fail is `REQUIRED-ARMS`; the not-evaluated are the four compact-refusal attributions the assertion detector does not parse, and `CONTROL-CITATION-MISMATCH` — ⛔ never a hollow pass). `bash scripts/test.sh plugin/test/domain-history-evaluation-checker.test.mjs` → **16/16 pass, exit 0** (witness extended for the new arms and the widened implementation pin).
+- **AC/DoD, one by one**: AC1/AC2/AC3 **not satisfied** (each names `--check` exit 0; it exits 1; a refused run is not a published evaluation). AC4 **satisfied** (16/16 through `scripts/test.sh`). DoD1/DoD2 **not satisfied** (no published report ⇒ no semantic samples; required arms do not pass). DoD3 **satisfied**.
+- **Resume prerequisites are now narrower and concrete**: (i) the duplicate-heading addressability defect must be fixed in `reference-catalog.ts` (a product change with its own acceptance — it currently has **no owner task**; `packages/**` is outside this task); (ii) the configured model must stop minting out-of-catalog ids on at least one refusal-free pass — or the answer contract must be simplified further; (iii) alternatively the owner re-scopes AC1–AC3. Options (i)+(ii) are prerequisites for a re-run; option (iii) is an owner decision.
+
+## Needs-Human
+
+**执行 2026-12-31 — 第七轮：仍是 needs-human，但阻碍已从「模型不合规」缩小为一个具名产品缺陷 + 一个模型缺陷**
+
+- 阻碍原因：AC1–AC3 要求 `--check` 在**已发布**评估之上退出 0，本轮如实退出 `1`（`144 pass / 1 fail / 5 not-evaluated`，唯一 fail = `REQUIRED-ARMS`）。本轮是**首次真正执行完整 Q8 阶段**（紧凑答案契约下的全语料真实评估），两个付费运行的拒绝**不是同一类**：
+- `quay-cohort` = **validator 缺陷（新生效的产品缺陷）**：`RC.verifySectionEntry` 按 heading 用 `find()` 解析 section，而本任务体带**两个** `## Needs-Human` 段 ⇒ 第二个 token（`s688440-29`）永远无法 re-derive，拒绝却报成「映射被改过」。新判据臂 `<ev>/REF-ADDRESSABILITY` 在冻结语料上直接跑 shipping 解析器复现（1/2 可解析），`plantuml-js`（0 组重复）为判别对照。缺陷在 `packages/quay/src/semantic/domain-history/reference-catalog.ts`——`packages/**` 不在本任务 Touches 内，本轮**未修**，且该修复**目前没有 owner 任务**。
+- `plantuml-js` = **model-error**：shard `u012` 的目录只印到 `sf41e72-28`，回复引用 `sf41e72-32`（目录与 prompt 字节中均 0 命中），19 个 shard 已接受 12 个后失败；第二次尝试与第一次逐字节相同。
+- `wesep-js` **本轮未启动**（它含一个带三个 `## Needs-Human` 段的任务，暴露于同一缺陷；且 `quay-cohort` 已因该缺陷拒绝 ⇒ 再跑不可能让判据转绿），因此主语料臂是**未证明**，不是被驳回。
+- 恢复前置（更新后）：(i) 修 `reference-catalog.ts` 的重复 heading 可寻址性（产品改动，需自己的验收与 owner）；(ii) 让当前配置模型不再构造目录外 id，或进一步简化答案形状；(iii) 由 owner 重新界定 AC1–AC3。另：紧凑协议目前**无法从公开 CLI 选择**（shipping 工厂只造 legacy，`analyzerAdaptersFromEnv` 只造 replay registry），本任务以生产者声明协议轴 + 同一 runtime 入口点执行——这一产品面缺口本身也需要一个 owner 决定。
+- 本轮花费（已发生的实测读数）：17 次模型调用 / 590,188 actual tokens（`quay-cohort` 3 次 / 144,428；`plantuml-js` 14 次 / 445,760），全部为**真实模型调用**，无一次被记成发布。
+- 保留（⛔ 不删）：分支、worktree、四个语料的冻结快照（含本轮 06:39 零模型 preflight）、每个拒绝的 raw bytes 与 retained attempts、`docs/evidence/domain-history-real-evaluation.md` §11。
+
+- 该轴仍暗,理由:第七轮只改 scripts/analysis/ 下的 checker 与 producer、plugin/test 的见证文件和证据文档（新增一个只读判据臂与一个零模型记录模式），未改动 packages/ 任何源文件，因此没有新增包依赖边或重复实现可供 L_D/L_G 测量；本轮发现的重复 heading 缺陷是 packages/ 内的既有缺陷，按 Touches 边界不修，不影响本任务的架构读数。
