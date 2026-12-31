@@ -5,7 +5,8 @@ Status: **shipped** (`quay-domain-history-task-prompt/v7`, `…-task-codec/compa
 Criterion: `node scripts/analysis/domain-history-compact-answer.mjs --check`.
 Witness: `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs`.
 Task: `tasks/gap-domain-history-compact-answer-contract.md` (GOAL-932 / AC-1104);
-the multi-label basis repair: `tasks/gap-domain-history-compact-theme-basis-idiom.md`.
+the multi-label basis repair: `tasks/gap-domain-history-compact-theme-basis-idiom.md`;
+the one bounded corrective retry (§6b): `tasks/gap-domain-history-corrective-retry-on-refusal.md`.
 
 This document is the READABLE half of the contract. The executable half is the codec; where the two
 disagree, **the codec is the authority** — a document that drifts from it is a defect, not a spec.
@@ -271,12 +272,74 @@ Replayed offline against the repaired decoder, the unchanged paid bytes still re
 
 ---
 
+## 6b. The one bounded corrective retry
+
+Status: shipped (`packages/quay/src/semantic/domain-history/refusal-repair.ts`; task
+`gap-domain-history-corrective-retry-on-refusal`). Criterion: the `CORRECTIVE-RETRY` arms of
+`scripts/analysis/domain-history-compact-answer.mjs --check` and
+`scripts/analysis/domain-history-runtime.mjs --check`; witness
+`plugin/test/domain-history-corrective-retry.test.mjs`.
+
+The shard loop's retry used to re-send the **same bytes**, so a refused reply could only be refused
+again. In the retained Q8 run `rep-20261231T064640Z-d6633e` the failing shard `u012` was asked twice
+and the two replies were byte-identical — attempt 2 could not differ by construction.
+
+A refused reply is now classified into **one of two families** by **one table**
+(`REFUSAL_REPAIR_TABLE`):
+
+| family | codes | why |
+|---|---|---|
+| REPAIRABLE | `answer-unknown-ref`, `answer-foreign-ref`, `answer-ref-kind-mismatch`, `answer-fact-unbound-task`, `answer-malformed-json`, `answer-not-an-object` | a token the reply named does not address an object of the catalog its prompt printed, or the bytes were not one well-formed answer object. Both are answered by **re-reading the material the reply was already given**. |
+| NOT REPAIRABLE | every semantic/factual claim — `answer-missing-ref`, `answer-unlabelled-member`, `answer-theme-basis-mismatch`, `answer-basis-partial-label`, `answer-basis-not-a-label`, `answer-relation-drift`, `answer-omitted-relation`, `answer-multi-evidence-missing`, `answer-fabricated-coverage`, `answer-excerpt-mismatch`, `answer-fact-hash-mismatch`, `answer-ref-reassigned`, `answer-cross-scope-ref`, `answer-catalog-drift`, `answer-contract-mismatch`, `answer-truncated`, `answer-absent` — plus every terminal/transport code | a factual disagreement must never be re-rolled until it passes. A repaired acceptance would be a **relaxed truth condition**. |
+
+**Any code not in the table is NOT repairable** (fail-closed): an unclassified or newly added refusal
+cannot silently acquire a repair attempt.
+
+The repair is:
+* **inside the declared budget.** Total attempts stay `retries + 1`; the repair spends an attempt the
+  run already declared. `retries: 0` ⇒ no repair, exactly as before. ⛔ Never an extra invocation,
+  never a widened budget.
+* **at most ONE per shard,** and only on a real model transport. A replay/recording never synthesizes
+  a repair (its recorded bytes would decode identically).
+* **a note appended to the shard's own bytes** — the material stays byte-identical:
+
+  ```
+  REPAIR NOTE — the previous reply to this shard was refused
+  REFUSAL: <code> at <subject>: <the validator's own reason, capped at 400 chars>
+  This refusal is about a REFERENCE or about the FORM of the answer object — ⛔ not about what the
+  corpus says. …
+  Only the tokens printed by THIS prompt may be cited. The complete ranges it printed are:
+    task tokens (t…): t<tag>-01 .. t<tag>-NN (N tokens)
+    section tokens (s…): s<tag>-01 .. s<tag>-NN (N tokens)
+    fact tokens (f…): (none printed — no token of this kind exists in this prompt)
+  …
+  ```
+
+  It carries **no frozen content** beyond the token ranges the shard's own prompt already printed, no
+  expected answer and no hint at which token a grader wants. The same `(refusal, catalog)` always
+  yields the same note bytes.
+* **visible and replayable.** The repaired attempt's ledger record (`run.modelCalls[].repair`) and the
+  shard cache entry (`repair`) carry the lineage: the refusal, the note's hash and length, the
+  repaired prompt's hash, the shard's own first-ask prompt hash, and the refused attempt's ordinal. The
+  repaired acceptance is stored **under the shard's own key** (the first-ask prompt hash), so it stays
+  a cache hit — and a hit is only served when the lineage **rebuilds** to the same bytes. A lineage
+  that no longer rebuilds (the catalog/codec moved, the refusal is no longer repairable, the adapter
+  lost the capability) is the named refusal `repair-lineage-unrebuildable`, ⛔ never a silent hit.
+* **not a capability of every adapter.** The content comes from the adapter
+  (`AnalyzerAdapter.repairRequest`); the legacy v4 contract prints no catalog, so it carries none and
+  keeps today's behaviour byte for byte.
+
+---
+
 ## 7. What is NOT in this contract
 
 * No model call, no network, no profile/model/provider change. The contract is offline-checkable;
   **model compliance is a separate, paid pilot**, and no fixture or offline launcher may be recorded
   as model-compliance evidence ( epistemological rule 4, corollary 3 ).
-* No repair: a malformed, truncated, list-wrapped or multi-document reply keeps its own named refusal
-  and its original raw bytes.
+* One bounded **corrective retry per shard** for reference/format refusals — and nothing more (§6b):
+  it spends the run's already-declared `retries`, carries the validator's own verdict back into the
+  next ask, never touches a factual refusal, and never re-rolls a semantic claim into acceptance.
+* No relaxation: a malformed, truncated, list-wrapped or multi-document reply keeps its own named
+  refusal and its original raw bytes; a factual refusal is re-asked unchanged (or not at all).
 * No new generator, no second layer, no directory or type cycle: the catalog and the translator are
   leaves beside the existing codec, and the report runtime is unchanged.

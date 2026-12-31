@@ -14,6 +14,33 @@ import { sha256Hex } from "../../kernel/sha256.ts";
 import { stableStringify } from "../../semantic/semantic-fingerprint.ts";
 import { analyzerShardPath, modelShardPath } from "./layout.ts";
 import type { ModelShardRecord } from "./types.ts";
+// THE REPAIR SEAM's two readings this carrier must be able to judge: the lineage SHAPE (a type) and
+// the family the refusal it names belongs to (a value — a lineage naming a NON-repairable refusal
+// could not have been produced by a repair decision, so it is 「读不懂」 rather than a hit).
+import type { AnalyzerShardRepairLineage } from "../../semantic/domain-history/analyzer.ts";
+import { isRepairableRefusal } from "../../semantic/domain-history/refusal-repair.ts";
+
+/** A stored lineage is REBUILDABLE only when every field the rebuild reads is present and typed.
+ *  Returns the reason it is not, or `null`. ⛔ Never a boolean: 「读不懂」 must not share a shape
+ *  with 「合格」 (硬规则 3b). */
+function repairLineageProblem(lineage: unknown): string | null {
+  if (lineage === null || typeof lineage !== "object" || Array.isArray(lineage)) return "the repair lineage is not an object";
+  const candidate = lineage as Partial<AnalyzerShardRepairLineage>;
+  const refusal = candidate.refusal as { code?: unknown; subject?: unknown; reason?: unknown } | null | undefined;
+  if (!refusal || typeof refusal !== "object") return "the repair lineage names no refusal";
+  if (typeof refusal.code !== "string" || refusal.code === "") return "the repair lineage's refusal carries no code";
+  if (typeof refusal.subject !== "string") return "the repair lineage's refusal carries no subject";
+  if (typeof refusal.reason !== "string") return "the repair lineage's refusal carries no reason";
+  if (!isRepairableRefusal(refusal.code)) return `the repair lineage names ${JSON.stringify(refusal.code)}, which is not a REPAIRABLE refusal — a repair decision cannot have produced it`;
+  for (const field of ["noteHash", "promptHash", "basePromptHash"] as const) {
+    if (typeof candidate[field] !== "string" || candidate[field] === "") return `the repair lineage carries no ${field}`;
+  }
+  if (candidate.promptHash === candidate.basePromptHash) return "the repair lineage's prompt is byte-identical to the refused one — an attempt with those bytes could not have differed";
+  for (const field of ["noteChars", "refusedAttempt"] as const) {
+    if (typeof candidate[field] !== "number" || !Number.isFinite(candidate[field])) return `the repair lineage carries no ${field}`;
+  }
+  return null;
+}
 
 /** Three states, never two (硬规则 3b): an unreadable shard is NOT a miss — a corrupt cache entry
  *  must stay visible instead of silently becoming 「we never answered this」. */
@@ -88,6 +115,16 @@ export interface AnalyzerShardCacheRecord {
    *  read; this is what it read it FROM, so a replay re-runs the decoder instead of replaying its
    *  conclusion — a decoder change is then a real diff, not an invisible one. */
   rawText: string;
+  /** ── THE REPAIR LINEAGE OF A REPAIRED ACCEPTANCE (task gap-domain-history-corrective-retry-on-
+   *  refusal) ─────────────────────────────────────────────────────────────────────────────────
+   *  A shard whose FIRST answer was refused for a reference/format defect, and whose second (repaired)
+   *  answer was accepted, is stored under the SAME key — the shard's own first-ask prompt hash, which
+   *  is what a later run asks under. The lineage is what keeps that hit HONEST: it carries the refusal
+   *  that caused the repair, the note's hash/length and both prompt hashes, so a replay can REBUILD
+   *  the identical repair prompt and re-derive the bytes instead of trusting the payload. ⛔ Absent ⇔
+   *  the answer came from the shard's own first ask (every shard written before this existed, and
+   *  every shard that was never refused). */
+  repair?: AnalyzerShardRepairLineage | null;
   recordedAt: string;
 }
 
@@ -138,6 +175,17 @@ export function readAnalyzerShard(
   const requested = stableStringify(identity);
   if (stored !== requested) {
     return { state: "unreadable", record: null, reason: `the shard's stored identity does not match the requested identity (a ${identity.kind} hit may not cross schema/codec/prompt/model/plan/input)` };
+  }
+  // ── A REPAIRED ACCEPTANCE MUST STILL BE REBUILDABLE (task gap-domain-history-corrective-retry-
+  //    on-refusal) ─────────────────────────────────────────────────────────────────────────────
+  // The payload of a repaired shard came from a prompt the shard's own first ask does not contain.
+  // Serving it is only honest if the lineage that produced it is intact AND names a refusal a repair
+  // could have answered; otherwise the entry is 「读不懂」 and stays a NAMED refusal here instead of
+  // silently becoming a hit. (The BYTE-level rebuild — rebuild the note, re-hash both prompts — is
+  // the runtime's, because it is the only layer holding the adapter that built them.)
+  if (record.repair !== undefined && record.repair !== null) {
+    const problem = repairLineageProblem(record.repair);
+    if (problem !== null) return { state: "unreadable", record: null, reason: `the repaired shard's lineage cannot be rebuilt: ${problem}` };
   }
   return { state: "ok", record, reason: null };
 }

@@ -61,8 +61,14 @@ import {
   type AnalyzerShard,
   type AnalyzerShardAnswer,
   type AnalyzerShardContext,
+  type AnalyzerShardRepairLineage,
   type AnalyzerShardRequest,
 } from "../semantic/domain-history/analyzer.ts";
+// ── THE ONE BOUNDED CORRECTIVE RETRY (task gap-domain-history-corrective-retry-on-refusal) ────
+// The runtime decides WHETHER a refused decode gets a repair attempt; the TABLE that says which
+// refusals are repairable, and the bytes of the note, live in the domain slice (this layer may not
+// know what a catalog token is). `isRepairableRefusal` is the whole family decision.
+import { isRepairableRefusal } from "../semantic/domain-history/refusal-repair.ts";
 import { TASK_DOMAIN_ANALYZER_FACTORY } from "../semantic/domain-history/task-analyzer.ts";
 import {
   domainSnapshotFrozenSource,
@@ -1549,6 +1555,12 @@ interface AnalyzerShardOutcome {
   invocations: number;
   /** Tokens the caller reported, or null when it reported none (⛔ never a fabricated 0). */
   actualTokens: number | null;
+  /** THE REPAIR LINEAGE of the accepted attempt, or `null` when the shard was accepted on its own
+   *  first-ask bytes. A non-null value means the accepted payload came from a REPAIRED prompt and the
+   *  shard cache must store this lineage beside it (task gap-domain-history-corrective-retry-on-
+   *  refusal): 「this shard needed a second, corrected ask」 is a reading about the producer, not
+   *  something the payload can be read to discover. */
+  repair: AnalyzerShardRepairLineage | null;
 }
 
 /** ONE shard through the SHARED async caller port, with a BOUNDED retry and a cancel boundary.
@@ -1615,6 +1627,10 @@ async function answerAnalyzerShard(args: {
   /** The RUN's DECLARED execution controls (`analyzerExecutionLimits`) — the attempt cap and the
    *  wall budget the run was accepted under, ⛔ never an analyzer-private ceiling. */
   limits: { attemptsCap: number; wallBudget: { maxWallMs: number; startedAt: number } };
+  /** The ACCEPTED planner budget. A repaired prompt is LONGER than the shard's own bytes (the note is
+   *  appended), so the approved envelope is re-checked on the request a repair would send: a repair
+   *  that does not fit is refused by the SAME `request-envelope-exceeded` code, ⛔ never truncated. */
+  budget: AnalyzerPlannerBudget;
   /** Called after EVERY recorded attempt (failed ones included), so the attempt's ledger record is
    *  on disk BEFORE the next attempt starts. A retry is a separate spend; a kill between the two
    *  must not erase the first. */
@@ -1627,9 +1643,22 @@ async function answerAnalyzerShard(args: {
   let sawUsage = false;
   let lastError: string | null = null;
   const attemptsCap = Math.max(1, Math.floor(args.limits.attemptsCap));
+  // ── WHICH REQUEST THIS ATTEMPT SENDS, AND WHY (task gap-domain-history-corrective-retry-on-
+  //    refusal) ──────────────────────────────────────────────────────────────────────────────────
+  // The shard's OWN request is what attempt 1 sends, and what every non-repair attempt keeps
+  // sending. A repair REPLACES the next request with the adapter's corrected one (its prompt carries
+  // the validator's verdict back into the ask) and records the lineage on that attempt's ledger
+  // record. `repairUsed` makes it 「at most ONE repair per shard」 regardless of how many retries the
+  // run declared; a failed repair reverts the loop to today's blind re-ask.
+  let activeRequest = args.request;
+  let repairLineage: AnalyzerShardRepairLineage | null = null;
+  let repairUsed = false;
   for (let attempt = 1; attempt <= attemptsCap; attempt += 1) {
     // A RETRY IS A BOUNDARY: a cancel arriving between attempts stops the shard before it re-asks.
     if (attempt > 1) args.checkCancel();
+    /** The request THIS attempt sends (the shard's own, or the repaired one) and its lineage. */
+    const attemptRequest = activeRequest;
+    const attemptRepair = repairLineage;
     // ── THE RUN'S DECLARED WALL IS CHECKED BEFORE THE INVOCATION, NOT AFTER IT ────────────────
     // Same convention as the claims path (`report-model-call.ts`): `0` = unlimited; a positive
     // budget already spent is a NAMED failure that costs NO invocation. The failed attempt is
@@ -1651,8 +1680,8 @@ async function answerAnalyzerShard(args: {
         startedAt: args.now().toISOString(),
         endedAt: args.now().toISOString(),
         wallMs: 0,
-        promptChars: request.prompt.length,
-        estimatedTokens: estimatePromptTokens(request.prompt),
+        promptChars: attemptRequest.prompt.length,
+        estimatedTokens: estimatePromptTokens(attemptRequest.prompt),
         actualTokens: null,
         servedModel: null,
         declaredModel: null,
@@ -1668,7 +1697,7 @@ async function answerAnalyzerShard(args: {
     let answer: AnalyzerShardAnswer = {};
     let threw: string | null = null;
     try {
-      answer = await args.port(request);
+      answer = await args.port(attemptRequest);
     } catch (err) {
       threw = err instanceof Error ? err.message : String(err);
       answer = { text: null, terminal: "THREW" };
@@ -1729,14 +1758,18 @@ async function answerAnalyzerShard(args: {
         startedAt,
         endedAt: args.now().toISOString(),
         wallMs: Date.now() - started,
-        promptChars: request.prompt.length,
-        estimatedTokens: estimatePromptTokens(request.prompt),
+        promptChars: attemptRequest.prompt.length,
+        estimatedTokens: estimatePromptTokens(attemptRequest.prompt),
         actualTokens: reported,
         servedModel,
         declaredModel: null,
         launcher: null,
         claims: 0,
         reason: failure,
+        // THE REPAIR LINEAGE rides on the attempt that SPENT it (attempt 2 of a repaired shard), so
+        // the ledger alone answers 「was this spend the shard's own ask or a correction of it」. A
+        // first ask carries `null` — the absence is a reading (硬规则 6), never a default.
+        repair: attemptRepair,
       };
       if (!Array.isArray(args.run.modelCalls)) args.run.modelCalls = [];
       args.run.modelCalls.push(record);
@@ -1804,16 +1837,66 @@ async function answerAnalyzerShard(args: {
     args.onAttempt?.({ attempts, invocations });
 
     if (failure === null && decoded !== null && !isAnalyzerRefusal(decoded)) {
-      return { payload: decoded.value.payload, digest: decoded.value.digest, rawText: String(answer.text ?? ""), attempts, invocations, actualTokens: sawUsage ? null : actualTokens };
+      return { payload: decoded.value.payload, digest: decoded.value.digest, rawText: String(answer.text ?? ""), attempts, invocations, actualTokens: sawUsage ? null : actualTokens, repair: attemptRepair };
     }
     lastError = failure;
     // `answer-absent` is TERMINAL: a replay cannot conjure a recording, and a model that returned no
     // text did not answer — asking again would be a second call, not a retry of a malformed one.
     if (failureCode === "answer-absent") throw new Error(lastError);
+    // ── THE ONE CORRECTIVE RETRY (task gap-domain-history-corrective-retry-on-refusal) ──────────
+    // Four conditions, ALL of them readings — never four independent defaults:
+    //   ① the refusal's family is REPAIRABLE (`refusal-repair.ts`'s one table — an unlisted code is
+    //     not repairable, so a code added later cannot silently acquire a corrective attempt);
+    //   ② the transport is a REAL model (a replay's recorded bytes would decode identically, so a
+    //     repair there would be a synthesized reading — ⛔ 「replay never repairs」);
+    //   ③ the run's DECLARED budget still holds an attempt (`attempt < retries + 1`) — the repair
+    //     spends the SAME budget the run already declared, ⛔ never a widened one;
+    //   ④ this shard has not already spent its repair (at most ONE per shard, never a loop).
+    // The adapter supplies the CONTENT; an adapter without the capability (the legacy v4 contract,
+    // every replay) falls through to today's behaviour byte for byte.
+    if (
+      attempt < attemptsCap
+      && isRepairableRefusal(failureCode)
+      && !repairUsed
+      && args.adapter.transport.mode === "model"
+      && typeof args.adapter.repairRequest === "function"
+      && decoded !== null
+      && isAnalyzerRefusal(decoded)
+    ) {
+      const repaired = args.adapter.repairRequest({
+        shard: args.shard as unknown as AnalyzerShard,
+        input: args.input,
+        context: { answers: args.answers },
+        refusal: { code: String(decoded.code), subject: String(decoded.subject), reason: String(decoded.reason) },
+        refusedAttempt: attempt,
+        request: attemptRequest,
+      });
+      if (!isAnalyzerRefusal(repaired)) {
+        // ⛔ The APPROVED ENVELOPE applies to the request that is ACTUALLY sent: the note makes the
+        // prompt longer, so a repair that would exceed the accepted budget is refused BEFORE the
+        // caller is invoked, by the same named code the first ask is held to.
+        const repairEnvelope = requestEnvelopeProblem(analyzerRequestEnvelope(args.budget, repaired.value.request));
+        if (repairEnvelope !== null) throw new Error(`${repairEnvelope.code}: ${repairEnvelope.subject}: ${repairEnvelope.reason}`);
+        activeRequest = repaired.value.request;
+        repairLineage = repaired.value.lineage;
+        repairUsed = true;
+        continue;
+      }
+      // A repair that could not be BUILT is not silently downgraded to 「no repair」: the attempt's
+      // failure is already on the ledger, and the shard's next attempt is today's blind re-ask.
+      // The reason stays in `lastError`'s prefix by being carried on the ledger record's own
+      // `repair: null` asymmetry — see the arm in plugin/test/domain-history-corrective-retry.
+    }
     // A transport terminal is retryable when it names a transport-class failure; a malformed answer
     // is retryable only on a model transport (a replay's recorded bytes would decode identically).
     const retryable = failureCode === "THREW" || RETRYABLE_ANALYZER_TERMINALS.has(failureCode ?? "");
     const decodeRetryable = failureCode !== null && !retryable && !NON_RETRYABLE_ANALYZER_TERMINALS.has(failureCode) && args.adapter.transport.mode === "model";
+    // ONCE THE REPAIR IS SPENT, further attempts are the blind re-ask this loop always had: the
+    // repair is a single correction, ⛔ never a corrected-ask loop.
+    if (repairUsed) {
+      activeRequest = args.request;
+      repairLineage = null;
+    }
     // The cap is the RUN's declared policy (`retries + 1`): with `--model-retries 0` the first
     // malformed answer is the shard's NAMED failure, ⛔ never a hidden second ask.
     if (attempt < attemptsCap && (retryable || decodeRetryable)) continue;
@@ -2165,6 +2248,40 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
         throw new Error(`cache-unreadable: shard ${JSON.stringify(shard.shardId)}: ${cached.reason}`);
       }
       if (cached.state === "ok" && cached.record) {
+        // ── A REPAIRED ACCEPTANCE MUST REBUILD, OR IT IS NOT A HIT (task
+        //    gap-domain-history-corrective-retry-on-refusal) ──────────────────────────────────────
+        // The payload of a repaired shard was produced by a prompt the shard's own first ask does
+        // not contain. Serving it is only honest if the repair PROMPT can be rebuilt from the stored
+        // lineage with the SAME adapter that built it and re-hash to the same bytes — `readAnalyzerShard`
+        // already refused a lineage whose shape cannot be read; this is the re-derivation itself.
+        // ⛔ A lineage that no longer rebuilds (the codec/catalog moved, the refusal is no longer
+        // repairable, the adapter lost the capability) is a NAMED refusal — never a silent hit
+        // (硬规则 3b).
+        const storedRepair = cached.record.repair ?? null;
+        if (storedRepair !== null) {
+          const rebuilt = typeof adapter.repairRequest === "function"
+            ? adapter.repairRequest({
+                shard: shard as unknown as AnalyzerShard,
+                input: frozen.value,
+                context: { answers },
+                refusal: storedRepair.refusal,
+                refusedAttempt: storedRepair.refusedAttempt,
+                request,
+              })
+            : null;
+          const problem = rebuilt === null
+            ? `the ${adapter.kind} adapter in this process carries no repairRequest capability, so the stored repair prompt cannot be rebuilt`
+            : isAnalyzerRefusal(rebuilt)
+              ? `the repair lineage does not rebuild: ${rebuilt.code}: ${rebuilt.reason}`
+              : rebuilt.value.lineage.promptHash !== storedRepair.promptHash
+                ? `the rebuilt repair prompt hashes ${rebuilt.value.lineage.promptHash.slice(0, 12)}… but the stored lineage records ${String(storedRepair.promptHash).slice(0, 12)}… — the repaired prompt this payload came from can no longer be rebuilt`
+                : rebuilt.value.lineage.noteHash !== storedRepair.noteHash
+                  ? `the rebuilt repair note hashes ${rebuilt.value.lineage.noteHash.slice(0, 12)}… but the stored lineage records ${String(storedRepair.noteHash).slice(0, 12)}…`
+                  : null;
+          if (problem !== null) {
+            throw new Error(`repair-lineage-unrebuildable: shard ${JSON.stringify(shard.shardId)}: ${problem} — a cached answer whose lineage no longer rebuilds is ⛔ never served as this run's reading`);
+          }
+        }
         answers.set(shard.shardId, cached.record.payload);
         reused += 1;
       } else {
@@ -2187,6 +2304,9 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
           run,
           // The RUN'S OWN controls (accepted `synthesis.limits`): attempt cap and wall budget.
           limits: analyzerExecutionLimits(run.synthesis ?? DETERMINISTIC_SYNTHESIS, executionStartedAt),
+          // The ACCEPTED budget, so a repaired prompt is held to the envelope the run was accepted
+          // under (the note makes the request longer — ⛔ never an unchecked second ask).
+          budget: planned.budget,
           // ── EVERY ATTEMPT IS DURABLE BEFORE THE NEXT ONE STARTS ────────────────────────────
           // A retry used to be written only when the shard RETURNED, so a process that died
           // between a failed attempt and its retry left `ledger=0` on disk and the failed attempt
@@ -2230,6 +2350,13 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
           // a decoder change might read differently. A shard store that kept only the payload would
           // make 「逐字节重放」 a claim about the fixture, not about the run.
           rawText: outcome.rawText,
+          // THE REPAIR LINEAGE of a repaired acceptance. ABSENT when the answer came from the
+          // shard's own first ask (硬规则 6: absence is 「no repair happened」, ⛔ not a default
+          // value), and stored UNDER THE SAME KEY the shard is asked under: the key's prompt hash
+          // is the FIRST-ASK prompt, which is what a later run sends before it is refused — so a
+          // repaired shard stays a cache hit, and the lineage is what lets that hit be REBUILT and
+          // checked instead of trusted.
+          ...(outcome.repair === null ? {} : { repair: outcome.repair }),
           recordedAt: now().toISOString(),
         });
         if (adapter.transport.mode === "replay") replayed += 1;

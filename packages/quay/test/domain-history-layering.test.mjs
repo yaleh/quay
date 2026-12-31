@@ -98,11 +98,18 @@ export const LAYERS = {
   // convenience: it reads the corpus SHAPE (`CorpusTask`/`CorpusSection`/`CorpusFact`/`TaskCorpus`)
   // from `task-prompts.ts`, so the surface rank is the lowest one its own edges allow. It imports no
   // `task-*` file, so it stays OUTSIDE the sink — which keeps the `task-*` cluster a sink.
-  task: ["task-codec.ts", "task-analyzer.ts", "compact-answer.ts"],
+  task: ["task-codec.ts", "task-analyzer.ts", "compact-answer.ts", "refusal-repair.ts"],
   // `compact-answer.ts` is the v5 prompt + translator: it imports the SHIPPING judge
   // (`task-codec.ts`) by design — the whole guarantee is that a compact reply is translated and then
   // judged by the one decoder that already owns every truth condition. Same-layer edge, no cycle
   // (nothing under `task-*` imports it back), so its measured rank is `task`.
+  // `refusal-repair.ts` (task gap-domain-history-corrective-retry-on-refusal) is the one bounded
+  // corrective retry's CONTENT: the refusal-family table and the deterministic note bytes. MEASURED
+  // at `task`, not declared there for convenience — it reads the catalog SHAPE (`ReferenceCatalog`
+  // from `reference-catalog.ts`, surface) and the refusal vocabulary (`analyzer.ts`, primitives), so
+  // `task` is the lowest rank its own edges allow; it is imported by `task-analyzer.ts` (same layer)
+  // and, at runtime, by `report/run-store/model-shards.ts` (report → semantic, the allowed
+  // direction), so it stays OUTSIDE the sink's upstream and closes no cycle.
 };
 
 /** Layer order: base is the sink everything may depend on; task is the surface nothing below may. */

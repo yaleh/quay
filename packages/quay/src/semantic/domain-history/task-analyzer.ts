@@ -92,6 +92,8 @@ import {
   type AnalyzerShard,
   type AnalyzerShardAnswer,
   type AnalyzerShardContext,
+  type AnalyzerShardRepair,
+  type AnalyzerShardRepairInput,
   type AnalyzerShardRequest,
   type AnalyzerStampedIdentity,
 } from "./analyzer.ts";
@@ -142,6 +144,7 @@ import {
   unitCatalogOf,
 } from "./compact-answer.ts";
 import type { ReferenceCatalog } from "./reference-catalog.ts";
+import { repairLineageOf } from "./refusal-repair.ts";
 
 // ── identity of this producer ──────────────────────────────────────────────────────────────
 
@@ -407,11 +410,52 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
     });
   };
 
+  // ── THE ONE BOUNDED CORRECTIVE RETRY (task gap-domain-history-corrective-retry-on-refusal) ────
+  // The reuse the repair buys is only available to the contract that PRINTS A CATALOG: a compact
+  // shard's reply selects tokens, so 「your last reply named a token this prompt never printed」 is a
+  // defect the model can correct by re-reading the SAME material. Under the legacy v4 contract no
+  // token was ever printed, so there is nothing bounded to say — the method is therefore ABSENT
+  // there, and the runtime falls back to today's behaviour byte for byte.
+  const repairOf = (request: AnalyzerShardRepairInput): AnalyzerOk<AnalyzerShardRepair> | AnalyzerRefusal => {
+    const catalog = catalogForShard(request.shard.shardId, request.input.inputHash);
+    if (catalog === null) {
+      return refuseAnalyzer(
+        "repair-lineage-unrebuildable",
+        request.shard.shardId,
+        "this shard's prompt printed no reference catalog, so a bounded repair note has no token ranges to name — the reply cannot be helped by re-reading the material it was given",
+      );
+    }
+    const built = repairLineageOf({
+      basePrompt: request.request.prompt,
+      refusal: request.refusal,
+      catalog,
+      refusedAttempt: request.refusedAttempt,
+    });
+    if (built.lineage.promptHash === built.lineage.basePromptHash) {
+      // A repair whose prompt is the refused prompt is the blind re-ask this task exists to replace:
+      // the second attempt could not differ, so it is refused by NAME instead of spent.
+      return refuseAnalyzer(
+        "repair-lineage-unrebuildable",
+        request.shard.shardId,
+        `the built repair prompt is byte-identical to the refused one (${built.lineage.promptHash.slice(0, 12)}…) — a second attempt with the same bytes could not differ`,
+      );
+    }
+    return {
+      ok: true,
+      value: {
+        // ⛔ The material is unchanged: only `prompt` moves (the note is appended behind a rule).
+        request: { ...request.request, prompt: built.prompt },
+        lineage: built.lineage,
+      },
+    };
+  };
+
   const adapter: AnalyzerAdapter = {
     kind: TASK_DOMAIN_ANALYZER_KIND,
     registrationId: TASK_DOMAIN_ANALYZER_REGISTRATION_ID,
     schema: DOMAIN_HISTORY_SCHEMA,
     producerVersion: DOMAIN_HISTORY_PRODUCER_VERSION,
+    ...(answerProtocol === "compact" ? { repairRequest: repairOf } : {}),
     codecVersion: answerProtocol === "compact" ? TASK_DOMAIN_CODEC_VERSION_COMPACT : TASK_DOMAIN_CODEC_VERSION,
     promptVersion: answerProtocol === "compact" ? TASK_DOMAIN_PROMPT_VERSION_COMPACT : TASK_DOMAIN_PROMPT_VERSION,
     implementation: transportMode,

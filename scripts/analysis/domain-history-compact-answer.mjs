@@ -109,6 +109,10 @@ const CONTROLS = [
   //    re-derive a section by its HEADING (`find()`), so every token of a repeated heading answers
   //    with the FIRST occurrence. It must turn DUPLICATE-HEADING red.
   "first-match-by-heading",
+  // ── the CORRECTIVE-RETRY control (task gap-domain-history-corrective-retry-on-refusal): an adapter
+  //    with NO repair capability, i.e. the pre-task loop that re-sent the IDENTICAL prompt. It must
+  //    turn CORRECTIVE-RETRY red — a repair that cannot fail its own control is not a measurement.
+  "blind-decode-retry",
 ];
 if (!ARGS.includes("--check")) {
   console.error(`usage: node scripts/analysis/domain-history-compact-answer.mjs --check [--json] [--inject-control-failure <${CONTROLS.join("|")}>]`);
@@ -156,7 +160,7 @@ const mod = (rel) => pathToFileURL(path.join(ROOT, rel)).href;
 const sha256 = (value) => crypto.createHash("sha256").update(value, "utf8").digest("hex");
 
 // ── the shipping modules (a missing one is a NAMED import failure, never a silent skip) ───────
-let SNAP = null, TP = null, TC = null, TA = null, CA = null, RC = null, A = null, S = null, RRS = null, RM = null, F = null, Q = null;
+let SNAP = null, TP = null, TC = null, TA = null, CA = null, RC = null, A = null, S = null, RRS = null, RM = null, F = null, Q = null, RR = null;
 let CANONICALIZATION_VERSION = null, EXTRACTION_CONTRACT_VERSION = null, EXTRACTION_PROMPT_SCHEMA = null;
 let workspaceScopeFor = null;
 try {
@@ -165,6 +169,7 @@ try {
   TC = await import(mod("packages/quay/src/semantic/domain-history/task-codec.ts"));
   TA = await import(mod("packages/quay/src/semantic/domain-history/task-analyzer.ts"));
   CA = await import(mod("packages/quay/src/semantic/domain-history/compact-answer.ts"));
+  RR = await import(mod("packages/quay/src/semantic/domain-history/refusal-repair.ts"));
   RC = await import(mod("packages/quay/src/semantic/domain-history/reference-catalog.ts"));
   A = await import(mod("packages/quay/src/semantic/domain-history/analyzer.ts"));
   F = await import(mod("packages/quay/src/semantic/domain-history/facts.ts"));
@@ -175,7 +180,7 @@ try {
   ({ CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT_SCHEMA } = await import(mod("packages/quay/src/semantic/section-contract.ts")));
   ({ workspaceScopeFor } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts")));
 } catch (error) {
-  for (const arm of ["CATALOG", "TOKEN-SPAN", "EQUIVALENCE", "REFUSALS", "VERSION", "MALFORMED", "PREFLIGHT", "FACT-CITATIONS", "FACT-ADVERSE", "PAID-REPLAY", "MULTI-LABEL-BASIS", "PAID-BASIS-REPLAY", "DUPLICATE-HEADING", "ROUND7-REPLAY"]) {
+  for (const arm of ["CATALOG", "TOKEN-SPAN", "EQUIVALENCE", "REFUSALS", "VERSION", "MALFORMED", "PREFLIGHT", "FACT-CITATIONS", "FACT-ADVERSE", "PAID-REPLAY", "MULTI-LABEL-BASIS", "PAID-BASIS-REPLAY", "DUPLICATE-HEADING", "ROUND7-REPLAY", "CORRECTIVE-RETRY"]) {
     fail(arm, "IMPORT-FAILED", `a shipping module could not be imported: ${error && error.message ? error.message : String(error)}`);
   }
   finish();
@@ -187,7 +192,7 @@ let FIXTURE = null;
 try {
   FIXTURE = JSON.parse(fs.readFileSync(FIXTURE_PATH, "utf8"));
 } catch (error) {
-  for (const arm of ["CATALOG", "TOKEN-SPAN", "EQUIVALENCE", "REFUSALS", "VERSION", "MALFORMED", "PREFLIGHT", "FACT-CITATIONS", "FACT-ADVERSE", "PAID-REPLAY", "MULTI-LABEL-BASIS", "PAID-BASIS-REPLAY", "DUPLICATE-HEADING", "ROUND7-REPLAY"]) {
+  for (const arm of ["CATALOG", "TOKEN-SPAN", "EQUIVALENCE", "REFUSALS", "VERSION", "MALFORMED", "PREFLIGHT", "FACT-CITATIONS", "FACT-ADVERSE", "PAID-REPLAY", "MULTI-LABEL-BASIS", "PAID-BASIS-REPLAY", "DUPLICATE-HEADING", "ROUND7-REPLAY", "CORRECTIVE-RETRY"]) {
     notEvaluated(arm, "FIXTURE-ABSENT", `the frozen diagnostic corpus could not be read (${error && error.message ? error.message : String(error)})`);
   }
   finish();
@@ -2016,9 +2021,152 @@ function armRound7Replay() {
   }
 }
 
+// ══ CORRECTIVE-RETRY (task gap-domain-history-corrective-retry-on-refusal) ═══════════════════
+//
+// The shard loop's retry used to re-send the SAME BYTES, so the retained Q8 run's byte-identical
+// second reply was guaranteed. This arm drives the SHIPPING runtime + SHIPPING compact adapter over
+// an offline caller and prints the repair itself: both attempt prompt hashes (they must DIFFER), the
+// note bytes, the ledger (attempts/invocations/tokens) and a ZERO-CALL replay of the repaired shard.
+// ⛔ No model is called. The control `blind-decode-retry` strips the adapter's repair capability —
+// exactly the pre-task loop — and must turn THIS arm red.
+async function armCorrectiveRetry() {
+  const ARM = "CORRECTIVE-RETRY";
+  const HOST_ARGV = [process.execPath, "--no-warnings", "--experimental-strip-types", path.join(ROOT, "plugin", "scripts", "report-model-host.ts")];
+  try {
+    const workspace = makeWorkspace("corrective-retry");
+    const snapshot = freezeBound(workspace);
+    if (snapshot === null) return fail(ARM, "FREEZE-REFUSED", "the approved artifact did not freeze");
+    // A PRODUCER CARRIER, so the run is CACHEABLE and the zero-call replay below is a real hit: the
+    // launcher is never executed (the caller is injected); it only has to RESOLVE.
+    const launcher = path.join(workspace.root, "offline-launcher.mjs");
+    fs.writeFileSync(launcher, "#!/usr/bin/env node\nprocess.exit(9);\n", "utf8");
+    fs.chmodSync(launcher, 0o755);
+    fs.mkdirSync(path.join(workspace.root, ".claude"), { recursive: true });
+    fs.writeFileSync(path.join(workspace.root, ".claude", "launch.settings.json"), "{}\n", "utf8");
+    fs.writeFileSync(
+      path.join(workspace.root, ".quay", "profiles.yml"),
+      ["version: 1", "profiles:", "  llm-default:", `    launcher: ${launcher}`, "    model: offline-fixture", "    bare: false", "    auth: key", "roles:", "  report-synthesizer:", "    profile: llm-default", "    name: compact-retry-witness", ""].join("\n"),
+      "utf8",
+    );
+    const built = TA.createTaskDomainAnalyzer({ snapshot, transport: "model", answerProtocol: "compact" });
+    if (!ok(built)) return fail(ARM, "ADAPTER-REFUSED", why(built));
+    // THE CONTROL: an adapter without the repair capability is the PRE-TASK loop (blind re-send).
+    const blind = INJECTED === "blind-decode-retry";
+    const adapter = blind ? { ...built.value, repairRequest: undefined } : built.value;
+    const frozen = adapter.buildFrozenInput(S.domainSnapshotFrozenSource(snapshot));
+    if (!ok(frozen)) return fail(ARM, "INPUT-REFUSED", why(frozen));
+    const kept = adapter.plan(frozen.value, BUDGET);
+    if (!ok(kept)) return fail(ARM, "PLAN-REFUSED", why(kept));
+    const registry = A.createAnalyzerAdapterRegistry();
+    const registered = A.registerAnalyzerAdapter(registry, adapter);
+    if (!ok(registered)) return fail(ARM, "REGISTER-REFUSED", why(registered));
+    const retries = 1;
+    const prepare = () => S.prepareReportRun({
+      root: workspace.root,
+      tasks: workspace.tasks,
+      provider: "native",
+      namespace: workspace.namespace,
+      analyzerKind: KIND,
+      synthesis: { source: "model", role: "report-synthesizer", limits: { timeoutMs: 60000, maxTurns: 3, concurrency: 1, retries, maxWallMs: 0, retryBackoffMs: 0 } },
+      hostArgv: HOST_ARGV,
+      analyzerAdapters: registry,
+      domainHandoff: {
+        snapshot,
+        plan: kept.value,
+        reference: { ref: snapshot.manifest.authority?.ref ?? null, refSha: snapshot.manifest.authority?.refSha ?? null },
+        protection: S.domainSnapshotProtection(snapshot),
+      },
+    });
+    const prepared = prepare();
+    const unitShardId = kept.value.shards[0].shardId;
+    const unitReply = (header) => ({
+      schema: header.answerSchema,
+      shardId: header.shardId,
+      unitId: header.unitId,
+      corpusDigest: header.corpusDigest,
+      catalogDigest: header.catalogDigest,
+      tasks: header.tasks.map((task) => ({
+        taskRef: task.ref,
+        themeKeys: [],
+        claimedStatus: task.status,
+        development: { expectation: "the record expects the slice", interpretation: "the record shows the slice", currentBoundary: "the record stops at the slice", evidence: [task.sections[0].ref] },
+        openItems: [],
+      })),
+      relations: [],
+    });
+    const synthesisReply = (header) => {
+      const common = header.tasks[0].labels.filter((label) => header.tasks.every((task) => task.labels.includes(label)));
+      return {
+        schema: header.answerSchema,
+        shardId: header.shardId,
+        corpusDigest: header.corpusDigest,
+        catalogDigest: header.catalogDigest,
+        themes: [{
+          key: "thm-retry-witness",
+          title: "the corrective-retry witness cluster",
+          summary: "both frozen rows carry the label this theme names",
+          labels: [common[0] ?? header.tasks[0].labels[0]],
+          members: header.tasks.map((task) => ({ taskRef: task.ref, labels: task.labels })),
+          basis: { kind: "none", value: null },
+          evidence: [header.tasks[0].sections[0].ref],
+        }],
+        relations: [],
+      };
+    };
+    const calls = [];
+    const caller = async (request) => {
+      const header = headerOf(String(request.prompt ?? ""));
+      if (header === null) throw new Error("the shipped prompt carries no INSTRUCTIONS block");
+      calls.push({ shardId: header.shardId, hash: sha256(String(request.prompt)), prompt: String(request.prompt) });
+      const seen = calls.filter((entry) => entry.shardId === header.shardId).length;
+      const reply = header.pass === "task-synthesis" ? synthesisReply(header) : unitReply(header);
+      // THE REFUSED REPLY: an ordinal this shard's catalog never printed (Q8's `sf41e72-32` shape).
+      if (header.shardId === unitShardId && seen === 1) reply.tasks[0].development.evidence = [`s${header.catalog.tag}-99`];
+      return { claims: [], text: JSON.stringify(reply), usage: { actualTokens: 41 }, attempts: 1, invocations: 1, servedModel: "fake-domain-model", terminal: "ok" };
+    };
+    const executed = await S.executeReportRun({ root: workspace.root, runId: prepared.runId, call: caller, analyzerAdapters: registry, hostArgv: HOST_ARGV });
+    const manifest = RM.readRun(workspace.root, prepared.runId).run;
+    const artifact = RRS.readAnalyzerArtifact(workspace.root, prepared.runId, A.validateDomainArtifact);
+    const shardCalls = calls.filter((entry) => entry.shardId === unitShardId);
+    const ledger = (manifest.modelCalls ?? []).filter((record) => record.callId === unitShardId);
+    if (blind) return fail(ARM, "BLIND-DECODE-RETRY", "the adapter carried no repair capability; attempt 2 repeated attempt 1 — the pre-task loop");
+    if (executed.run.phase !== "succeeded") return fail(ARM, "RUN-FAILED", `${executed.run.phase}: ${executed.error}`);
+    if (shardCalls.length !== 2) return fail(ARM, "ATTEMPT-COUNT", `the refused shard was asked ${shardCalls.length} time(s), not 2 (retries=${retries})`);
+    if (shardCalls[0].hash === shardCalls[1].hash) return fail(ARM, "IDENTICAL-PROMPT", `attempt 2 hashed ${shardCalls[1].hash.slice(0, 12)}… — the blind retry this task replaces`);
+    if (!shardCalls[1].prompt.startsWith(shardCalls[0].prompt)) return fail(ARM, "MATERIAL-REWRITTEN", "the repaired prompt does not keep the shard's own bytes verbatim");
+    if (!shardCalls[1].prompt.includes(RR.REPAIR_NOTE_MARKER)) return fail(ARM, "NOTE-ABSENT", "attempt 2 carries no repair note");
+    if (ledger.length !== 2) return fail(ARM, "LEDGER-INCOMPLETE", `the ledger holds ${ledger.length} record(s) for the shard, not 2`);
+    if (ledger[0].status !== "failed" || ledger[0].terminal !== "answer-unknown-ref") return fail(ARM, "FIRST-ATTEMPT-READING", `the first attempt reads ${ledger[0].status}/${ledger[0].terminal}`);
+    if (!ledger[1].repair || ledger[1].repair.refusal.code !== "answer-unknown-ref") return fail(ARM, "LINEAGE-ABSENT", "the repaired attempt carries no lineage naming the refusal");
+    if (ledger[1].repair.promptHash !== shardCalls[1].hash) return fail(ARM, "LINEAGE-HASH", "the recorded promptHash is not the prompt that was sent");
+    if (artifact.state !== "ok") return fail(ARM, "ARTIFACT-NOT-PUBLISHED", `${artifact.state}: ${artifact.reason}`);
+    // ── THE ZERO-CALL REPLAY: same corpus, same plan, a caller that must NOT be reached. ────────
+    const replay = prepare();
+    let invoked = 0;
+    const forbidden = async () => {
+      invoked += 1;
+      throw new Error("the caller must not be invoked for a cached repaired shard");
+    };
+    const replayed = await S.executeReportRun({ root: workspace.root, runId: replay.runId, call: forbidden, analyzerAdapters: registry, hostArgv: HOST_ARGV });
+    const replayManifest = RM.readRun(workspace.root, replay.runId).run;
+    if (replayed.run.phase !== "succeeded") return fail(ARM, "REPLAY-FAILED", `${replayed.run.phase}: ${replayed.error}`);
+    if (invoked !== 0) return fail(ARM, "REPLAY-INVOKED", `the replay invoked the caller ${invoked} time(s) — a cached repaired shard is NOT an invocation`);
+    if (replayManifest.analyzer?.shards?.reused !== kept.value.shards.length) return fail(ARM, "REPLAY-NOT-A-HIT", `the replay reused ${replayManifest.analyzer?.shards?.reused} of ${kept.value.shards.length} shard(s)`);
+    const note = shardCalls[1].prompt.slice(shardCalls[0].prompt.length + "\n\n---\n".length).replace(/\n$/, "");
+    return pass(
+      ARM,
+      `one bounded repair on ${JSON.stringify(unitShardId)}: attempt-1 prompt ${shardCalls[0].hash.slice(0, 12)}… → attempt-2 prompt ${shardCalls[1].hash.slice(0, 12)}… (note ${sha256(note).slice(0, 12)}…, ${note.length} chars); ledger attempts=${manifest.analyzer?.shards?.attempts} invocations=${manifest.analyzer?.shards?.invocations} tokens=${manifest.usage?.actual}; lineage refusal=${ledger[1].repair.refusal.code}@${ledger[1].repair.refusal.subject} base=${String(ledger[1].repair.basePromptHash).slice(0, 12)}… repaired=${String(ledger[1].repair.promptHash).slice(0, 12)}…; ZERO-CALL replay ${replayManifest.analyzer?.shards?.reused}/${kept.value.shards.length} shard(s) reused / ${replayed.run.analyzer?.shards?.invocations} invocation(s); note bytes: ${note.split("\n").slice(0, 3).join(" ⏎ ")}`,
+      { unitShardId, attempt1: shardCalls[0].hash, attempt2: shardCalls[1].hash, note },
+    );
+  } catch (error) {
+    return fail(ARM, error && error.criterionCode ? error.criterionCode : "THREW", error && error.message ? error.message : String(error));
+  }
+}
+
 // ══ run ═════════════════════════════════════════════════════════════════════════════════════
 armDuplicateHeading();
 armRound7Replay();
+await armCorrectiveRetry();
 await armEquivalence().catch((error) => fail("EQUIVALENCE", "THREW", error && error.message ? error.message : String(error)));
 await armFactCitations().catch((error) => fail("FACT-CITATIONS", "THREW", error && error.message ? error.message : String(error)));
 armFactAdverse();
@@ -2053,6 +2201,8 @@ const CONTROL_ARM = {
   // the duplicate-heading repair's control: a first-match-by-heading resolver must turn THIS arm red,
   // in the place where the Nth occurrence stops re-deriving
   "first-match-by-heading": "DUPLICATE-HEADING",
+  // the corrective-retry repair's control: the blind re-ask this task replaces
+  "blind-decode-retry": "CORRECTIVE-RETRY",
 };
 let controlProblem = null;
 if (INJECTED !== null) {

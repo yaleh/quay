@@ -220,7 +220,13 @@ export type AnalyzerRefusalCode =
   // The reply is internally consistent but declares the OTHER answer contract — a v4 reply replayed
   // into a v5 slot (or the reverse). ⛔ Neither a shape error nor corpus drift: the two contracts
   // share the corpus binding on purpose, so only the DECLARED contract can tell them apart.
-  | "answer-contract-mismatch";
+  | "answer-contract-mismatch"
+  // ── THE REPAIR LINEAGE A STORED SHARD CARRIES (task gap-domain-history-corrective-retry-on-
+  //    refusal). A repaired acceptance is stored WITH the refusal that caused it, so a replay can
+  //    REBUILD the exact repair prompt instead of trusting the payload. A lineage that no longer
+  //    rebuilds (the adapter cannot construct it, or the rebuilt bytes differ) is this NAMED
+  //    refusal — ⛔ never a silent cache hit (硬规则 3b: 「读不懂」 ≠ 「合格」).
+  | "repair-lineage-unrebuildable";
 
 export interface AnalyzerRefusal {
   ok: false;
@@ -357,6 +363,57 @@ export interface AnalyzerShardAnswer {
 
 export type AnalyzerCall = (request: AnalyzerShardRequest) => Promise<AnalyzerShardAnswer>;
 
+// ── THE REPAIR SEAM (task gap-domain-history-corrective-retry-on-refusal; GOAL-932 / AC-1104) ──
+//
+// The runtime owns the attempt loop, so it owns the DECISION to spend the next attempt on a repair.
+// It does NOT own the repair's CONTENT: only the adapter (whose codec froze the catalog the shard's
+// prompt printed) can say which object a refused reference should have named. This is the one
+// optional method through which that content is produced, and it is deliberately OPTIONAL: an
+// adapter that cannot build a repair request keeps today's behaviour exactly (a blind re-ask inside
+// the same budget), so the legacy v4 contract and every recorded/replay adapter are untouched.
+
+/** The validator's own verdict, as a value: the code it refused with, the subject path, and its
+ *  reason string. ⛔ Never a summary, never a re-worded explanation — the repair note prints what the
+ *  validator actually said (length-capped by the note builder). */
+export interface AnalyzerRefusalReading {
+  code: string;
+  subject: string;
+  reason: string;
+}
+
+/** WHAT ONE REPAIRED ATTEMPT CARRIES. Every field is a reading, and together they are enough to
+ *  REBUILD the repaired prompt offline (the refusal + the shard's frozen catalog rebuild the note
+ *  byte for byte), which is what makes a stored repair auditable instead of trusted. */
+export interface AnalyzerShardRepairLineage {
+  refusal: AnalyzerRefusalReading;
+  /** sha256 of the note bytes appended to the shard's own prompt. */
+  noteHash: string;
+  noteChars: number;
+  /** sha256 of the prompt the repaired attempt sends. */
+  promptHash: string;
+  /** sha256 of the prompt the shard was FIRST asked with (the shard's own planned bytes). */
+  basePromptHash: string;
+  /** 1-based ordinal of the attempt this repair answers (the refused one). */
+  refusedAttempt: number;
+}
+
+/** The material one repair decision is made from. `request` is the prompt that was REFUSED — the
+ *  repaired prompt is built from it, so a repair can never quietly re-ask a different question. */
+export interface AnalyzerShardRepairInput {
+  shard: AnalyzerShard;
+  input: AnalyzerFrozenInput;
+  context?: AnalyzerShardContext;
+  refusal: AnalyzerRefusalReading;
+  refusedAttempt: number;
+  request: AnalyzerShardRequest;
+}
+
+/** A built repair: the NEXT request (its prompt carries the note) plus the lineage to record. */
+export interface AnalyzerShardRepair {
+  request: AnalyzerShardRequest;
+  lineage: AnalyzerShardRepairLineage;
+}
+
 /** ONE analyzer, as the shared runtime sees it. Every method is a PURE function of its arguments. */
 export interface AnalyzerAdapter {
   readonly kind: AnalysisKind;
@@ -379,6 +436,15 @@ export interface AnalyzerAdapter {
   promptFor(shard: AnalyzerShard, input: AnalyzerFrozenInput, context?: AnalyzerShardContext): string;
   /** The port request for one shard (the codec's encode half, request-shaped). */
   requestFor(shard: AnalyzerShard, input: AnalyzerFrozenInput, context?: AnalyzerShardContext): AnalyzerShardRequest;
+  /** THE ONE BOUNDED CORRECTIVE RETRY's content (optional; see {@link AnalyzerShardRepairInput}).
+   *
+   *  The runtime asks this ONLY when the attempt's decode refusal is classified REPAIRABLE, the
+   *  transport is a real model, the run's declared `retries` still leave an attempt, and this shard
+   *  has not already spent its repair. An adapter that omits it keeps the pre-existing behaviour
+   *  (the retry re-sends the same bytes), which is why the legacy contract and every replay adapter
+   *  are unaffected. ⛔ Returning a request whose prompt is byte-identical to the refused one is a
+   *  repair that can never differ — the runtime refuses it (`repair-lineage-unrebuildable`). */
+  repairRequest?(repair: AnalyzerShardRepairInput): AnalyzerOk<AnalyzerShardRepair> | AnalyzerRefusal;
   /** The adapter's OWN caller (a replay's recorded answers, or a production launcher). The runtime
    *  uses `ExecuteRunOptions.call` when the caller supplied one — the SAME seam, never a second. */
   call: AnalyzerCall | null;

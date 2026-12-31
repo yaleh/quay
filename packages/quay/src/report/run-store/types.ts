@@ -16,6 +16,15 @@
 //     `unavailable` (no actual reading). `unavailable:true` NEVER carries a fabricated 0.
 
 import type { ReportRunProvenance } from "../../core/profile-roles.ts";
+// A TYPE-ONLY edge (erased at runtime) to the analyzer seam's repair lineage: a repaired attempt's
+// ledger record must carry the SAME shape the runtime received from the adapter, and a second
+// declaration here would be a second place for it to drift (task
+// gap-domain-history-corrective-retry-on-refusal).
+import type { AnalyzerShardRepairLineage } from "../../semantic/domain-history/analyzer.ts";
+
+/** THE REPAIR LINEAGE a repaired attempt's ledger record carries (see
+ *  {@link AnalyzerShardRepairLineage}). `null`/absent ⇔ the attempt sent the shard's own bytes. */
+export type ModelCallRepair = AnalyzerShardRepairLineage;
 
 // ── THE PRODUCER-BINDING VOCABULARY LIVES HERE, NOT IN `report/analyzer-execution-binding.ts` ──
 //
@@ -224,6 +233,12 @@ export interface ModelCallRecord {
   launcher: string | null;
   claims: number;
   reason: string | null;
+  /** THE REPAIR LINEAGE of a REPAIRED attempt (task gap-domain-history-corrective-retry-on-refusal):
+   *  which refusal this attempt answered, the note's hash/length, the prompt bytes this attempt sent
+   *  and the shard's own first-ask bytes it was built from. ABSENT/`null` ⇔ the attempt sent the
+   *  shard's own request. The distinction is a reading, not a decoration: 「this spend was a repair」
+   *  and 「this spend was the first ask」 must be tellable apart from the ledger alone. */
+  repair?: ModelCallRepair | null;
 }
 
 /** One persisted shard answer. The DIRECTORY is the snapshot id, so 「the inputs still match the
