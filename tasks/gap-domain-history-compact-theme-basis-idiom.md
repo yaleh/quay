@@ -2,7 +2,7 @@
 id: gap-domain-history-compact-theme-basis-idiom
 title: "Give the compact synthesis a legal idiom for a MULTI-label theme basis
   (pilot refusal #2)"
-status: ready
+status: done
 labels:
   - gap
   - defect
