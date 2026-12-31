@@ -4124,7 +4124,11 @@ test('gap-meta-actionrecordfailures-...: digest 与修复前逐字相同；改�
   // （`drv:<kind>:…:<scriptStale>`，`stale`/`fresh`/`u`），理由见 `readingsDigest` 该行的注释：宿主在跑
   // 启动那一刻的旧代码是一次结论变更，不进摘要语义半就永不被唤醒。本夹具的 driver 行不带该字段 ⇒
   // `u`（与「判不出」同形是对的）。同样是有意变更 ⇒ 同一夹具重取 golden。
-  const golden = '5eae33343c9048d7';
+  // ⚠️ 2026-12-31 再钉一次（gap-meta-filegoalbranchunmergedtask）：criteria 行新增**记录权威面**
+  // token（`<id>:<status>:<verdict>:<cause>:<recordState|->`），理由见 `readingsDigest` 该行的注释：
+  // 「修复已停在未并入的 goal 分支上」与「从未修过」是一次结论变更，不进摘要语义半就永不被唤醒。
+  // 本夹具的 criteria 不带该字段 ⇒ `-`。同样是有意变更 ⇒ 同一夹具重取 golden。
+  const golden = 'd2b489a41df540cc';
   assert.equal(readingsDigest(withAfr(reading)), golden, 'digest 必须与修复前逐字相同');
 
   // 正臂：改动任一条**越阈**签名 ⇒ digest 必变。

@@ -50,6 +50,11 @@ import { launchArgv, runAsync, isRunAsyncAborted, ts, aliveness, carrierStats, K
 // ⛔ 不在这里再写一份「什么是失败轮」（硬规则 5b）。直接 import 该模块（它只依赖 driver-kinds 数据表，
 // 不 import driver-runtime ⇒ 不构成环）。
 import { driverRoundTerminalReading, readTailRecords, TAIL_WINDOW_BYTES, TAIL_WINDOW_MAX_BYTES, type RoundOutcome } from "./driver-carrier-readings.ts";
+// 【AC 记录权威面】`goal/<goal>` 上是否有比 landed 更新、尚未并入的 AC 记录（task
+// gap-meta-filegoalbranchunmergedtask）。⛔ 本文件不得 import goal-driver.ts：goal-driver 顶部
+// import 本文件的 goalStoreArgv / gateCriterion ⇒ 那条反向边成环。读数住在叶子模块，两侧共用一份实现
+// （硬规则 5b：不在这里重写一份「哪一边更新」的比较）。
+import { acRecordAuthority, readGoalBranchAcRecordIndex, acRecordStateFields, type GoalBranchRecordIndex } from "./goal-record-authority.ts";
 // quay CLI 入口解析的单一入口（`resolveCliInvocation`）——goal 动词现在经 quay CLI 跑（见
 // goalStoreArgv 的注释），布局知识留在那一个函数里，⛔ 不在本文件第二次拼 `packages/quay/…`。
 import { resolveCliInvocation } from "./start-drivers.ts";
@@ -220,6 +225,26 @@ export interface CriterionReading {
    *  `supersedes: ["AC-934"]` 而 AC-934 的 `supersededBy` 为空——所以第五类判定取两向【并集】，
    *  并在 reason 里带 `direction:one-way` 让漂移本身可见（⛔ 不静默当成「没有关系」）。 */
   supersededBy?: string[];
+  /** 【AC 记录权威面】`goal/<goal>` 上是否存在比 landed 更新、且尚未并入的记录（形如一条已修好的
+   *  criterion）。字段形状由 `goal-record-authority.ts` 的 `acRecordStateFields` 单一给出（与
+   *  goal-driver 的 criteria 读数同一份实现，⛔ 不各写一份）。
+   *
+   *  为什么 meta-driver 也需要它（task gap-meta-filegoalbranchunmergedtask）：本 driver 自己重跑
+   *  每条判据，而判据的文本是 **landed** 的那一份 ⇒ 一条「分支上已修好、landed 仍是坏的」AC 在本
+   *  读数里只表现为「判据跑不动」，语义半每轮据此重新推导出同一句「重写记录」；而真正的阻塞动作是
+   *  **把那条分支并入**。缺键 = landed 与分支一致（或无分支面），⛔ 与 `not-evaluated`（读不出）不同形。 */
+  recordState?: "record-behind-branch" | "not-evaluated";
+  /** `recordState === "not-evaluated"` 时的成因（枚举，⛔ 不折成布尔）。 */
+  recordStateCause?: string;
+  /** `recordState === "record-behind-branch"` 时的直接读数：分支名、文件、两侧 blob 与最后改动时刻。 */
+  recordBehindBranch?: {
+    branch: string | null;
+    file: string | null;
+    landedBlob?: string;
+    branchBlob?: string;
+    landedChangedAtMs?: number;
+    branchChangedAtMs?: number;
+  };
 }
 
 /** 机械算出的六类偏离（criterion 的真值 vs 记录的自述，外加一条：已承诺而判据不过）。
@@ -323,6 +348,23 @@ export interface Divergence {
   /** 未评估时的成因（载体读失败的错误码，如 `line-too-long` / `EACCES`）。
    *  只在 recurrenceEvaluated=false 时出现；缺 ⇒ 不臆造一个（硬规则 6）。 */
   recurrenceCause?: string;
+  /** 【已存在的修复在哪一面】`goal/<goal>` 上有比 landed 更新、且尚未并入的 AC 记录 ⇒ `record-behind-branch`
+   *  + 分支名/文件/两侧时刻（直接读数，经 `acRecordStateFields` 单一给出）。`not-evaluated` = 那次比较
+   *  读不出（成因在 `recordStateCause`）。缺键 = landed 与分支一致 / 无分支面。
+   *
+   *  这条字段的用处正是把「该重写记录」换成「该把分支并入」：没有它，一条 landed 记录坏、分支上已
+   *  修好的 AC，在 divergences 上与一条**从未被修过**的 AC 同形，语义半只能反复开出同一张「重写记录」
+   *  的方子（task gap-meta-filegoalbranchunmergedtask 的生产读数：AC-1116 连续 11 轮）。 */
+  recordState?: "record-behind-branch" | "not-evaluated";
+  recordStateCause?: string;
+  recordBehindBranch?: {
+    branch: string | null;
+    file: string | null;
+    landedBlob?: string;
+    branchBlob?: string;
+    landedChangedAtMs?: number;
+    branchChangedAtMs?: number;
+  };
 }
 
 
@@ -622,7 +664,15 @@ export async function gateCriterion(
 export function computeDivergences(readings: CriterionReading[]): Divergence[] {
   const out: Divergence[] = [];
   for (const c of readings) {
-    const base = { id: c.id, status: c.status, verdict: c.verdict, reason: c.reason };
+    // 【记录权威面】整条 divergence 的每个 kind 都带上它：一条 landed 判据跑不动、而 `goal/<goal>` 上
+    // 已有更新记录的 AC，与一条从未被修过的 AC 在此前是同形的（task
+    // gap-meta-filegoalbranchunmergedtask）。缺键 = landed 与分支一致 / 无分支面（⛔ 不伪造空对象）。
+    const record = {
+      ...(c.recordState !== undefined ? { recordState: c.recordState } : {}),
+      ...(c.recordStateCause !== undefined ? { recordStateCause: c.recordStateCause } : {}),
+      ...(c.recordBehindBranch !== undefined ? { recordBehindBranch: c.recordBehindBranch } : {}),
+    };
+    const base = { id: c.id, status: c.status, verdict: c.verdict, reason: c.reason, ...record };
     // 只有【承诺态】才可能构成偏离。承诺态 = active（已许诺、待兑现）∪ achieved（已宣称兑现）。
     // 其余三态都不是承诺，判据过不过都不构成偏离：
     //   draft      —— 尚未被人激活的【提案】。（实测：AC-180 是 meta-driver 自己提的 draft，
@@ -1912,6 +1962,33 @@ function readingsStopped(args: MetaReadingsStopped): Error & MetaReadingsStopped
   return e;
 }
 
+/** 给本轮每条 criterion 读数挂上【AC 记录权威面】（`recordState` / `recordBehindBranch`）。
+ *
+ *  为什么要挂（task gap-meta-filegoalbranchunmergedtask）：判据的**文本**永远是 landed 的那一份，
+ *  所以「分支上已修好、landed 仍是坏的」这条 AC 在 divergences 上与「从未被修过」的 AC 同形 ⇒
+ *  语义半只能重复开出「重写记录」的方子，而实际阻塞动作是把 `goal/<goal>` 并入。本函数把那次
+ *  比较的结果挂到读数上，使两个形态可区分。
+ *
+ *  成本与范围：每个 goal 只做**一次** `git ls-tree` 列举（`readGoalBranchAcRecordIndex`，⛔ 不逐条 AC
+ *  重复）；无分支面的 goal 直接跳过；两侧字节一致的 AC 只花两次 git 调用就返回。⛔ 不改 verdict、
+ *  ⛔ 不执行分支文本（权威面裁定：landed 仍是唯一权威，分支只用于判断「landed 是否落后」）。
+ *  读不出 ⇒ 挂 `recordState:"not-evaluated"` + 成因，⛔ 不与「一致」同形（硬规则 3b）。 */
+export function attachAcRecordAuthority(root: string, criteria: CriterionReading[]): void {
+  const indexes = new Map<string, GoalBranchRecordIndex>();
+  for (const c of criteria) {
+    const goal = c.goal;
+    if (typeof goal !== "string" || !goal.startsWith("GOAL-")) continue;
+    let index = indexes.get(goal);
+    if (index === undefined) {
+      index = readGoalBranchAcRecordIndex(root, goal);
+      indexes.set(goal, index);
+    }
+    // 无分支面（非 branch-mode / 分支已并入删除）⇒ landed 就是唯一面，没有「更新的未并入记录」可比。
+    if (index.state === "branch-absent") continue;
+    Object.assign(c, acRecordStateFields(acRecordAuthority(root, goal, c.id, index)));
+  }
+}
+
 /** 采本轮读数：active goal → 其下全部 AC → 逐条真跑 criterion → 算 divergence。
  *  `cliFocus` 是 CLI `--focus`（一次性人工干跑）的显式方向，优先级高于文件；两者都缺时
  *  `readings.focus` = 每轮现读的 orchestration/meta-driver-focus.md 覆盖段内容（常驻场景的人给方向通道）。
@@ -1982,6 +2059,11 @@ export async function collectReadings(
       supersededBy: idArray(ac.supersededBy),
     });
   }
+  // 【记录权威面】每条判据的文本来自 landed（本 driver 跑的也是它），而修好的那一份可能还停在
+  // `goal/<goal>` 上。挂上这条读数，语义半才分得清「从未修过」与「修好了但没并入」——后者要的是
+  // 并入分支，不是再写一遍记录（task gap-meta-filegoalbranchunmergedtask）。⛔ 纯读：不执行分支文本、
+  // 不改任何 verdict（权威面裁定，见 goal-record-authority.ts 头注释）。
+  attachAcRecordAuthority(root, criteria);
   const drivers = collectDriverReadings(root);
   // AC→任务链接：active-but-failing 的处理者判定此前建立在「readings 不带链接」这个已失效的
   // 前提上（goal_ac 顶层字段已落地）⇒ 这里把它读进本轮读数。⛔ 读不出 ⇒ null（不是 []），
@@ -2374,8 +2456,12 @@ export function readingsDigest(readings: MetaRoundReadings): string {
     // `cause` is included: WHICH not-evaluated it is (spawn/usage/timeout/capability/…) changes the
     // disposition (raise the deadline vs repair the invocation vs declare the capability), and it is
     // stable per round — so it belongs in the "did the conclusion change" digest. `-` for a
-    // definitive verdict / an unnamed cause.
-    ...readings.criteria.map((c) => `${c.id}:${c.status}:${c.verdict}:${c.cause ?? "-"}`).sort(),
+    // definitive verdict / an unnamed cause. `recordState` is the same kind of token (task
+    // gap-meta-filegoalbranchunmergedtask): "the repair already sits on an unmerged goal branch" is a
+    // different conclusion from "no repair exists", it flips only when a newer record appears on the
+    // branch or the branch lands (⛔ not every round), and without it the semantic half is never woken
+    // to read the difference.
+    ...readings.criteria.map((c) => `${c.id}:${c.status}:${c.verdict}:${c.cause ?? "-"}:${c.recordState ?? "-"}`).sort(),
     // 偏离带处理者三态（handler.state）进摘要——三态变了结论就变（如 goal-driver 由跑变停）。
     // ⛔ 不取 handler 的秒数（staleSecs）与 repeatCount/lastRecommendation：那些每轮都变。
     // 重复计数这一维**是否被评估过**进摘要（`u`/`e`，硬规则 3b）：载体从「读得出」变「读不出」时
@@ -3754,7 +3840,15 @@ export function findingsFromProbeOutput(
       subject: id ? `${id}|${verdictKind || "unknown"}` : `text|${normalizeFindingText(r.interpretation)}`,
       // 读数里有同 id 的 divergence ⇒ 证据就是它（材料字段）；没有 ⇒ 退回本条散文（保守：散文变了就算新）。
       evidence: live
-        ? canonicalEvidenceValue({ status: live.status, verdict: live.verdict, kind: live.kind, handler: live.handler ?? null, reason: live.reason })
+        ? canonicalEvidenceValue({
+          status: live.status, verdict: live.verdict, kind: live.kind, handler: live.handler ?? null, reason: live.reason,
+          // 【修复在哪一面】必须进 evidence（task gap-meta-filegoalbranchunmergedtask）：一条 landed
+          // 判据跑不动、而 `goal/<goal>` 上已有更新记录的 AC，与一条从未被修过的 AC 在「同一条建议
+          // 是否重复」上此前逐字相同 ⇒ 语义半只会重发同一句「重写记录」。带上这两个字段后，分支上
+          // 出现一条更新的记录会改变 finding 的 revision，判读被重新唤醒，且看到的证据里就有分支名。
+          recordState: live.recordState ?? null,
+          recordBehindBranch: live.recordBehindBranch ?? null,
+        })
         : canonicalEvidenceValue({ interpretation: r.interpretation, recommendation: r.recommendation }),
     });
   });
