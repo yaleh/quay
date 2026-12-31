@@ -31,7 +31,27 @@ goal_ac: AC-1118
 已授权的四臂开发集回放和独立评分结果实际留存，或在未获模型授权时保留可复核且明确失败于完成判据的 not-evaluated preflight。未授权不是终态完成证据；没有真实回放和独立评价就不得宣称 AC 通过。
 
 ## Touches
-- experiments/progress-path-repair/run-replay.mjs
-- experiments/progress-path-repair/replay-records.jsonl
-- plugin/test/progress-path-replay.test.mjs
+- experiments/progress-path-repair/run-replay.mjs (new)
+- experiments/progress-path-repair/replay-records.jsonl (new)
+- plugin/test/progress-path-replay.test.mjs (new)
 - tasks/gap-progress-path-replay-experiment.md
+
+## Frozen Batch Authorization
+
+| 字段 | 值 |
+|---|---|
+| batch_id | `batch-r5-20261231` |
+| approved_at | `2026-12-31` |
+| approval_binding | sha256:`f53152028d8fd74a2581b03a722f67e47597982ad6ab4a35290465e0e1f7c222` |
+| model | `v4.1flash` |
+| policy_versions | B0 / B1 / P0 / P1（见 gap-progress-path-policy-adapters） |
+| call_limit | 16 |
+| tool_call_limit | 160 |
+| wall_clock_limit_ms | 7200000 |
+| stop_rules | 单次调用超 900000ms 即停；任一臂连续失败 2 次即停 |
+| retry_rules | 每调用最多重试 2 次 |
+
+- call_limit 推导 = 4 个 dev 事件 × 4 臂（protocol claims.replay.requiresAllArmsPerEvent），⛔ 非估值。
+- wall 推导 = 16 × 本仓实测 per-call p90 414s ≈ 1.8h，向上取 2h。
+- 一次批准 = 一个冻结批次边界，⛔ 不是逐样本请示；不得在看过 sealed 留出集结果后调参重跑。
+- **授权不等于完成**：R5 的 AC 仍需要真实运行记录，授权本身不构成任何 AC 证据。
