@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-compact-protocol-unreachable-on-run-path
 title: "domain-history: compact 契约已造好但运行路径无法选中它"
-status: ready
+status: needs-human
 labels:
   - gap
   - defect
@@ -116,3 +116,17 @@ producer.runArgv        = [... "--model" "v4.1flash" "--answer-protocol" "compac
 - scripts/analysis/domain-history-real-evaluation-produce.mjs
 - plugin/test/domain-history-answer-protocol-on-run-path.test.mjs
 - tasks/gap-domain-history-compact-protocol-unreachable-on-run-path.md
+
+## Blocker
+
+**2026-12-31T13:35:48.170Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: semantic/domain-history layering violated in the real tree: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/domain-history-layering.test.mjs,packages/quay/test/domain-history-layering.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：d6858786-f91a-41c6-8bb8-aa71a78cbf2f
+
+## 执行中：manager 直接修分层违规（非人工阻塞）
+
+`needs-human` 在这里**不是缺人决定**，而是生命周期里唯一的**不可派发**状态：本任务刚被 driver 记为 `exited-not-landed`（suite 红：`semantic/domain-history layering violated`，`packages/quay/test/domain-history-layering.test.mjs` 进入红集），状态又回到 `ready`，下一 tick 会被再派发。上一次派发已与 manager 在同一 worktree 上相撞（一次 foreign commit 把未参与的文件带进了提交），再撞一次会把这次修复也搅进别人的改动里。所以先停放，修完再回来。
+
+要修的**唯一**一件事：`packages/quay/test/domain-history-layering.test.mjs` 的红。⛔ 不是放宽该检查，是让实现满足它。
