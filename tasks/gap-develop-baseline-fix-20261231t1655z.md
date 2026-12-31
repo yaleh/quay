@@ -42,13 +42,13 @@ develop 基线已经连续 **2** 次求值非 clean（起点 `2026-12-31T16:55:2
 
 ## 本任务的交付
 
-1. **读数**：develop 上该文件全绿（见 AC1 的证据）。
+1. **读数**：develop 上该文件全绿（见 AC1 的证据），且与本任务修复合流后复跑仍绿。
 2. **反向锁**（唯一代码改动，只动造件、不削判定）：AC8 生产面的 fixture 原本只有 `achieved`（报红）与 `draft`（豁免）两臂，**缺 `active`** —— 而 `active` 正是这次红发生时 AC-1122 所处的状态，也是有人想"消掉这条红"时最容易被顺手放宽进去的一格。本任务补第三臂 `AC-974-active-absent`（同一条 fold、同一造件形状），把「豁免止于 draft，`active` 与 `achieved` 同侧」钉住。
    该臂的反向控制：把 `scanGoalsTreeCapabilityRefusals` 的豁免临时改成 `status === "draft" || status === "active"` ⇒ 新臂立即红（`active AC 的未交付载体必须仍被 reported（豁免止于 draft）`），还原后复绿。
 3. ⛔ **未动** `.quay/develop-red-set.json`（那是 driver 的写面）：红集里那条已自愈的条目**不能由执行者手删** —— 移除路径要求"该红的文件在本轮基线重跑里真的跑过并通过"（`maintainDevelopRedSet` ①），而一条自愈的红永远不会再进入下一轮的 A/B 重跑集合，因此它只能被一次**真实的红轮观测 develop** 顺带 retire。这正是 AC2/DoD 标「待外部」的成因，本轮没有该读数，故不勾。
 
 ## AC（draft）
-- [x] `node --test <上面列出的红文件>` 在 develop 上全绿（待本任务）——证据：`node --test packages/quay/test/goal-store.test.mjs` 在 develop `9d521bfe6` + 本任务修复 `3b1a7abba` 的合并树上 = **107 tests / 107 pass / 0 fail**；其中 AC8(生产面) 的实跑扫描 `flagged: []`。反向控制：同一条测试在 `3dd17f23e`（AC-1122 仍 active、载体不在树上）上失败，失败体与红集 `reds[0]` 逐字同形 ⇒ 绿可取假。断言未削弱：新增的 active 臂由变异测试证明会红（把豁免放宽到 `active` ⇒ 立即失败）。
+- [x] `node --test <上面列出的红文件>` 在 develop 上全绿（待本任务）——证据：`node --test packages/quay/test/goal-store.test.mjs` 在 develop `1078d2cdb` + 本任务修复 `3b1a7abba`（并经 develop 两次 `--no-edit` 合并：`fbaf9c059` / `88349a5d9`）的树上 = **107 tests / 107 pass / 0 fail**；其中 AC8(生产面) 的实跑扫描 `flagged: []`。同一棵树上的 scoped 门 `scripts/test.sh --for-task gap-develop-baseline-fix-20261231t1655z --allow-thin` = exit 0（107 pass / 0 fail），`worker-driver --verify-run` = `classification: "green"`、`mustFix: []`。反向控制：同一条测试在 `3dd17f23e`（AC-1122 仍 active、载体不在树上）上失败，失败体与红集 `reds[0]` 逐字同形 ⇒ 绿可取假。断言未削弱：新增的 active 臂由变异测试证明会红（把豁免放宽到 `active` ⇒ 立即失败）。
 - [ ] `.quay/develop-red-set.json` 的下一次真实求值写出 `state: "clean"` 且 `consecutiveNonClean: 0`（待外部）
 
 ## DoD（draft）
