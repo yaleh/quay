@@ -59,7 +59,7 @@ Q8（`gap-domain-history-real-project-evaluation`）的两条未通过臂，其�
 
 ## Evidence
 
-**分支/提交.** 工作树 `/data/home/yale/work/quay-worktrees/gap-domain-history-synthesis-shape-teaches-unrefusable-spelling`，分支 `task/gap-domain-history-synthesis-shape-teaches-unrefusable-spelling`，提交 `5865dd535`（父 = develop `2eaf02633`，ff 后单次提交）。
+**分支/提交.** 工作树 `/data/home/yale/work/quay-worktrees/gap-domain-history-synthesis-shape-teaches-unrefusable-spelling`，分支 `task/gap-domain-history-synthesis-shape-teaches-unrefusable-spelling`；实现提交 `5865dd535`（父 = develop `2eaf02633`），其后一次 `merge develop`（`3678baeec`）只带入任务体自身的改动。
 
 ### 1. 两处旧措辞 → 新措辞（逐字），与校验器行号
 
@@ -70,8 +70,8 @@ Q8（`gap-domain-history-real-project-evaluation`）的两条未通过臂，其�
 
 追加的两条指令（旧模板**没有**对应句，旧句 `- Each theme names at least one label, and each of its members lists the frozen labels that put it there.` 已替换）：
 
-- `- A relation's \`note\` and \`evidence\` are COPIED from the unit answer that recorded it — ⛔ not a new reading, ⛔ not a better citation: this pass may ADD relations of its own, but a relation it carries keeps the unit's own wording and the unit's own tokens.`（`compact-answer.ts`，`compactSynthesisPrompt` 规则块）
-- `- A member's \`labels\` are a SUBSET of that task's frozen \`labels\` printed in the task rows above, and at least one: ⛔ never a label the row does not carry, and ⛔ never the theme key. The theme's own \`labels\` array is what names the grouping; a member's array is what the row reads.`
+- ``- A relation's `note` and `evidence` are COPIED from the unit answer that recorded it — ⛔ not a new reading, ⛔ not a better citation: this pass may ADD relations of its own, but a relation it carries keeps the unit's own wording and the unit's own tokens.``（`compact-answer.ts`，`compactSynthesisPrompt` 规则块）
+- ``- A member's `labels` are a SUBSET of that task's frozen `labels` printed in the task rows above, and at least one: ⛔ never a label the row does not carry, and ⛔ never the theme key. The theme's own `labels` array is what names the grouping; a member's array is what the row reads.``
 
 ⛔ 校验器零改动：`git show 5865dd535 -- packages/quay/src/semantic/domain-history/task-codec.ts` 为空。
 
@@ -106,15 +106,15 @@ count("never the theme key") = 2
 - `teaches a placeholder the codec refuses: "labels: [\"<that member's ORIGINAL labels for this theme>\"]"`
 - `does not state a rule the codec enforces: "SUBSET of that task's frozen"`（v7 连缺失判据也红 ⇒ 判据不是恒真）
 
-**AC4** — `bash scripts/test.sh --for-task gap-domain-history-synthesis-shape-teaches-unrefusable-spelling --allow-thin` → `tests 75 · pass 75 · fail 0`，**exit 0**。
+**AC4** — 同一条命令跑了两次：合并 develop 前 `tests 75 · pass 75 · fail 0`；`## Touches` 扩充 + `merge develop` 之后 **`tests 94 · pass 94 · fail 0`，exit 0**（选择面变大是因为 Touches 里多了 `plugin/test/domain-history-compact-answer.test.mjs`）。两次都是绿。
 
 ### 4. DoD 读数
 
 **DoD-1**：见第 2 节；`ARM SHAPE-AGREES` 调的是出货的 `CA.compactSynthesisPrompt`，⛔ 不读 fixture 手抄文本。
 
-**DoD-2**：`COMPACT_PROMPT_VERSION` = `quay-domain-history-task-prompt/v8`（`compact-answer.ts`）；`grep -c "task-prompt/v7" packages/quay/src/semantic/domain-history/` ⇒ **17 个文件全部 0**（`grep -rc … | grep -v ":0"` 无输出，命令 exit 1）。v7 字面量只以**历史**形式存在于 fixture 的 `repairedPromptHashV7` / `promptSha256V7`（「ask 移动过」是记录下来的事实，不是断言）与测试的负控制夹具中，⛔ 不在源码树里。
+**DoD-2**：`COMPACT_PROMPT_VERSION` = `quay-domain-history-task-prompt/v8`（`compact-answer.ts`）；`grep -rc "task-prompt/v7" packages/quay/src/semantic/domain-history/ | grep -v ":0"` ⇒ **无输出**（17 个文件全部 0）。v7 字面量只以**历史**形式存在于 fixture 的 `repairedPromptHashV7` / `promptSha256V7`（「ask 移动过」是记录下来的事实）与测试的负控制夹具中，⛔ 不在源码树里。
 
-**DoD-3**：`task_check` 在本轮 tick 后返回 `ok:true`、`acChecked 4/4`、`dodChecked 4/4`、`depsReady:true`。**诚实拆分**：`变更落在 develop` 这一半由 fan-in 的机械 ff 完成（提交基于 develop `2eaf02633`，单提交、可 ff），本 worker 不自行 merge 到 develop。
+**DoD-3**：`task_check` 返回 `ok:true`、`acChecked 4/4`、`dodChecked 4/4`、`depsReady:true`。**诚实拆分**：`变更落在 develop` 这一半由 fan-in 的机械 ff 完成（分支基于 develop，可 ff），本 worker 不自行 merge 到 develop。
 
 **DoD-4**：见第 1 节（逐字对照表 + `task-codec.ts:1146` / `:948-949`）。
 
@@ -135,3 +135,15 @@ catalogDigest（unit 判据的锚）pay 0a86222e2d43… / real 4fc963aa2114…  
 ### 6. 判据载体修正（传输层，不改实质）
 
 AC1/AC4 原写作 `node scripts/test.sh …` —— `scripts/test.sh` 是 `#!/usr/bin/env bash`，`node` 起它必然 `SyntaxError: Invalid or unexpected token`，**exit 1**（本节实测）。即原措辞是**恒假**判据（硬规则 4c 的恒假臂）。同任务族先例见 `tasks/gap-domain-history-refusal-retry-classification.md:124` 的同款修正。已改为 `bash scripts/test.sh …`：**载荷（同一个测试文件 / 同一个 `--for-task`）逐字未变**，变的只是解释器。两条命令的实跑读数是第 3 节。
+
+### 7. 门/透镜读数
+
+- `anti-drift-touches-check` → `ANTI-DRIFT OK: … 5 actual file(s), all within declared Touches (7 glob(s))`，exit 0。
+- `registry-bare-filename-scan --check` → `PASS: … none in dead set (after=15)`，exit 0（非 exit 3，是实评过的绿）。
+- 变更面：只有 `compact-answer.ts` 的模板字符串与注释、一处常量、fixture 的版本 hash 重录、一处测试用例标签；**零判据代码改动**（`task-codec.ts` 未触碰）。
+
+### 8. 暗轴记录（ADR-007）
+
+- L_D archguard: cycles=0
+- 读数出处：`archguard_analyze`（typescript，sources=`packages/quay/src/semantic/domain-history`，scope `fb794f92`，416 entities / 1640 relations，`staleness.status=fresh` at HEAD `3678baee`）→ `archguard_detect_cycles(scope=fb794f92, edge-list)` 返回空集。
+- L_G 该轴仍暗,理由:GOAL-932 / AC-1104 的 goal-closure（L_G）不由本 worker 测量——判据是与模型质量相关的拒答率，需要真实模型调用才会移动，本轮只证明「一个可被照抄的错误拼法已消除」，不主张任何拒答率。
