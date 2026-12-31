@@ -2,7 +2,7 @@
 id: gap-domain-history-real-project-evaluation
 title: Real-project domain-history model evaluation through standalone public
   Quay commands
-status: ready
+status: needs-human
 labels:
   - gap
   - domain-history
@@ -280,3 +280,12 @@ Witness: `bash scripts/test.sh plugin/test/domain-history-evaluation-checker.tes
 **AC/DoD disposition, unchanged and re-verified one by one**: AC1 / AC2 / AC3 — **not satisfied** (`--check` exits 1; a refused run is not a published evaluation). AC4 — **satisfied** (18/18 through `scripts/test.sh`). DoD1 / DoD2 — **not satisfied**. DoD3 — **satisfied**.
 
 **Resume prerequisites unchanged** (round 7's three options): (i) fix the duplicate-heading addressability defect in `packages/quay/src/semantic/domain-history/reference-catalog.ts` — still present at `task.sections.find(...)`, **still no owner task**, and `packages/**` is outside this task's Touches; (ii) the configured model must stop minting out-of-catalog ids, or the answer contract simplified further; (iii) the owner re-scopes AC1–AC3. **Disposition: still park `needs-human`.**
+
+## Needs-Human
+
+**执行 2026-12-31T08:21:08.213Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：worker-driver 连续 3 次 exited-not-landed 未落地（重试上限）
+- 失败步/判词：AC 未全勾（checked 2/7，剩余未勾 5）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：b9603a45-ce4c-49e6-a560-97f7df8c7b95
