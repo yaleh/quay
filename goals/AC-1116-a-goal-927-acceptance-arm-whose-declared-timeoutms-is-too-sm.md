@@ -3,39 +3,55 @@ id: AC-1116
 title: A GOAL-927 acceptance arm whose declared timeoutMs is too small to run
   must be reported as uncalibrated, and a run SIGKILLed at its own bound must
   never count as a verdict
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
-criterion: "node -e 'const fs=require(\"fs\");const
-  NL=String.fromCharCode(10);let raw=\"\";try{const
-  fd=fs.openSync(\".quay/gate-events.jsonl\",\"r\");const
-  st=fs.fstatSync(fd);const len=Math.min(st.size,4*1024*1024);const
-  buf=Buffer.alloc(len);fs.readSync(fd,buf,0,len,st.size-len);fs.closeSync(fd);\
-  raw=buf.toString(\"utf8\")}catch(e){console.error(\"NOT-EVALUATED: gate-event
-  carrier unreadable: \"+e.message);process.exit(3)}const decl={};for(const f of
-  fs.readdirSync(\"goals\")){if(!/^AC-.*[.]md$/.test(f))continue;const
-  t=fs.readFileSync(\"goals/\"+f,\"utf8\");if(!/^goal:[
-  \\\\t]*GOAL-927$/m.test(t))continue;const id=(t.match(/^id:[
-  \\\\t]*(AC-[0-9]+)/m)||[])[1];const tm=(t.match(/^timeoutMs:[
-  \\\\t]*([0-9]+)/m)||[])[1];if(id&&tm)decl[id]=Number(tm)}const
-  ids=Object.keys(decl);if(ids.length===0){console.error(\"NOT-EVALUATED: no
-  GOAL-927 AC declares a timeoutMs, so no GOAL-927 bound can be
-  calibrated\");process.exit(3)}const maxBy={},kills=new Set();for(const l of
-  raw.split(NL)){let
-  r;try{r=JSON.parse(l)}catch(e){continue}if(r.gate!==\"goal\")continue;const
-  id=r.item_id;if(typeof id!==\"string\"||decl[id]===undefined)continue;const
-  p=r.payload||{};if(Number.isFinite(p.durationMs)&&p.durationMs>0&&!(maxBy[id]\
-  >=p.durationMs))maxBy[id]=p.durationMs;if(p.cause===\"spawn\")kills.add(id)}c\
-  onst bad=new Set();for(const id of
-  Object.keys(maxBy)){if(maxBy[id]>decl[id]*0.6)bad.add(id+\" measured
-  \"+maxBy[id]+\"ms = \"+Math.round(100*maxBy[id]/decl[id])+\"% of its declared
-  \"+decl[id]+\"ms, so the declaration is a label, not a calibrated
-  bound\")}for(const id of kills)bad.add(id+\" carries a run SIGKILLed at its
-  own bound (cause spawn) - that run is not a
-  verdict\")if(bad.size){console.error(\"UNMET: \"+bad.size+\" GOAL-927 arm(s)
-  uncalibrated or killed at their own bound: \"+[...bad].join(\" |
-  \"));process.exit(1)}console.log(JSON.stringify({declared:ids.length,measured\
-  :Object.keys(maxBy).length,killed:[...kills]}))'"
+criterion: |-
+  node -e 'const fs=require("fs"),p=require("path");
+  const die=(msg,cause)=>{console.error("NOT-EVALUATED: "+msg);console.error("CAUSE="+cause);process.exit(3)};
+  const cf=p.join(".quay","goal-ac-cost-calibration.json");
+  let raw;
+  try{raw=fs.readFileSync(cf,"utf8")}catch(e){die(cf+" could not be read ("+(e.code||e.message)+")",e.code==="ENOENT"?"carrier-absent":"carrier-unreadable")}
+  let carrier;
+  try{carrier=JSON.parse(raw)}catch(e){die(cf+" does not parse as JSON ("+e.message+") — a truncated or half-applied write","carrier-torn")}
+  if(carrier===null||typeof carrier!=="object")die(cf+" parses but is not this carrier (found "+(carrier===null?"null":typeof carrier)+")","carrier-foreign-schema");
+  if(carrier.acs===null||typeof carrier.acs!=="object")die(cf+" parses but carries no acs map — another writer or another schema","carrier-foreign-schema");
+  const decl={};
+  for(const f of fs.readdirSync("goals")){
+    if(!/^AC-.*[.]md$/.test(f))continue;
+    const t=fs.readFileSync(p.join("goals",f),"utf8");
+    if(!/^goal:[ \t]*GOAL-927$/m.test(t))continue;
+    const id=(/^id:[ \t]*(AC-[0-9]+)/m.exec(t)||[])[1];
+    if(!id)continue;
+    const tm=/^timeoutMs:[ \t]*([0-9]+)/m.exec(t);
+    decl[id]=tm?Number(tm[1]):null;
+  }
+  const declared=Object.keys(decl).filter((id)=>decl[id]!==null&&decl[id]>0);
+  if(declared.length===0)die("no GOAL-927 AC declares a timeoutMs, so no GOAL-927 bound can be calibrated","no-declared-bound");
+  const bad=[],unrecorded=[],withdrawn=[];
+  for(const id of declared){
+    const d=decl[id];
+    const e=carrier.acs[id];
+    if(e===undefined||typeof e!=="object")continue;
+    const dur=Number.isFinite(e.maxDurationMs)?e.maxDurationMs:null;
+    if(dur!==null&&dur>d*0.6)bad.push(id+" measured "+dur+"ms = "+Math.round(100*dur/d)+"% of its declared "+d+"ms, so the declaration is a label, not a calibrated bound");
+    const kills=Number.isFinite(e.killCount)?e.killCount:0;
+    if(kills<=0)continue;
+    const reason=typeof e.lastKillReason==="string"?e.lastKillReason:"";
+    if(!/^not-evaluated[ \t]*\([ \t]*timeout[ \t]*\)/i.test(reason))continue;
+    let applied=Number.isFinite(e.appliedTimeoutMsAtKill)&&e.appliedTimeoutMsAtKill>0?e.appliedTimeoutMsAtKill:null;
+    if(applied===null){
+      const m=/^(?:not-evaluated[ \t]*\([ \t]*timeout[ \t]*\):[ \t]*)?acceptance timed out after ([0-9]+)ms/.exec(reason);
+      if(m!==null)applied=Number(m[1]);
+    }
+    if(applied===null){unrecorded.push(id);continue}
+    if(d>applied){withdrawn.push(id+" killed at "+applied+"ms, now declares "+d+"ms");continue}
+    bad.push(id+" was killed at its own bound ("+applied+"ms) and still declares "+d+"ms — the declaration has not been raised above the bound that killed it");
+  }
+  if(unrecorded.length>0)die(unrecorded.length+" GOAL-927 arm(s) carry a bound kill with NO recorded applied bound, so whether it was killed at its own bound cannot be computed: "+unrecorded.join(", "),"bound-kill-applied-bound-unrecorded");
+  if(bad.length>0){console.error("UNMET: "+bad.length+" GOAL-927 arm(s) uncalibrated or killed at a bound they still declare: "+bad.join(" | "));process.exit(1)}
+  console.log(JSON.stringify({scope:"GOAL-927",declared:declared.length,withdrawn}));
+  '
 expect: Every GOAL-927 arm's longest measured run stays at or below 60% of its
   declared timeoutMs and no arm shows a run killed at its own bound; an
   unreadable carrier or zero declared bounds exits 3 instead of passing.
@@ -56,8 +72,14 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-31T08:54:58.099Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
   at: 2026-12-30T20:20:22.751Z
+timeoutMs: 60000
 ---

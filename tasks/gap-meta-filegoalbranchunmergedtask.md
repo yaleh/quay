@@ -2,7 +2,7 @@
 id: gap-meta-filegoalbranchunmergedtask
 title: "goal/GOAL-927's AC repairs never reach the tree that judges them:
   surface the unmerged goal branch instead of re-prescribing the record rewrite"
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
