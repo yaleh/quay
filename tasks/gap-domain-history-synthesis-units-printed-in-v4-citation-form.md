@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-synthesis-units-printed-in-v4-citation-form
 title: "domain-history: 合成 prompt 把 unit 答案按 v4 引用形式印出，而规则要求 token"
-status: needs-human
+status: todo
 labels:
   - gap
   - defect
