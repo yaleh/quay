@@ -30,7 +30,12 @@ goal_ac: AC-1121
 结论仅在前置研究实际完成并可由 checker 追溯重算时成立，负结果和范围限制都保留；当前缺少的真实实验或授权保持未完成。报告不扩展 goal 范围、不改变生产权限，也不把推测表述成观测结论。
 
 ## Touches
-- experiments/progress-path-repair/conclude.mjs
-- experiments/progress-path-repair/conclusion.md
-- plugin/test/progress-path-conclusion.test.mjs
+- experiments/progress-path-repair/conclude.mjs (new)
+- experiments/progress-path-repair/conclusion.md (new)
+- plugin/test/progress-path-conclusion.test.mjs (new)
 - tasks/gap-progress-path-research-conclusion.md
+
+## 授权状态
+
+- **无需授权**：本任务只读取 R5/R6/R7 已绑定载体并重算，不发起模型调用。
+- 结论中任何成本数字必须来自已测量的运行载体（DoD 既有要求），⛔ 不得由本任务估算生成。

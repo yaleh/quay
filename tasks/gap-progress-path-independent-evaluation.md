@@ -31,7 +31,12 @@ goal_ac: AC-1120
 独立评价及消融记录可由真实回放/反事实证据重算，各项效用、合法性、误介入、人工裁定、等待/no-go 保持和成本分别披露。研究载体缺失时保留明确未评估，不通过臆造 composite score 或宽松阈值制造结论。
 
 ## Touches
-- experiments/progress-path-repair/evaluate.mjs
-- experiments/progress-path-repair/evaluations.jsonl
-- plugin/test/progress-path-evaluation.test.mjs
+- experiments/progress-path-repair/evaluate.mjs (new)
+- experiments/progress-path-repair/evaluations.jsonl (new)
+- plugin/test/progress-path-evaluation.test.mjs (new)
 - tasks/gap-progress-path-independent-evaluation.md
+
+## 授权状态
+
+- **无需授权**：本任务只对已存在的 run/evaluation 载体做离线评分与重算，不发起模型调用。
+- 若实现过程中确实需要模型调用，必须回到本任务重新冻结批次并获批，⛔ 不得默认享有 R5 的批次。
