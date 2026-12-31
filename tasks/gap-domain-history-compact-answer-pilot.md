@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-compact-answer-pilot
 title: Bounded real-model pilot for compact domain answers before full Q8
-status: needs-human
+status: todo
 labels:
   - gap
   - domain-history
@@ -287,3 +287,14 @@ rule the model could not state
    and Plan 9 still forbids an automatic third campaign.
 4. This handoff ticks, relaxes and completes **nothing** here. It changes no AC/DoD wording, no
    evidence, no verdict; it does not complete Q8, Q9 or GOAL-932.
+
+## Authorized v7 relaunch — 2026-12-31
+
+The human directly requested: “按建议推进。然后持续监测，发现阻塞立刻检查和推进。” This authorizes the implementation-bound next pilot campaign described in the existing Relaunch handoff, not unbounded repeated spending or any waiver. The pilot is NEEDS-REAUTHOR: its stopped run and retained worktree are still bound to prompt v6 / compact codec v2, while the theme-basis repair has actually landed on develop as afea042c4b40ac67fb1af4ad4b6675156d77aad4. The current source checker was independently run and reads 12/12 pass, including the fact and multi-label paths. The stopped failed v6 campaign remains failed historical evidence, not a new v7 evaluation.
+
+Return this task to todo through fresh expectedStatus CAS, preserving all existing dependencies, Plan, AC/DoD wording/checkboxes and every prior paid/refusal/review record. Before any new paid invocation, the assigned existing worker must reconcile its retained worktree with current authoritative develop through the normal merge path (preserving its own commits and evidence), verify prompt v7 / compact codec v3 or a later explicitly compatible repaired identity, provision prebuilt artifacts separately if needed, and obtain a NEW zero-model preflight under that exact identity. Never execute the retained v6 producer just because the old checker still runs.
+
+Use the exact concrete defect-fix relaunch reason already recorded in Relaunch handoff (theme-basis idiom, prompt v7/compact v3) for ONE bounded new campaign; no model/profile/provider change, no silently wider context/output/corpus or unknown estimate. Keep retries=0 and the same one-unit-plus-synthesis small-slice design per workspace. Run plantuml first; only its actual publication+validation success admits the two remaining preflighted small slices. Stop on a real required failure, retain all raw bytes/usage/refusal and diagnose it offline before proposing further spending. A new failure does not authorize an automatic fourth paid campaign, a new arbitrary contract or acceptance relaxation.
+
+Obtain the original required independent semantic review on actual published items and preserve claims/other-kind pointers and source task/goal stores. Tick only evidence-backed AC/DoD through normal execution; no checkbox changes belong to this administrative recovery. No manual worker or driver start/restart is part of it. Driver preflight at this action: worker and promotion alive=1, halted=false, pid 304593; these are timestamped readings, not permanent liveness claims. Q8 remains downstream of this pilot and Q9 remains downstream of full Q8.
+
