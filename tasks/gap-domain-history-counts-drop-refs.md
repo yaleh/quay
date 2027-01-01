@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-counts-drop-refs
 title: "domain-history: compact 契约的拼写/作用域陷阱——9 次付费 run 逐条点名并修复（codec v6 / prompt v16）"
-status: todo
+status: ready
 labels:
   - gap
   - defect
