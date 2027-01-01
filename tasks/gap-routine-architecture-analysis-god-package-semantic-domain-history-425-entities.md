@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-package-semantic-domain-history-425-en
 title: "architecture-analysis: 17 files / 425 entities / 1566 fields / 215
   interfaces / 17975 lines = 35 exports and ~25 entities per file vs core's 12.3
   and 9.0; contract.ts(2136)+facts.t"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
