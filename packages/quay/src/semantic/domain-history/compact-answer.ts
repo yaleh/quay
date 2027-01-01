@@ -54,6 +54,7 @@ import {
   type DecodedSynthesisAnswer,
 } from "./task-codec.ts";
 import {
+  QUANTITATIVE_CLAIMS_RULE,
   TASK_SYNTHESIS_SHARD_ID,
   TASK_UNIT_ANSWER_SCHEMA,
   TASK_SYNTHESIS_ANSWER_SCHEMA,
@@ -196,8 +197,26 @@ import { verifyFactEntry } from "./fact-evidence.ts";
  *  「asserting beyond your view」), and ⛔ the v4 (`TASK_PROMPT_VERSION`) prompt is untouched — its bytes
  *  are pinned GOLDEN by `plugin/test/domain-history-answer-protocol-on-run-path.test.mjs` as the
  *  PRE-CHANGE contract a compact run is measured against, so the v4 path learns the field from the
- *  refusal and its repair note (which names `readPrefix`) rather than from a moved prompt. */
-export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v12";
+ *  refusal and its repair note (which names `readPrefix`) rather than from a moved prompt.
+ *
+ *  ── AND THE LABEL MOVES ONCE MORE, TO v13, BECAUSE THESE TWO CHANGES MERGED ────────────────
+ *  ⛔ Two branches each set this label to v12 for DIFFERENT prompt bytes: the truncated-citation
+ *  declaration (`readPrefix`) and the structured `counts`/`scope` claims. One label cannot name two
+ *  prompts — that is exactly the drift this axis exists to prevent — so the merged prompt is v13.
+ *  The codec keeps `compact/v4` from the readPrefix change; `counts`/`scope` are OPTIONAL fields and
+ *  move no reading on their own.
+ *
+ *  shard written under v10 can be served.
+ *
+ *  ── WHY THIS LABEL MOVES AGAIN, TO v12 (task
+ *     gap-domain-history-structured-quantitative-claims) ────────────────────────────────────────
+ *  ⛔ Unlike the direction refusal above, THIS change touches the prompt BYTES: the answer shape now
+ *  prints `counts` and `scope`, and `QUANTITATIVE_CLAIMS_RULE` is a new instruction line. A v11 shard
+ *  was produced by a model that was never asked for those fields, so serving it under a v12 label
+ *  would be the drift this axis exists to prevent. `COMPACT_CODEC_VERSION` stays `compact/v3` for the
+ *  same reason it did before: every field `counts`/`scope` introduces is OPTIONAL, so no payload that
+ *  was accepted under v3 reads differently — the codec only REFUSES more. */
+export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v13";
 
 /** The answer schemas a v5 reply declares. Distinct from the v4 schema strings on purpose: a reply
  *  that declares v4 in a v5 slot is `answer-contract-mismatch`, not a shape error to be patched.
@@ -297,6 +316,9 @@ const COMPACT_RULES = [
 ];
 
 // ── the MAP prompt ────────────────────────────────────────────────────────────────────────
+// (`QUANTITATIVE_CLAIMS_RULE` lives in `task-prompts.ts` and is imported: the v4 and compact
+// contracts must print the SAME sentence, so a reply cannot be judged against wording only one of
+// them taught.)
 
 export interface CompactUnitPromptInput {
   unit: TaskUnit;
@@ -420,6 +442,14 @@ export function compactUnitPrompt(input: CompactUnitPromptInput): string {
       note: "<what this relation means in your reading>",
       evidence: ["s<tag>-<nn>", "s<tag>-<nn>"],
     }],
+    // ── THE TWO STRUCTURED QUANTITATIVE FAMILIES (task
+    //    gap-domain-history-structured-quantitative-claims) ──────────────────────────────────────
+    // ⛔ `refs` is the reply's OWN enumeration: leave it out to assert the FAMILY's count (the frozen
+    // recordCount printed in FACT FAMILIES), name refs to assert the count OF THOSE records. In both
+    // readings the number is checked against frozen material, so a wrong one is refused by name.
+    // ⛔ Omit both arrays entirely when you assert neither — an empty array says 「I counted zero」.
+    counts: [{ family: "<a fact family printed in FACT FAMILIES, or `task`>", value: "<the integer you counted>", refs: ["f<tag>-<nn>"] }],
+    scope: [{ subject: "t<tag>-<nn>", inUnit: "<true if it is one of this unit's tasks, else false>" }],
   };
   return [
     JSON.stringify(header, null, 2),
@@ -430,6 +460,7 @@ export function compactUnitPrompt(input: CompactUnitPromptInput): string {
     ...(input.factInstructions ?? []).map((rule) => `- ${rule}`),
     "- One `tasks` entry per task printed above — no more, no fewer.",
     "- Every `relations` entry must name two DIFFERENT task refs from this unit.",
+    QUANTITATIVE_CLAIMS_RULE,
     "",
     "ANSWER SHAPE (a description, not a schema; the codec is the authority):",
     JSON.stringify(answer, null, 2),
@@ -670,6 +701,12 @@ export function compactSynthesisPromptResult(input: CompactSynthesisPromptInput)
       note: "<the unit's own `note` for this relation, copied VERBATIM — ⛔ never a new reading of your own>",
       evidence: ["s<tag>-<nn>", "s<tag>-<nn>"],
     }],
+    // The SAME two structured families the map pass answers with, carried through the reduce. A count
+    // or a membership stated in a `summary` is prose nothing can check (task
+    // gap-domain-history-structured-quantitative-claims); in `counts`/`scope` it is refused by name
+    // when it disagrees with the frozen material.
+    counts: [{ family: "<a fact family printed in FACT FAMILIES, or `task`>", value: "<the integer you counted>", refs: ["f<tag>-<nn>"] }],
+    scope: [{ subject: "t<tag>-<nn>", inUnit: "<true if it sits in one of the units listed above, else false>" }],
   };
   const prompt = [
     JSON.stringify(header, null, 2),
@@ -680,6 +717,8 @@ export function compactSynthesisPromptResult(input: CompactSynthesisPromptInput)
     ...(input.factInstructions ?? []).map((rule) => `- ${rule}`),
     "- This is the GLOBAL pass over the units listed above: a relation whose two endpoints sit in DIFFERENT units is exactly what this pass exists to record.",
     "- Every relation a unit pass recorded must be carried here UNCHANGED — same kind, direction, from, to, note and evidence tokens. The global pass REDUCES the units; ⛔ it does not rewrite or drop their readings.",
+    QUANTITATIVE_CLAIMS_RULE,
+    "- `scope` here is read against the UNION of the units listed above: `inUnit: true` ⇔ the subject sits in one of them, `inUnit: false` ⇔ it does not.",
     // ── THE SHAPE MUST NOT TEACH A SPELLING THE VALIDATOR REFUSES ────────────────────────────────
     // (task gap-domain-history-synthesis-shape-teaches-unrefusable-spelling). Both rules below state
     // constraints the codec ALREADY enforces; they add no leniency. They exist because the shape
@@ -1139,6 +1178,19 @@ export function translateCompactUnitPayload(
     unitId: payload.unitId,
     corpusDigest: payload.corpusDigest,
   };
+  // ── THE QUANTITATIVE CLAIMS ARE CARRIED, NOT DROPPED (task
+  //    gap-domain-history-structured-quantitative-claims) ────────────────────────────────────────
+  // Same division of labour as `coverage`: whether a NUMBER is true is the shipping codec's verdict,
+  // computed against the frozen corpus, so this layer must not judge one. But it must not SILENTLY
+  // DROP one either — the translator rebuilds the payload from an explicit key list, so an unlisted
+  // field would vanish and the judge behind it would never learn the reply made a claim at all. What
+  // this layer DOES own is reference RESOLUTION (`t…` → task id, `f…` → fact record), without which
+  // a correct claim reads as a subject/ref the corpus never froze. Placed BEFORE the early return so
+  // a malformed `tasks` array cannot smuggle a count past the judge by taking the short path.
+  const quantitative = translateQuantitativeClaims(payload, input.catalog, input.shardId);
+  if (isAnalyzerRefusal(quantitative)) return quantitative;
+  if ("counts" in quantitative.value) out.counts = quantitative.value.counts;
+  if ("scope" in quantitative.value) out.scope = quantitative.value.scope;
   if (!Array.isArray(payload.tasks)) {
     // Left to the judge: it names `answer-shape-invalid` for a non-array `tasks` and this layer must
     // not pre-empt a verdict it does not own.
@@ -1188,6 +1240,71 @@ export function translateCompactUnitPayload(
   return { ok: true, value: out };
 }
 
+/** Resolve the two quantitative families' TOKENS into the ids the shipping judge compares against the
+ *  frozen corpus (task gap-domain-history-structured-quantitative-claims).
+ *
+ *  ⛔ This is REFERENCE RESOLUTION, which is this layer's whole job — and it cannot be skipped: a
+ *  compact reply names a task as `t…` and a fact as `f…`, while `quantitativeCountProblem` /
+ *  `unitScopeProblem` compare against frozen task ids and `${family}:${factId}` keys. Passing the
+ *  tokens through untouched made a CORRECT compact claim read as 「is no frozen task in this corpus」 —
+ *  a right answer refused for the wrong reason. The verdict on whether the resolved number is TRUE
+ *  stays with the codec (⛔ this function never counts anything).
+ */
+function translateQuantitativeClaims(
+  payload: Json,
+  catalog: ReferenceCatalog,
+  shardId: string,
+): AnalyzerOk<{ counts?: unknown; scope?: unknown }> | AnalyzerRefusal {
+  const out: { counts?: unknown; scope?: unknown } = {};
+  if ("scope" in payload) {
+    if (!Array.isArray(payload.scope)) {
+      // Left to the judge: it names `answer-shape-invalid` for a non-array `scope`.
+      out.scope = payload.scope;
+    } else {
+      const scope: unknown[] = [];
+      for (const [index, entry] of payload.scope.entries()) {
+        if (!isPlainRecord(entry)) {
+          scope.push(entry);
+          continue;
+        }
+        const subject = taskIdOfRef(catalog, entry.subject, `scope[${index}].subject`, shardId);
+        if (isAnalyzerRefusal(subject)) return subject;
+        scope.push({ ...entry, subject: subject.value });
+      }
+      out.scope = scope;
+    }
+  }
+  if ("counts" in payload) {
+    if (!Array.isArray(payload.counts)) {
+      out.counts = payload.counts;
+    } else {
+      const counts: unknown[] = [];
+      for (const [index, entry] of payload.counts.entries()) {
+        if (!isPlainRecord(entry) || !Array.isArray(entry.refs)) {
+          counts.push(entry);
+          continue;
+        }
+        const refs: string[] = [];
+        for (const [refIndex, ref] of entry.refs.entries()) {
+          const resolved = resolveReference(catalog, ref, { shardId, echoedDigest: null, subject: `counts[${index}].refs[${refIndex}]` });
+          if (isAnalyzerRefusal(resolved)) return resolved;
+          if (resolved.value.kind !== "fact") {
+            return refuseAnalyzer(
+              "answer-ref-kind-mismatch",
+              `counts[${index}].refs[${refIndex}]`,
+              `reference ${JSON.stringify(ref)} binds a ${resolved.value.kind} (it is this catalog's own token) but a counted ref names a FACT record (\`f…\`) — a count is of records, never of a task or a span`,
+            );
+          }
+          refs.push(resolved.value.factId);
+        }
+        counts.push({ ...entry, refs });
+      }
+      out.counts = counts;
+    }
+  }
+  return { ok: true, value: out };
+}
+
 /** Translate ONE compact GLOBAL payload into the v4 payload the shipping reduce judges. */
 export function translateCompactSynthesisPayload(
   payload: Json,
@@ -1214,6 +1331,14 @@ export function translateCompactSynthesisPayload(
   // ⛔ `coverage` is passed through VERBATIM: whether a claimed count is fabricated is the shipping
   // `answer-fabricated-coverage` check's verdict, computed against the corpus.
   if ("coverage" in payload) out.coverage = payload.coverage;
+  // ⛔ `counts` and `scope` likewise (task gap-domain-history-structured-quantitative-claims): the
+  // number and the membership are judged by `answer-count-*` / `answer-scope-*` against frozen
+  // material, and dropping them here would drop the ONLY structured witness the claims have. Their
+  // TOKENS are resolved here; the verdict on whether the number is TRUE stays with the codec.
+  const quantitative = translateQuantitativeClaims(payload, input.catalog, input.shardId);
+  if (isAnalyzerRefusal(quantitative)) return quantitative;
+  if ("counts" in quantitative.value) out.counts = quantitative.value.counts;
+  if ("scope" in quantitative.value) out.scope = quantitative.value.scope;
   if (!Array.isArray(payload.themes)) {
     out.themes = payload.themes;
     out.relations = payload.relations;
@@ -1351,6 +1476,49 @@ export function decodeCompactSynthesisAnswer(input: CompactSynthesisDecodeInput)
  * A report HASH would answer a different question: two reports can share every reading and differ in
  * when they were produced.
  */
+// ── THE REPORT'S QUANTITATIVE SENTENCES (task
+//    gap-domain-history-structured-quantitative-claims, Plan 3) ──────────────────────────────
+/** The ONE place a count or a membership sentence is WRITTEN, and it reads `counts`/`scope` only.
+ *
+ *  ⛔ NOT a formatting pass over prose. The defect this replaces is exactly a number that reached the
+ *  report by being written in a sentence: `dev:identity-legacy-report-compat` said 「五个文件记为
+ *  shipped」 and then listed six, `dev:contract-capabilities` said 「两次 attempt … step=suite」 for a
+ *  record that holds one, `rel:c79eff9b93b26135` said two tasks sat outside the unit when none did.
+ *  A renderer that copied such a sentence would carry the error into every downstream reading of the
+ *  report, so this one has no prose input at all — pass it anything, and the only fields it reads are
+ *  the two arrays the codec already refused if they disagreed with the frozen material.
+ *
+ *  Order is DERIVED, not inherited: the sentences are sorted, so two runs that recorded the same
+ *  claims in a different order publish the same report bytes.
+ */
+export function renderQuantitativeClaims(answer: {
+  counts?: ReadonlyArray<{ family: string; value: number; refs?: ReadonlyArray<string> | null }> | null;
+  scope?: ReadonlyArray<{ subject: string; inUnit: boolean }> | null;
+} | null | undefined): string[] {
+  if (answer === null || answer === undefined || !isPlainRecord(answer)) return [];
+  const counts = Array.isArray(answer.counts) ? answer.counts : [];
+  const scope = Array.isArray(answer.scope) ? answer.scope : [];
+  const sentences: string[] = [];
+  for (const entry of counts) {
+    if (!isPlainRecord(entry)) continue;
+    const family = typeof entry.family === "string" ? entry.family : null;
+    const value = typeof entry.value === "number" ? entry.value : null;
+    if (family === null || value === null) continue;
+    const refs = Array.isArray(entry.refs) ? entry.refs.length : null;
+    sentences.push(refs === null
+      ? `${family}: ${value} record(s) in the frozen family`
+      : `${family}: ${value} record(s) over the ${refs} ref(s) named`);
+  }
+  for (const entry of scope) {
+    if (!isPlainRecord(entry)) continue;
+    const subject = typeof entry.subject === "string" ? entry.subject : null;
+    const inUnit = typeof entry.inUnit === "boolean" ? entry.inUnit : null;
+    if (subject === null || inUnit === null) continue;
+    sentences.push(`${subject} is ${inUnit ? "INSIDE" : "OUTSIDE"} this unit's frozen task list`);
+  }
+  return sentences.sort();
+}
+
 export function domainSemanticsProjection(report: unknown): unknown {
   const doc = isPlainRecord(report) ? report : {};
   const collection = (value: unknown, key: string): unknown => {
@@ -1371,6 +1539,11 @@ export function domainSemanticsProjection(report: unknown): unknown {
     developments: collection(doc.developments, "items"),
     openItems: collection(doc.openItems, "items"),
     coverage: Array.isArray(doc.coverage) ? doc.coverage.map((entry) => normalizeSemanticItem(entry)) : doc.coverage,
+    // The rendered count/membership sentences are a READING of the report's own quantitative claims,
+    // so two reports that state different numbers are not the same report (task
+    // gap-domain-history-structured-quantitative-claims). Sorted by the renderer, so the projection
+    // compares content, ⛔ not the order the reply happened to use.
+    quantitativeClaims: Array.isArray(doc.quantitativeClaims) ? [...doc.quantitativeClaims] : doc.quantitativeClaims,
     comparison: normalizeSemanticItem(doc.comparison),
   };
 }

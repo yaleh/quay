@@ -3,7 +3,7 @@ id: AC-1111
 title: "A declared replacement must have an executor: a non-superseded AC that
   declares `supersedes` on an achieved AC must be achieved, retired, or carried
   by a live todo/ready/needs-human task"
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -47,4 +47,15 @@ origin: "readings.criteria AC-1110 (goal GOAL-927): status=draft,
   two-way mirror and AC-1099 judges task-side goal_ac naming, but neither
   requires a carrier to EXIST, so an executorless replacement is measured by no
   AC."
+activatedAt: 2027-01-01T11:28:13.615Z
+statusLog:
+  - at: 2027-01-01T11:28:13.615Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2027-01-01T11:28:13.614Z
 ---

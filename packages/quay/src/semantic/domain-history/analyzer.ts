@@ -199,6 +199,27 @@ export type AnalyzerRefusalCode =
   | "answer-fabricated-coverage"
   | "answer-unlabelled-member"
   | "answer-theme-basis-mismatch"
+  // ── A NUMBER IS A CLAIM, AND A CLAIM CAN BE COUNTED (task
+  //    gap-domain-history-structured-quantitative-claims) ────────────────────────────────────────
+  // Four codes, because 「the number is wrong」 and 「there is nothing to count it against」 are two
+  // different readings (硬规则 3b): a family this run never collected has NO count, so a reply that
+  // asserts one is not "mismatched", it is UNVERIFIABLE — a third state that must not share an
+  // output word with either PASS or MISMATCH.
+  //   `answer-count-contradicts-frozen` the frozen family's count (or the reply's own `refs`) says a
+  //                                    different number; the reason names BOTH numbers and the family.
+  //   `answer-count-unverifiable`      the family was not collected, or a named ref is not in the
+  //                                    frozen corpus — ⛔ never treated as a pass.
+  | "answer-count-contradicts-frozen"
+  | "answer-count-unverifiable"
+  // Same split for MEMBERSHIP: 「that task is not the one you think it is」 vs 「is this subject even
+  // in the corpus」. Measured (quay-cohort `rep-20270101T061738Z-852dd9`): of 32 re-reviewed claims, 4
+  // were numbers or unit membership stated ONLY in prose, and the prose carried no field a validator
+  // could read — `rel:c79eff9b93b26135` claimed two tasks sat outside the unit (0 did) and
+  // `open:goal-commit-attempt-facts#2` claimed a task was absent from the unit's frozen material (it
+  // was one of the ten frozen tasks and reads `done`). Neither was a misreading the reply could be
+  // argued out of; both were unwitnessed sentences.
+  | "answer-scope-contradicts-frozen"
+  | "answer-scope-subject-unfrozen"
   // ── A LABEL BASIS IS THREE READINGS, NOT ONE (task gap-domain-history-compact-theme-basis-idiom) ──
   // The third refusal below is the one the paid pilot's second campaign actually hit: a theme whose
   // members are grouped by SEVERAL labels has no single label to name, and the contract printed no

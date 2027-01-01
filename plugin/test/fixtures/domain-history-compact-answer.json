@@ -202,9 +202,9 @@
     "inputHash": "3768faec23f09ac42d195e2cad4806dc656b497ea98c47edd27b4c488bda77ab",
     "rawTextSha256": "e53c3e91c112d8713f291a2a1bc354d174850e73d8a2d328f7d8308825a1e947",
     "rawChars": 5380,
-    "repairedPromptHash": "e8ac0b55a0d7a6b3916c8c1c4c310d163f78f00f74279d9541d3e6922df373c3",
+    "repairedPromptHash": "682648067f460797aa41ef0f2ed1d10cffbf5deeb16781c7b3c254866314c59a",
     "repairedPromptHashV11": "bacf2180dc2a98565df81b9db3abaf23008a766d10d8bc76b7a896360593b1e4",
-    "repairedPromptIdentity": "quay-domain-history-task-prompt/v12 + quay-domain-history-task-codec/compact/v4",
+    "repairedPromptIdentity": "quay-domain-history-task-prompt/v13 + quay-domain-history-task-codec/compact/v4",
     "repairedPromptHashV10": "4fa1697be7f82ab5065db4aecca9e6233b8cda1a96e43f07f84c52f2b11679e0",
     "repairedPromptHashV9": "12989febd42d67af152997956386a03d7b2b39294f8d0d652aebf273eca88184",
     "repairedPromptHashV8": "329b3428bfb909601735785efb4bf0c161d17cb8a636dc6bcceeea2134301c33",
@@ -219,7 +219,8 @@
       "subject": "unit.tasks[0].development.evidence[3]",
       "reason": "reference \"f497486-19\" binds a fact, but an evidence token (`s…`) is required here"
     },
-    "unitShardId": "task:units:u000-7ce1947e031a"
+    "unitShardId": "task:units:u000-7ce1947e031a",
+    "repairedPromptHashV11": "bacf2180dc2a98565df81b9db3abaf23008a766d10d8bc76b7a896360593b1e4"
   },
   "multiLabelWitness": {
     "note": "THE DEFECT'S OWN SHAPE (task gap-domain-history-compact-theme-basis-idiom): a cluster whose members are grouped by SEVERAL labels. The shared corpus above cannot express it — every one of its themes carries one label — which is exactly why the paid pilot's `themes[1]` had no legal spelling and invented the hyphen-join of its own `labels` array. ⛔ No fact carriers here: this witness is about the BASIS reading, not citations, so the workspace is frozen without a fact bundle.",
@@ -229,7 +230,11 @@
         "id": "witness-core",
         "title": "a task carrying the whole three-label set",
         "status": "done",
-        "labels": ["gap", "defect", "layout"],
+        "labels": [
+          "gap",
+          "defect",
+          "layout"
+        ],
         "dependsOn": [],
         "goalAc": "AC-1104",
         "body": "## Proposal\nwitness-core carries all three labels of the paid cluster, so a theme built on it can express the multi-label case the contract could not spell.\n\n## Plan\nThe labels are READ from the frozen row; the codec checks each of them against the member.\n\n## Acceptance Criteria\n- [x] the row carries gap, defect and layout.\n\n## Definition of Done\n- [x] the labels re-derive from the frozen snapshot.\n"
@@ -238,8 +243,14 @@
         "id": "witness-peer",
         "title": "a second task carrying the same three-label set",
         "status": "todo",
-        "labels": ["gap", "defect", "layout"],
-        "dependsOn": ["witness-core"],
+        "labels": [
+          "gap",
+          "defect",
+          "layout"
+        ],
+        "dependsOn": [
+          "witness-core"
+        ],
         "goalAc": "AC-1104",
         "body": "## Proposal\nwitness-peer carries the same three labels as witness-core, so the cluster's label set is genuinely SHARED and not an artefact of one member.\n\n## Plan\nA theme over both members names the same three labels and can still be grouped by nothing as one label.\n\n## Acceptance Criteria\n- [ ] the row carries the same three labels.\n\n## Definition of Done\n- [ ] a theme over core+peer has a multi-label basis with a legal spelling.\n"
       },
@@ -247,8 +258,14 @@
         "id": "witness-partial",
         "title": "a member that carries only part of the cluster's label set",
         "status": "ready",
-        "labels": ["gap", "defect", "witness-only"],
-        "dependsOn": ["witness-core"],
+        "labels": [
+          "gap",
+          "defect",
+          "witness-only"
+        ],
+        "dependsOn": [
+          "witness-core"
+        ],
         "goalAc": "AC-1104",
         "body": "## Proposal\nwitness-partial carries gap and defect but NOT layout, so a theme over core+partial is a PARTIALLY-shared cluster: a label basis naming layout would be a claim only one member supports.\n\n## Plan\n`witness-only` is a real frozen label that NEITHER member of the shared cluster carries, which is the 「no member carries it」 arm.\n\n## Acceptance Criteria\n- [ ] the row carries gap, defect and witness-only, and not layout.\n\n## Definition of Done\n- [ ] the partial and no-member readings are distinguishable from each other and from the format reading.\n"
       }
@@ -256,25 +273,58 @@
     "clusters": {
       "shared": {
         "key": "gap-defect-layout",
-        "labels": ["gap", "defect", "layout"],
-        "members": ["witness-core", "witness-peer"],
+        "labels": [
+          "gap",
+          "defect",
+          "layout"
+        ],
+        "members": [
+          "witness-core",
+          "witness-peer"
+        ],
         "note": "Every member carries all three labels, so the invented compound under-states nothing but names a label NO member carries.",
         "inventedBasis": "gap-defect-layout",
-        "legalBasis": { "kind": "none", "value": null }
+        "legalBasis": {
+          "kind": "none",
+          "value": null
+        }
       },
       "partial": {
         "key": "witness-partial-cluster",
-        "labels": ["gap", "defect", "layout"],
-        "members": ["witness-core", "witness-partial"],
+        "labels": [
+          "gap",
+          "defect",
+          "layout"
+        ],
+        "members": [
+          "witness-core",
+          "witness-partial"
+        ],
         "note": "layout sits on ONE of the two members: the label is real and the cluster is not covered by it.",
         "partialLabel": "layout",
-        "legalBasis": { "kind": "none", "value": null }
+        "legalBasis": {
+          "kind": "none",
+          "value": null
+        }
       },
       "notCarriedLabel": "witness-only",
       "unreadableValues": [
-        { "value": ["gap", "defect", "layout"], "why": "the theme's own label SET spelled as an array — ⛔ not one label token, and not a sanctioned spelling" },
-        { "value": 3, "why": "not a string at all" },
-        { "value": "", "why": "an empty label name" }
+        {
+          "value": [
+            "gap",
+            "defect",
+            "layout"
+          ],
+          "why": "the theme's own label SET spelled as an array — ⛔ not one label token, and not a sanctioned spelling"
+        },
+        {
+          "value": 3,
+          "why": "not a string at all"
+        },
+        {
+          "value": "",
+          "why": "an empty label name"
+        }
       ]
     }
   },
@@ -305,8 +355,28 @@
     "inventedBasis": "gap-defect-layout",
     "contrast": {
       "note": "The CONTROL that lives in the paid reply itself: `themes[0]` is grouped by ONE label and wrote a single-label basis (accepted); `themes[1]` is grouped by THREE and had to invent a compound (refused). The only variable between them is label CARDINALITY.",
-      "singleLabelTheme": { "key": "milestone", "labels": ["milestone"], "basis": { "kind": "label", "value": "milestone" } },
-      "multiLabelTheme": { "key": "gap-defect-layout", "labels": ["gap", "defect", "layout"], "basis": { "kind": "label", "value": "gap-defect-layout" } }
+      "singleLabelTheme": {
+        "key": "milestone",
+        "labels": [
+          "milestone"
+        ],
+        "basis": {
+          "kind": "label",
+          "value": "milestone"
+        }
+      },
+      "multiLabelTheme": {
+        "key": "gap-defect-layout",
+        "labels": [
+          "gap",
+          "defect",
+          "layout"
+        ],
+        "basis": {
+          "kind": "label",
+          "value": "gap-defect-layout"
+        }
+      }
     }
   },
   "duplicateHeadingWitness": {
@@ -319,7 +389,10 @@
         "id": "dup-heading-addressability",
         "title": "a body that repeats one heading three times",
         "status": "ready",
-        "labels": ["gap", "domain-history"],
+        "labels": [
+          "gap",
+          "domain-history"
+        ],
         "dependsOn": [],
         "goalAc": "AC-1104",
         "body": "## Proposal\na body that really repeats one heading three times, so 「which occurrence」 cannot be answered by the heading alone.\n\n## Needs-Human\nthe first stop: the store cannot be read from here.\n\n## Plan\nthe body is frozen once and the spans are the identity.\n\n## Needs-Human\nthe second stop: an owner must choose which authority wins.\n\n## Acceptance Criteria\n- [ ] one frozen witness.\n\n## Needs-Human\nthe third stop: the release token was never minted.\n"
@@ -334,7 +407,7 @@
     "inputHash": "4a99bfca56796983e0ae1805bad5c9e6c24c304c6825a8eb360a591355e1ee19",
     "shardId": "task:units:u001-cc5d78e8cf07",
     "catalogDigest": "4fc963aa211490d62871718b8766c0cbf2845de8d81fc99e786745bd3de2840a",
-    "promptSha256": "1c09ec95565c7474ae2cc26b0b2342c70e02d6f330ff1369d731fdc816b5071f",
+    "promptSha256": "afe1658d5c11495d9b85155061645b1c37b52f10b4ba92ae5123e124419d8a09",
     "promptSha256V11": "299812d429bfe3804881c2c84099b161865dd3d8548826dfd7e4bb3264f83c3e",
     "promptSha256V10": "3c7fd751bdd3e0e004e01f9f31e3ee1b2c9ed827d1e6ccf6553ffd482b3c4be9",
     "promptSha256V9": "69389804c3326157d8708906bce7d17865af9e354431b8bc6186bd7b7e264378",
@@ -344,9 +417,20 @@
     "taskId": "gap-domain-history-real-project-evaluation",
     "heading": "Needs-Human",
     "occurrences": [
-      { "ref": "s688440-27", "start": 34510, "end": 34754, "excerptHash": "1f8ef5e0349c8430aab34d15f768a618f690ca0ce96ade63fbac33acaf4507b4" },
-      { "ref": "s688440-29", "start": 36433, "end": 39023, "excerptHash": "b41d411d0c430d93a9d9516ef873b924e5024d9bb759cced30a3dfe4aece429f" }
-    ]
+      {
+        "ref": "s688440-27",
+        "start": 34510,
+        "end": 34754,
+        "excerptHash": "1f8ef5e0349c8430aab34d15f768a618f690ca0ce96ade63fbac33acaf4507b4"
+      },
+      {
+        "ref": "s688440-29",
+        "start": 36433,
+        "end": 39023,
+        "excerptHash": "b41d411d0c430d93a9d9516ef873b924e5024d9bb759cced30a3dfe4aece429f"
+      }
+    ],
+    "promptSha256V11": "299812d429bfe3804881c2c84099b161865dd3d8548826dfd7e4bb3264f83c3e"
   },
   "round7Refusal": {
     "note": "The RETAINED refusal of Q8 round 7: the reply cites `s688440-29` (the SECOND `## Needs-Human` occurrence) and the shipping resolver refused it as `answer-ref-reassigned`. ⛔ Not regenerated, not edited, not a paid pass: the replay below decodes the ORIGINAL raw bytes with ZERO model calls and is labelled REPLAY wherever it is reported. `required:false` means a machine that does not hold the originals reports NOT-EVALUATED (硬规则 3b).",
@@ -359,19 +443,23 @@
     "rawTextSha256": "23a6ef21b5e55368b7090e4640501f0e00e4de8172b08a5b7f20dfc8ef40943c",
     "rawChars": 12172,
     "catalogDigest": "4fc963aa211490d62871718b8766c0cbf2845de8d81fc99e786745bd3de2840a",
-    "promptSha256": "1c09ec95565c7474ae2cc26b0b2342c70e02d6f330ff1369d731fdc816b5071f",
+    "promptSha256": "afe1658d5c11495d9b85155061645b1c37b52f10b4ba92ae5123e124419d8a09",
     "promptSha256V11": "299812d429bfe3804881c2c84099b161865dd3d8548826dfd7e4bb3264f83c3e",
     "promptSha256V10": "3c7fd751bdd3e0e004e01f9f31e3ee1b2c9ed827d1e6ccf6553ffd482b3c4be9",
     "promptSha256V9": "69389804c3326157d8708906bce7d17865af9e354431b8bc6186bd7b7e264378",
     "promptSha256V8": "36d26fe67804bfcb8007a22824e7b3f5c8a72f3ac7fc15db230efc0f620b79a7",
     "promptSha256V7": "821406aab2d6b45ba25b26a63592606a22a1c6e1984e10bd6f1c93e56e55d12b",
     "citedToken": "s688440-29",
-    "citedSpan": [36433, 39023],
+    "citedSpan": [
+      36433,
+      39023
+    ],
     "citedTaskIndex": 2,
     "originalRefusal": {
       "code": "answer-ref-reassigned",
       "subject": "unit.tasks[2].development.evidence[3]",
       "reason": "catalog token \"s688440-29\" no longer re-derives: the corpus section carries hash 1f8ef5e0349c… and span 34510..34754 — the mapping was changed after the prompt was printed"
-    }
+    },
+    "promptSha256V11": "299812d429bfe3804881c2c84099b161865dd3d8548826dfd7e4bb3264f83c3e"
   }
 }

@@ -129,6 +129,33 @@ export interface DecodedUnitAnswer {
   unitId: string;
   tasks: DecodedUnitTask[];
   relations: RawRelation[];
+  /** Present ⇔ the reply asserted numbers/membership. Absent is NOT zero claims (硬规则 6). */
+  counts?: QuantitativeCount[];
+  scope?: UnitScopeClaim[];
+}
+
+// ── the quantitative claims (task gap-domain-history-structured-quantitative-claims) ──────────
+// TWO families, because they answer two questions the prose used to answer alone:
+//   `counts` — 「这个族有几条」  (a NUMBER, checked against the frozen family or the reply's own refs)
+//   `scope`  — 「这个主题在不在本 unit」 (a MEMBERSHIP, checked against the frozen unit)
+// ⛔ Both are OPTIONAL: a reply that asserts neither reads exactly as it did before, so no existing
+// recording's payload digest moves. Present ⇒ judged; absent ⇒ nothing to judge (⛔ never a pass).
+
+/** One asserted count. `refs` is the reply's OWN enumeration: when given, the count is OF THOSE refs
+ *  and each one must be frozen material — a count of refs nobody can point at is unverifiable, which
+ *  is a different reading from a count that disagrees with a frozen number. */
+export interface QuantitativeCount {
+  family: SourceKind;
+  value: number;
+  refs: string[] | null;
+}
+
+/** One asserted membership. `subject` is a frozen task id; `inUnit` says whether it sits inside the
+ *  unit this answer is about. The adverse claims this field replaces (`rel:c79eff9b93b26135`,
+ *  `open:goal-commit-attempt-facts#2`) were exactly this sentence, written in prose, unwitnessed. */
+export interface UnitScopeClaim {
+  subject: string;
+  inUnit: boolean;
 }
 
 export interface RawTheme {
@@ -145,6 +172,9 @@ export interface DecodedSynthesisAnswer {
   shardId: string;
   themes: RawTheme[];
   relations: RawRelation[];
+  /** Same optionality as the unit answer: absent ⇔ the reply asserted no number/membership. */
+  counts?: QuantitativeCount[];
+  scope?: UnitScopeClaim[];
 }
 
 // ── JSON extraction ──────────────────────────────────────────────────────────────────────
@@ -893,7 +923,25 @@ export function decodeUnitAnswer(input: UnitDecodeInput): AnalyzerOk<DecodedUnit
     judgeDependencyDirection: false,
   });
   if (isAnalyzerRefusal(relations)) return relations;
-  return { ok: true, value: { shardId: input.shardId, unitId: input.unit.unitId, tasks, relations: relations.value } };
+  // ── THE QUANTITATIVE CLAIMS, JUDGED LAST SO EVERY STRUCTURAL READING KEEPS ITS OWN CODE ──────
+  // A reply with a malformed `tasks` entry must still be refused as `answer-shape-invalid` for THAT
+  // entry; judging a number first would let a broken answer report a quantitative code instead of
+  // the defect it actually has.
+  const counts = quantitativeCountProblem(payload, input.corpus);
+  if (counts) return counts;
+  const scope = unitScopeProblem(payload, input.corpus, input.unit.taskIds);
+  if (scope) return scope;
+  return {
+    ok: true,
+    value: {
+      shardId: input.shardId,
+      unitId: input.unit.unitId,
+      tasks,
+      relations: relations.value,
+      ...("counts" in payload && payload.counts !== null && payload.counts !== undefined ? { counts: payload.counts as QuantitativeCount[] } : {}),
+      ...("scope" in payload && payload.scope !== null && payload.scope !== undefined ? { scope: payload.scope as UnitScopeClaim[] } : {}),
+    },
+  };
 }
 
 // ── the synthesis answer ────────────────────────────────────────────────────────────────
@@ -970,6 +1018,156 @@ function coverageClaimProblem(payload: Record<string, unknown>, corpus: TaskCorp
           );
         }
       }
+    }
+  }
+  return null;
+}
+
+// ── THE QUANTITATIVE CLAIMS (task gap-domain-history-structured-quantitative-claims) ─────────────
+// `counts` and `scope` exist because the 2027-01-01 re-review of `rep-20270101T061738Z-852dd9` found
+// that EVERY surviving adverse claim of this class was a number or a membership written in FREE PROSE
+// — material no validator reads. Four of the 32 sampled claims:
+//   `dev:contract-capabilities`      「两次 attempt 在 step=suite 以 HARD RED 结束」 — the record holds
+//                                    ONE; the other stopped at `step=ac-precheck` and never reached
+//                                    the suite at all.
+//   `dev:identity-legacy-report-compat` 「五个文件记为 shipped」 and then listed SIX; `analyzer.ts` is
+//                                    not in the shipped list at all (it appears in `## Touches`).
+//   `rel:c79eff9b93b26135`           「两个任务在本 unit 之外」 — both were inside it; the out-of-unit
+//                                    count was 0.
+//   `open:goal-commit-attempt-facts#2` 「该任务不在本 unit 的冻结材料里、状态不可见」 — it was one of
+//                                    the ten frozen tasks and read `done`.
+// In the SAME run every STRUCTURED claim checked to zero errors (311/311 citations, 9/9 `depends_on`
+// directions, 60/60 mechanical open items, 10/10 statuses, 5/5 themes). The difference was not the
+// model: it was whether a validator read the assertion. So the number moves into a field.
+//
+// ⛔ ZERO TOLERANCE, and THREE states — never two (硬规则 3b). 「不能核对」 is its own code
+// (`answer-count-unverifiable` / `answer-scope-subject-unfrozen`), because a family this run never
+// collected has NO count and a subject this corpus never froze has NO membership; letting either
+// share an output word with PASS would make "I could not check" indistinguishable from "it checked
+// out" — the exact defect (硬规则 3) this family of codes exists to refuse.
+
+function countNumber(value: unknown, at: string): AnalyzerOk<number> | AnalyzerRefusal {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    return refuseAnalyzer("answer-shape-invalid", at, `a count value must be a non-negative INTEGER (got ${JSON.stringify(value)}) — ⛔ a fractional count is not a reading of records`);
+  }
+  return { ok: true, value };
+}
+
+/** Judge `counts[]` against the frozen material. Every entry must be reconcilable with a number this
+ *  run can DERIVE (the frozen family's `recordCount`, or the reply's own enumerated `refs`), and the
+ *  asserted value must be that number. Absent ⇒ nothing claimed ⇒ nothing judged. */
+function quantitativeCountProblem(payload: Record<string, unknown>, corpus: TaskCorpus): AnalyzerRefusal | null {
+  if (!("counts" in payload)) return null;
+  const raw = payload.counts;
+  if (raw === null || raw === undefined) return null;
+  if (!Array.isArray(raw)) return refuseAnalyzer("answer-shape-invalid", "counts", `counts must be an array of {family, value, refs?} (got ${JSON.stringify(raw)})`);
+  for (const [index, entry] of raw.entries()) {
+    const at = `counts[${index}]`;
+    if (!isPlainRecord(entry)) return refuseAnalyzer("answer-shape-invalid", at, "a count must be an object {family, value, refs?}");
+    const family = entry.family;
+    if (typeof family !== "string" || !(SOURCE_KINDS as readonly string[]).includes(family)) {
+      return refuseAnalyzer("answer-shape-invalid", `${at}.family`, `${JSON.stringify(family)} is not a contract source family (${JSON.stringify(SOURCE_KINDS)})`);
+    }
+    const value = countNumber(entry.value, `${at}.value`);
+    if (isAnalyzerRefusal(value)) return value;
+
+    // ── THE REPLY'S OWN ENUMERATION, WHEN IT GIVES ONE ──────────────────────────────────────
+    // `refs` turns 「这个族有几条」 into 「这几条」: the count is then of THOSE records, and each one
+    // must be frozen material of the named family. A ref nobody can point at is not a smaller
+    // count — it is a count with nothing behind it, so it is UNVERIFIABLE, ⛔ never "agrees".
+    let refs: string[] | null = null;
+    if (entry.refs !== undefined && entry.refs !== null) {
+      if (!Array.isArray(entry.refs) || entry.refs.some((ref) => typeof ref !== "string" || ref.trim() === "")) {
+        return refuseAnalyzer("answer-shape-invalid", `${at}.refs`, "refs must be an array of non-empty strings");
+      }
+      refs = entry.refs as string[];
+      for (const ref of refs) {
+        const frozen = family === "task"
+          ? corpus.byId.has(ref)
+          : (corpus.facts?.byId.has(`${family}:${ref}`) ?? false);
+        if (!frozen) {
+          return refuseAnalyzer(
+            "answer-count-unverifiable",
+            `${at}.refs`,
+            `the count names ${JSON.stringify(ref)}, which is no frozen ${family} record in this corpus — a count of refs this run cannot point at has no number to be checked against (⛔ never read as agreeing)`,
+          );
+        }
+      }
+    }
+
+    let expected: number;
+    if (refs !== null) {
+      expected = refs.length;
+    } else if (family === "task") {
+      // The task family has no FACT family entry — its count IS the frozen corpus.
+      expected = corpus.tasks.length;
+    } else {
+      const frozenFamily = corpus.facts?.families.find((candidate) => candidate.source === family) ?? null;
+      if (frozenFamily === null) {
+        return refuseAnalyzer(
+          "answer-count-unverifiable",
+          `${at}.family`,
+          `the reply counts the ${JSON.stringify(family)} family, which this analysis did NOT collect — an uncollected family has NO count at all, so ${JSON.stringify(value.value)} cannot be checked (⛔ and ⛔ it is not zero)`,
+        );
+      }
+      if (frozenFamily.recordCount === null) {
+        return refuseAnalyzer(
+          "answer-count-unverifiable",
+          `${at}.family`,
+          `the frozen ${JSON.stringify(family)} family states no recordCount (state ${JSON.stringify(frozenFamily.state)}) — there is no frozen number for ${JSON.stringify(value.value)} to be compared with`,
+        );
+      }
+      expected = frozenFamily.recordCount;
+    }
+    if (value.value !== expected) {
+      return refuseAnalyzer(
+        "answer-count-contradicts-frozen",
+        at,
+        `the reply counts ${JSON.stringify(value.value)} ${family} record(s)${refs === null ? "" : ` over the ${refs.length} ref(s) it names`}, but the frozen material holds ${JSON.stringify(expected)} — the asserted number and the material it is counted from must be ONE number`,
+      );
+    }
+  }
+  return null;
+}
+
+/** Judge `scope[]` against the frozen unit. `subject` must be a frozen task and `inUnit` must agree
+ *  with the unit's own task list. `unitTaskIds` is the unit this answer is ABOUT: the map pass's own
+ *  unit, or (for the reduce) every task the plan placed in a unit. */
+function unitScopeProblem(
+  payload: Record<string, unknown>,
+  corpus: TaskCorpus,
+  unitTaskIds: ReadonlyArray<string>,
+): AnalyzerRefusal | null {
+  if (!("scope" in payload)) return null;
+  const raw = payload.scope;
+  if (raw === null || raw === undefined) return null;
+  if (!Array.isArray(raw)) return refuseAnalyzer("answer-shape-invalid", "scope", `scope must be an array of {subject, inUnit} (got ${JSON.stringify(raw)})`);
+  const inUnit = new Set(unitTaskIds);
+  for (const [index, entry] of raw.entries()) {
+    const at = `scope[${index}]`;
+    if (!isPlainRecord(entry)) return refuseAnalyzer("answer-shape-invalid", at, "a scope claim must be an object {subject, inUnit}");
+    const subject = requiredString(entry.subject, `${at}.subject`, "subject (a frozen task id)");
+    if (isAnalyzerRefusal(subject)) return subject;
+    // ⛔ BOOLEAN, NOT THREE-VALUED: 「我不知道」 is expressed by OMITTING the claim, so a reply that
+    // writes one has committed to a side. A nulled field would let 「not checked」 wear the shape of
+    // 「checked and false」 (硬规则 3b).
+    if (typeof entry.inUnit !== "boolean") {
+      return refuseAnalyzer("answer-shape-invalid", `${at}.inUnit`, `inUnit must be true or false (got ${JSON.stringify(entry.inUnit)}) — a membership the reply did not read is OMITTED, ⛔ never nulled`);
+    }
+    if (!corpus.byId.has(subject.value)) {
+      return refuseAnalyzer(
+        "answer-scope-subject-unfrozen",
+        `${at}.subject`,
+        `${JSON.stringify(subject.value)} is no frozen task of this corpus — membership can only be stated of material this run froze, and there is nothing here to check it against`,
+      );
+    }
+    const actual = inUnit.has(subject.value);
+    if (entry.inUnit !== actual) {
+      return refuseAnalyzer(
+        "answer-scope-contradicts-frozen",
+        at,
+        `${JSON.stringify(subject.value)} is ${actual ? "INSIDE" : "OUTSIDE"} this unit's frozen task list (${JSON.stringify([...inUnit])}), but the reply states the opposite — membership is READ from the unit, ⛔ never asserted over it`,
+      );
     }
   }
   return null;
@@ -1253,7 +1451,21 @@ export function checkSynthesisPayload(input: SynthesisCheckInput): AnalyzerOk<De
     judgeDependencyDirection: true,
   });
   if (isAnalyzerRefusal(relations)) return relations;
-  const decoded: DecodedSynthesisAnswer = { shardId: input.shardId, themes, relations: relations.value };
+  // ── THE QUANTITATIVE CLAIMS, AGAINST THE WHOLE PLAN'S UNIT SET ────────────────────────────────
+  // The reduce spans every unit, so 「在本 unit 之外」 is read against the UNION of the plan's unit
+  // task lists — a task that sits in ANY unit is inside. (`input.units` empty ⇒ nothing is in a unit,
+  // which is the honest reading of a plan that placed nothing, ⛔ not "everything is inside".)
+  const counts = quantitativeCountProblem(payload, input.corpus);
+  if (counts) return counts;
+  const scope = unitScopeProblem(payload, input.corpus, input.units.flatMap((unit) => [...unit.taskIds]));
+  if (scope) return scope;
+  const decoded: DecodedSynthesisAnswer = {
+    shardId: input.shardId,
+    themes,
+    relations: relations.value,
+    ...("counts" in payload && payload.counts !== null && payload.counts !== undefined ? { counts: payload.counts as QuantitativeCount[] } : {}),
+    ...("scope" in payload && payload.scope !== null && payload.scope !== undefined ? { scope: payload.scope as UnitScopeClaim[] } : {}),
+  };
   const reduceProblem = checkSynthesisReduce(decoded, { shardId: input.shardId, corpus: input.corpus, units: input.units });
   if (reduceProblem !== null) return reduceProblem;
   return { ok: true, value: decoded };

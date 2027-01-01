@@ -2,7 +2,7 @@
 id: gap-progress-path-batch-scoped-claim-reads
 title: 批次作用域只做了一半：run-replay 认 --batch，但 verify-handoff 的账本与 check.mjs 的 claim
   读取仍指向历史批次
-status: ready
+status: done
 labels:
   - gap
 parent: null

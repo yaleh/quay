@@ -1,0 +1,498 @@
+// @test-group engine
+// plugin/test/domain-history-structured-claims.test.mjs — A NUMBER IS A CLAIM, AND A CLAIM CAN BE
+// COUNTED (task gap-domain-history-structured-quantitative-claims; AC-1108).
+//
+// ── WHAT THE 2027-01-01 RE-REVIEW MEASURED (`rep-20270101T061738Z-852dd9`, prompt v11) ───────────
+// 32 independently re-checked claims: 27 supported, 5 adverse. FOUR of the adverse ones were 「a
+// number or a range written in prose」, and NONE of them was a misreading the model could be argued
+// out of — each was an assertion no validator read at all:
+//
+//   1 `dev:contract-capabilities`        「**两次** attempt 在 step=suite 以 HARD RED 结束」
+//                                        the record holds ONE; the other stopped at
+//                                        `step=ac-precheck` and never reached the suite.
+//   2 `dev:identity-legacy-report-compat` 「**五个**文件记为 shipped」 then listed SIX, and
+//                                        `analyzer.ts` appears only in `## Touches`, never in the
+//                                        shipped list.
+//   3 `rel:c79eff9b93b26135`             「两个任务在**本 unit 之外**」 — both were inside it;
+//                                        the out-of-unit count was 0.
+//   4 `open:goal-commit-attempt-facts#2` 「该任务**不在本 unit** 的冻结材料里」 — it was one of the
+//                                        ten frozen tasks and read `done`.
+//
+// In the SAME run the STRUCTURED claims checked to zero errors (311/311 citations, 9/9 `depends_on`
+// directions, 60/60 mechanical open items, 10/10 statuses, 5/5 themes). The difference was not the
+// model's ability — it was whether a judge read the assertion. So the number and the membership move
+// into fields the codec compares against frozen material, and the report's sentence is RENDERED from
+// those fields rather than copied out of the prose.
+//
+// ── THE ARMS, each of which can be FALSE ────────────────────────────────────────────────────────
+//  1 ARM COUNT-MISMATCH-REFUSED  a count that disagrees with the frozen family is REFUSED by name,
+//                                naming the family and BOTH numbers (the 「五个 … 六个」 shape).
+//  2 ARM COUNT-MATCH-ACCEPTED    the SAME count, written as the frozen number, is ACCEPTED — the
+//                                negative control: the judge must not refuse a true number.
+//  3 ARM SCOPE-MISMATCH-REFUSED  an `inUnit` that disagrees with the frozen unit is REFUSED by name,
+//                                naming the subject (the 「两个任务在本 unit 之外」 shape).
+//  4 ARM SCOPE-MATCH-ACCEPTED    the frozen membership — BOTH directions, inside and outside — is
+//                                ACCEPTED. The outside direction is the load-bearing half: a judge
+//                                that simply refused every `inUnit: false` would pass arm 3 and be
+//                                useless, and it is exactly the claim whose real answer was 0.
+//  5 ARM RENDER-FROM-FIELDS      the report's sentence is generated from `counts`/`scope`: moving a
+//                                NUMBER inside `counts` moves the rendered text, and moving the SAME
+//                                number inside the prose (`summary`/`note`) moves NOTHING. This is
+//                                what makes 「不从散文复制」 a measurement rather than a promise.
+//  6 ARM UNVERIFIABLE-IS-NOT-PASS  a family this run never collected, and a subject the corpus never
+//                                froze, are refused as UNVERIFIABLE — ⛔ never as agreement and ⛔
+//                                never as a mismatch (硬规则 3b: three states, not two).
+//  7 ARM COMPACT-CARRIES-THE-CLAIM  the SHIPPED compact path carries the two families to the judge.
+//                                The translator rebuilds the payload from an explicit key list, so an
+//                                unlisted field is SILENTLY DROPPED — a reply could make any claim at
+//                                all and the judge would never see it. Asserted end to end through
+//                                `decodeCompactUnitAnswer`, ⛔ not by reading the translator's object.
+//
+// ⛔ No test spawns a model, invokes a build, or writes into the repository: the workspace is an
+// isolated mkdtemp, and every payload is the bytes the shipping builders produce.
+//
+// Run: bash scripts/test.sh plugin/test/domain-history-structured-claims.test.mjs
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { makeTmpDir } from "./helpers/tmp-workspace.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(HERE, "..", "..");
+const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
+
+const SNAP = await import(mod("packages/quay/src/semantic/domain-history/snapshot.ts"));
+const TP = await import(mod("packages/quay/src/semantic/domain-history/task-prompts.ts"));
+const TC = await import(mod("packages/quay/src/semantic/domain-history/task-codec.ts"));
+const CA = await import(mod("packages/quay/src/semantic/domain-history/compact-answer.ts"));
+const { workspaceScopeFor } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
+
+const CLOCK = () => new Date("2027-01-01T12:00:00.000Z");
+const INPUT_HASH = "structured-claims-witness";
+
+/** THREE rows, so `planTaskUnits(…, 1)` makes THREE units and 「outside this unit」 is a real
+ *  reading rather than an empty set. The middle row is the one that must come back `false`. */
+const ROWS = [
+  {
+    id: "quant-alpha",
+    title: "the row the counted family is about",
+    status: "done",
+    labels: ["gap", "witness"],
+    goalAc: "AC-1108",
+    body: [
+      "## Proposal",
+      "quant-alpha is the row a count and a membership are asserted about.",
+      "",
+      "## Acceptance Criteria",
+      "- [ ] the count is read from the frozen material.",
+      "",
+      "## Definition of Done",
+      "- [ ] a wrong number is refused by name.",
+      "",
+    ].join("\n"),
+  },
+  {
+    id: "quant-beta",
+    title: "the row that sits in ANOTHER unit",
+    status: "ready",
+    labels: ["gap", "witness"],
+    goalAc: "AC-1108",
+    body: [
+      "## Proposal",
+      "quant-beta exists so that 「outside this unit」 has a subject that is really outside it.",
+      "",
+      "## Acceptance Criteria",
+      "- [ ] its membership is read from the plan's own unit list.",
+      "",
+      "## Definition of Done",
+      "- [ ] a wrong membership is refused by name.",
+      "",
+    ].join("\n"),
+  },
+  {
+    id: "quant-gamma",
+    title: "a third row, because a count of one is not a count",
+    status: "todo",
+    labels: ["gap", "witness"],
+    goalAc: "AC-1108",
+    body: [
+      "## Proposal",
+      "quant-gamma makes the frozen task count larger than any unit's member count.",
+      "",
+      "## Acceptance Criteria",
+      "- [ ] the family count and the unit size are different numbers.",
+      "",
+      "## Definition of Done",
+      "- [ ] the two readings cannot be confused for one another.",
+      "",
+    ].join("\n"),
+  },
+];
+
+// ── an isolated workspace ──────────────────────────────────────────────────────────────────
+
+function taskFile(row) {
+  return [
+    "---",
+    `id: ${row.id}`,
+    `title: ${row.title}`,
+    `status: ${row.status}`,
+    "labels:",
+    ...row.labels.map((label) => `  - ${label}`),
+    `goal_ac: ${row.goalAc}`,
+    "---",
+    row.body,
+    "",
+  ].join("\n");
+}
+
+function makeWorkspace() {
+  const root = makeTmpDir("structured-claims");
+  fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, ".quay", "config.yml"),
+    [
+      "providers:",
+      "  native:",
+      "    enabled: true",
+      `    path: "${path.join(REPO_ROOT, "packages", "quay-native")}"`,
+      `    tasks_dir: "${path.join(root, "tasks")}"`,
+      "loop:",
+      "  merge_target: develop",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  for (const row of ROWS) fs.writeFileSync(path.join(root, "tasks", `${row.id}.md`), taskFile(row), "utf8");
+
+  const git = (...args) => {
+    const run = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+    assert.equal(run.status, 0, `git ${args.join(" ")} failed: ${run.stderr}`);
+    return run.stdout.trim();
+  };
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "quant@example.invalid");
+  git("config", "user.name", "quant-witness");
+  git("config", "commit.gpgsign", "false");
+  fs.writeFileSync(path.join(root, "a.txt"), "a\n", "utf8");
+  git("add", "--", "a.txt");
+  const env = { ...process.env, GIT_AUTHOR_DATE: "2027-01-01T07:00:00.000Z", GIT_COMMITTER_DATE: "2027-01-01T07:00:00.000Z" };
+  const committed = spawnSync("git", ["-C", root, "commit", "-q", "-m", "feat: land quant-alpha\n\nTask: quant-alpha"], { encoding: "utf8", env });
+  assert.equal(committed.status, 0, `git commit failed: ${committed.stderr}`);
+  return { root, scope: workspaceScopeFor(root) };
+}
+
+/** ONE run of the shipping builders up to the corpus the decoders judge. Memoized: the freeze and
+ *  the corpus are deterministic and every arm must read the SAME bytes. */
+let WITNESS = null;
+function witness() {
+  if (WITNESS !== null) return WITNESS;
+  const ws = makeWorkspace();
+  const frozen = SNAP.freezeDomainHistorySnapshot({
+    root: ws.root,
+    provider: "native",
+    tasks: ROWS.map((row) => ({
+      id: row.id,
+      title: row.title,
+      status: row.status,
+      labels: [...row.labels],
+      depends_on: [],
+      goal_ac: row.goalAc,
+      body: row.body,
+    })),
+    malformed: [],
+    carrier: null,
+    request: { ...SNAP.DEFAULT_SNAPSHOT_REQUEST },
+    tasksDir: null,
+    now: CLOCK,
+  });
+  assert.equal(frozen.ok, true, `the snapshot freeze refused: ${JSON.stringify(frozen).slice(0, 600)}`);
+  const plan = SNAP.planFromFrozenSnapshot(frozen.snapshot, { root: ws.root, now: CLOCK });
+  const bound = SNAP.bindPlanToSnapshot(frozen.snapshot, plan);
+  assert.equal(bound.ok, true, `the plan did not bind: ${JSON.stringify(bound).slice(0, 600)}`);
+
+  const observedAt = { basis: "observed", precision: "second", at: bound.snapshot.frozenAt, interval: null };
+  const corpus = TP.buildTaskCorpus(bound.snapshot, observedAt);
+  assert.equal(corpus.tasks.length, ROWS.length, `the corpus holds ${corpus.tasks.length} task(s), not ${ROWS.length}`);
+  // ⛔ NO FACTS COLLECTED. That is deliberate and load-bearing: it is what makes 「a family this run
+  // never collected」 reachable, so arm 6 can prove an unverifiable count is not read as agreement.
+  assert.equal(corpus.facts, null, "this witness must collect NO fact family — arm 6 needs an uncollected one");
+
+  const units = TP.planTaskUnits(corpus.tasks.map((task) => task.taskId), 1);
+  assert.equal(units.length, ROWS.length, `batchSize 1 over ${ROWS.length} rows planned ${units.length} unit(s)`);
+  const [unit, otherUnit] = units;
+  assert.equal(unit.taskIds.length, 1, `unit 0 holds ${unit.taskIds.length} task(s), not 1`);
+
+  // The two subjects the arms need: one INSIDE this unit, one that is a frozen task but OUTSIDE it.
+  const inside = unit.taskIds[0];
+  const outside = units.slice(1).flatMap((entry) => [...entry.taskIds]).find((taskId) => !unit.taskIds.includes(taskId));
+  assert.ok(outside, "no frozen task sits outside unit 0 — the outside reading would be vacuous");
+
+  const unitPrompt = TP.taskUnitPrompt({ unit, corpus, inputHash: INPUT_HASH });
+  const compactPrompt = CA.compactUnitPrompt({ unit, corpus, inputHash: INPUT_HASH });
+
+  WITNESS = { ws, snapshot: bound.snapshot, corpus, units, unit, otherUnit, inside, outside, unitPrompt, compactPrompt };
+  return WITNESS;
+}
+
+/** The prompt's own header — the JSON the model is given (⛔ never a re-derivation). */
+function headerOf(prompt) {
+  const cut = prompt.indexOf("\n\nINSTRUCTIONS");
+  assert.notEqual(cut, -1, "the shipped prompt does not carry its INSTRUCTIONS block");
+  return JSON.parse(prompt.slice(0, cut));
+}
+
+/** A well-formed v4 UNIT answer for unit 0, plus whatever the arm under test adds. Everything the
+ *  codec checks besides `counts`/`scope` is satisfied, so a refusal can only be about the arm. */
+function unitAnswer(extra = {}) {
+  const w = witness();
+  const header = headerOf(w.unitPrompt);
+  return JSON.stringify({
+    schema: TP.TASK_UNIT_ANSWER_SCHEMA,
+    shardId: w.unit.shardId,
+    unitId: w.unit.unitId,
+    corpusDigest: header.corpusDigest,
+    tasks: w.unit.taskIds.map((taskId) => ({ taskId, themeKeys: [], claimedStatus: null, development: null, openItems: [] })),
+    relations: [],
+    ...extra,
+  });
+}
+
+function decodeUnit(extra) {
+  const w = witness();
+  return TC.decodeUnitAnswer({ shardId: w.unit.shardId, unit: w.unit, corpus: w.corpus, text: unitAnswer(extra) });
+}
+
+// ══ 0. THE ASK ═══════════════════════════════════════════════════════════════════════════════
+
+test("0 ARM THE-ASK-STATES-THE-FIELDS: both shipped prompts print `counts` and `scope`, and say a number belongs there and not in a sentence", () => {
+  const w = witness();
+  for (const [name, prompt] of [["v4", w.unitPrompt], ["compact", w.compactPrompt]]) {
+    // A model cannot answer a field it was never shown — the shape block must carry both families.
+    assert.match(prompt, /"counts"/, `the ${name} prompt's answer shape does not print \`counts\``);
+    assert.match(prompt, /"scope"/, `the ${name} prompt's answer shape does not print \`scope\``);
+    assert.match(prompt, /"inUnit"/, `the ${name} prompt does not state the membership field`);
+  }
+  // The RULE, not only the shape: the shape alone teaches a field exists; the rule is what moves the
+  // assertion OUT of prose, which is the entire claim this task makes.
+  assert.match(w.compactPrompt, /NUMBERS AND UNIT MEMBERSHIP GO IN `counts` AND `scope`/, "the compact prompt states no rule moving numbers out of prose");
+  assert.match(w.compactPrompt, /Omit both arrays entirely if you assert neither/, "the compact prompt does not say how to assert nothing");
+});
+
+// ══ 1–2. THE COUNT ═══════════════════════════════════════════════════════════════════════════
+
+test("1 ARM COUNT-MISMATCH-REFUSED: a count that disagrees with the frozen family is refused by name, naming the family and both numbers", () => {
+  const w = witness();
+  const frozenCount = w.corpus.tasks.length;
+  // THE 「五个 … 六个」 SHAPE: the reply asserts a number the material does not hold.
+  const wrong = frozenCount + 3;
+  const refused = decodeUnit({ counts: [{ family: "task", value: wrong }] });
+  assert.equal(refused.ok, false, `a count of ${wrong} over a frozen family of ${frozenCount} decoded as a reading: ${JSON.stringify(refused).slice(0, 400)}`);
+  assert.equal(refused.code, "answer-count-contradicts-frozen", `the wrong count was refused as ${refused.code}`);
+  assert.equal(refused.subject, "counts[0]", `the refusal points at ${refused.subject}`);
+  // A reader must be able to repair it without re-deriving the corpus: BOTH numbers and the family.
+  assert.equal(refused.reason.includes(String(wrong)), true, `the refusal does not name the asserted number: ${refused.reason}`);
+  assert.equal(refused.reason.includes(String(frozenCount)), true, `the refusal does not name the frozen number: ${refused.reason}`);
+  assert.match(refused.reason, /task/, "the refusal does not name the family it judged");
+});
+
+test("2 ARM COUNT-MATCH-ACCEPTED: the same claim written as the frozen number is accepted (negative control)", () => {
+  const w = witness();
+  const frozenCount = w.corpus.tasks.length;
+  const accepted = decodeUnit({ counts: [{ family: "task", value: frozenCount }] });
+  assert.equal(accepted.ok, true, `the frozen count ${frozenCount} was refused: ${JSON.stringify(accepted).slice(0, 400)}`);
+  // The claim is RETAINED, ⛔ not merely tolerated: a judge that accepted and dropped it would leave
+  // the report with nothing to render (arm 5).
+  assert.equal(Array.isArray(accepted.value.counts), true, "the accepted count was dropped instead of retained");
+  assert.deepEqual(accepted.value.counts[0], { family: "task", value: frozenCount });
+
+  // ── AND THE REPLY'S OWN ENUMERATION IS A DIFFERENT READING ────────────────────────────────
+  // `refs` says 「这几条」 rather than 「这个族」, so a subset is a LEGAL, TRUE claim. ⛔ A judge that
+  // only compared against the family's recordCount would refuse every correct subset.
+  const subset = w.corpus.tasks.slice(0, 2).map((task) => task.taskId);
+  const subsetAccepted = decodeUnit({ counts: [{ family: "task", value: subset.length, refs: subset }] });
+  assert.equal(subsetAccepted.ok, true, `a true count over ${subset.length} named refs was refused: ${JSON.stringify(subsetAccepted).slice(0, 400)}`);
+  assert.deepEqual(subsetAccepted.value.counts[0].refs, subset);
+
+  // The same subset counted WRONG is still refused — the refs path must judge, not rubber-stamp.
+  const subsetWrong = decodeUnit({ counts: [{ family: "task", value: subset.length + 1, refs: subset }] });
+  assert.equal(subsetWrong.ok, false, "a wrong count over named refs decoded as a reading");
+  assert.equal(subsetWrong.code, "answer-count-contradicts-frozen", `the wrong subset count was refused as ${subsetWrong.code}`);
+});
+
+// ══ 3–4. THE MEMBERSHIP ══════════════════════════════════════════════════════════════════════
+
+test("3 ARM SCOPE-MISMATCH-REFUSED: an inUnit that disagrees with the frozen unit is refused by name, naming the subject", () => {
+  const w = witness();
+  assert.equal(w.unit.taskIds.includes(w.outside), false, "the witness picked an `outside` subject that is inside the unit");
+
+  // THE `rel:c79eff9b93b26135` SHAPE, direction 1: a task that IS in the unit, claimed to be outside.
+  const claimedOutside = decodeUnit({ scope: [{ subject: w.inside, inUnit: false }] });
+  assert.equal(claimedOutside.ok, false, `「${w.inside} is outside this unit」 decoded as a reading`);
+  assert.equal(claimedOutside.code, "answer-scope-contradicts-frozen", `the wrong membership was refused as ${claimedOutside.code}`);
+  assert.equal(claimedOutside.subject, "scope[0]", `the refusal points at ${claimedOutside.subject}`);
+  assert.equal(claimedOutside.reason.includes(w.inside), true, `the refusal does not name the subject: ${claimedOutside.reason}`);
+
+  // Direction 2 — the SAME defect mirrored. The rule must be symmetric or it only catches half the
+  // adverse class (the published report's claim was of this second form: a real outside task was
+  // reported as being inside, and the true out-of-unit count was 0).
+  const claimedInside = decodeUnit({ scope: [{ subject: w.outside, inUnit: true }] });
+  assert.equal(claimedInside.ok, false, `「${w.outside} is inside this unit」 decoded as a reading`);
+  assert.equal(claimedInside.code, "answer-scope-contradicts-frozen", `the mirrored wrong membership was refused as ${claimedInside.code}`);
+  assert.equal(claimedInside.reason.includes(w.outside), true, `the refusal does not name the subject: ${claimedInside.reason}`);
+});
+
+test("4 ARM SCOPE-MATCH-ACCEPTED: the frozen membership is accepted in BOTH directions (negative control)", () => {
+  const w = witness();
+  // ⛔ BOTH directions, because the interesting half is the NEGATIVE one: a judge that refused every
+  // `inUnit: false` would pass arm 3 and yet be exactly wrong about the claim whose true answer was 0.
+  const accepted = decodeUnit({
+    scope: [
+      { subject: w.inside, inUnit: true },
+      { subject: w.outside, inUnit: false },
+    ],
+  });
+  assert.equal(accepted.ok, true, `the frozen memberships were refused: ${JSON.stringify(accepted).slice(0, 400)}`);
+  assert.equal(Array.isArray(accepted.value.scope), true, "the accepted memberships were dropped instead of retained");
+  assert.deepEqual(accepted.value.scope, [
+    { subject: w.inside, inUnit: true },
+    { subject: w.outside, inUnit: false },
+  ]);
+});
+
+// ══ 5. THE RENDERER ══════════════════════════════════════════════════════════════════════════
+
+test("5 ARM RENDER-FROM-FIELDS: the count sentence follows `counts[].value` and is UNMOVED by the same number written in prose", () => {
+  const rendered = (counts, prose) => CA.renderQuantitativeClaims({ counts, scope: [], ...prose });
+  const base = [{ family: "task", value: 3 }];
+
+  const before = rendered(base, {});
+  assert.equal(before.length, 1, `a single count rendered ${before.length} sentence(s): ${JSON.stringify(before)}`);
+  assert.equal(before[0].includes("3"), true, `the rendered sentence does not state the count: ${before[0]}`);
+  assert.match(before[0], /task/, "the rendered sentence does not name the family");
+
+  // (a) MOVING THE FIELD MOVES THE SENTENCE — this is the reading that makes it a generation.
+  const moved = rendered([{ family: "task", value: 5 }], {});
+  assert.notDeepEqual(moved, before, `moving counts[].value from 3 to 5 left the output unchanged: ${JSON.stringify(moved)}`);
+  assert.equal(moved[0].includes("5"), true, `the rendered sentence does not follow the field: ${moved[0]}`);
+
+  // (b) THE SAME NUMBER IN PROSE MOVES NOTHING. The prose here is the exact material the published
+  // report got wrong (`summary` said five and listed six) — if the renderer read any of it, this
+  // assertion fails, which is the whole distinction between 「生成」 and 「复制」.
+  const withProse = rendered(base, {
+    summary: "the frozen material holds 5 task(s) and 3 of them are shipped",
+    note: "五个文件记为 shipped, 3 attempts ended at step=suite",
+    title: "3 tasks outside this unit",
+  });
+  assert.deepEqual(withProse, before, `prose numbers changed the rendered output — it is copied from prose, not generated from the field: ${JSON.stringify(withProse)}`);
+
+  // (c) MEMBERSHIP IS RENDERED FROM `scope`, and its two sides are DISTINGUISHABLE. A renderer that
+  // wrote the same sentence for both would make the report unable to show the one reading that
+  // matters when the true answer is 「none are outside」.
+  const scopeText = CA.renderQuantitativeClaims({ counts: [], scope: [
+    { subject: "quant-alpha", inUnit: true },
+    { subject: "quant-beta", inUnit: false },
+  ] });
+  assert.equal(scopeText.length, 2, `two memberships rendered ${scopeText.length} sentence(s)`);
+  const insideSentence = scopeText.find((sentence) => sentence.includes("quant-alpha"));
+  const outsideSentence = scopeText.find((sentence) => sentence.includes("quant-beta"));
+  assert.ok(insideSentence && outsideSentence, `the subjects are not both named: ${JSON.stringify(scopeText)}`);
+  assert.notEqual(insideSentence, outsideSentence, "the two membership readings render identically");
+
+  // (d) NOTHING CLAIMED RENDERS NOTHING — ⛔ never a zero (硬规则 6). `renderQuantitativeClaims`
+  // must not manufacture 「0 record(s)」 out of an absent array.
+  assert.deepEqual(CA.renderQuantitativeClaims({}), [], "an answer asserting nothing rendered a sentence");
+  assert.deepEqual(CA.renderQuantitativeClaims(null), [], "a missing answer rendered a sentence");
+});
+
+// ══ 6. UNVERIFIABLE IS NOT PASS ══════════════════════════════════════════════════════════════
+
+test("6 ARM UNVERIFIABLE-IS-NOT-PASS: an uncollected family and an unfrozen subject are refused as UNVERIFIABLE, never as agreement", () => {
+  const w = witness();
+
+  // (a) A FAMILY THIS RUN NEVER COLLECTED has no count at all. ⛔ `answer-count-unverifiable`, NOT a
+  // pass and NOT `answer-count-contradicts-frozen`: 「I could not check」 and 「I checked and it is
+  // wrong」 are two different readings, and collapsing them would make an uncollected family read as
+  // a verified zero (硬规则 3b) — exactly the 「未采集 / 采集了零条」 confusion this contract refuses.
+  const uncollected = decodeUnit({ counts: [{ family: "attempt", value: 0 }] });
+  assert.equal(w.corpus.facts, null, "the witness collected facts — the uncollected-family arm is vacuous");
+  assert.equal(uncollected.ok, false, `a count of the uncollected ` + `attempt` + ` family decoded as a reading`);
+  assert.equal(uncollected.code, "answer-count-unverifiable", `an uncollected family was refused as ${uncollected.code}, not as unverifiable`);
+  assert.equal(uncollected.reason.includes("attempt"), true, `the refusal does not name the family: ${uncollected.reason}`);
+
+  // (b) A REF THE CORPUS DOES NOT HOLD is likewise not a smaller count — there is nothing to count.
+  const unknownRef = decodeUnit({ counts: [{ family: "task", value: 1, refs: ["no-such-task"] }] });
+  assert.equal(unknownRef.ok, false, "a count over an unfrozen ref decoded as a reading");
+  assert.equal(unknownRef.code, "answer-count-unverifiable", `an unfrozen ref was refused as ${unknownRef.code}`);
+
+  // (c) A SUBJECT THE CORPUS NEVER FROZE has no membership to agree with.
+  const unknownSubject = decodeUnit({ scope: [{ subject: "no-such-task", inUnit: true }] });
+  assert.equal(unknownSubject.ok, false, "a membership claim about an unfrozen subject decoded as a reading");
+  assert.equal(unknownSubject.code, "answer-scope-subject-unfrozen", `an unfrozen subject was refused as ${unknownSubject.code}`);
+
+  // (d) AND THE THIRD STATE IS NOT A LOOPHOLE FOR SILENCE: omitting both arrays is legal and means
+  // 「nothing asserted」, with NEITHER field appearing on the decoded answer (⛔ not `counts: []`).
+  const silent = decodeUnit({});
+  assert.equal(silent.ok, true, `an answer asserting no number was refused: ${JSON.stringify(silent).slice(0, 300)}`);
+  assert.equal("counts" in silent.value, false, "an answer that asserted no count decoded WITH a counts field");
+  assert.equal("scope" in silent.value, false, "an answer that asserted no membership decoded WITH a scope field");
+});
+
+// ══ 7. THE SHIPPED COMPACT PATH ══════════════════════════════════════════════════════════════
+
+test("7 ARM COMPACT-CARRIES-THE-CLAIM: the compact (v11/v12) path hands both families to the judge instead of dropping them", () => {
+  const w = witness();
+  const header = headerOf(w.compactPrompt);
+  const catalog = CA.unitCatalogOf(w.corpus, w.unit, INPUT_HASH);
+  const taskRefOf = (taskId) => {
+    const entry = (header.catalog?.refs ?? []).find((ref) => ref.kind === "task" && ref.taskId === taskId);
+    assert.ok(entry, `the compact catalog prints no task ref for ${taskId}`);
+    return entry.ref;
+  };
+
+  const compactAnswer = (extra) => JSON.stringify({
+    schema: CA.COMPACT_UNIT_ANSWER_SCHEMA,
+    shardId: w.unit.shardId,
+    unitId: w.unit.unitId,
+    corpusDigest: header.corpusDigest,
+    catalogDigest: header.catalogDigest,
+    tasks: w.unit.taskIds.map((taskId) => ({
+      taskRef: taskRefOf(taskId),
+      themeKeys: [],
+      claimedStatus: null,
+      development: null,
+      openItems: [],
+    })),
+    relations: [],
+    ...extra,
+  });
+  const decodeCompact = (extra) => CA.decodeCompactUnitAnswer({
+    shardId: w.unit.shardId,
+    unit: w.unit,
+    corpus: w.corpus,
+    catalog,
+    text: compactAnswer(extra),
+  });
+
+  // A TRUE claim written in the COMPACT contract is accepted AND retained. If the translator dropped
+  // `counts` (it rebuilds the payload from an explicit key list, so an unlisted key vanishes), this
+  // would decode ok:true with the field silently GONE — the reply's claim would never be judged and
+  // the report would have nothing to render. Retention is the assertion that catches that.
+  const frozenCount = w.corpus.tasks.length;
+  const accepted = decodeCompact({ counts: [{ family: "task", value: frozenCount }], scope: [{ subject: taskRefOf(w.inside), inUnit: true }] });
+  assert.equal(accepted.ok, true, `the compact path refused a true claim: ${JSON.stringify(accepted).slice(0, 400)}`);
+  assert.deepEqual(accepted.value.counts, [{ family: "task", value: frozenCount }], "the compact path DROPPED the count — the judge never saw the claim");
+  assert.equal(Array.isArray(accepted.value.scope), true, "the compact path DROPPED the membership claim");
+
+  // And a FALSE one is refused BY THE SHARED JUDGE, through the compact contract too — the fields are
+  // not a place a compact reply may say anything it likes.
+  const refused = decodeCompact({ counts: [{ family: "task", value: frozenCount + 1 }] });
+  assert.equal(refused.ok, false, "a wrong count on the compact path decoded as a reading");
+  assert.equal(refused.code, "answer-count-contradicts-frozen", `the compact path refused a wrong count as ${refused.code}`);
+});

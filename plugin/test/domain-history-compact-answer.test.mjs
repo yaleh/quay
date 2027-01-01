@@ -1701,7 +1701,7 @@ test("16 MULTI-LABEL-BASIS: a cluster no single label expresses decodes under th
 // this contract's answer — and the pilot's run/preflight identity comparison keeps rejecting an
 // older preflight. ⛔ Zero model calls: the identity is read from the shipping constants and the
 // shard cache is exercised through its own writer/reader.
-test("17 IDENTITY-MOVE: the ask moved to v11 and the reading to compact/v3, so a v6/v7/v8/v9/v10 reply is not servable", () => {
+test("17 IDENTITY-MOVE: the ask moved to v12 and the reading to compact/v3, so a v6/v7/v8/v9/v10/v11 reply is not servable", () => {
   const paid = FIXTURE.paidReplay;
   const replay = FIXTURE.paidBasisReplay;
 
@@ -1727,13 +1727,13 @@ test("17 IDENTITY-MOVE: the ask moved to v11 and the reading to compact/v3, so a
   // judgement moved: every validator and every refusal is the one v10 had, and `corpusDigest` is
   // unchanged (it folds `(factId, rawHash)`, ⛔ not the summary). The label moves because the FACTS
   // BLOCK — printed by BOTH passes — changed, so a v10-cached shard is stale beyond the label.
-  // v12 (task gap-domain-history-truncated-citation-must-declare-prefix): the SHARED rule set gained
-  // the declaration rule (`readPrefix` on a citation of a truncated section) — the prompt axis moves
-  // for BOTH passes again — AND the reading moved (a bare token for an over-window section was accepted
-  // under compact/v3 and is refused now; the `{ref, readPrefix}` entry was a shape error and is
-  // accepted), so the CODEC axis moves here too. ⛔ The window (`TASK_SECTION_EXCERPT_CHARS`) and the
-  // catalog did NOT move.
-  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v12");
+  // v12 (task gap-domain-history-structured-quantitative-claims): the ANSWER SHAPE now prints the
+  // two structured quantitative families (`counts`/`scope`) and `QUANTITATIVE_CLAIMS_RULE` moves a
+  // number and a unit membership out of prose, for BOTH passes. ⛔ Still no re-reading: the fields
+  // are OPTIONAL, so `COMPACT_CODEC_VERSION` stays `compact/v3` and every payload accepted under v3
+  // decodes to the same reading — the codec only REFUSES more (a count or membership that disagrees
+  // with frozen material). The `catalogDigest` is unchanged for the same reason: no MATERIAL moved.
+  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v13");
   assert.equal(CA.COMPACT_CODEC_VERSION, "quay-domain-history-task-codec/compact/v4");
   assert.equal(TA.TASK_DOMAIN_PROMPT_VERSION_COMPACT, CA.COMPACT_PROMPT_VERSION, "the adapter reports another prompt version than the contract");
   assert.equal(TA.TASK_DOMAIN_CODEC_VERSION_COMPACT, CA.COMPACT_CODEC_VERSION, "the adapter reports another codec version than the contract");
@@ -1767,10 +1767,8 @@ test("17 IDENTITY-MOVE: the ask moved to v11 and the reading to compact/v3, so a
     assert.notEqual(promptHash, paid.repairedPromptHashV8, "the ask did NOT move — a v8 reply would still be served as this contract's answer");
     assert.notEqual(promptHash, paid.repairedPromptHashV9, "the ask did NOT move — a v9 reply would still be served as this contract's answer");
     assert.notEqual(promptHash, paid.repairedPromptHashV10, "the ask did NOT move — a v10 reply would still be served as this contract's answer");
-  // v12 (task gap-domain-history-truncated-citation-must-declare-prefix): the shared rule set gained the
-  // prefix-declaration rule, so the v11 bytes are ALSO not these bytes — re-recorded, ⛔ never edited reply.
-  assert.notEqual(promptHash, paid.repairedPromptHashV11, "the ask did NOT move — a v11 reply would still be served as this contract's answer");
-    console.log(`# IDENTITY-MOVE ${paid.unitShardId}: v6=${paid.repairedPromptHashV6}\n#   v7=${paid.repairedPromptHashV7}\n#   v8=${paid.repairedPromptHashV8}\n#   v9=${paid.repairedPromptHashV9}\n#   v10=${paid.repairedPromptHashV10}\n#   v11=${paid.repairedPromptHash}`);
+    assert.notEqual(promptHash, paid.repairedPromptHashV11, "the ask did NOT move — a v11 reply would still be served as this contract's answer");
+    console.log(`# IDENTITY-MOVE ${paid.unitShardId}: v6=${paid.repairedPromptHashV6}\n#   v7=${paid.repairedPromptHashV7}\n#   v8=${paid.repairedPromptHashV8}\n#   v9=${paid.repairedPromptHashV9}\n#   v10=${paid.repairedPromptHashV10}\n#   v11=${paid.repairedPromptHashV11}\n#   v12=${paid.repairedPromptHash}`);
   }
 
   // ── (b) A v6 REPLY IS NOT SERVABLE, and the miss is the IDENTITY — not an empty cache. The
@@ -1987,10 +1985,14 @@ test("19 ROUND7-REPLAY: the frozen corpus's repeated heading is addressable and 
   assert.equal(catalog.digest, real.catalogDigest, "the catalog digest moved — already-accepted shards would stop being cache hits");
   const prompt = CA.compactUnitPrompt({ corpus, unit, inputHash: real.inputHash });
   assert.equal(sha256Of(prompt), real.promptSha256, "the prompt bytes moved — already-accepted shards would stop being cache hits");
-  // …and they moved for a REAL reason, not a re-recording: neither the v9 nor the v10 value is these
-  // bytes, so a round-7 shard cached under EITHER label cannot be served as a v11 reading (硬规则 3b).
+  // …and they moved for a REAL reason, not a re-recording: none of the earlier values is these bytes,
+  // so a round-7 shard cached under ANY of those labels cannot be served as a v12 reading (硬规则 3b).
   assert.notEqual(sha256Of(prompt), real.promptSha256V9, "the ask did NOT move — a v9-cached round-7 shard would still be served");
   assert.notEqual(sha256Of(prompt), real.promptSha256V10, "the ask did NOT move — a v10-cached round-7 shard would still be served");
+  // v11 (task gap-domain-history-mechanical-claim-checks) → v12 (task
+  // gap-domain-history-structured-quantitative-claims): the answer shape now prints `counts`/`scope`
+  // and states where a number belongs. The label moves with the bytes, so a v11-cached round-7 shard
+  // is not servable as this contract's answer.
   assert.notEqual(sha256Of(prompt), real.promptSha256V11, "the ask did NOT move — a v11-cached round-7 shard would still be served");
   assert.ok(prompt.includes(replay.citedToken), `the repaired prompt no longer prints ${replay.citedToken}`);
 
