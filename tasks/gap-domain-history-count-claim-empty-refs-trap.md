@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-count-claim-empty-refs-trap
 title: 'domain-history: counts 里空的 refs 数组是个陷阱——族总数与"这几条"必须一眼可分'
-status: needs-human
+status: done
 labels:
   - gap
   - defect
