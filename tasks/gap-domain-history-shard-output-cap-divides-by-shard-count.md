@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-shard-output-cap-divides-by-shard-count
 title: "domain-history: 每个 shard 的输出上限被「总 reserve ÷ shard 数」压到 2k，答案被截断两次且重问同样字节"
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
@@ -59,3 +59,8 @@ const reservation = taskShardOutputReservation(budget.outputReserveTokens, shard
 - plugin/test/domain-history-execution-binding.test.mjs
 - scripts/analysis/domain-history-execution-binding.mjs
 - tasks/gap-domain-history-shard-output-cap-divides-by-shard-count.md
+## Needs-Human
+
+**执行 2027-01-01T17:09:11.218Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[上面每条 AC 的读数都从 develop 取（落地后重取，⛔ 不引用分支读数）]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
