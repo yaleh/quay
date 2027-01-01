@@ -82,3 +82,33 @@ goal_ac: AC-1121
 
 - **无需授权**：本任务只读取 R5/R6/R7 已绑定载体并重算，不发起模型调用。
 - 结论中任何成本数字必须来自已测量的运行载体（DoD 既有要求），⛔ 不得由本任务估算生成。
+
+## Blocker
+
+**2027-01-01T14:02:06.716Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=scoped-gate: scoped check: run_checker "checked-in-write-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-progress-path-research-conclusion/plugin/scripts/checked-in-write-check.ts" --changed --root "/data/home/yale/work/quay-worktrees/gap-progress-path-research-conclusion"
+test-impl-census: checked 1336 test files · clean 1336 · impl-deleted 0
+TOUCHES-DIR-GLOB-HINT: 1 directory-level tasks/*.md glob(s) — enumerate concrete files or add（已知全局锁）(hint only, not a violation)
+  [排除-temporal] tasks/gap-unchecked-item-multiline-annotation.md:60 target=develop forward=develop - 多行 item，首行有 after-landing 短语（“落地后/合入 develop 后”），**全条无注解** ⇒ 仍 `hit`（fail-closed 不放松）。
+PASS: no checked-in-tree writes: 38 write-verb call(s) across 1 executed input(s), 0 inside the tree — delta against develop (1 of 3 delta path(s) judged; unchanged test files are NOT judged by --changed)
+test-isolation-check — 1336 glob file(s), 16 current violation(s) [fixed-path-write=7 shared-build-artifact-write=0 spawns-test-sh=4 process-exit-1=5 mkdtemp-no-cleanup=0 live-data-dir-write=0 shared-root-mkdtemp=0]
+PASS: all 16 violation(s) are baselined in plugin/test-isolation-violations.txt; the list can only get SHORTER (no additions, no growth, no stale entries).
+✖ AC1: 研究批次域上，冻结 checker 重算结论载体并逐条解析引用 (72.583359ms)
+✖ AC4: 运行时零网络（fetch/WebSocket 陷阱对 conclude 保持冷） (381.325175ms)
+✖ 报告可逐字节重算：--write 幂等，--verify 一致，篡改一个数字即 diverged (101.5673ms)
+ℹ fail 3
+✖ failing tests:
+✖ AC1: 研究批次域上，冻结 checker 重算结论载体并逐条解析引用 (72.583359ms)
+  AssertionError [ERR_ASSERTION]: {
+    actual: 1,
+    expected: 0,
+✖ AC4: 运行时零网络（fetch/WebSocket 陷阱对 conclude 保持冷） (381.325175ms)
+  AssertionError [ERR_ASSERTION]: --verify: report-consistency: divergent
+    actual: 1,
+    expected: 0,
+✖ 报告可逐字节重算：--write 幂等，--verify 一致，篡改一个数字即 diverged (101.5673ms)
+  AssertionError [ERR_ASSERTION]: 同一份载体 ⇒ 同一份报告（⛔ 无时间戳/随机量）
+    actual: '# R8 研究结论 — 推进路径修复机制（GOAL-933 / AC-1121）\n\n> 本文件由 `node experiments/progress-path-repair/conclude.mjs --write` 从冻结载体重算生成。\n> 内容完全由所引载体决定（无时间戳、无随机量），故 `--verify` 可逐字节重算比对。\n> ⛔ 本文件存在 ≠ 研究结论成立：验收态只由 `check.mjs --claim conclusion`（冻结 checker）判定。\n> 报告中每个读数都可回溯到 §9 的来源绑定（path + sha256）。\n\n## 0. 状态（先读这一节）\n\n- 报告状态：**conclusive**\n- verdict：**refute**（verdict_state=measured）\n- 建议：**do-not-build**\n- 判定域：--batch batch-r5b-20270101\n- 判定命令：`node experiments/progress-path-repair/check.mjs --claim conclusion --batch batch-r5b-20270101`\n\n⚠️ 域不匹配的读法：在**共享根**域下判本文件（`check.mjs --claim conclusion`，不带 `--batch`）会得到 `DEPENDENCY-RED` + `CONCLUSION-WITHOUT-PREREQUISITES` + `CITATION-UNRESOLVED`。那不是引用错误，而是**域不匹配**——共享根只承载 R5 历史诊断批次（22 = 16 + 6 > 16），本报告的引用一律落在研究批次上。\n\n合法的三个 verdict（support / refute / indistinguishable）里，本报告取的是 **refute**。\n\n## 1. 证据（逐载体重算，不采信自报）\n\n| claim | 归属任务 | 载体 | 状态 | 读数摘要 |\n|---|---|---|---|---|\n| corpus | gap-progress-path-temporal-corpus | `experiments/progress-path-repair/corpus.jsonl` | PASS | events=7, dev=4, sealed=3, lineages=6, outcome_classes={"scientific_no_go":1,"insufficient_evidence":1,"normal_wait":1,"not_evaluated":1,"progress":2,"user_parked":1}, discussed_dev_cases=4 |\n| replay | gap-progress-path-replay-experiment | `experiments/progress-path-repair/batches/batch-r5b-20270101/replay-records.jsonl` | PASS | research_model_calls=16, burned_model_calls=0, total_model_calls=16, batch_call_limit=32, within_call_limit=true, batch_id="batch-r5b-20270101" |\n| counterfactual | gap-progress-path-counterfactual-experiment | `experiments/progress-path-repair/counterfactual-records.jsonl` | PASS | pairs=4, executed_pairs=1, not_evaluable_pairs=3, verified_cleanup_receipts=2, verified_source_bindings=8, unverified_private_bindings=0 |\n| evaluation | gap-progress-path-independent-evaluation | `experiments/progress-path-repair/batches/batch-r5b-20270101/evaluations.jsonl` | PASS | evaluations=16, events=4, fully_evaluated_events=4, blind_evaluations=16, recomputed_cost_readings=16, verified_source_bindings=160 |\n\n\n## 2. 解释（逐维比较：修复族 vs 
+- run_id：wk-prod-anchor
+- session_id：a5558707-32f6-45d3-b680-27f321c704d6
