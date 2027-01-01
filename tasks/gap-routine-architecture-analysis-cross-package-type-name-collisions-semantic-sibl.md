@@ -56,4 +56,14 @@ rename the graph-side ones (GraphEvidenceRef / GraphLineageReplay / GraphHistory
 - `packages/quay/src/semantic/graph/theme-identity.ts`
 - `packages/quay/src/semantic/domain-history/query.ts`
 - `packages/quay/src/semantic/graph/history-query.ts`
+- `packages/quay/src/semantic/graph/claim-residual.ts`
+- `packages/quay/src/semantic/graph/agent-context.ts`
+- `packages/quay/src/semantic/graph/decision-proposal.ts`
+- `packages/quay/src/semantic/graph/graph-store.ts`
+- `packages/quay/src/semantic/graph/status-assessment.ts`
+- `plugin/scripts/semantic-cross-package-name-collision-check.ts`
+- `plugin/scripts/capability-catalog-declarations.json`
+- `plugin/test/semantic-cross-package-name-collision-check.test.mjs`
+- `docs/references/pec-graph-contract.md`
+- `docs/references/pec-claim-residual.md`
 - `tasks/gap-routine-architecture-analysis-cross-package-type-name-collisions-semantic-sibl.md`
