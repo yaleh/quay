@@ -80,3 +80,16 @@ Fix `goal/GOAL-927` so the merge succeeds (resolve the conflict or make the veri
 - tasks/gap-goal-branch-unmerged-goal-927.md
 - plugin/scripts/worker-fan-in.ts
 - plugin/test/worker-driver.test.mjs
+
+## Blocker
+
+**2027-01-01T18:48:16.129Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=catch-up-develop: Auto-merging goals/AC-1110-an-achieved-ac-whose-criterion-reads-a-gitignored-quay-carri.md
+CONFLICT (content): Merge conflict in goals/AC-1110-an-achieved-ac-whose-criterion-reads-a-gitignored-quay-carri.md
+Auto-merging packages/quay/src/core/goal-store-criterion-address.ts
+Auto-merging plugin/scripts/driver-runtime.ts
+Auto-merging plugin/scripts/goal-driver.ts
+CONFLICT (content): Merge conflict in plugin/scripts/goal-driver.ts
+Automatic merge failed; fix conflicts and then commit the result.
+- run_id：wk-prod-anchor
