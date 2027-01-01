@@ -48,4 +48,7 @@ extract one helper (e.g. `firstCaptured(line, [re1, re2])`) next to the other li
 ## Touches
 - `plugin/scripts/oom-classify.ts`
 - `plugin/scripts/worker-retry-exemption.ts`
+- `plugin/scripts/line-probe-lib.ts`
+- `plugin/test/line-probe-lib.test.mjs`
+- `plugin/scripts/capability-catalog-declarations.json`
 - `tasks/gap-routine-architecture-analysis-duplicate-two-probe-regex-helper-linets-staticbl.md`
