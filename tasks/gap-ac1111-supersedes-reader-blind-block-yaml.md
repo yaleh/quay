@@ -191,10 +191,21 @@ OWN record, which before landing still carries the pre-fix criterion
 travels with the goal branch, so that literal form reproduces the R8 line once this task lands. Same
 criterion, same root, measured directly — no fixture involved.
 
-**R9 — AC⑨ (`task check` reports nothing missing).** After this body was written through `task_write`,
-`quay task check gap-ac1111-supersedes-reader-blind-block-yaml --json` reports all 9 AC checkboxes
-checked and `missing: []` (the `missing` list names any unchecked item; an empty list is the reading
-that none is left). It was `0/9 AC checkboxes checked` before the write, so the reading moves.
+**R9 — AC⑨ (`task check` reports nothing missing).** ⛔ Disclosure: the `--json` verb has **no
+`missing` key** in this build — its result shape is
+`{id, gate, ok, acTotal, acChecked, dodTotal, dodChecked, depsReady, doneDeps, supersededDeps, blockingDeps, reason}`
+(checked in `packages/quay-native/src/store.ts` and in the live output; ⛔ a key that does not exist is
+not `[]`, hard rule 3). The equivalent reading is the whole-result one, and it moved:
+
+```
+before the write:  {"ok":false, "acTotal":9, "acChecked":0, "reason":"0/9 AC checkboxes checked"}
+after  the write:  {"ok":true,  "acTotal":9, "acChecked":9, "dodTotal":0, "dodChecked":0,
+                    "depsReady":true, "blockingDeps":[],
+                    "reason":"all AC and DoD checkboxes checked; eligible to move to done"}
+```
+
+`ok:true` with `acChecked == acTotal` is the "nothing is missing" reading this AC asks for; the MCP
+`task_check` surface reports the same values.
 
 **R10 — gate run.** `scripts/test.sh --for-task gap-ac1111-supersedes-reader-blind-block-yaml
 --allow-thin` ⇒ `tests 32 / pass 32 / fail 0`, exit 0 (`test-selection-thin` is expected: this task's
