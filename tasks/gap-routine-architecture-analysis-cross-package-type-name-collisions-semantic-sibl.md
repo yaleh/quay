@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-cross-package-type-name-collisions-semanti
 title: "architecture-analysis: three public type names are declared in both
   sibling packages under semantic/, so `import type { EvidenceRef }` resolves to
   a different contract depending on"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
