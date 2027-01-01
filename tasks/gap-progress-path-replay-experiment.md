@@ -1,7 +1,7 @@
 ---
 id: gap-progress-path-replay-experiment
 title: R5 历史决策对照实验：冻结四臂回放与完整失败记录
-status: ready
+status: done
 labels:
   - gap
 parent: null

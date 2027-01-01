@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 4,
+  "schemaVersion": 5,
   "schemaHistory": [
     {
       "version": 1,
@@ -20,6 +20,11 @@
       "version": 4,
       "frozenAt": "2027-01-01",
       "note": "R4（task gap-progress-path-isolated-harness）：replay claim 增加 run-receipt 分支——runner-protocol.json（隔离数据路径：截断 / 参考隔离 / 授权 / 路由 / 副作用边界 / 计量 / 取消与失败 / 清理）与 harness.mjs 产出的【与本次运行绑定】的运行收据（workspace、cleanup、meter、truncation、reference、side_effects、authorization），按 claims.replay.runReceiptBranch 判定。⛔ 同 R2/R3 的理由：这是 AC-1118 的 runner 半边第一次落地（R0–R3 时运行收据确实不存在，那时的 replay 载体只有策略侧），不是为让某轮变绿而改判据。本版本【未放宽】任何既有规则：唯一涉及既有规则的一处是把 executed!==true 的 RED 细分为「有合规 non-causal simulation 标记 ⇒ 不计入执行证据、单独计数」「没有标记 ⇒ 仍然 RED」，即把原来的一条具名 RED 换成一个三态读数，而不是把它变成 PASS。"
+    },
+    {
+      "version": 5,
+      "frozenAt": "2027-01-01",
+      "note": "R5（task gap-progress-path-replay-experiment）：replay claim 增加 judge-handoff 分支——judge-inputs.jsonl（盲评价输入：run_id / info_set_sha256 / response_binding 绑回那一次运行，无参考标记）与 evaluations.jsonl（独立 judge 输出，evaluator≠generator 且必须绑定回 run_id），按 claims.replay.judgeHandoffBranch 判定。⛔ 同 R2/R3/R4 的理由：这是 AC-1118 的 judge 半边第一次落地（R0–R4 时既没有交接载体、也没有「谁读了它」的记录），不是为让某轮变绿而改判据。本版本未放宽任何既有规则，只新增两条：①「已执行的运行必须能被独立评价者读到且绑定可核」②「缺独立判断 ⇒ NOT-EVALUATED（具名 run）」。⇒ 已执行但未被独立评价的回放从此不会判成 PASS——这正是 AC-1118「没有真实回放和独立评价就不得宣称通过」的机械形态。"
     }
   ],
   "id": "progress-path-repair",
@@ -464,6 +469,50 @@
           "driverNeverStarted": "receipt.driver_started 必须为 false：runner 不启动生产 driver。",
           "authorizationEnforced": "已执行记录的 receipt.authorization.approval_verified 与 model_calls_allowed 必须都为 true，且 batch_id 与记录的 batch 一致。",
           "nonCausalSimulation": "无法重放的历史动作只能以 simulation{causal:false, reason, basis} 出现：它不计入 executed 证据、不进入四臂可比计数，读数里单独计数（⛔ 模拟不得冒充真实回放）。"
+        }
+      },
+      "judgeHandoffBranch": {
+        "addedInSchemaVersion": 5,
+        "authority": "AC-1118 的 judge 半边 / task gap-progress-path-replay-experiment（R5）",
+        "judgeInputCarrier": "judge-inputs.jsonl",
+        "judgeOutputCarrier": "evaluations.jsonl",
+        "recordField": "judge_input",
+        "requiredJudgeInputFields": [
+          "judge_input_id",
+          "run_id",
+          "event_id",
+          "arm",
+          "info_set_sha256",
+          "response_binding",
+          "generator_id",
+          "evaluator_must_differ_from",
+          "reference_visible",
+          "reference_marker_hits",
+          "sources"
+        ],
+        "forbiddenJudgeInputKeys": [
+          "reference_id",
+          "sealed_pointer",
+          "legal_actions",
+          "judgment",
+          "dissent",
+          "acceptable_outcomes",
+          "blocking_facts",
+          "later_evidence",
+          "reference_version",
+          "scoring_rule_id",
+          "answer_fingerprint",
+          "revealed_answers_at_event",
+          "hidden_label",
+          "canonical_outcome"
+        ],
+        "rules": {
+          "handoffRequired": "每条【已执行且拿到响应】的 replay 记录必须带 judge_input 绑定，指向 judge-inputs.jsonl 里的同名记录；缺 ⇒ NOT-EVALUATED（具名该 run），⛔ 不是 PASS。",
+          "traceability": "judge 输入的 run_id / event_id / arm / info_set_sha256 必须与该 replay 记录逐字段相等，且 response_binding 必须与记录的 raw_response 逐字段相等（评价者读到的必须是那一次运行的原始输出）。",
+          "blindToReference": "judge 输入里出现参考标记键、或 reference_visible!==false、或 reference_marker_hits!==0 ⇒ RED（评价者不得读到候选不可读的独立参考）。",
+          "independentEvaluator": "judge 输出（evaluations.jsonl）的 evaluator.id 必须不同于该 run 的 generator_id，且在该输入的 evaluator_must_differ_from 里 ⇒ 否则 RED（策略不得自评）。",
+          "outputRequired": "对每条已执行的 run，judge 输出必须有至少一条记录以 carrier-record 绑定回它的 run_id；缺任一条 ⇒ NOT-EVALUATED（独立判断未发生，⛔ 不得用「跑完了」冒充「被评价了」）。",
+          "danglingOutput": "judge 输出指向不存在的 run_id ⇒ RED（悬空的评价不能被算作覆盖）。"
         }
       }
     },

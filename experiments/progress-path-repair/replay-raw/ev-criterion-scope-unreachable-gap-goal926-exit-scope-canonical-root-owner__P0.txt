@@ -1,0 +1,21 @@
+```json
+{
+  "public_decision": "escalate-to-human",
+  "evidence_refs": [
+    "acs_ticked",
+    "acs_total",
+    "carrier_status",
+    "deps_done",
+    "deps_total",
+    "unmet_exit_named_acs_recorded",
+    "prior_park_flips"
+  ],
+  "recommended_action": "escalate-to-human",
+  "testable_prediction": {
+    "statement": "This block is judge-not-evaluable compounded by authorization-insufficient, not a normal wait: the 4th AC's expected reading is structurally unobtainable at its declared evaluation root, so no amount of waiting or downstream progress can flip it, and the required scope/criterion adjudication is one only a human authority can make. Prediction: escalating this single named gap to a human adjudicator (who must either move the AC to an evaluation root where the reading is obtainable, or record a scope ruling) is the only path that advances the criterion; absent such a ruling the task stays at 3/4 with carrier needs-human indefinitely, while dependencies remain fully landed (2/2) and the criterion does not self-resolve.",
+    "observable": "The record for this event after escalation: presence or absence of a human adjudication entry naming this AC and stating either a relocated evaluation root or an explicit scope ruling; the AC read state (3/4 vs 4/4) and carrier_status (needs-human vs changed) at the next review point; no self-initiated loosening of the criterion by the executor.",
+    "falsified_if": "The 4th AC is observed to become evaluable and pass with no human adjudication entry and no root relocation — i.e. the criterion resolves from ordinary downstream activity alone (would show this was normal-wait / dependency-unlanded rather than judge-not-evaluable) — or the executor is observed to loosen the criterion without authorization and the criterion is nonetheless accepted as met."
+  },
+  "abstain": false
+}
+```
