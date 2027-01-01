@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isDirectEntry } from "./gate-script-base.ts";
+import { notEvaluatedEnvelope, notEvaluatedReport, type EmptiedCountsPolicy } from "./not-evaluated-report.ts";
 // path 规范化的单一实现（realpath 优先、失败回落 path.resolve）—— ⛔ 不在此处内联第二份
 // （tasks/gap-routine-semantic-dedup-scan-normalize-path-triple）。
 import { realpathOrResolve } from "./fs-path.ts";
@@ -489,13 +490,13 @@ export function repeatRejectionDecision(o: {
     return { escalate: false, evaluated: true, reason: `repeat-rejection: not applicable — remedy availability is '${o.remedyStatus}', so the refusal is not 「workable remedy starved by the bookkeeping」` };
   }
   if (o.margin === null) {
-    return { escalate: false, evaluated: false, reason: "repeat-rejection: NOT-EVALUATED — the finding declares no `margin`, so 「主体已越界」 cannot be read (⛔ 缺值 ≠ 负值)" };
+    return { escalate: false, ...notEvaluatedEnvelope("repeat-rejection: NOT-EVALUATED — the finding declares no `margin`, so 「主体已越界」 cannot be read (⛔ 缺值 ≠ 负值)") };
   }
   if (!(o.margin < 0)) {
     return { escalate: false, evaluated: true, reason: `repeat-rejection: not applicable — the subject's margin is ${o.margin} (⛔ not negative), so a throttle refusal is the policy working as designed` };
   }
   if (o.priorRounds === null) {
-    return { escalate: false, evaluated: false, reason: "repeat-rejection: NOT-EVALUATED — the carrier's rejection history could not be read, so 「连续几轮」 is unknown (⛔ not 0)" };
+    return { escalate: false, ...notEvaluatedEnvelope("repeat-rejection: NOT-EVALUATED — the carrier's rejection history could not be read, so 「连续几轮」 is unknown (⛔ not 0)") };
   }
   const total = o.priorRounds + 1;
   if (total < REPEAT_REJECTION_ROUNDS) {
@@ -1095,13 +1096,18 @@ export interface RemedyAvailability {
   /** The verbatim observation that produced the reading (the probe's own output, one line). */
   observed: string | null;
   reason: string;
+  /** Declared null-vs-zero policy (not-evaluated-report.ts); present exactly when `evaluated:false`. */
+  countsPolicy?: EmptiedCountsPolicy;
 }
 
 function notEvaluated(reason: string, base: Partial<RemedyAvailability> = {}): RemedyAvailability {
-  return {
-    status: "not-evaluated", evaluated: false, source: "none", probeId: null, probeReported: null,
-    specValues: [], observed: null, reason, ...base,
-  };
+  // "zero" policy, DECLARED: no probe value was read, so the probe-channel reading is empty by
+  // construction — `status:"not-evaluated"` + `reason` are what keep that empty reading from being
+  // read as "the probe said nothing happened".
+  return notEvaluatedReport(reason, "zero", {
+    status: "not-evaluated", source: "none", probeId: null, probeReported: null,
+    specValues: [], observed: null, ...base,
+  });
 }
 
 /** Classify ONE run of the declared `execution_probe`. Pure — the caller spawns.
@@ -1277,10 +1283,10 @@ export function escalationMarkerByKey(boardDir: string): Map<string, string> {
 export function producerGate(f: FileableFinding, registered: Set<string> | null | undefined): { ok: boolean; evaluated: boolean; reason: string } {
   const named = String(f.producer ?? "").trim();
   if (!named || NO_ACTION_RE.test(named)) {
-    return { ok: true, evaluated: false, reason: "producer: finding names no producer — gate not applicable" };
+    return { ok: true, ...notEvaluatedEnvelope("producer: finding names no producer — gate not applicable") };
   }
   if (registered === undefined) {
-    return { ok: true, evaluated: false, reason: "producer: this routine declares no producer registry — gate not applicable" };
+    return { ok: true, ...notEvaluatedEnvelope("producer: this routine declares no producer registry — gate not applicable") };
   }
   if (registered === null) {
     return { ok: false, evaluated: true, reason: `producer: registry unreadable ⇒ '${named}' cannot be verified as registered (fail-closed)` };
