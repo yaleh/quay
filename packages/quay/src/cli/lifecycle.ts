@@ -5,6 +5,10 @@
 
 import { resolveGateLogPath } from "../gate/gate-log.ts";
 import { runComplete, runAdjudicate, runPromote, runRetreat } from "../gate/lifecycle.ts";
+// The CLOSED status vocabulary `--expected-status` validates against — the same source
+// `TRANSITIONS`/`legalForward` are derived from, so a new status validates here automatically
+// instead of needing a second hand-written list (single source of truth).
+import { TASK_STATUSES, type TaskStatus } from "../core/types.ts";
 import {
   parseVerbless,
   withProvider,
@@ -115,19 +119,26 @@ export const handleAdjudicate = withLifecycleHandler("adjudicate", async ({ clie
  * Both spellings are accepted (`--expected-status` is the CLI convention; `--expectedStatus` matches
  * the MCP argument name). Accepting only one would be the same defect this flag fixes in miniature:
  * `parseFlags` is a permissive bag parser, so an unrecognised `--flag` is silently dropped and the
- * caller's intent would vanish without a word. A present-but-valueless flag
- * (`--expected-status` with no status, or a repeated flag forming an array) is a USAGE ERROR — it
- * must not read as "no intent declared".
+ * caller's intent would vanish without a word.
+ *
+ * Returns `{}` for "no intent declared", `{ expectStatus }` for a usable value, and `{ error }` for
+ * anything else — `--expected-status` with no value (parseFlags stores `true`), a repeated flag (a
+ * string[]), or a status outside the closed lifecycle vocabulary. All three are USAGE ERRORS rather
+ * than "no intent declared": silently treating a mistyped `--expected-status redy` as absent would
+ * reproduce exactly the silent-intent-loss this option exists to close.
+ *
+ * The error is RETURNED, not thrown: `withGuardedErrors` recognises only the three legacy message
+ * shapes (`unknown gate:` / `no such task:` / `illegal transition:`), so a thrown usage error here
+ * would surface as a raw stack trace — the CLI's user-error convention is one clean line + exit 1.
  */
-function expectStatusFlag(vf: CliFlags): string | undefined {
+function expectStatusFlag(vf: CliFlags): { expectStatus?: string; error?: string } {
   const raw = vf["expected-status"] ?? vf.expectedStatus;
-  if (raw === undefined) return undefined;
-  if (typeof raw !== "string" || raw.trim() === "") {
-    throw new Error(
-      "quay promote: --expected-status requires a status value (todo|ready|done|needs-human|superseded)"
-    );
-  }
-  return raw.trim();
+  if (raw === undefined) return {};
+  const usage = `quay promote: --expected-status requires one of ${TASK_STATUSES.join("|")}`;
+  if (typeof raw !== "string" || raw.trim() === "") return { error: usage };
+  const value = raw.trim();
+  if (!TASK_STATUSES.includes(value as TaskStatus)) return { error: `${usage} (got ${JSON.stringify(value)})` };
+  return { expectStatus: value };
 }
 
 export const handlePromote = withLifecycleHandler(
@@ -135,7 +146,12 @@ export const handlePromote = withLifecycleHandler(
   async ({ client, cfg, id, vf, logPath }) => {
     // M56-gate-cli-error-ux (AC1): missing-task / illegal-transition are
     // guarded errors — assertTransition() throws `illegal transition: ...`.
-    const expectStatus = expectStatusFlag(vf);
+    const { expectStatus, error } = expectStatusFlag(vf);
+    if (error !== undefined) {
+      console.error(error);
+      process.exitCode = 1;
+      return;
+    }
     await runPromote({
       client,
       id,

@@ -23,6 +23,7 @@ import { runPromote, runComplete } from "../src/gate/lifecycle.ts";
 import { queryGateEvents } from "../src/gate/gate-event-store.ts";
 import { appendTaskStatusEvent } from "../src/domain/task-status-events.ts";
 import { stubClient, tmpLog, resetExit } from "./lifecycle-helpers.mjs";
+import { makeWorkspace, runNative, runQuay, validSections, acDodChecked, STACK_FRAME_PATTERN } from "./lifecycle-helpers.mjs";
 
 /** The driver-side advance the caller lost the race to — recorded on the real carrier under
  *  `root/.quay/task-status-events.jsonl` so `describeAdvancer` has production-shaped input. */
@@ -192,4 +193,33 @@ test("AC1: an unreadable/absent carrier yields NO parenthetical rather than a gu
 
   assert.equal(r.reason, "already-advanced: expected todo but actual ready");
   resetExit();
+});
+
+// ── The CLI surface (Plan §2) ────────────────────────────────────────────────────────────────
+test("CLI: `quay promote <ready> --expected-status todo` surfaces already-advanced and writes nothing", () => {
+  const { workspaceRoot, tasksDir } = makeWorkspace("expect-status-cli-mismatch");
+  runNative(["task", "create", "LC-ES", "--title", "already ready", "--status", "ready",
+    "--body", validSections + acDodChecked], tasksDir);
+  const r = runQuay(["promote", "LC-ES", "--expected-status", "todo"], workspaceRoot);
+  assert.equal(r.status, 1, `expected exit 1; got ${r.status}, stdout=${r.stdout}`);
+  assert.match(r.stdout, /^already-advanced: expected todo but actual ready\s*$/m);
+  // Not the acceptance gate's message — the whole defect was the failure naming a gate nobody ran.
+  assert.ok(!/acceptance command defined/.test(r.stdout), `got: ${r.stdout}`);
+});
+
+test("CLI: a mistyped `--expected-status` is a USAGE ERROR, not a silently-absent intent", () => {
+  const { workspaceRoot, tasksDir } = makeWorkspace("expect-status-cli-typo");
+  runNative(["task", "create", "LC-ES2", "--title", "typo", "--status", "todo",
+    "--body", validSections + acDodChecked], tasksDir);
+  // Without this guard the typo would parse as "no intent declared" and the verb would happily walk
+  // whatever edge the read status implies — the same silent-intent-loss, one layer up.
+  for (const args of [
+    ["promote", "LC-ES2", "--expected-status", "redy"],
+    ["promote", "LC-ES2", "--expected-status"], // parseFlags stores `true` for a valueless flag
+  ]) {
+    const r = runQuay(args, workspaceRoot);
+    assert.equal(r.status, 1, `expected exit 1 for ${args.join(" ")}; got ${r.status}`);
+    assert.match(r.stderr, /^quay promote: --expected-status requires one of todo\|ready\|done\|needs-human\|superseded/m);
+    assert.ok(!STACK_FRAME_PATTERN.test(r.stderr), `a usage error must not print a stack; got: ${r.stderr}`);
+  }
 });
