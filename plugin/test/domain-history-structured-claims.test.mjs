@@ -657,3 +657,61 @@ test("12 ARM RAW-TASK-ID-BINDS: a task slot accepts the `taskId` printed beside 
   assert.equal(foreign.ok, false, "a foreign-shard token decoded as a reading");
   assert.notEqual(foreign.code, "answer-unknown-ref", "a foreign token collapsed into the unknown-ref reading");
 });
+
+// ══ 13. A WRAPPED TOKEN IS THE TOKEN ════════════════════════════════════════════════════════════
+// MEASURED: rep-20270101T145213Z-356203 spent 50,061 tokens on
+// `unit.tasks[0].development.evidence[2]` — an `evidence` entry written as `{ref: "s…"}` with no
+// `readPrefix`. It names the same section and declares nothing, so its reading is the one a bare
+// `"s…"` already has; the truncation judge still runs on the section it resolves to, so a wrapper
+// around an over-window section is refused exactly as the bare token is. ⛔ What must NOT be
+// tolerated is any OTHER key set: a misspelled or extra field is a shape error, never silently dropped.
+test("13 ARM WRAPPED-TOKEN-IS-THE-TOKEN: `{ref}` alone reads as the bare token, any other key set stays a shape error", () => {
+  const w = witness();
+  const header = headerOf(w.compactPrompt);
+  const catalog = CA.unitCatalogOf(w.corpus, w.unit, INPUT_HASH);
+  const tokenOfTask = (taskId) => {
+    const entry = (header.catalog?.refs ?? []).find((ref) => ref.kind === "task" && ref.taskId === taskId);
+    assert.ok(entry, `the compact catalog prints no task ref for ${taskId}`);
+    return entry.ref;
+  };
+  const sectionRef = (catalog.sections ?? [])[0]?.ref;
+  assert.ok(sectionRef, "this witness's compact catalog prints no section token — the arm would assert nothing");
+
+  const answerWith = (evidence) => JSON.stringify({
+    schema: CA.COMPACT_UNIT_ANSWER_SCHEMA,
+    shardId: w.unit.shardId,
+    unitId: w.unit.unitId,
+    corpusDigest: header.corpusDigest,
+    catalogDigest: header.catalogDigest,
+    tasks: w.unit.taskIds.map((taskId) => ({
+      taskRef: tokenOfTask(taskId),
+      themeKeys: [],
+      claimedStatus: null,
+      development: taskId === w.inside
+        ? { expectation: "the frozen plan is the record", interpretation: "the plan is recorded", currentBoundary: "where the record stops", evidence }
+        : null,
+      openItems: [],
+    })),
+    relations: [],
+  });
+  const decode = (evidence) => CA.decodeCompactUnitAnswer({ shardId: w.unit.shardId, unit: w.unit, corpus: w.corpus, catalog, text: answerWith(evidence) });
+  const citationOf = (decoded) => {
+    assert.equal(decoded.ok, true, `the answer was refused: ${JSON.stringify(decoded).slice(0, 400)}`);
+    const task = decoded.value.tasks.find((entry) => entry.development !== null);
+    assert.ok(task, "the decoded answer carries no development — the arm would assert nothing");
+    return task.development.evidence[0];
+  };
+
+  const bare = citationOf(decode([sectionRef]));
+  const wrapped = citationOf(decode([{ ref: sectionRef }]));
+  assert.deepEqual(wrapped, bare, "`{ref}` alone did not read as the bare token — one citation, two readings");
+  assert.equal("readPrefix" in wrapped, false, "a wrapper with no declaration recorded a boundary it never declared");
+
+  const extra = decode([{ ref: sectionRef, why: "because" }]);
+  assert.equal(extra.ok, false, "an evidence object with an EXTRA key decoded as a reading — unknown fields would be silently dropped");
+  assert.equal(extra.code, "answer-shape-invalid", `an extra key was refused as ${extra.code}`);
+
+  const bareString = decode([{ ref: "   " }]);
+  assert.equal(bareString.ok, false, "an empty `ref` decoded as a reading");
+  assert.equal(bareString.code, "answer-shape-invalid", `an empty \`ref\` was refused as ${bareString.code}`);
+});

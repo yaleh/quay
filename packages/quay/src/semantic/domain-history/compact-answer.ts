@@ -274,7 +274,13 @@ export const COMPACT_SYNTHESIS_ANSWER_SCHEMA = "quay-domain-history-task-synthes
  *  invention — yet two paid runs (`rep-20270101T143424Z-2fe2d7` on `scope[0].subject`,
  *  `rep-20270101T145213Z-356203` on `scope[4].subject`) were refused for exactly that, ~40k tokens
  *  each. An id naming nothing the frozen material prints is still refused, code and message unchanged.
- *  This is the same reading the `<taskId>#<hash>` leniency already applies to section citations. */
+ *  This is the same reading the `<taskId>#<hash>` leniency already applies to section citations.
+ *  …and it reads TWO SPELLINGS of one evidence entry as one reading: `{ref: "s…"}` with no other key
+ *  is the bare token in a wrapper (it declares nothing, and the truncation judge still runs on the
+ *  section it resolves to), where v5 refused it as a shape error — `rep-20270101T145213Z-356203` spent
+ *  50,061 tokens on that, on `unit.tasks[0].development.evidence[2]`. ⛔ Any other key set stays a
+ *  shape error: a misspelled or extra field is never silently dropped. Both moves are folded into ONE
+ *  version because v6 has no accepted shard anywhere yet — a version names one set of readings. */
 export const COMPACT_CODEC_VERSION = "quay-domain-history-task-codec/compact/v6";
 
 /** The catalog schema a v5 reply echoes. Stated here so a stored reply names the contract it answered. */
@@ -1018,10 +1024,24 @@ type LegacyEvidenceEntry =
  *  showed only that section's prefix (task gap-domain-history-truncated-citation-must-declare-prefix).
  *  ⛔ Read BY POSITION — exactly `{ref, readPrefix}` and nothing else. A bare token stays legal and
  *  stays UNDECLARED (which is what the judge refuses for an over-window section); this form exists so
- *  a reply has a way to SAY 「I only saw the first characters」 at all. */
+ *  a reply has a way to SAY 「I only saw the first characters」 at all.
+ *
+ *  `{ref}` ALONE IS THE BARE TOKEN, in a wrapper (task gap-domain-history-counts-drop-refs). It names
+ *  the same section and declares nothing, so its reading is the one a `"s…"` string already has; the
+ *  truncation judge still runs on the resolved citation, so a wrapper around a truncated section is
+ *  refused as `answer-truncated-citation-undeclared` exactly as the bare token is. Measured cost of
+ *  refusing it as a shape error instead: one paid attempt, 50,061 tokens
+ *  (`rep-20270101T145213Z-356203`, `unit.tasks[0].development.evidence[2]`). ⛔ Any OTHER key set is
+ *  still a shape error — a misspelled or extra field must never be silently ignored. */
 function declaredTokenOf(value: unknown, at: string): AnalyzerOk<{ ref: string; readPrefix: boolean }> | AnalyzerRefusal | null {
   if (!isPlainRecord(value)) return null;
   const keys = Object.keys(value).sort();
+  if (keys.join(",") === "ref") {
+    if (typeof value.ref !== "string" || value.ref.trim() === "") {
+      return refuseAnalyzer("answer-shape-invalid", `${at}.ref`, "a wrapped token must carry the token itself in `ref` (a string, copied as one unit)");
+    }
+    return { ok: true, value: { ref: value.ref, readPrefix: false } };
+  }
   if (keys.join(",") !== "readPrefix,ref") {
     return refuseAnalyzer(
       "answer-shape-invalid",
