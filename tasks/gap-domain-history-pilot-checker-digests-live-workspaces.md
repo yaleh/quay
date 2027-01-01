@@ -53,7 +53,7 @@ assert.equal(runDirs.filter((name) => name.startsWith("rep-2026")).length, 3, `a
 ## DoD
 
 - [x] 在**此评估运行过之后**（三个真实工作区里已有大量 `rep-2026*` / `rep-2027*` 目录）该臂仍绿——这是它过去做不到的 — 同一会话内实读三个真实工作区的 run store：`quay` 72 个、`wesep-js` 13 个、`plantuml-js` 10 个（全部 `rep-2026*`），其上该臂绿。⚠️ 但因果与 Proposal 的叙述不同，见 Evidence「因果校正」：该臂从未读取这三个树
-- [x] 变更落在 develop，`task_check` 返回 `ok:true` — 落地由本次 fan-in 完成（worker 退出时变更在 `task/gap-domain-history-pilot-checker-digests-live-workspaces` 分支，commit `4de09aedf`）；`task_check` 读数见本任务体的 AC/DoD 全勾后的回读
+- [x] 变更落在 develop，`task_check` 返回 `ok:true` — 实现 commit `4de09aedf`（＋ merge develop `44ffdade5`）在 `task/gap-domain-history-pilot-checker-digests-live-workspaces` 分支上，落地由本次 fan-in 完成；`task_check` 回读 `ok:true`（4/4 AC、3/3 DoD）
 - [x] 任务体记录 develop 上该臂红的原文与 `develop-red-set: reds 1` 的读数作为因果证据 — 见 Evidence「develop 红原文」与「develop-red-set 读数」（⚠️ 本轮实读为 `reds` **2** 条，不是 1，本臂确在其中）
 
 ## Evidence
@@ -94,7 +94,9 @@ Proposal 称该臂"把三个真实工作区的整个 `.quay` 树递归摘要"。
 
 ### 其它读数
 
-- scoped 门（driver fan-in 同款）：`bash scripts/test.sh --for-task gap-domain-history-pilot-checker-digests-live-workspaces --allow-thin` → `exit 0`（16/16）
+- scoped 门（driver fan-in 同款）：`bash scripts/test.sh --for-task gap-domain-history-pilot-checker-digests-live-workspaces --allow-thin` → `exit 0`（`tests 16 / pass 16 / fail 0`），**两次**：合并 develop `78a00e9e5` 后一次，再合并 `9a9c7f0b` 后又一次；缓存按第二次记录的 `develop 9a9c7f0b` 写入
+- `worker-driver --verify-run` → `classification: "green"`，`mustFix: []`，`baselineRed: []`，`baselineAvailable: true`，`exit 0`
+- `worker-driver --verify-rerun` → `state: "not-evaluated"`，`reason: "verify-state-missing"`（`--verify-run` 未落 verify-state ⇒ 无 must-fix 可重跑），`fellBackToScopedGate: true`，回退的 scoped 门 `exit 0`（16/16）——⛔ 不把这一条读成「must-fix 重跑通过」，只读成「回退门绿」
 - `registry-bare-filename-scan.ts --check` → `exit 0` PASS（evaluated，非 exit 3）
 - `anti-drift-touches-check.ts --merge-target develop` → `exit 0`：1 actual file，全部落在声明的 Touches 内
 - 5b（同族其它实例）：`grep -rnE '"rep-20[0-9]{2}|startsWith\("rep-20' plugin/test/domain-history-*.test.mjs scripts/analysis/domain-history-compact-pilot*.mjs` 残余 4 处，**全部是数据不是谓词**：producer 里 3 处 `originRunId: "rep-2026…"`（指向 2026-12-30 真实运行）+ 本文件里 1 行注释（复述被删掉的旧断言）。谓词形态的日历钉死为**孤例**，修完后 0 处残留。
