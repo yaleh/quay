@@ -27,43 +27,24 @@ AC-1087 (achieved, GOAL-920) is red only because AC-990 was killed at the 60000m
 
 ## Evidence
 
-**What was written.** `goals/AC-990-…-repor.md` gains `timeoutMs: 120000` (+ a 9-line comment recording the
-derivation). Nothing else: `git diff --name-only develop...HEAD` = **1 file**, `--numstat` = `11 0` — no script
-added, no checker touched, no second mechanism (`grep`-able: the delta contains no `plugin/scripts/*`, no `.ts`).
+**What was written.** `goals/AC-990-…-repor.md` gains `timeoutMs: 120000` (+ a 9-line comment recording the derivation). Nothing else: `git diff --name-only develop...HEAD` = **1 file**, `--numstat` = `11 0` — no script added, no checker touched, no second mechanism (`grep`-able: the delta contains no `plugin/scripts/*`, no `.ts`).
 
-**The AC, run verbatim in the worker worktree** (`.quay/ac990-evidence/ac-criterion-final.txt`):
-`AC-990 declares a timeoutMs and is no longer a calibration violation` · **AC-EXIT=0**
+**The AC, run verbatim in the worker worktree** (`.quay/ac990-evidence/ac-criterion-final.txt`): `AC-990 declares a timeoutMs and is no longer a calibration violation` · **AC-EXIT=0**
 
-**The criterion completes under the declared bound — the real goal gate, not a hand run:**
-`quay goal gate AC-990 --root . --json` ⇒ `verdict:"pass"`, `"timeoutMs":120000` (resolved source = **record**),
-`durationMs:27531.690617` ⇒ 22.9% of its own bound. Carry the same reading on the cost side:
-`.quay/goal-ac-cost-calibration.json` `acs["AC-990"]` = `maxDurationMs:27025.468854`, `durationSamples:1019`,
-`killCount:1`; the gate ledger over 1,117 events for this item reads p50 19,722ms / p90 22,615ms / p99 24,912ms /
-p100 27,025ms. ⇒ **120000 is 4.4x the全历史 max and 2x the 60000ms default that actually killed it.**
+**The criterion completes under the declared bound — the real goal gate, not a hand run:** `quay goal gate AC-990 --root . --json` ⇒ `verdict:"pass"`, `"timeoutMs":120000` (resolved source = **record**), `durationMs:27531.690617` ⇒ 22.9% of its own bound. Carry the same reading on the cost side: `.quay/goal-ac-cost-calibration.json` `acs["AC-990"]` = `maxDurationMs:27025.468854`, `durationSamples:1019`, `killCount:1`; the gate ledger over 1,117 events for this item reads p50 19,722ms / p90 22,615ms / p99 24,912ms / p100 27,025ms. ⇒ **120000 is 4.4x the全历史 max and 2x the 60000ms default that actually killed it.**
 
-**The AC can take the false value (negative controls, same command, same real carrier, mutation reverted and
-sha256-verified back to `1646b67b…`):**
+**The AC can take the false value (negative controls, same command, same real carrier, mutation reverted and sha256-verified back to `1646b67b…`):**
 - strip `timeoutMs:` ⇒ **exit 1**, `AC-990 was killed at the gate bound (… signal SIGTERM) and declares no timeoutMs` (arm ①);
-- `timeoutMs: 40000` (below `maxDurationMs/0.6 = 45042.4`) ⇒ **exit 1**, `AC-990 measured 27025.468854ms against a
-  declared timeoutMs of 40000ms — 68% of its own bound` (arm ②).
+- `timeoutMs: 40000` (below `maxDurationMs/0.6 = 45042.4`) ⇒ **exit 1**, `AC-990 measured 27025.468854ms against a declared timeoutMs of 40000ms — 68% of its own bound` (arm ②).
 ⇒ both arms are live on this record, so the green above is a measurement, not an empty pass.
 
-**No parallel mechanism (DoD 2).** The judgment stayed where it was: `goal-ac-cost-calibration-check.ts` is
-byte-unchanged and still owns the verdict (硬规则 5b — one implementation, two consumers). This task supplied the one
-thing a checker structurally cannot supply about its own subject — the declaration — which is why 5 rounds of
-recommendation produced nothing: the recommendation named the missing field, and only the record could carry it.
-The historical kill itself was a test-process non-exit (`Promise resolution is still pending but the event loop has
-already resolved` + SIGTERM at the bound), i.e. the 60000ms default was the wrong bound for a 33-test file that
-normally needs 20-27s, and the flake is not this task's subject (⛔ not in Touches, not claimed as fixed here).
+**No parallel mechanism (DoD 2).** The judgment stayed where it was: `goal-ac-cost-calibration-check.ts` is byte-unchanged and still owns the verdict (硬规则 5b — one implementation, two consumers). This task supplied the one thing a checker structurally cannot supply about its own subject — the declaration — which is why 5 rounds of recommendation produced nothing: the recommendation named the missing field, and only the record could carry it. The historical kill itself was a test-process non-exit (`Promise resolution is still pending but the event loop has already resolved` + SIGTERM at the bound), i.e. the 60000ms default was the wrong bound for a 33-test file that normally needs 20-27s, and the flake is not this task's subject (⛔ not in Touches, not claimed as fixed here).
 
-**Pre-merge steps.** `git merge develop` clean (branch now contains develop@`136fe17f8`); `registry-bare-filename-scan
---check` ⇒ `PASS … none in dead set (after=15)` exit 0; scoped gate `scripts/test.sh --for-task
-gap-meta-goal-ac-cost-calibration-check --allow-thin` ⇒ **exit 0**, 32/32 tests pass, scoped static-check tier PASS
-(`.quay/ac990-evidence/scoped-gate-final.txt`); scoped-gate cache written for develop@`136fe17f88cf1db…` (the tip the
-gate actually covered — develop has since moved, so fan-in re-runs rather than skipping); `anti-drift-touches-check`
-⇒ `ANTI-DRIFT OK — 1 actual file(s), all within declared Touches`.
+**Pre-merge steps.** `git merge develop` clean (branch now contains develop@`136fe17f8`); `registry-bare-filename-scan --check` ⇒ `PASS … none in dead set (after=15)` exit 0; scoped gate `scripts/test.sh --for-task gap-meta-goal-ac-cost-calibration-check --allow-thin` ⇒ **exit 0**, 32/32 tests pass, scoped static-check tier PASS (`.quay/ac990-evidence/scoped-gate-final.txt`); scoped-gate cache written for develop@`136fe17f88cf1db…` (the tip the gate actually covered — develop has since moved, so fan-in re-runs rather than skipping); `anti-drift-touches-check` ⇒ `ANTI-DRIFT OK — 1 actual file(s), all within declared Touches`.
 
 - 该轴仍暗,理由: the committed delta is one goal record's frontmatter (11 added lines, 0 removed, no code entity, no import edge), so L_D/L_G are structurally unmoved by this change — a fresh archguard run would read the repository, not this delta, and would therefore be a number about the wrong subject.
+
+**`task_check` could not evaluate this task's draft headings (recorded, not worked around).** The worker protocol says `task_check` to confirm; on the main checkout it answered `acTotal:0`, `dodTotal:0`, `ok:false` — `"0/0 AC checkboxes checked"` — while the sections are present and all three boxes ARE checked. The two judges read the SAME body differently: the native store's `check()` reads AC/DoD via `sectionAfterHeading(body, ["AC", "Acceptance Criteria"])`, an EXACT-heading match that does not know the `（draft）` variant, whereas the fan-in's own gate (`fan-in-ac-completion-gate.ts` → `countCompletionCheckboxes`, shape-aware) reads it as `pass total:3 checked:3`. So `0/0` is the un-evaluable shape 硬规则 3b forbids, ⛔ not an empty checklist — and the flip-path reading is the second one. ⛔ Outside this task's Touches: reported here, not fixed here.
 
 ## Touches
 - `goals/AC-990-goal-920-的报告载体必须由-机制-周期产出-tracked-probe-规格与质量驱动例程表真正指向-repor.md`
