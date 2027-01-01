@@ -1701,7 +1701,7 @@ test("16 MULTI-LABEL-BASIS: a cluster no single label expresses decodes under th
 // this contract's answer — and the pilot's run/preflight identity comparison keeps rejecting an
 // older preflight. ⛔ Zero model calls: the identity is read from the shipping constants and the
 // shard cache is exercised through its own writer/reader.
-test("17 IDENTITY-MOVE: the ask moved to v12 and the reading to compact/v3, so a v6/v7/v8/v9/v10/v11 reply is not servable", () => {
+test("17 IDENTITY-MOVE: the ask moved to v15 and the reading to compact/v5, so every earlier reply is not servable", () => {
   const paid = FIXTURE.paidReplay;
   const replay = FIXTURE.paidBasisReplay;
 
@@ -1733,8 +1733,18 @@ test("17 IDENTITY-MOVE: the ask moved to v12 and the reading to compact/v3, so a
   // are OPTIONAL, so `COMPACT_CODEC_VERSION` stays `compact/v3` and every payload accepted under v3
   // decodes to the same reading — the codec only REFUSES more (a count or membership that disagrees
   // with frozen material). The `catalogDigest` is unchanged for the same reason: no MATERIAL moved.
+  // v13 = the MERGE of two branches that had each claimed v12 for different bytes; v14 made the
+  // `counts`/`scope` examples print BARE JSON instead of quoted placeholders (a reply copied
+  // `"<…>"` as the STRING `"42"`); v15 deleted `refs` from a count. ⛔ None of the three moved the
+  // codec: the fields are optional and the readings are the ones v3/v4 had.
+  // `compact/v5` (task gap-domain-history-counts-drop-refs) is the FIRST codec move since v4 and it
+  // is a SCOPE move, not a field move: a `family: "task"` count is judged against the tasks the
+  // answer was ASKED about, so an honest unit answer counting its own 4 of the corpus's 10 is no
+  // longer refused. That is a different READING of the same payload (`value: 4` in a four-task unit
+  // went from refused to accepted), which is exactly what this axis exists to name. Authoritative
+  // per-version rationale lives in `compact-answer.ts`; this arm only pins the shipped identity.
   assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v15");
-  assert.equal(CA.COMPACT_CODEC_VERSION, "quay-domain-history-task-codec/compact/v4");
+  assert.equal(CA.COMPACT_CODEC_VERSION, "quay-domain-history-task-codec/compact/v5");
   assert.equal(TA.TASK_DOMAIN_PROMPT_VERSION_COMPACT, CA.COMPACT_PROMPT_VERSION, "the adapter reports another prompt version than the contract");
   assert.equal(TA.TASK_DOMAIN_CODEC_VERSION_COMPACT, CA.COMPACT_CODEC_VERSION, "the adapter reports another codec version than the contract");
   // the anchor is UNCHANGED: the catalog did not move (a basis READING moved, not the material)
@@ -1767,6 +1777,7 @@ test("17 IDENTITY-MOVE: the ask moved to v12 and the reading to compact/v3, so a
     assert.notEqual(promptHash, paid.repairedPromptHashV8, "the ask did NOT move — a v8 reply would still be served as this contract's answer");
     assert.notEqual(promptHash, paid.repairedPromptHashV9, "the ask did NOT move — a v9 reply would still be served as this contract's answer");
     assert.notEqual(promptHash, paid.repairedPromptHashV10, "the ask did NOT move — a v10 reply would still be served as this contract's answer");
+    assert.notEqual(promptHash, paid.repairedPromptHashV14, "the ask did NOT move — a v14 reply would still be served as this contract's answer");
     assert.notEqual(promptHash, paid.repairedPromptHashV11, "the ask did NOT move — a v11 reply would still be served as this contract's answer");
     console.log(`# IDENTITY-MOVE ${paid.unitShardId}: v6=${paid.repairedPromptHashV6}\n#   v7=${paid.repairedPromptHashV7}\n#   v8=${paid.repairedPromptHashV8}\n#   v9=${paid.repairedPromptHashV9}\n#   v10=${paid.repairedPromptHashV10}\n#   v11=${paid.repairedPromptHashV11}\n#   v12=${paid.repairedPromptHash}`);
   }

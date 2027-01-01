@@ -305,7 +305,7 @@ test("0 ARM THE-ASK-STATES-THE-FIELDS: both shipped prompts print `counts` and `
 
 test("1 ARM COUNT-MISMATCH-REFUSED: a count that disagrees with the frozen family is refused by name, naming the family and both numbers", () => {
   const w = witness();
-  const frozenCount = w.corpus.tasks.length;
+  const frozenCount = w.unit.taskIds.length; // a UNIT answer counts ITS OWN tasks (arm 11)
   // THE 「五个 … 六个」 SHAPE: the reply asserts a number the material does not hold.
   const wrong = frozenCount + 3;
   const refused = decodeUnit({ counts: [{ family: "task", value: wrong }] });
@@ -320,7 +320,7 @@ test("1 ARM COUNT-MISMATCH-REFUSED: a count that disagrees with the frozen famil
 
 test("2 ARM COUNT-MATCH-ACCEPTED: the same claim written as the frozen number is accepted (negative control)", () => {
   const w = witness();
-  const frozenCount = w.corpus.tasks.length;
+  const frozenCount = w.unit.taskIds.length;
   const accepted = decodeUnit({ counts: [{ family: "task", value: frozenCount }] });
   assert.equal(accepted.ok, true, `the frozen count ${frozenCount} was refused: ${JSON.stringify(accepted).slice(0, 400)}`);
   // The claim is RETAINED, ⛔ not merely tolerated: a judge that accepted and dropped it would leave
@@ -482,7 +482,7 @@ test("7 ARM COMPACT-CARRIES-THE-CLAIM: the compact (v11/v12) path hands both fam
   // `counts` (it rebuilds the payload from an explicit key list, so an unlisted key vanishes), this
   // would decode ok:true with the field silently GONE — the reply's claim would never be judged and
   // the report would have nothing to render. Retention is the assertion that catches that.
-  const frozenCount = w.corpus.tasks.length;
+  const frozenCount = w.unit.taskIds.length;
   const accepted = decodeCompact({ counts: [{ family: "task", value: frozenCount }], scope: [{ subject: taskRefOf(w.inside), inUnit: true }] });
   assert.equal(accepted.ok, true, `the compact path refused a true claim: ${JSON.stringify(accepted).slice(0, 400)}`);
   assert.deepEqual(accepted.value.counts, [{ family: "task", value: frozenCount }], "the compact path DROPPED the count — the judge never saw the claim");
@@ -505,7 +505,7 @@ test("8 ARM REFS-IS-NAMED: a count that still carries `refs` is refused BY NAME 
   // `refs` must be REFUSED, never read as 「no refs given」 — an ignored field is a claim no validator
   // reads, which is the defect class the whole `counts` family exists to kill. And the reason must
   // state the one legal spelling, or the reply cannot repair it.
-  const frozenCount = w.corpus.tasks.length;
+  const frozenCount = w.unit.taskIds.length;
   for (const refs of [[], w.corpus.tasks.slice(0, 2).map((task) => task.taskId)]) {
     const refused = decodeUnit({ counts: [{ family: "task", value: frozenCount, refs }] });
     assert.equal(refused.ok, false, `a count carrying refs=${JSON.stringify(refs)} decoded as a reading: ${JSON.stringify(refused).slice(0, 400)}`);
@@ -578,5 +578,22 @@ test("9 ARM SHAPE-PRINTS-A-NUMBER: BOTH printed shapes show a BARE number for a 
     assert.equal(/"?value"?\s*:\s*"/.test(shape), false, `the ${name} shape still prints a QUOTED count placeholder: ${shape.match(/counts: \[\{[^\n]*/)?.[0]}`);
     assert.match(shape, /"?value"?\s*:\s*42/, `the ${name} shape does not print a bare number for a count`);
     assert.equal(/"refs"\s*:/.test(shape), false, `the ${name} shape still prints a \`refs\` key, which the codec refuses by name: ${shape.match(/counts: \[\{[^\n]*/)?.[0]}`);
+  }
+});
+
+test("11 ARM TASK-COUNT-IS-UNIT-SCOPED: a unit answer counts ITS OWN tasks; the corpus total is refused there", () => {
+  const w = witness();
+  // MEASURED (rep-20270101T135653Z-cab602, 43,272 tokens): a unit of 4 tasks honestly counted 4 and the
+  // judge compared it with the corpus's 10. The prompt prints only the unit's tasks, so the unit's own
+  // size is the only number that reply could have read — the corpus total is not a reading it can make.
+  const unitSize = w.unit.taskIds.length;
+  const accepted = decodeUnit({ counts: [{ family: "task", value: unitSize }] });
+  assert.equal(accepted.ok, true, `a unit answer counting its own ${unitSize} task(s) was refused: ${JSON.stringify(accepted).slice(0, 300)}`);
+
+  const corpusSize = w.corpus.tasks.length;
+  if (corpusSize !== unitSize) {
+    const refused = decodeUnit({ counts: [{ family: "task", value: corpusSize }] });
+    assert.equal(refused.ok, false, "a unit answer stating the CORPUS task total decoded as a reading");
+    assert.equal(refused.code, "answer-count-contradicts-frozen", `the corpus-sized unit count was refused as ${refused.code}`);
   }
 });

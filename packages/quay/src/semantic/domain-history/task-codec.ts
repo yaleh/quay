@@ -938,7 +938,7 @@ export function decodeUnitAnswer(input: UnitDecodeInput): AnalyzerOk<DecodedUnit
   // A reply with a malformed `tasks` entry must still be refused as `answer-shape-invalid` for THAT
   // entry; judging a number first would let a broken answer report a quantitative code instead of
   // the defect it actually has.
-  const counts = quantitativeCountProblem(payload, input.corpus);
+  const counts = quantitativeCountProblem(payload, input.corpus, input.unit.taskIds);
   if (counts) return counts;
   const scope = unitScopeProblem(payload, input.corpus, input.unit.taskIds);
   if (scope) return scope;
@@ -1072,7 +1072,15 @@ function countNumber(value: unknown, at: string): AnalyzerOk<number> | AnalyzerR
  *  `{family, value}`. A payload that still carries `refs` is refused BY NAME — ⛔ never silently
  *  ignored, because a field the validator does not read is a spelling that can carry a claim nothing
  *  checks (the exact defect class `answer-fabricated-coverage` and the prose numbers share). */
-function quantitativeCountProblem(payload: Record<string, unknown>, corpus: TaskCorpus): AnalyzerRefusal | null {
+function quantitativeCountProblem(
+  payload: Record<string, unknown>,
+  corpus: TaskCorpus,
+  /** The tasks THIS answer was asked about: a unit pass's own unit, or (absent) the whole corpus for
+   *  the global pass. The task family's honest count is the material the reply was SHOWN — measured on
+   *  rep-20270101T135653Z-cab602, where a unit of 4 tasks honestly counted 4 and the judge compared it
+   *  against the corpus's 10 (task gap-domain-history-counts-drop-refs). */
+  askedTaskIds?: ReadonlyArray<string>,
+): AnalyzerRefusal | null {
   if (!("counts" in payload)) return null;
   const raw = payload.counts;
   if (raw === null || raw === undefined) return null;
@@ -1103,8 +1111,9 @@ function quantitativeCountProblem(payload: Record<string, unknown>, corpus: Task
 
     let expected: number;
     if (family === "task") {
-      // The task family has no FACT family entry — its count IS the frozen corpus.
-      expected = corpus.tasks.length;
+      // The task family has no FACT family entry — its count is the number of tasks this answer was
+      // ASKED about: a unit pass's own unit, or the whole corpus for the global pass.
+      expected = askedTaskIds === undefined ? corpus.tasks.length : askedTaskIds.length;
     } else {
       const frozenFamily = corpus.facts?.families.find((candidate) => candidate.source === family) ?? null;
       if (frozenFamily === null) {

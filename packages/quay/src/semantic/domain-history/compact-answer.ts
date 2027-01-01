@@ -217,16 +217,25 @@ import { verifyFactEntry } from "./fact-evidence.ts";
  *  same reason it did before: every field `counts`/`scope` introduces is OPTIONAL, so no payload that
  *  was accepted under v3 reads differently — the codec only REFUSES more.
  *
+ *  ── WHY THIS LABEL MOVED TO v14 (task gap-domain-history-structured-quantitative-claims) ───────
+ *  ⛔ A PLACEHOLDER'S SPELLING IS BYTES. The v13 examples printed `"value": "<the family's recordCount>"`
+ *  and `"inUnit": "<true|false>"` — QUOTED, so a reply copied the placeholder as a JSON STRING and the
+ *  judge read `"42"` as an unverifiable count (rep-20270101T123252Z-f6f62e: `counts[0].value: a count
+ *  value must be a non-negative INTEGER (got "42")`, 105,298 tokens). v14 prints bare JSON (`42`,
+ *  `true`) and names the two refusals beside each field, so the shape can no longer teach a spelling
+ *  the judge rejects. A v13 shard was asked a question that suggested the string.
+ *
  *  ── WHY THIS LABEL MOVES AGAIN, TO v15 (task gap-domain-history-counts-drop-refs) ──────────────
  *  ⛔ BYTES MOVE, in BOTH compact shapes (the unit pass's and the global pass's): the `counts` example
  *  no longer prints `refs`. One field with two readings paid for a run per facet — `refs: []` counted
  *  zero (rep-20270101T121437Z-d2948b), a `refs` token was kind-checked BEFORE it was resolved to a
- *  frozen id so every refs-bearing count was unverifiable, and a quoted placeholder taught a spelling
- *  the judge refuses (rep-20270101T123252Z-f6f62e). A count is now a FAMILY TOTAL and nothing else.
+ *  frozen id so every refs-bearing count was unverifiable (`answer-ref-kind-mismatch` on
+ *  `counts[0].refs[0]`, rep-20270101T130330Z-a00f89). A count is now a FAMILY TOTAL and nothing else.
  *  A v14 shard was produced by a model that was SHOWN `refs`, so serving it under a v15 label is the
- *  same drift this axis exists to prevent. `COMPACT_CODEC_VERSION` stays `compact/v4`: a payload that
- *  omits `refs` reads exactly as it did, and one that writes it is now refused BY NAME
- *  (`answer-count-refs-not-in-contract`) instead of being read as a second spelling. */
+ *  same drift this axis exists to prevent. `COMPACT_CODEC_VERSION` did ⛔ NOT move for THIS change: a
+ *  payload that omits `refs` reads exactly as it did, and one that writes it is refused BY NAME
+ *  (`answer-count-refs-not-in-contract`) instead of being read as a second spelling. (The codec's own
+ *  `compact/v5` move answers a DIFFERENT defect — the count judge's SCOPE, not its fields; below.) */
 export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v15";
 
 /** The answer schemas a v5 reply declares. Distinct from the v4 schema strings on purpose: a reply
@@ -250,8 +259,16 @@ export const COMPACT_SYNTHESIS_ANSWER_SCHEMA = "quay-domain-history-task-synthes
  *  entry may be the object `{ref, readPrefix}` instead of a bare token. Both directions change how an
  *  already-shaped payload is READ — v3 ACCEPTED the bare token of a long section and now refuses it,
  *  and now accepts a spelling v3 refused as a shape error — so a v3 acceptance is not servable as this
- *  codec's answer. ⛔ No frozen material moved: `corpusDigest` is unchanged, the catalog is unchanged. */
-export const COMPACT_CODEC_VERSION = "quay-domain-history-task-codec/compact/v4";
+ *  codec's answer. ⛔ No frozen material moved: `corpusDigest` is unchanged, the catalog is unchanged.
+ *  `compact/v5` (task gap-domain-history-counts-drop-refs) moves the SCOPE of one reading, not its
+ *  fields: a `family: "task"` count is judged against the tasks the answer was ASKED about. v4 judged
+ *  every task count against the WHOLE corpus, so a UNIT answer that honestly counted its own four
+ *  tasks was refused for not counting ten (rep-20270101T135653Z-cab602: `the reply counts 4 task
+ *  record(s), but the frozen material holds 10`) — a refusal with no repair, since the answer was
+ *  right. The reading of an already-shaped payload therefore CHANGES: `value: 4` in a four-task unit
+ *  was refused under v4 and is accepted here. ⛔ Still no frozen material: `corpusDigest` and the
+ *  catalog are unchanged; what moved is which frozen number a claim is compared to. */
+export const COMPACT_CODEC_VERSION = "quay-domain-history-task-codec/compact/v5";
 
 /** The catalog schema a v5 reply echoes. Stated here so a stored reply names the contract it answered. */
 export const COMPACT_CATALOG_SCHEMA_VERSION = REFERENCE_CATALOG_VERSION;
