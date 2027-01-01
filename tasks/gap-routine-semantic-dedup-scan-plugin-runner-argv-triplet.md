@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-plugin-runner-argv-triplet
 title: "semantic-dedup-scan: three byte-identical argv builders across two
   modules differing only in the module constant interpolated into an identical
   reason string, and all three already"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
