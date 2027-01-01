@@ -100,13 +100,3 @@ DoD3 原写作「逐字读数」。复核自己给出的引用即带省略号（
 ## 执行状态
 
 实现已并行开始（worktree `gap-domain-history-mechanical-claim-checks`，分支同名，从 `task/gap-domain-history-bounded-view-claims` 起）。2027-01-01 续做轮：实现已在分支上（`90d1a6ed5` + 三次 develop 合并 + 本轮一次合并 `587c4021c`），本轮只做逐条复核 + 勾选 DoD2 + 复跑见证。
-
-## Blocker
-
-**2027-01-01T02:51:26.251Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 6/7，剩余未勾 1）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-- session_id：8f78893b-53b8-4337-805e-3f06c2262c17
-
-（以上为本轮之前的记录，保留原文；本轮已把该未勾项取到读数并勾选。）
