@@ -647,7 +647,7 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
       const themes: DomainTheme[] = synthesis.themes
         .slice()
         .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
-        .map((theme) => taskThemeOf(theme));
+        .map((theme) => taskThemeOf(theme, corpus));
 
       const relations: DomainRelation[] = synthesis.relations
         .slice()
@@ -1013,13 +1013,24 @@ function relationSortKey(relation: RawRelation): string {
  *  records are built. */
 export const themeIdOf = themeIdOfFromCodec;
 
-function taskThemeOf(theme: RawTheme): DomainTheme {
+function taskThemeOf(theme: RawTheme, corpus: TaskCorpus): DomainTheme {
   return {
     themeId: themeIdOf(theme.key),
     title: theme.title,
     summary: theme.summary,
     labels: [...theme.labels],
-    members: theme.members.map((member) => ({ subject: taskSubject(member.taskId), labels: [...member.labels] })),
+    // ── A MEMBER'S LABELS ARE THE FROZEN ROW'S, IN THE FROZEN ROW'S ORDER ─────────────────────
+    // (task gap-domain-history-counts-drop-refs, found by the independent review of
+    // `rep-20270101T172736Z-ba80bd`.) The contract promises 「source order, duplicates preserved」
+    // for a member's label set, and the reply only SELECTS a subset — it does not own the order. The
+    // projection used to publish the reply's order, so a theme member read
+    // `["gap","domain-history","defect"]` while the SAME task's own row in the SAME report read
+    // `["gap","defect","domain-history"]`: one document, two orders for one frozen array. The subset
+    // is still the reply's (the judge checked every label against the row); the ORDER is the source's.
+    members: theme.members.map((member) => ({
+      subject: taskSubject(member.taskId),
+      labels: (corpus.byId.get(member.taskId)?.labels ?? member.labels).filter((label) => member.labels.includes(label)),
+    })),
     evidenceType: "proposed",
     provenance: proposedProvenance(),
     evidence: theme.evidence,
