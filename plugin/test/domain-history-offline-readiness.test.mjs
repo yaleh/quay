@@ -271,6 +271,21 @@ function resolveGenerator(snapshot) {
  * from the frozen artifact (⛔ not a hand-written fixture, ⛔ not a model call). Each reply is decoded
  * by the SHIPPING codec before it is recorded, so the set cannot be 「valid-looking」.
  */
+/** THE CITATION OF ONE FROZEN SECTION, DECLARING THE PREFIX WHEN THE PROMPT ONLY SHOWED ONE (task
+ *  gap-domain-history-truncated-citation-must-declare-prefix).
+ *
+ *  The replies this harness generates answer TODAY'S contract, and today's contract refuses a citation
+ *  of a section longer than `TASK_SECTION_EXCERPT_CHARS` unless the reference says it read only the
+ *  prefix — the prompt prints those sections as `excerptTruncated: true`. The declaration is DERIVED
+ *  from the frozen section (⛔ never hard-coded `true`), so a case that cites a SHORT section still
+ *  carries no declaration and the codec's mirror refusal (`…-unfounded`) stays reachable. */
+const citationOf = (taskId, section) => ({
+  taskId,
+  section: section.heading,
+  excerptHash: section.excerptHash,
+  ...(String(section.excerpt ?? "").length > TP.TASK_SECTION_EXCERPT_CHARS ? { readPrefix: true } : {}),
+});
+
 function generateOfflineReplies(snapshot, plan, adapter, input) {
   const observedAt = { basis: "observed", precision: "second", at: snapshot.frozenAt ?? null, interval: null };
   const corpus = TP.buildTaskCorpus(snapshot, observedAt);
@@ -321,7 +336,7 @@ function generateOfflineReplies(snapshot, plan, adapter, input) {
           return { taskId: task.taskId, labels: [frozen.labels.includes(label) ? label : frozen.labels[0]] };
         }),
         basis: { kind: "label", value: label },
-        evidence: [{ taskId: first.taskId, section: section.heading, excerptHash: section.excerptHash }],
+        evidence: [citationOf(first.taskId, section)],
       }],
       relations: [],
     };
@@ -478,7 +493,7 @@ function synthesisReplyWithBasis(tag, basisValue, mutate = (reply) => reply) {
         { taskId: toTask.taskId, labels: [toTask.labels[0]] },
       ],
       basis: { kind: "dependency-edge", value: basisValue },
-      evidence: [{ taskId: fromTask.taskId, section: section.heading, excerptHash: section.excerptHash }],
+      evidence: [citationOf(fromTask.taskId, section)],
     }],
     relations: [],
   });
@@ -569,7 +584,7 @@ test("1d invented label / nonexistent section / wrong hash / cross-scope / rewri
     to: toTask.taskId,
     labels: [],
     note: "the runtime task builds on the authority-aware snapshot",
-    evidence: [{ taskId: fromTask.taskId, section: section.heading, excerptHash: section.excerptHash }],
+    evidence: [citationOf(fromTask.taskId, section)],
   };
   for (const shard of plan.shards.filter((entry) => entry.kind === "map")) {
     const request = adapter.requestFor(shard, input, context);

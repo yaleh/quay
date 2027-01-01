@@ -310,16 +310,24 @@ function boundedViewRuleProblems(prompt) {
   return problems;
 }
 
-/** The same prompt with the two bounded-view RULE LINES removed — the shape of the v9 prompt this
- *  repair replaces. ⛔ Enumerated, not best-effort (硬规则 3): it ASSERTS that exactly one line was
- *  removed per rule, so a rule reworded into two lines cannot silently make the control empty. */
+/** The same prompt with EVERY bounded-view RULE LINE removed — the shape of the v9 prompt this repair
+ *  replaces. ⛔ Enumerated, not best-effort (硬规则 3): it ASSERTS the exact number of lines removed, so
+ *  a rule reworded into two lines cannot silently make the control empty.
+ *
+ *  ⚠️ THREE lines as of v12 (task gap-domain-history-truncated-citation-must-declare-prefix), and each
+ *  selector names its rule by the rule's OWN sentence rather than by a marker it merely mentions: the
+ *  v12 DECLARATION rule also names `excerptTruncated` and `prefix`, and it must be stripped HERE too —
+ *  this control's claim is 「the predicate fails on a prompt that states NOTHING about the boundary」,
+ *  and leaving one boundary rule in place would quietly weaken it to 「fails on a prompt that states
+ *  SOME of it」. */
 function promptWithoutBoundedViewRules(prompt) {
   const lines = prompt.split("\n");
-  const isTruncatedRule = (line) => line.startsWith("- ") && line.includes("excerptTruncated");
+  const isTruncatedRule = (line) => line.startsWith("- ") && line.includes("excerptTruncated") && /never report that the record does not say/i.test(line);
   const isCountRule = (line) => line.startsWith("- ") && line.includes("recordCount") && /never count the rows/i.test(line);
-  const removed = lines.filter((line) => isTruncatedRule(line) || isCountRule(line));
-  assert.equal(removed.length, 2, `expected exactly the 2 bounded-view rule lines, found ${removed.length}: ${JSON.stringify(removed)}`);
-  return lines.filter((line) => !(isTruncatedRule(line) || isCountRule(line))).join("\n");
+  const isDeclarationRule = (line) => line.startsWith("- ") && line.includes("excerptTruncated") && line.includes("readPrefix");
+  const removed = lines.filter((line) => isTruncatedRule(line) || isCountRule(line) || isDeclarationRule(line));
+  assert.equal(removed.length, 3, `expected exactly the 3 bounded-view rule lines, found ${removed.length}: ${JSON.stringify(removed)}`);
+  return lines.filter((line) => !(isTruncatedRule(line) || isCountRule(line) || isDeclarationRule(line))).join("\n");
 }
 
 // ══ 1. A SECTION PAST THE WINDOW IS PRINTED AS A PREFIX ═══════════════════════════════════════
@@ -352,7 +360,7 @@ test("1 ARM TRUNCATED-IS-MARKED: a section past the window is printed as a marke
   assert.deepEqual(boundedViewRuleProblems(w.unitPrompt), [], `the shipped UNIT prompt does not state the bounded-view rules:\n${boundedViewRuleProblems(w.unitPrompt).join("\n")}`);
   // the rule reaches BOTH passes — the whole reason the version label had to move for both
   assert.deepEqual(boundedViewRuleProblems(w.synthPrompt), [], `the shipped GLOBAL prompt does not carry the SAME rule set:\n${boundedViewRuleProblems(w.synthPrompt).join("\n")}`);
-  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v12",
+  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v13",
     "the rule set moved, so the prompt identity must have moved with it (硬规则 3b)");
 });
 
