@@ -1733,7 +1733,7 @@ test("17 IDENTITY-MOVE: the ask moved to v12 and the reading to compact/v3, so a
   // are OPTIONAL, so `COMPACT_CODEC_VERSION` stays `compact/v3` and every payload accepted under v3
   // decodes to the same reading — the codec only REFUSES more (a count or membership that disagrees
   // with frozen material). The `catalogDigest` is unchanged for the same reason: no MATERIAL moved.
-  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v14");
+  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v15");
   assert.equal(CA.COMPACT_CODEC_VERSION, "quay-domain-history-task-codec/compact/v4");
   assert.equal(TA.TASK_DOMAIN_PROMPT_VERSION_COMPACT, CA.COMPACT_PROMPT_VERSION, "the adapter reports another prompt version than the contract");
   assert.equal(TA.TASK_DOMAIN_CODEC_VERSION_COMPACT, CA.COMPACT_CODEC_VERSION, "the adapter reports another codec version than the contract");

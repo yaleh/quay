@@ -136,18 +136,29 @@ export interface DecodedUnitAnswer {
 
 // ── the quantitative claims (task gap-domain-history-structured-quantitative-claims) ──────────
 // TWO families, because they answer two questions the prose used to answer alone:
-//   `counts` — 「这个族有几条」  (a NUMBER, checked against the frozen family or the reply's own refs)
+//   `counts` — 「这个族有几条」  (a FAMILY TOTAL, checked against the frozen family's recordCount)
 //   `scope`  — 「这个主题在不在本 unit」 (a MEMBERSHIP, checked against the frozen unit)
 // ⛔ Both are OPTIONAL: a reply that asserts neither reads exactly as it did before, so no existing
 // recording's payload digest moves. Present ⇒ judged; absent ⇒ nothing to judge (⛔ never a pass).
 
-/** One asserted count. `refs` is the reply's OWN enumeration: when given, the count is OF THOSE refs
- *  and each one must be frozen material — a count of refs nobody can point at is unverifiable, which
- *  is a different reading from a count that disagrees with a frozen number. */
+/** One asserted count — `{family, value}` and NOTHING ELSE (task
+ *  gap-domain-history-counts-drop-refs). A count is a FAMILY TOTAL: 「这个族有几条」, checked against
+ *  the frozen family's own `recordCount`. ⛔ There is exactly ONE legal spelling for a count.
+ *
+ *  ── WHY THE SECOND SPELLING WENT (`refs`, removed 2027-01-01) ───────────────────────────────
+ *  This interface used to carry `refs: string[] | null`, the reply's OWN enumeration, so one field
+ *  had two readings (「the family's size」 and 「how many of these records」) and a run paid for it:
+ *  `refs: []` counted zero (rep-20270101T121437Z-d2948b, 70,526 tokens); `refs: ["t…"]` was judged by
+ *  the translator BEFORE the token was resolved to a frozen id, so every refs-bearing count was
+ *  unverifiable (the run this change unblocks); and the shape printed a third spelling the judge
+ *  refused (rep-20270101T123252Z-f6f62e). Meanwhile the defects `counts` exists to kill are FAMILY
+ *  counts (「两次 attempt」, 「五个文件」) and unit MEMBERSHIP (「本 unit 之外」) — neither needs an
+ *  enumerated list, and `scope` already carries membership properly. So the field keeps ONE meaning:
+ *  a count is a family total, and a payload that still says `refs` is refused BY NAME rather than
+ *  read as a spelling this validator does not see. */
 export interface QuantitativeCount {
   family: SourceKind;
   value: number;
-  refs: string[] | null;
 }
 
 /** One asserted membership. `subject` is a frozen task id; `inUnit` says whether it sits inside the
@@ -1054,66 +1065,44 @@ function countNumber(value: unknown, at: string): AnalyzerOk<number> | AnalyzerR
 }
 
 /** Judge `counts[]` against the frozen material. Every entry must be reconcilable with a number this
- *  run can DERIVE (the frozen family's `recordCount`, or the reply's own enumerated `refs`), and the
- *  asserted value must be that number. Absent ⇒ nothing claimed ⇒ nothing judged. */
+ *  run can DERIVE (the frozen family's `recordCount`, or — for `task` — the corpus itself), and the
+ *  asserted value must be that number. Absent ⇒ nothing claimed ⇒ nothing judged.
+ *
+ *  ⛔ ONE SPELLING, NAMED (task gap-domain-history-counts-drop-refs): a count is a FAMILY TOTAL,
+ *  `{family, value}`. A payload that still carries `refs` is refused BY NAME — ⛔ never silently
+ *  ignored, because a field the validator does not read is a spelling that can carry a claim nothing
+ *  checks (the exact defect class `answer-fabricated-coverage` and the prose numbers share). */
 function quantitativeCountProblem(payload: Record<string, unknown>, corpus: TaskCorpus): AnalyzerRefusal | null {
   if (!("counts" in payload)) return null;
   const raw = payload.counts;
   if (raw === null || raw === undefined) return null;
-  if (!Array.isArray(raw)) return refuseAnalyzer("answer-shape-invalid", "counts", `counts must be an array of {family, value, refs?} (got ${JSON.stringify(raw)})`);
+  if (!Array.isArray(raw)) return refuseAnalyzer("answer-shape-invalid", "counts", `counts must be an array of {family, value} (got ${JSON.stringify(raw)})`);
   for (const [index, entry] of raw.entries()) {
     const at = `counts[${index}]`;
-    if (!isPlainRecord(entry)) return refuseAnalyzer("answer-shape-invalid", at, "a count must be an object {family, value, refs?}");
+    if (!isPlainRecord(entry)) return refuseAnalyzer("answer-shape-invalid", at, "a count must be an object {family, value}");
     const family = entry.family;
     if (typeof family !== "string" || !(SOURCE_KINDS as readonly string[]).includes(family)) {
       return refuseAnalyzer("answer-shape-invalid", `${at}.family`, `${JSON.stringify(family)} is not a contract source family (${JSON.stringify(SOURCE_KINDS)})`);
     }
+    // ── THE REMOVED FIELD IS REFUSED BY NAME, ⛔ NEVER IGNORED ────────────────────────────────
+    // `refs` used to mean 「this count is of THOSE records」. That made ONE field carry TWO readings
+    // (a family total, and a subset of records), and a count of a subset is not a thing this report
+    // ever needs: the adverse claims `counts` exists for are FAMILY counts and unit membership, and
+    // `scope` carries the membership. So the spelling is gone, and a reply that still writes it is
+    // told exactly that — a refusal naming the ONE spelling is the only outcome that cannot be read as
+    // 「the field was accepted」 (硬规则 3b: 「not evaluated」 must not share a shape with 「fine」).
+    if ("refs" in entry) {
+      return refuseAnalyzer(
+        "answer-count-refs-not-in-contract",
+        `${at}.refs`,
+        `a count is a FAMILY TOTAL — \`{family: ${JSON.stringify(family)}, value: <a bare integer>}\` and nothing else — so \`refs\` is NOT part of this contract; ⛔ drop the field and state the family's own size. A count of SPECIFIC records is not a smaller count: membership is stated with \`scope\`, and the family's size is the frozen \`recordCount\` printed for it.`,
+      );
+    }
     const value = countNumber(entry.value, `${at}.value`);
     if (isAnalyzerRefusal(value)) return value;
 
-    // ── THE REPLY'S OWN ENUMERATION, WHEN IT GIVES ONE ──────────────────────────────────────
-    // `refs` turns 「这个族有几条」 into 「这几条」: the count is then of THOSE records, and each one
-    // must be frozen material of the named family. A ref nobody can point at is not a smaller
-    // count — it is a count with nothing behind it, so it is UNVERIFIABLE, ⛔ never "agrees".
-    let refs: string[] | null = null;
-    if (entry.refs !== undefined && entry.refs !== null) {
-      if (!Array.isArray(entry.refs) || entry.refs.some((ref) => typeof ref !== "string" || ref.trim() === "")) {
-        return refuseAnalyzer("answer-shape-invalid", `${at}.refs`, "refs must be an array of non-empty strings");
-      }
-      refs = entry.refs as string[];
-      // AN EMPTY ARRAY IS A TRAP, NOT A SHORTHAND (task
-      // gap-domain-history-count-claim-empty-refs-trap). `refs` present means 「count THESE records」,
-      // so `refs: []` makes the count-of zero and any non-zero value contradicts it by construction.
-      // Measured: the v13 first run wrote `{family:"goal", value:513, refs:[]}` — it meant the FAMILY
-      // total (500+) but an empty list turned it into 「these zero」 and the run was refused
-      // (`answer-count-contradicts-frozen`, rep-20270101T121437Z-d2948b). The refusal was correct and
-      // cheap, but its message could not tell the reply how to say what it meant — this one does, and
-      // names the two spellings, so ⛔ an empty array is never silently read as 「no refs given」.
-      if (refs.length === 0) {
-        return refuseAnalyzer(
-          "answer-count-empty-refs",
-          `${at}.refs`,
-          `the count names an EMPTY refs list: 「refs」 means the count is of THOSE records, so an empty one counts nothing and ${JSON.stringify(value.value)} cannot agree with it. TWO SPELLINGS: to state a FAMILY total omit \`refs\` entirely (the number is then checked against the frozen family's recordCount); to state a count of SPECIFIC records list at least one, and the number is checked against how many you listed.`,
-        );
-      }
-      for (const ref of refs) {
-        const frozen = family === "task"
-          ? corpus.byId.has(ref)
-          : (corpus.facts?.byId.has(`${family}:${ref}`) ?? false);
-        if (!frozen) {
-          return refuseAnalyzer(
-            "answer-count-unverifiable",
-            `${at}.refs`,
-            `the count names ${JSON.stringify(ref)}, which is no frozen ${family} record in this corpus — a count of refs this run cannot point at has no number to be checked against (⛔ never read as agreeing)`,
-          );
-        }
-      }
-    }
-
     let expected: number;
-    if (refs !== null) {
-      expected = refs.length;
-    } else if (family === "task") {
+    if (family === "task") {
       // The task family has no FACT family entry — its count IS the frozen corpus.
       expected = corpus.tasks.length;
     } else {
@@ -1138,7 +1127,7 @@ function quantitativeCountProblem(payload: Record<string, unknown>, corpus: Task
       return refuseAnalyzer(
         "answer-count-contradicts-frozen",
         at,
-        `the reply counts ${JSON.stringify(value.value)} ${family} record(s)${refs === null ? "" : ` over the ${refs.length} ref(s) it names`}, but the frozen material holds ${JSON.stringify(expected)} — the asserted number and the material it is counted from must be ONE number`,
+        `the reply counts ${JSON.stringify(value.value)} ${family} record(s), but the frozen material holds ${JSON.stringify(expected)} — the asserted number and the material it is counted from must be ONE number`,
       );
     }
   }

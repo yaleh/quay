@@ -128,7 +128,7 @@ export const NON_REPAIRABLE_REFUSAL_CODES = [
   "answer-basis-not-a-label",
   "answer-multi-evidence-missing",
   "answer-fabricated-coverage",
-  // The three quantitative readings sit beside `answer-fabricated-coverage` for the SAME reason: each
+  // The quantitative readings sit beside `answer-fabricated-coverage` for the SAME reason: each
   // is a claim the codec compares against FROZEN material, so a second attempt that did not re-read
   // that material would reproduce the same verdict. ⛔ Not repairable, and listed (rather than left to
   // the allow-list's default) so the boundary stays readable.
@@ -136,6 +136,14 @@ export const NON_REPAIRABLE_REFUSAL_CODES = [
   "answer-count-unverifiable",
   "answer-scope-contradicts-frozen",
   "answer-scope-subject-unfrozen",
+  // `refs` on a count is a spelling the contract does not have (task
+  // gap-domain-history-counts-drop-refs): the correction is 「drop the field, state the family total」.
+  // ⛔ NOT repairable, and that is a deliberate boundary rather than an oversight: every existing note
+  // body would MIS-describe this defect (a `reference` note prints token RANGES, which is exactly the
+  // wrong instruction for a field that must simply go), and the refusal's own reason already names the
+  // whole correction. Promoting it means inventing a note kind for it — not smuggling it into the
+  // reference family in the same change that removes the field.
+  "answer-count-refs-not-in-contract",
   "answer-excerpt-mismatch",
   "answer-fact-hash-mismatch",
   "answer-ref-reassigned",

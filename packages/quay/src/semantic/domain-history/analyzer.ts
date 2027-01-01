@@ -201,18 +201,20 @@ export type AnalyzerRefusalCode =
   | "answer-theme-basis-mismatch"
   // ── A NUMBER IS A CLAIM, AND A CLAIM CAN BE COUNTED (task
   //    gap-domain-history-structured-quantitative-claims) ────────────────────────────────────────
-  // Four codes, because 「the number is wrong」 and 「there is nothing to count it against」 are two
+  // FIVE codes, because 「the number is wrong」 and 「there is nothing to count it against」 are two
   // different readings (硬规则 3b): a family this run never collected has NO count, so a reply that
   // asserts one is not "mismatched", it is UNVERIFIABLE — a third state that must not share an
-  // output word with either PASS or MISMATCH.
-  //   `answer-count-contradicts-frozen` the frozen family's count (or the reply's own `refs`) says a
-  //                                    different number; the reason names BOTH numbers and the family.
-  //   `answer-count-unverifiable`      the family was not collected, or a named ref is not in the
-  //                                    frozen corpus — ⛔ never treated as a pass.
+  // output word with either PASS or MISMATCH. The fifth names the ONE spelling a count has.
+  //   `answer-count-contradicts-frozen` the frozen family's count says a different number; the reason
+  //                                    names BOTH numbers and the family.
+  //   `answer-count-unverifiable`      the family was not collected — ⛔ never treated as a pass.
   | "answer-count-contradicts-frozen"
-  //   `answer-count-empty-refs`        the reply wrote an EMPTY `refs` list: `refs` means 「these
-  //   records」, so an empty one counts nothing — the two legal spellings are named in the reason.
-  | "answer-count-empty-refs"
+  //   `answer-count-refs-not-in-contract` the reply wrote a `refs` list on a count. A count is a
+  //                                    FAMILY TOTAL (`{family, value}`); `refs` was the second legal
+  //                                    spelling for the same field and is GONE (task
+  //                                    gap-domain-history-counts-drop-refs). ⛔ Named, never ignored:
+  //                                    a field the validator does not read is a claim nothing checks.
+  | "answer-count-refs-not-in-contract"
   | "answer-count-unverifiable"
   // Same split for MEMBERSHIP: 「that task is not the one you think it is」 vs 「is this subject even
   // in the corpus」. Measured (quay-cohort `rep-20270101T061738Z-852dd9`): of 32 re-reviewed claims, 4

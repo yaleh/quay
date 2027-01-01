@@ -49,7 +49,18 @@ import type { AttemptFact, CommitFact, DomainFact, DomainFactsBundle, EventFact,
 // model that was never asked where a number belongs. ⛔ The codec version does NOT move — both fields
 // are OPTIONAL, so every payload accepted under the previous codec still reads exactly as it did;
 // the judge only refuses more.
-export const TASK_PROMPT_VERSION = "quay-domain-history-task-prompt/v5";
+// ── v6: ONE SPELLING FOR A COUNT (task gap-domain-history-counts-drop-refs) ────────────────────
+// ⛔ BOTH v5 shapes moved, and for a reason that cost a paid run per facet:
+//   • the `refs` list is GONE from `counts` (it made ONE field carry TWO readings — 「the family's
+//     size」 and 「these records」 — and the codec now REFUSES a payload that still writes it, so a
+//     shape that printed it would be teaching a spelling the judge refuses);
+//   • `value` prints a BARE NUMBER (`42`), ⛔ never the quoted placeholder `"<the integer you
+//     counted>"` — measured on rep-20270101T123252Z-f6f62e (105,298 tokens): the reply copied the
+//     example and was refused for it (`must be a non-negative INTEGER (got "42")`).
+// The rule line states both in one sentence. ⛔ The codec version still does not move: a count is
+// still OPTIONAL, and every payload that was ACCEPTED under v5 (`{family, value}` with no `refs`)
+// reads exactly as it did — the judge only refuses more.
+export const TASK_PROMPT_VERSION = "quay-domain-history-task-prompt/v6";
 export const TASK_UNIT_ANSWER_SCHEMA = "quay-domain-history-task-unit-answer/v1";
 export const TASK_SYNTHESIS_ANSWER_SCHEMA = "quay-domain-history-task-synthesis/v1";
 export const TASK_UNIT_SHARD_PREFIX = "task:units:";
@@ -714,7 +725,7 @@ const FACT_INSTRUCTION_SYNTHESIS = [
  *  Lives HERE (not in the compact contract) so both contracts state the SAME rule and a reply cannot
  *  be judged against wording only one of them printed. */
 export const QUANTITATIVE_CLAIMS_RULE =
-  "NUMBERS AND UNIT MEMBERSHIP GO IN `counts` AND `scope`, ⛔ never in a sentence. Every count you state — a family's size, how many attempts ended a certain way, how many files or tasks carry something — is one `counts` entry, and every statement about whether a task sits inside or outside this unit is one `scope` entry. A number or membership written in `note`/`summary`/`question`/`interpretation` is an assertion nothing can check; ⛔ do not write it there. Omit both arrays entirely if you assert neither — an empty array says 「I counted zero」.";
+  "NUMBERS AND UNIT MEMBERSHIP GO IN `counts` AND `scope`, ⛔ never in a sentence. Every count you state — a family's size, how many attempts ended a certain way, how many files or tasks carry something — is one `counts` entry. ⛔ A count has exactly ONE spelling: `{\"family\": <the family>, \"value\": <an integer>}`, a FAMILY TOTAL checked against the frozen `recordCount` printed for that family. ⛔ Never add `refs`, never list the records you counted and never write the number as a string: a count is the size of the family, nothing else. Every statement about whether a task sits inside or outside this unit is one `scope` entry, `{\"subject\": <task id>, \"inUnit\": <true|false>}`. A number or membership written in `note`/`summary`/`question`/`interpretation` is an assertion nothing can check; ⛔ do not write it there. Omit both arrays entirely if you assert neither — an empty array says 「I counted zero」.";
 
 const SHARED_RULES = [
   "Answer with ONE JSON object and nothing else (no prose, no code fence).",
@@ -788,10 +799,11 @@ export function taskUnitPrompt(input: TaskUnitPromptInput): string {
     }],
     // ── THE TWO STRUCTURED QUANTITATIVE FAMILIES (task
     //    gap-domain-history-structured-quantitative-claims) ──────────────────────────────────────
-    // ⛔ `refs` is the reply's OWN enumeration: leave it out to assert the FAMILY's count (the frozen
-    // `recordCount` printed in FACT FAMILIES), name refs to assert the count OF THOSE records. Either
-    // reading is checked against frozen material, so a wrong number is refused by name.
-    counts: [{ family: "<a fact family printed in FACT FAMILIES, or `task`>", value: "<the integer you counted>", refs: ["<factId>"] }],
+    // ⛔ ONE spelling per count (task gap-domain-history-counts-drop-refs): `{family, value}` and
+    // nothing else. The number is a FAMILY TOTAL, checked against the frozen `recordCount` printed in
+    // FACT FAMILIES, so it is a BARE JSON number — `42`, ⛔ never `"<the integer you counted>"`, because
+    // a reply that copies a QUOTED placeholder is refused for obeying the example.
+    counts: [{ family: "<a fact family printed in FACT FAMILIES, or `task`>", value: 42 }],
     scope: [{ subject: "<taskId>", inUnit: "<true if it is one of this unit's tasks, else false>" }],
   };
   return [
@@ -900,8 +912,10 @@ export function taskSynthesisPrompt(input: TaskSynthesisPromptInput): string {
     }],
     // The SAME two structured families the map pass answers with, carried through the reduce. A count
     // or a membership stated in a `summary` is prose nothing can check (task
-    // gap-domain-history-structured-quantitative-claims).
-    counts: [{ family: "<a fact family printed in FACT FAMILIES, or `task`>", value: "<the integer you counted>", refs: ["<factId>"] }],
+    // gap-domain-history-structured-quantitative-claims). ⛔ A count is a FAMILY TOTAL `{family,
+    // value}` — a bare number, no `refs`, no quoted placeholder (task
+    // gap-domain-history-counts-drop-refs).
+    counts: [{ family: "<a fact family printed in FACT FAMILIES, or `task`>", value: 42 }],
     scope: [{ subject: "<taskId>", inUnit: "<true if it sits in one of the units listed above, else false>" }],
   };
   return [

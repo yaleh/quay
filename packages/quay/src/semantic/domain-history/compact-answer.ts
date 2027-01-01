@@ -215,8 +215,19 @@ import { verifyFactEntry } from "./fact-evidence.ts";
  *  was produced by a model that was never asked for those fields, so serving it under a v12 label
  *  would be the drift this axis exists to prevent. `COMPACT_CODEC_VERSION` stays `compact/v3` for the
  *  same reason it did before: every field `counts`/`scope` introduces is OPTIONAL, so no payload that
- *  was accepted under v3 reads differently — the codec only REFUSES more. */
-export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v14";
+ *  was accepted under v3 reads differently — the codec only REFUSES more.
+ *
+ *  ── WHY THIS LABEL MOVES AGAIN, TO v15 (task gap-domain-history-counts-drop-refs) ──────────────
+ *  ⛔ BYTES MOVE, in BOTH compact shapes (the unit pass's and the global pass's): the `counts` example
+ *  no longer prints `refs`. One field with two readings paid for a run per facet — `refs: []` counted
+ *  zero (rep-20270101T121437Z-d2948b), a `refs` token was kind-checked BEFORE it was resolved to a
+ *  frozen id so every refs-bearing count was unverifiable, and a quoted placeholder taught a spelling
+ *  the judge refuses (rep-20270101T123252Z-f6f62e). A count is now a FAMILY TOTAL and nothing else.
+ *  A v14 shard was produced by a model that was SHOWN `refs`, so serving it under a v15 label is the
+ *  same drift this axis exists to prevent. `COMPACT_CODEC_VERSION` stays `compact/v4`: a payload that
+ *  omits `refs` reads exactly as it did, and one that writes it is now refused BY NAME
+ *  (`answer-count-refs-not-in-contract`) instead of being read as a second spelling. */
+export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v15";
 
 /** The answer schemas a v5 reply declares. Distinct from the v4 schema strings on purpose: a reply
  *  that declares v4 in a v5 slot is `answer-contract-mismatch`, not a shape error to be patched.
@@ -444,11 +455,13 @@ export function compactUnitPrompt(input: CompactUnitPromptInput): string {
     }],
     // ── THE TWO STRUCTURED QUANTITATIVE FAMILIES (task
     //    gap-domain-history-structured-quantitative-claims) ──────────────────────────────────────
-    // ⛔ `refs` is the reply's OWN enumeration: leave it out to assert the FAMILY's count (the frozen
-    // recordCount printed in FACT FAMILIES), name refs to assert the count OF THOSE records. In both
-    // readings the number is checked against frozen material, so a wrong one is refused by name.
+    // ⛔ A count is a FAMILY TOTAL: `{family, value}` and NOTHING ELSE (task
+    // gap-domain-history-counts-drop-refs). `refs` is not part of this contract — a payload that writes
+    // it is refused BY NAME — because one field with two readings (「the family's size」 /
+    // 「these records」) cost a paid run per facet. The number is checked against the frozen family's
+    // printed `recordCount`, so a wrong one is refused by name.
     // ⛔ Omit both arrays entirely when you assert neither — an empty array says 「I counted zero」.
-    counts: [{ family: "<a fact family printed in FACT FAMILIES, or `task`>", value: 42, refs: ["f<tag>-<nn>"] }],
+    counts: [{ family: "<a fact family printed in FACT FAMILIES, or `task`>", value: 42 }],
     scope: [{ subject: "t<tag>-<nn>", inUnit: true }],
   };
   return [
@@ -704,8 +717,9 @@ export function compactSynthesisPromptResult(input: CompactSynthesisPromptInput)
     // The SAME two structured families the map pass answers with, carried through the reduce. A count
     // or a membership stated in a `summary` is prose nothing can check (task
     // gap-domain-history-structured-quantitative-claims); in `counts`/`scope` it is refused by name
-    // when it disagrees with the frozen material.
-    counts: [{ family: "<a fact family printed in FACT FAMILIES, or `task`>", value: 42, refs: ["f<tag>-<nn>"] }],
+    // when it disagrees with the frozen material. ⛔ A count is a FAMILY TOTAL `{family, value}` — no
+    // `refs` (task gap-domain-history-counts-drop-refs).
+    counts: [{ family: "<a fact family printed in FACT FAMILIES, or `task`>", value: 42 }],
     scope: [{ subject: "t<tag>-<nn>", inUnit: true }],
   };
   const prompt = [
@@ -1243,12 +1257,16 @@ export function translateCompactUnitPayload(
 /** Resolve the two quantitative families' TOKENS into the ids the shipping judge compares against the
  *  frozen corpus (task gap-domain-history-structured-quantitative-claims).
  *
- *  ⛔ This is REFERENCE RESOLUTION, which is this layer's whole job — and it cannot be skipped: a
- *  compact reply names a task as `t…` and a fact as `f…`, while `quantitativeCountProblem` /
- *  `unitScopeProblem` compare against frozen task ids and `${family}:${factId}` keys. Passing the
- *  tokens through untouched made a CORRECT compact claim read as 「is no frozen task in this corpus」 —
- *  a right answer refused for the wrong reason. The verdict on whether the resolved number is TRUE
- *  stays with the codec (⛔ this function never counts anything).
+ *  ⛔ This is REFERENCE RESOLUTION, which is this layer's whole job — and for `scope` it cannot be
+ *  skipped: a compact reply names a task as `t…`, while `unitScopeProblem` compares against frozen task
+ *  ids. Passing the tokens through untouched made a CORRECT compact claim read as 「is no frozen task
+ *  in this corpus」 — a right answer refused for the wrong reason. The verdict on whether the resolved
+ *  membership is TRUE stays with the codec (⛔ this function never judges anything).
+ *
+ *  ⛔ `counts` has NOTHING to resolve since task gap-domain-history-counts-drop-refs: a count is a
+ *  FAMILY TOTAL `{family, value}`, judged against the frozen family's own `recordCount`, and the
+ *  `refs` list this pass used to translate (and to kind-check as `f…`) is gone from the contract. It
+ *  is carried through verbatim so the codec — the ONE judge — sees exactly the bytes the reply wrote.
  */
 function translateQuantitativeClaims(
   payload: Json,
@@ -1275,32 +1293,14 @@ function translateQuantitativeClaims(
     }
   }
   if ("counts" in payload) {
-    if (!Array.isArray(payload.counts)) {
-      out.counts = payload.counts;
-    } else {
-      const counts: unknown[] = [];
-      for (const [index, entry] of payload.counts.entries()) {
-        if (!isPlainRecord(entry) || !Array.isArray(entry.refs)) {
-          counts.push(entry);
-          continue;
-        }
-        const refs: string[] = [];
-        for (const [refIndex, ref] of entry.refs.entries()) {
-          const resolved = resolveReference(catalog, ref, { shardId, echoedDigest: null, subject: `counts[${index}].refs[${refIndex}]` });
-          if (isAnalyzerRefusal(resolved)) return resolved;
-          if (resolved.value.kind !== "fact") {
-            return refuseAnalyzer(
-              "answer-ref-kind-mismatch",
-              `counts[${index}].refs[${refIndex}]`,
-              `reference ${JSON.stringify(ref)} binds a ${resolved.value.kind} (it is this catalog's own token) but a counted ref names a FACT record (\`f…\`) — a count is of records, never of a task or a span`,
-            );
-          }
-          refs.push(resolved.value.factId);
-        }
-        counts.push({ ...entry, refs });
-      }
-      out.counts = counts;
-    }
+    // ⛔ `counts` is passed through UNTOUCHED — every entry, verbatim (task
+    // gap-domain-history-counts-drop-refs). A count is `{family, value}` and carries NO reference: the
+    // number is judged against the frozen family's own `recordCount`, so there is nothing here to
+    // resolve. The `refs` list this branch used to translate is GONE from the contract, and a payload
+    // that still writes one is refused by the codec BY NAME (`answer-count-refs-not-in-contract`) —
+    // ⛔ not repaired here, because a translator that silently dropped or re-spelled the field would be
+    // deciding a claim instead of handing it to the judge.
+    out.counts = payload.counts;
   }
   return { ok: true, value: out };
 }
@@ -1492,7 +1492,7 @@ export function decodeCompactSynthesisAnswer(input: CompactSynthesisDecodeInput)
  *  claims in a different order publish the same report bytes.
  */
 export function renderQuantitativeClaims(answer: {
-  counts?: ReadonlyArray<{ family: string; value: number; refs?: ReadonlyArray<string> | null }> | null;
+  counts?: ReadonlyArray<{ family: string; value: number }> | null;
   scope?: ReadonlyArray<{ subject: string; inUnit: boolean }> | null;
 } | null | undefined): string[] {
   if (answer === null || answer === undefined || !isPlainRecord(answer)) return [];
@@ -1504,10 +1504,10 @@ export function renderQuantitativeClaims(answer: {
     const family = typeof entry.family === "string" ? entry.family : null;
     const value = typeof entry.value === "number" ? entry.value : null;
     if (family === null || value === null) continue;
-    const refs = Array.isArray(entry.refs) ? entry.refs.length : null;
-    sentences.push(refs === null
-      ? `${family}: ${value} record(s) in the frozen family`
-      : `${family}: ${value} record(s) over the ${refs} ref(s) named`);
+    // ⛔ ONE sentence per count, because a count has ONE meaning: a FAMILY TOTAL. The 「over the N
+    // ref(s) named」 variant went with `refs` (task gap-domain-history-counts-drop-refs) — a renderer
+    // that still read that field would be the second legal spelling's last surviving surface.
+    sentences.push(`${family}: ${value} record(s) in the frozen family`);
   }
   for (const entry of scope) {
     if (!isPlainRecord(entry)) continue;

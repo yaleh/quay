@@ -47,6 +47,22 @@
 //                                unlisted field is SILENTLY DROPPED — a reply could make any claim at
 //                                all and the judge would never see it. Asserted end to end through
 //                                `decodeCompactUnitAnswer`, ⛔ not by reading the translator's object.
+//  8 ARM REFS-IS-NAMED           a count that still carries `refs` is refused BY NAME on BOTH paths,
+//                                and the reason says a count is a FAMILY TOTAL. This is the arm the
+//                                removed field is replaced by: the field may be GONE, but writing it
+//                                must never be silently ignored (task gap-domain-history-counts-drop-refs).
+//  9 ARM SHAPE-PRINTS-A-NUMBER   BOTH shipped shapes print a BARE number for a count and ⛔ never a
+//                                quoted placeholder, and neither prints `refs` — the example and the
+//                                judge must say the same thing, or obeying the example is refused.
+//
+// ⛔ TWO ARMS WERE DELETED BY THIS CHANGE (task gap-domain-history-counts-drop-refs), and they are
+// removed because the field they witnessed no longer exists — ⛔ NOT because they were wrong:
+//   • `ARM EMPTY-REFS-NAMED` (and the `answer-count-empty-refs` code with it): `refs: []` was a trap
+//     only while `refs` was legal; with the field gone, an empty list and a full one are the same
+//     defect and arm 8 names both.
+//   • the SUBSET half of arm 2 and the UNFROZEN-REF half of arm 6(b): both judged a count OF NAMED
+//     RECORDS, a reading the contract no longer has. Their surviving siblings — a family count
+//     accepted, a family count refused, an uncollected family unverifiable — are kept unchanged.
 //
 // ⛔ No test spawns a model, invokes a build, or writes into the repository: the workspace is an
 // isolated mkdtemp, and every payload is the bytes the shipping builders produce.
@@ -311,19 +327,6 @@ test("2 ARM COUNT-MATCH-ACCEPTED: the same claim written as the frozen number is
   // the report with nothing to render (arm 5).
   assert.equal(Array.isArray(accepted.value.counts), true, "the accepted count was dropped instead of retained");
   assert.deepEqual(accepted.value.counts[0], { family: "task", value: frozenCount });
-
-  // ── AND THE REPLY'S OWN ENUMERATION IS A DIFFERENT READING ────────────────────────────────
-  // `refs` says 「这几条」 rather than 「这个族」, so a subset is a LEGAL, TRUE claim. ⛔ A judge that
-  // only compared against the family's recordCount would refuse every correct subset.
-  const subset = w.corpus.tasks.slice(0, 2).map((task) => task.taskId);
-  const subsetAccepted = decodeUnit({ counts: [{ family: "task", value: subset.length, refs: subset }] });
-  assert.equal(subsetAccepted.ok, true, `a true count over ${subset.length} named refs was refused: ${JSON.stringify(subsetAccepted).slice(0, 400)}`);
-  assert.deepEqual(subsetAccepted.value.counts[0].refs, subset);
-
-  // The same subset counted WRONG is still refused — the refs path must judge, not rubber-stamp.
-  const subsetWrong = decodeUnit({ counts: [{ family: "task", value: subset.length + 1, refs: subset }] });
-  assert.equal(subsetWrong.ok, false, "a wrong count over named refs decoded as a reading");
-  assert.equal(subsetWrong.code, "answer-count-contradicts-frozen", `the wrong subset count was refused as ${subsetWrong.code}`);
 });
 
 // ══ 3–4. THE MEMBERSHIP ══════════════════════════════════════════════════════════════════════
@@ -426,17 +429,12 @@ test("6 ARM UNVERIFIABLE-IS-NOT-PASS: an uncollected family and an unfrozen subj
   assert.equal(uncollected.code, "answer-count-unverifiable", `an uncollected family was refused as ${uncollected.code}, not as unverifiable`);
   assert.equal(uncollected.reason.includes("attempt"), true, `the refusal does not name the family: ${uncollected.reason}`);
 
-  // (b) A REF THE CORPUS DOES NOT HOLD is likewise not a smaller count — there is nothing to count.
-  const unknownRef = decodeUnit({ counts: [{ family: "task", value: 1, refs: ["no-such-task"] }] });
-  assert.equal(unknownRef.ok, false, "a count over an unfrozen ref decoded as a reading");
-  assert.equal(unknownRef.code, "answer-count-unverifiable", `an unfrozen ref was refused as ${unknownRef.code}`);
-
-  // (c) A SUBJECT THE CORPUS NEVER FROZE has no membership to agree with.
+  // (b) A SUBJECT THE CORPUS NEVER FROZE has no membership to agree with.
   const unknownSubject = decodeUnit({ scope: [{ subject: "no-such-task", inUnit: true }] });
   assert.equal(unknownSubject.ok, false, "a membership claim about an unfrozen subject decoded as a reading");
   assert.equal(unknownSubject.code, "answer-scope-subject-unfrozen", `an unfrozen subject was refused as ${unknownSubject.code}`);
 
-  // (d) AND THE THIRD STATE IS NOT A LOOPHOLE FOR SILENCE: omitting both arrays is legal and means
+  // (c) AND THE THIRD STATE IS NOT A LOOPHOLE FOR SILENCE: omitting both arrays is legal and means
   // 「nothing asserted」, with NEITHER field appearing on the decoded answer (⛔ not `counts: []`).
   const silent = decodeUnit({});
   assert.equal(silent.ok, true, `an answer asserting no number was refused: ${JSON.stringify(silent).slice(0, 300)}`);
@@ -497,31 +495,88 @@ test("7 ARM COMPACT-CARRIES-THE-CLAIM: the compact (v11/v12) path hands both fam
   assert.equal(refused.code, "answer-count-contradicts-frozen", `the compact path refused a wrong count as ${refused.code}`);
 });
 
-test("8 ARM EMPTY-REFS-NAMED: an empty `refs` list is refused by NAME, and the reason states BOTH legal spellings", () => {
+test("8 ARM REFS-IS-NAMED: a count that still carries `refs` is refused BY NAME on BOTH paths, and the reason says a count is a FAMILY TOTAL", () => {
   const w = witness();
-  // THE MEASURED SHAPE (rep-20270101T121437Z-d2948b): the reply meant the FAMILY total but wrote
-  // `refs: []`, which turns 「how many in this family」 into 「these zero」. A silent 「no refs given」
-  // reading would have let a wrong number through; the refusal must also TELL the reply how to say it.
-  const refused = decodeUnit({ counts: [{ family: "task", value: w.corpus.tasks.length, refs: [] }] });
-  assert.equal(refused.ok, false, `an empty refs list decoded as a reading: ${JSON.stringify(refused).slice(0, 400)}`);
-  assert.equal(refused.code, "answer-count-empty-refs", `the empty list was refused as ${refused.code}`);
-  assert.equal(refused.subject, "counts[0].refs", `the refusal points at ${refused.subject}`);
-  // ⛔ not just "it went red": the reason has to name both spellings, or the reply cannot repair it.
-  assert.match(refused.reason, /FAMILY total/, `the reason does not name the family-total spelling: ${refused.reason}`);
-  assert.match(refused.reason, /omit/, `the reason does not say to OMIT refs for a family total: ${refused.reason}`);
-  assert.match(refused.reason, /SPECIFIC records/, `the reason does not name the these-records spelling: ${refused.reason}`);
-  // The two legal spellings still work (so the new refusal did not swallow them).
-  const familyTotal = decodeUnit({ counts: [{ family: "task", value: w.corpus.tasks.length }] });
-  assert.equal(familyTotal.ok, true, `omitting refs no longer states a family total: ${JSON.stringify(familyTotal).slice(0, 300)}`);
+  // ── THE FIELD THIS ARM GUARDS IS GONE, SO THE ARM GUARDS ITS ABSENCE ─────────────────────────
+  // `refs` was removed from `counts` (task gap-domain-history-counts-drop-refs) because one field with
+  // two readings cost a paid run per facet: `refs: []` counted zero (rep-20270101T121437Z-d2948b), and
+  // a `refs` token was judged BEFORE it was resolved to a frozen id, so every refs-bearing count was
+  // unverifiable. ⛔ The ONE outcome this arm forbids is the SILENT one: a payload that still writes
+  // `refs` must be REFUSED, never read as 「no refs given」 — an ignored field is a claim no validator
+  // reads, which is the defect class the whole `counts` family exists to kill. And the reason must
+  // state the one legal spelling, or the reply cannot repair it.
+  const frozenCount = w.corpus.tasks.length;
+  for (const refs of [[], w.corpus.tasks.slice(0, 2).map((task) => task.taskId)]) {
+    const refused = decodeUnit({ counts: [{ family: "task", value: frozenCount, refs }] });
+    assert.equal(refused.ok, false, `a count carrying refs=${JSON.stringify(refs)} decoded as a reading: ${JSON.stringify(refused).slice(0, 400)}`);
+    assert.equal(refused.code, "answer-count-refs-not-in-contract", `a ${refs.length}-ref count was refused as ${refused.code}`);
+    assert.equal(refused.subject, "counts[0].refs", `the refusal points at ${refused.subject}`);
+    // ⛔ not just "it went red": the reason has to say what a count IS, and that the field is not in
+    // the contract — 「counts are family totals」 is the sentence the reply must be able to act on.
+    assert.match(refused.reason, /FAMILY TOTAL/, `the reason does not say a count is a FAMILY TOTAL: ${refused.reason}`);
+    assert.match(refused.reason, /NOT part of this contract/, `the reason does not say refs is not part of the contract: ${refused.reason}`);
+  }
+
+  // THE COMPACT PATH IS THE ONE THAT USED TO EAT THE FIELD: its translator resolved `refs` tokens and
+  // rebuilt the entry, so a refs-bearing count could be silently re-spelled before any judge saw it.
+  // It now passes the entry through VERBATIM, and the SAME code refuses it — one spelling, one judge,
+  // one refusal, ⛔ not a compact-path variant of the rule.
+  const header = headerOf(w.compactPrompt);
+  const catalog = CA.unitCatalogOf(w.corpus, w.unit, INPUT_HASH);
+  const taskRefOf = (taskId) => {
+    const entry = (header.catalog?.refs ?? []).find((ref) => ref.kind === "task" && ref.taskId === taskId);
+    assert.ok(entry, `the compact catalog prints no task ref for ${taskId}`);
+    return entry.ref;
+  };
+  const compactRefused = CA.decodeCompactUnitAnswer({
+    shardId: w.unit.shardId,
+    unit: w.unit,
+    corpus: w.corpus,
+    catalog,
+    text: JSON.stringify({
+      schema: CA.COMPACT_UNIT_ANSWER_SCHEMA,
+      shardId: w.unit.shardId,
+      unitId: w.unit.unitId,
+      corpusDigest: header.corpusDigest,
+      catalogDigest: header.catalogDigest,
+      tasks: w.unit.taskIds.map((taskId) => ({
+        taskRef: taskRefOf(taskId),
+        themeKeys: [],
+        claimedStatus: null,
+        development: null,
+        openItems: [],
+      })),
+      relations: [],
+      counts: [{ family: "task", value: frozenCount, refs: [taskRefOf(w.inside)] }],
+    }),
+  });
+  assert.equal(compactRefused.ok, false, `a compact count carrying refs decoded as a reading: ${JSON.stringify(compactRefused).slice(0, 400)}`);
+  assert.equal(compactRefused.code, "answer-count-refs-not-in-contract", `the compact path refused a refs-bearing count as ${compactRefused.code}`);
+  assert.match(compactRefused.reason, /FAMILY TOTAL/, `the compact reason does not say a count is a FAMILY TOTAL: ${compactRefused.reason}`);
+
+  // And the ONE legal spelling still works on both paths (so the new refusal did not swallow it).
+  const familyTotal = decodeUnit({ counts: [{ family: "task", value: frozenCount }] });
+  assert.equal(familyTotal.ok, true, `the family total is no longer accepted: ${JSON.stringify(familyTotal).slice(0, 300)}`);
 });
 
-test("9 ARM SHAPE-PRINTS-A-NUMBER: the printed shape shows a BARE number for a count, never a quoted placeholder", () => {
+test("9 ARM SHAPE-PRINTS-A-NUMBER: BOTH printed shapes show a BARE number for a count, never a quoted placeholder, and neither prints `refs`", () => {
   // THE MEASURED DEFECT (rep-20270101T123252Z-f6f62e, 105,298 tokens / 2 calls): the answer shape used
   // to print `value: "<the integer you counted>"` — a QUOTED placeholder — so a reply copying the
   // example wrote "42" and the judge refused it (`must be a non-negative INTEGER (got "42")`). The
   // example and the judge must say the same thing, or obeying the example is what gets refused.
+  // ⛔ BOTH shipped shapes, because BOTH printed the trap: v14 repaired the compact one and left the v4
+  // one printing the quoted placeholder AND a `refs` list the judge now refuses by name (task
+  // gap-domain-history-counts-drop-refs). A shape that teaches a spelling its own validator rejects is
+  // the same defect whether or not the run that measured it used that contract.
   const w = witness();
-  const prompt = w.compactPrompt;
-  assert.equal(/"?value"?\s*:\s*"/.test(prompt), false, `the shape still prints a QUOTED count placeholder: ${prompt.match(/counts: \[\{[^\n]*/)?.[0]}`);
-  assert.match(prompt, /"?value"?\s*:\s*42/, "the shape does not print a bare number for a count");
+  for (const [name, prompt] of [["v4", w.unitPrompt], ["compact", w.compactPrompt]]) {
+    // ⛔ The SHAPE block only: the compact prompt's `catalog` legitimately carries a `refs` key (its
+    // printed token list), so a whole-prompt grep would be a false positive about the wrong object.
+    const shapeAt = prompt.indexOf("ANSWER SHAPE");
+    assert.notEqual(shapeAt, -1, `the ${name} prompt does not print its ANSWER SHAPE block`);
+    const shape = prompt.slice(shapeAt);
+    assert.equal(/"?value"?\s*:\s*"/.test(shape), false, `the ${name} shape still prints a QUOTED count placeholder: ${shape.match(/counts: \[\{[^\n]*/)?.[0]}`);
+    assert.match(shape, /"?value"?\s*:\s*42/, `the ${name} shape does not print a bare number for a count`);
+    assert.equal(/"refs"\s*:/.test(shape), false, `the ${name} shape still prints a \`refs\` key, which the codec refuses by name: ${shape.match(/counts: \[\{[^\n]*/)?.[0]}`);
+  }
 });

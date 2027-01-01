@@ -71,15 +71,23 @@ const sha256 = (text) => crypto.createHash("sha256").update(text, "utf8").digest
 // ⛔ If a later change moves the v4 prompt bytes for any other reason, this constant must be
 // re-measured deliberately — that is exactly the drift a byte pin exists to catch.
 const GOLDEN = Object.freeze({
-  v4UnitPromptChars: 8367,
-  v4UnitPromptSha: "e2c387ecc707dd45abd5ca92d3005fe33fe4894b5ba9c04b03ba661451f2f634",
+  v4UnitPromptChars: 8656,
+  v4UnitPromptSha: "2c60da63fae2b8073450d6b1161f1adbf883f0d7b6bab68c5395b6e9948f2e02",
   // ── RE-MEASURED for the v4→v5 prompt move (task
   //    gap-domain-history-structured-quantitative-claims) ────────────────────────────────────────
   // ⛔ The PROTOCOL is still `v4` (that axis names the payload SHAPE and did not move); what moved is
   // the prompt's own version label, because the v4 answer shape now prints `counts`/`scope` and the
   // shared rule that moves a number out of prose. The codec version does NOT move: both fields are
   // optional, so every payload accepted under `v2` still reads exactly as it did.
-  v4PromptVersion: "quay-domain-history-task-prompt/v5",
+  // ── RE-MEASURED AGAIN for the v5 → v6 prompt move (task gap-domain-history-counts-drop-refs) ───
+  // ⛔ The v4 unit prompt is a SHIPPED prompt, so it lost `refs` and its quoted `value` placeholder in
+  // the same change as the compact one: a shape that prints a field the codec refuses BY NAME
+  // (`answer-count-refs-not-in-contract`) is the 「obeying the example gets you refused」 defect this
+  // pin exists to catch, whichever contract the run used. Measured over 8656 chars (was 8367) with the
+  // SAME normalisation — the delta is the longer one-spelling rule, the two removed `refs` lists and
+  // the two bare `42`s. ⛔ `v4CodecVersion` still does not move: `counts`/`scope` remain OPTIONAL and a
+  // payload that omits `refs` decodes to exactly the reading it had.
+  v4PromptVersion: "quay-domain-history-task-prompt/v6",
   v4CodecVersion: "quay-domain-history-task-codec/v2",
 });
 
@@ -422,12 +430,15 @@ test("2 ARM DEFAULT-UNCHANGED: with the option absent the run stays v4/v2 and th
     assert.equal(attempt.producer.codecVersion, GOLDEN.v4CodecVersion, `attempt ${attempt.shardId} recorded ${attempt.producer.codecVersion}`);
   }
 
-  // ── THE BYTES: the unit prompt a v4 run sends is the PRE-CHANGE v4 prompt, byte for byte ─────
+  // ── THE BYTES: the unit prompt a v4 run sends is the v5 prompt, byte for byte ─────────────────
   const unitSent = caller.calls.find((sent) => sent.pass === "task-units");
   assert.ok(unitSent, "the run never asked the unit pass");
   assert.equal(unitSent.promptVersion, GOLDEN.v4PromptVersion);
+  // ⛔ Both measured values are printed on failure, so re-measuring a pin is one run away rather than
+  // a guess (硬规则 4c: the reading must be readable at the moment the judgement is made).
   assert.equal(unitSent.prompt.length, GOLDEN.v4UnitPromptChars, `the v4 unit prompt is ${unitSent.prompt.length} chars, pre-change it was ${GOLDEN.v4UnitPromptChars}`);
-  assert.equal(sha256(normalizePrompt(unitSent.prompt)), GOLDEN.v4UnitPromptSha, "the v4 unit prompt bytes MOVED — the default is no longer the pre-change contract");
+  const unitPromptSha = sha256(normalizePrompt(unitSent.prompt));
+  assert.equal(unitPromptSha, GOLDEN.v4UnitPromptSha, `the v4 unit prompt bytes MOVED — the default is no longer the pre-change contract. measured ${unitPromptSha} over ${unitSent.prompt.length} chars; the pin holds ${GOLDEN.v4UnitPromptSha} over ${GOLDEN.v4UnitPromptChars} chars`);
 
   // ── the pin is not vacuous: the compact contract really produces DIFFERENT bytes ─────────────
   const compactWs = makeWorkspace("default-unchanged-compact-control");
