@@ -89,9 +89,36 @@ depends_on: []
 
 **⛔ 本片交付的是交接，不是 Q8**：本树 shipping codec 为 `compact/v3`，修复声明 `compact/v5` ⇒ 状态如实为 `repair-not-ready`，重判结果带 `attributable:false`（用 v3 判 v15 时代的字节不是关于该修复的判决），下一步 `land-repair-revision`。重判通过 ≠ Q8 通过；Q8 的 AC 一条未动。
 
+## Round 2 — 上一轮的 suite 红是本任务自己的 delta，已修（2027-01-02）
+
+上一轮 `step=suite` 退出未落地。驱动把两个红标为 `UNRELATED`（按「失败文件不在 Touches/其直接 import 不与 delta 相交」的一跳判据），**但两个红都是本任务新增代码造成的**，不是 develop 漂移：
+
+| 检测器 | 具名红（来自 suite 日志） | 根因 | 修复 |
+|---|---|---|---|
+| `packages/quay/test/kernel-record-narrow.test.mjs` ①b | `actual: ['packages/quay/src/report/run-store/run-repair-links.ts:84 isRecord(value)']` | 新模块 `run-repair-links.ts` 又手写了一份 plain-object narrowing | 改为 `import { isPlainRecord } from "../../kernel/plain-record.ts"`，删除本地声明（5 处调用点同布局） |
+| `packages/quay/test/kernel-finite-number.test.mjs` ① | `got 2: ["packages/quay/src/kernel/finite-number.ts","plugin/scripts/driver-runtime.ts"]` | 新增的 `readReportRepairReading` 里内联了 `num` 箭头（同一谓词的第二份实现） | 改为 `import { finiteNumberOrNull as num } from "../../packages/quay/src/kernel/finite-number.ts"` |
+
+**两个红都不是「检测器太严」**：每一处都是同一谓词的第二份实现，而这两个检测器存在的唯一理由就是抓这种回落。`UNRELATED` 判据在这里失效，是因为它按「失败文件是否在 delta 里」判，而这两个检测器**扫描全生产树**、把违规点名在被扫描侧（`run-repair-links.ts` / `driver-runtime.ts` 都在 Touches 内）。
+
+修复 commit `2fd9e28a6f`。验证：`node --no-warnings --experimental-strip-types --test packages/quay/test/kernel-record-narrow.test.mjs packages/quay/test/kernel-finite-number.test.mjs` ⇒ **12/12 pass**（①/①b 全绿）。
+
+**本轮重跑（全部在本轮修复之后）**：
+
+| 命令 | 退出码 | 观测 |
+|---|---|---|
+| 上述两个 kernel 检测器 | 0 | 12 tests / 12 pass / 0 fail |
+| `node scripts/analysis/report-failed-run-repair-handoff.mjs --check --root /data/home/yale/work/quay` | 0 | **9/9 arms PASS**（修复后重跑，结论未变：`rep-20270101T135653Z-cab602 → repair-not-ready (next: land-repair-revision)`） |
+| `anti-drift-touches-check.ts --merge-target develop` | 0 | `8 actual file(s), all within declared Touches (10 glob(s))` |
+| `registry-bare-filename-scan.ts --check` | 0 | `none in dead set (after=15)` |
+| `bash scripts/test.sh --for-task … --allow-thin`（merge develop 后的树） | 0 | 334 tests / 331 pass / **0 fail** / 3 skipped（3 条真实载体臂按名跳过；`__skip__` 原因是本 worktree 无 `.quay/reports`，非静默绿） |
+
+**一条过程更正**：本轮第一次 scoped 门把 stdout 重定向进了 worktree 内的 `.quay/`，而 `scripts/test.sh` 的 `refresh-worktree-quay` 会重建该目录 ⇒ 日志被剪掉，只剩退出码。按硬规则 3b（读不懂输入不得与合格同形）不接受「只有退出码没有读数」，改为把日志写到 worktree 之外后**重跑**；上表的 334/331 来自那次可读的重跑，不是对第一次退出码的事后追认。
+
+**未做的事（如实）**：`--check` 与语料无关的七个臂之外，`plugin/test/report-failed-run-repair-handoff.test.mjs` 里 3 条「REAL cab602」臂在 worktree 内始终按名 skip —— 真实载体的证据来自对 `/data/home/yale/work/quay` 的 `--check`（9/9），不是来自这三条 skip 的臂。
+
 ## ADR-007 dark-axis record
 
-- L_D directory-cycle: cycles=0（`packages/quay/test/directory-cycle.test.mjs` 13/13 arms，含「zero cycles ⇔ exit 0」与「re-injected SCC 被 arm 1 抓到」两支）——新模块 `run-repair-links.ts` 只 import `./types.ts` / `./analyzer-attempts.ts`，`report/run-store` 仍是叶子。
+- L_D directory-cycle: cycles=0（`packages/quay/test/directory-cycle.test.mjs` 13/13 arms，含「zero cycles ⇔ exit 0」与「re-injected SCC 被 arm 1 抓到」两支）——新模块 `run-repair-links.ts` 只 import `./types.ts` / `./analyzer-attempts.ts` / kernel 叶子 `../../kernel/plain-record.ts`（叶子，无出边），`report/run-store` 仍是叶子。
 - L_G archguard: 该轴仍暗,理由:本片只在既有 `report/run-store` 内新增一个纯函数叶子模块并把它的读数接到既有 driver/meta 面，未新增或拆分包、未改动任何 package 边界，god-package 读数不由本片产生，故本轮不取该轴读数
 
 ## Blocker
@@ -101,3 +128,4 @@ depends_on: []
 - 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: a private copy of the plain-object narrowing came back — import { isPlainRecord, recordOrNull } from the kernel leaf instead [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/kernel-record-narrow.test.mjs,packages/quay/test/kernel-record-narrow.test.mjs,packages/quay/test/kernel-finite-number.test.mjs,packages/quay/test/kernel-finite-number.test.mjs changed=-]
 - run_id：wk-prod-anchor
 - session_id：86b03377-d014-454b-990a-71998f05e32a
+- **本轮处置（2027-01-02）**：上条红已定位并修复（见「Round 2」），两个 kernel 检测器 12/12 绿、scoped 门 0 fail。本条保留为历史记录，不改写成「从未发生」。
