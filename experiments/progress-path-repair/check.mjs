@@ -12,10 +12,20 @@
 // 三态词表（硬规则 3b：读不懂 ≠ 合格）：
 //   PASS            exit 0   —— 从原始字段【重算】通过（不读载体自报的 pass/verified）
 //   RED             exit 1   —— 载体存在但确证失败（损坏 / 伪造 / 泄漏 / 越权 / 依赖已红）
-//   NOT-EVALUATED   exit 2   —— 载体缺失或无法评估（具名缺少哪一个文件），**不等于合格**
-//   USAGE           exit 2   —— checker 被错误调用（参数非法）。与 NOT-EVALUATED 共用退出码是
-//                               仓库既有 checker 契约（plugin/scripts/checker-io.ts）的表层重叠，
-//                               两者靠输出词表与 --json 的 state 字段区分，⛔ 不靠退出码猜。
+//   NOT-EVALUATED   exit 3   —— 载体缺失或无法评估（具名缺少哪一个文件），**不等于合格**
+//   USAGE           exit 2   —— checker 被错误调用（参数非法），即「checker 根本没跑起来」，
+//                               不是一个判定。
+//
+// ⛔ 为什么 NOT-EVALUATED 是 3 而不是 2（gap-meta-exitcodefor，2027-01-01）：
+//   2 会与 USAGE 撞车，而**读这个退出码的两个消费者都只认 3**：
+//   ① goal gate（packages/quay/src/core/acceptance-runner.ts `verdictFromAcceptance`）——
+//      `cause = ... r.code === 3 ? "declared" : null`，2 落进 `fail`，即把「没测」记成
+//      「违反了一条需求」（AC-1118..1121 就是这样被记成 fail 的）；
+//   ② harness（plugin/scripts/checker-cost-lib.sh `RUN_CHECKER_EXIT_NOT_EVALUATED=3`，
+//      gap-not-evaluated-harness-third-state 已统一：0=pass, 1=red, 3=not-evaluated, 2=usage）。
+//   ⇒ 三个消费者共用一套词汇，本文件只是对齐它，⛔ 不自造第二套。
+//   （plugin/scripts/checker-io.ts 里 not-evaluated→2 的映射与本文件无关：本文件按协议
+//    只 import node: 内建模块，不能也不该走那条 .ts 桥；该映射与 goal gate 的冲突另行处置。）
 //
 // 不可自满足（本文件最重要的性质）：
 //   ① 载荷只被【重算】，不被【相信】：载体里出现 pass/passed/verified/status=pass 这类自报判定
@@ -61,7 +71,10 @@ export const STATE = {
   USAGE: "USAGE",
 };
 
-export const EXIT = { PASS: 0, RED: 1, NOT_EVALUATED: 2, USAGE: 2 };
+/** 退出码词表 —— 与 goal gate（acceptance-runner `r.code === 3 ? "declared"`）和 harness
+ *  （checker-cost-lib.sh `RUN_CHECKER_EXIT_NOT_EVALUATED=3`）同一套：⛔ NOT-EVALUATED ≠ USAGE。
+ *  `exitCodeFor` 是唯一映射点，⛔ 任何调用点不得自己拼三目。 */
+export const EXIT = { PASS: 0, RED: 1, NOT_EVALUATED: 3, USAGE: 2 };
 
 export const CLAIM_ORDER = ["corpus", "replay", "counterfactual", "evaluation", "conclusion"];
 
@@ -2626,7 +2639,8 @@ export function evaluateClaim(claim, opts = {}) {
   // baseState = 未改名的判定（仪器自检态只改【输出词】，不改「判据是否成立」）。
   result.baseState = result.state;
   if (result.state === STATE.PASS && ctx.instrumentOnly) result.state = "PASS-INSTRUMENT-ONLY";
-  result.exit = result.state === STATE.PASS || result.state === "PASS-INSTRUMENT-ONLY" ? 0 : result.state === STATE.RED ? 1 : 2;
+  // 进程退出码与结果对象的 exit 必须同源（同一次判定被读两遍，⛔ 两处各算一次）。
+  result.exit = exitCodeFor(result.state);
 
   memo.set(claim, result);
   return result;
@@ -2638,10 +2652,17 @@ export function evaluateAll(opts = {}) {
   return CLAIM_ORDER.map((claim) => evaluateClaim(claim, { ...opts, memo }));
 }
 
+/** 判据态 → 进程退出码。**唯一映射点**（result.exit 与 CLI 返回都经此，⛔ 无第二处三目）。
+ *  0 = 证据重算 PASS（含 PASS-INSTRUMENT-ONLY，它自带"不是验收态"的输出词）
+ *  1 = RED，一次【完成】的判定说「不」
+ *  3 = NOT-EVALUATED，判据没跑起来或读不到载体 —— **不是**一次「不」
+ *  2 = USAGE，checker 被错误调用（与 3 分开：调用错误不是一个判定）
+ *  未知态 ⇒ 落 3：状态词表坏掉时也不能借用「一次完成的判定」的码（硬规则 3b）。 */
 export function exitCodeFor(state) {
-  if (state === STATE.PASS || state === "PASS-INSTRUMENT-ONLY") return 0;
-  if (state === STATE.RED) return 1;
-  return 2;
+  if (state === STATE.PASS || state === "PASS-INSTRUMENT-ONLY") return EXIT.PASS;
+  if (state === STATE.RED) return EXIT.RED;
+  if (state === STATE.USAGE) return EXIT.USAGE;
+  return EXIT.NOT_EVALUATED;
 }
 
 // ── 输出 ────────────────────────────────────────────────────────────────────────────────────
@@ -2694,7 +2715,9 @@ const USAGE_TEXT = `usage: node experiments/progress-path-repair/check.mjs --cla
        node experiments/progress-path-repair/check.mjs --all [--json]
        node experiments/progress-path-repair/check.mjs --claim <c> --instrument-selftest --carrier-root <synthetic-dir>
 
-states / exit codes: PASS=0  RED=1  NOT-EVALUATED=2  USAGE=2
+states / exit codes: PASS=0  RED=1  NOT-EVALUATED=3  USAGE=2
+  NOT-EVALUATED=3 is this repo's shared third state (goal gate + harness read ONLY 3);
+  USAGE=2 means the checker was called wrongly, which is not a verdict at all.
   PASS requires recomputed evidence carriers; synthetic/planned/self-reported carriers are RED.
   --instrument-selftest only accepts an explicit synthetic carrier root and can never print PASS.`;
 
@@ -2769,11 +2792,13 @@ export function main(argv = process.argv.slice(2)) {
     process.stdout.write(`${results.map(formatResult).join("\n\n")}\n`);
   }
 
-  // 全判：任一非 PASS ⇒ 取最严重者（RED 优先于 NOT-EVALUATED）。
+  // 全判：任一非 PASS ⇒ 取最严重者（RED > USAGE > NOT-EVALUATED）。三个态各有自己的码，
+  // ⛔ 不把 USAGE 折进 NOT-EVALUATED（那正是本任务要消灭的那种折叠）。
   if (opts.all) {
     if (results.some((r) => r.state === STATE.RED)) return EXIT.RED;
-    if (results.some((r) => r.state === STATE.NOT_EVALUATED || r.state === STATE.USAGE)) return EXIT.NOT_EVALUATED;
-    return 0;
+    if (results.some((r) => r.state === STATE.USAGE)) return EXIT.USAGE;
+    if (results.some((r) => r.state === STATE.NOT_EVALUATED)) return EXIT.NOT_EVALUATED;
+    return EXIT.PASS;
   }
   return exitCodeFor(results[0].state);
 }

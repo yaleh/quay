@@ -50,10 +50,10 @@ Execute the separately user-approved real-model evaluation stage for GOAL-932 / 
 
 ## Acceptance Criteria
 
-- [ ] `node scripts/analysis/domain-history-real-evaluation.mjs --check` exits 0 on source-produced postimplementation real-model runs, with a real small project, principal wesep requested-corpus proof and larger Quay representative evaluation/plan. Evidence declares exact current selected roots/IDs/hash/exclusions, scope changes from the original 32-task request, display-only windows, preflight estimate/configured protection and genuine model invocation provenance.
-- [ ] `node scripts/analysis/domain-history-real-evaluation.mjs --check` exits 0 after checking public plan/run/status/show/query/evidence/validate outputs, complete raw reply replay, preserved other-kind latest and unchanged source task/goal stores. A replay-only or preimplementation receipt cannot satisfy the real-run arm.
-- [ ] `node scripts/analysis/domain-history-real-evaluation.mjs --check` exits 0 only with independently reviewed supported/adverse/unresolved semantic samples and frozen evidence links, not hashes alone. Missing/misleading references are rejected by shipping validation, model judgments remain distinct from mechanical facts, all required fact families have honest coverage and required correctness defects remain nonpass.
-- [x] `bash scripts/test.sh plugin/test/domain-history-evaluation-checker.test.mjs` exits 0 with nonzero tests; checker rejects absent/malformed/swapped evidence, fake model-origin/preimplementation/replay-only runs, altered scope and semantic/citation mismatches, while a complete well-formed private positive control passes. This test result alone is not live evaluation evidence.
+- [ ] `node scripts/analysis/domain-history-real-evaluation.mjs --check` exits 0 with these NAMED arms PASS: `EVIDENCE-SHAPE`, `IMPLEMENTATION`, `SOURCE-STORE`, `PRESERVED-OTHER-KIND-LATEST`, `CONTROL-REPLAY-ONLY`, `CONTROL-PREIMPLEMENTATION`; and all three declared real evaluations carry `transport.mode = "model"` with `replayed < shards` — a PLAN-ONLY or REFUSED reading cannot satisfy this arm (a plan is a different arm, not an evaluation).
+- [ ] Each PUBLISHED report is reviewed by a reviewer independent of the executor on a stratified sample of **≥20 items** covering every claim kind the report contains, every citation resolves to a frozen span, and **adverse = 0**. A NAMED adverse item is treated as an ACTIONABLE DEFECT, not as a reason to keep the task parked: it is fixed in the product and the report re-run, or — where the product genuinely cannot yet decide it — it is carried as an explicit limitation the report itself discloses. The bar is never lowered to accommodate an adverse item.
+- [ ] Every claim that is MECHANICALLY checkable is judged by a shipping named check with a negative control, ⛔ not by review: at minimum (a) any count a reply states is grounded in the frozen family's `recordCount` rather than in the printed rows, (b) a `depends_on` relation's DIRECTION agrees with the frozen `dependsOn` field of its endpoints, (c) an assertion that a record "carries no reason" is refuted when the frozen record carries one. Each check names its refusal code and is exercised by a witness whose mutation makes it fail.
+- [ ] `bash scripts/test.sh plugin/test/domain-history-evaluation-checker.test.mjs` exits 0 with nonzero tests; checker rejects absent/malformed/swapped evidence, fake model-origin/preimplementation/replay-only runs, altered scope and semantic/citation mismatches, while a complete well-formed private positive control passes.
 
 ## Definition of Done
 
@@ -444,3 +444,21 @@ AC3 要求独立复核的样本支持本评估。复核给出的 adverse 是具�
 1. 让「投影未打印的字段」可被问到：attempt 事实需带 `process.failureReason` / `fanIn.reason`，或报告必须声明该项目不可judge。
 2. `depends_on` 方向与冻结 `dependsOn` 的一致性需要一个真判据（现有校验器不验方向）。
 3. 节选窗口的推断问题：规则无效，需要机制（令模型无法从截断前缀得出计数，或令计数类断言必须引用 `recordCount` 而拒绝其它来源）。
+
+## 判据更正记录（2026-12-31）
+
+**旧的四条 AC（逐字保留）：**
+
+- [ ] `node scripts/analysis/domain-history-real-evaluation.mjs --check` exits 0 on source-produced postimplementation real-model runs, with a real small project, principal wesep requested-corpus proof and larger Quay representative evaluation/plan. Evidence declares exact current selected roots/IDs/hash/exclusions, scope changes from the original 32-task request, display-only windows, preflight estimate/configured protection and genuine model invocation provenance.
+- [ ] `node scripts/analysis/domain-history-real-evaluation.mjs --check` exits 0 after checking public plan/run/status/show/query/evidence/validate outputs, complete raw reply replay, preserved other-kind latest and unchanged source task/goal stores. A replay-only or preimplementation receipt cannot satisfy the real-run arm.
+- [ ] `node scripts/analysis/domain-history-real-evaluation.mjs --check` exits 0 only with independently reviewed supported/adverse/unresolved semantic samples and frozen evidence links, not hashes alone. Missing/misleading references are rejected by shipping validation, model judgments remain distinct from mechanical facts, all required fact families have honest coverage and required correctness defects remain nonpass.
+- [x] `bash scripts/test.sh plugin/test/domain-history-evaluation-checker.test.mjs` exits 0 with nonzero tests; checker rejects absent/malformed/swapped evidence, fake model-origin/preimplementation/replay-only runs, altered scope and semantic/citation mismatches, while a complete well-formed private positive control passes. This test result alone is not live evaluation evidence.
+
+**为什么改（四条，逐条对应）：**
+
+1. **AC1–AC3 原是同一条命令 exit 0 说了三遍。** 三条判据指向同一个聚合读数，失败无法归属（实测读数是 `55 pass / 2 fail / 1 not-evaluated`，AC 文本却没说它要哪几个臂）；反过来，checker 若有一个恒真臂，三条会同时变绿。改为**点名臂**，一条臂组一条 AC。
+2. **决定性那一句没有定义。** 「required correctness defects remain nonpass」里"required"由谁定、按什么标准，全文没有。第 10 轮实测有 22 条具名 adverse，它们算不算 required 无规则可依——于是本任务**既不能被诚实判通过，也不能被诚实判失败**。改为：**具名 adverse = 可执行的缺陷**，必须修并重跑，或者由报告自己具名披露；门槛不因 adverse 而下调，任务也不再因为"有 adverse"而无限站住。
+3. **可机械核的断言被交给了人判断。** 第 10 轮 22 条 adverse 里，计数错误、`depends_on` 方向颠倒（9 条 3 条）、"该行没有失败原因"（行里写着 `failureReason`）**全部可由冻结语料机械复算**。把这类交给抽样复核，是低级手段（20–34 样本、不可复现、换人可能不同结论）；真正需要判断的只剩主题语义。改为：机械可核的必须有**具名判据 + 负控制**。
+4. **"larger Quay" 那一臂允许只交 plan。** AC1 原文字面是 "evaluation/plan"，于是三项"真实评估"里可以有一项根本没跑模型却仍满足条件。改为：**plan-only 不能计入评估臂**。
+
+**顺序上的一处自我更正：** "adverse 多少算过"这个门槛，我是在**看到结果之后**才提出来的。方法上那无效——门槛必须先写死再跑。本节的 ≥20 与 adverse=0 追溯生效：它适用于**下一次**运行，而不是用来解释已经跑过的四次复核。

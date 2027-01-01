@@ -4,7 +4,7 @@
 // 这组测试【只测仪器】，不生产研究证据：
 //   AC6-a 协议可解析：protocol.json 是冻结契约，五条 claim 都声明了载体/字段/依赖/负控，依赖无环。
 //   AC6-b 五种「缺失证据」输出：载体缺失 ⇒ 具名 NOT-EVALUATED + 非零（AC1..AC5 的红形态）。
-//   AC2   输出能区分 RED 与 NOT-EVALUATED：损坏载体 ⇒ RED/exit 1，缺失载体 ⇒ NOT-EVALUATED/exit 2。
+//   AC2   输出能区分 RED 与 NOT-EVALUATED：损坏载体 ⇒ RED/exit 1，缺失载体 ⇒ NOT-EVALUATED/exit 3。
 //   AC6-c fixture 自满足负控：合成/计划/自报状态的载体【绝不】能通过验收态；只有 --instrument-selftest
 //        才让判据的绿形态可达，且那一路的词是 PASS-INSTRUMENT-ONLY。
 //   AC3   零模型/零生产边界：静态 import 白名单（结构上无 child_process/net/http）+ 运行时 fetch 陷阱。
@@ -24,6 +24,7 @@ import {
   CLAIM_ORDER,
   EXIT,
   STATE,
+  exitCodeFor,
   loadProtocol,
   sha256,
   visibleSnapshotHash,
@@ -347,7 +348,9 @@ for (const claim of CLAIM_ORDER) {
     //    一旦对应任务真的交付了载体，这条断言的前提就不成立了，⛔ 不去假装它仍然该红。
     const canonical = runCheck(["--claim", claim]);
     assert.match(canonical.stdout, /RESULT (PASS|RED|NOT-EVALUATED)/, canonical.stdout + canonical.stderr);
-    assert.ok([0, 1, 2].includes(canonical.status), `exit code must be one of 0/1/2, got ${canonical.status}`);
+    // 退出码词汇 = {0 pass, 1 red, 2 usage, 3 not-evaluated}（gap-meta-exitcodefor）；
+    // ⛔ 白名单里少 3 会把「无法评估」判成非法码，正是本任务要消灭的那种折叠。
+    assert.ok([0, 1, 2, 3].includes(canonical.status), `exit code must be one of 0/1/2/3, got ${canonical.status}`);
     if (!fs.existsSync(path.join(CARRIER_ROOT, CARRIER_FILES[claim]))) {
       assert.equal(canonical.status, EXIT.NOT_EVALUATED, canonical.stdout);
       assert.match(canonical.stdout, /RESULT NOT-EVALUATED/);
@@ -380,10 +383,53 @@ test("an empty carrier is RED (empty results are not evidence)", (t) => {
   assert.match(res.stdout, /CARRIER-EMPTY/);
 });
 
-test("the two non-pass states carry different exit codes and tokens", () => {
+// gap-meta-exitcodefor: NOT-EVALUATED 是 3，不是 2。
+// 这条断言本身就是那个缺陷的载体——它此前把「无法评估」钉在 2，而读这个退出码的两个消费者
+// （goal gate 的 `r.code === 3 ? "declared"` 与 harness 的 RUN_CHECKER_EXIT_NOT_EVALUATED=3）
+// 只认 3 ⇒ 一个「没测」的 claim 被记账成「违反了一条需求」（AC-1118..1121）。
+test("the three verdict states carry distinct exit codes and tokens", () => {
+  assert.equal(EXIT.PASS, 0);
   assert.equal(EXIT.RED, 1);
-  assert.equal(EXIT.NOT_EVALUATED, 2);
+  assert.equal(EXIT.USAGE, 2);
+  assert.equal(EXIT.NOT_EVALUATED, 3);
+  // 互不相容：USAGE（checker 没跑起来）绝不能与 NOT-EVALUATED（跑了但读不到）共用码。
+  assert.notEqual(EXIT.NOT_EVALUATED, EXIT.USAGE);
   assert.notEqual(STATE.RED, STATE.NOT_EVALUATED);
+  // 唯一映射点逐态自证（⛔ 不是只信常量）。
+  assert.equal(exitCodeFor(STATE.PASS), 0);
+  assert.equal(exitCodeFor(STATE.RED), 1);
+  assert.equal(exitCodeFor(STATE.USAGE), 2);
+  assert.equal(exitCodeFor(STATE.NOT_EVALUATED), 3);
+  // 未知态不得借用「一次完成的判定」的码（硬规则 3b）⇒ 落 3。
+  assert.equal(exitCodeFor("SOMETHING-NEW"), 3);
+});
+
+// gap-meta-exitcodefor（硬规则 5b 的产物）：本目录五个模块各持一份 EXIT 副本——check.mjs 的
+// 零依赖边界（下面的 import 白名单测试）不许它 import 兄弟模块，所以「单一正本」在这里只能是
+// 「五份副本必须逐字一致」。这条检查让漂移无法静默通过：任一份被改回 2，本测试红。
+// ⛔ 它不是新机制：它只是在测「同一套词表」，词表本身仍由 goal gate / harness 定义。
+test("all five instrument modules carry ONE exit vocabulary (no drifting copy)", () => {
+  const modules = ["check.mjs", "corpus.mjs", "harness.mjs", "policies.mjs", "reference.mjs"];
+  const found = new Map();
+  for (const m of modules) {
+    const src = fs.readFileSync(path.join(CARRIER_ROOT, m), "utf8");
+    const lit = src.match(/export const EXIT = \{([^}]*)\};/);
+    assert.ok(lit, `${m} must export its EXIT literal`);
+    const pairs = Object.fromEntries(
+      [...lit[1].matchAll(/([A-Z_]+):\s*(-?\d+)/g)].map((mm) => [mm[1], Number(mm[2])]),
+    );
+    found.set(m, pairs);
+    // 每个副本都必须把「无法评估」放在 3 —— 这是 goal gate 与 harness 唯一读得懂的第三态。
+    assert.equal(pairs.NOT_EVALUATED, 3, `${m}: NOT-EVALUATED must be 3 (exit 2 = usage), got ${pairs.NOT_EVALUATED}`);
+    assert.equal(pairs.PASS, 0, `${m}: PASS must be 0`);
+    assert.equal(pairs.RED, 1, `${m}: RED must be 1`);
+  }
+  // 副本之间在共有键上必须逐字相等（⛔ 五个文件各说各话）。
+  for (const [m, pairs] of found) {
+    for (const k of ["PASS", "RED", "NOT_EVALUATED"]) {
+      assert.equal(pairs[k], EXIT[k], `${m}.EXIT.${k} drifted from check.mjs's exported EXIT.${k}`);
+    }
+  }
 });
 
 // ── AC6-c：fixture 自满足负控 + 绿形态可达 ───────────────────────────────────────────────────

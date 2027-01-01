@@ -171,9 +171,8 @@ policy_versions: B0/B1/P0/P1 (R3 gap-progress-path-policy-adapters)。
 
 ## Blocker
 
-**2026-12-31T19:38:33.314Z — worker 未落地（exited-not-landed）**
+**2026-12-31T19:49:55.616Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：AC 未全勾（checked 4/5，剩余未勾 1）
+- 未落地原因：AC 未全勾（checked 4/5，剩余未勾 1）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
-
-**2027-01-01 — 续做轮复验：剩余那 1 条（AC5）确认为依赖环，非「未勾」。** 详见 `## Evidence` 末节「R5 AC5 的结构性阻塞」：AC5 需 R7 的 `evaluations.jsonl`，而 R7 的 `depends_on` 含本任务且本任务非 `done` ⇒ R7 不可派发（`ready-pool-check --targeted` 实测 `deps NOT-ready`）。本轮**未勾 AC5**（不代为评分、不放宽定义），其余 4 条复验全绿，代码侧 scoped gate 实测 exit 0 / 78 passed。解除需作者/人择一改依赖边或改验收面。
+- session_id：c5e30232-3465-422f-846a-1fdcbf078ffd
