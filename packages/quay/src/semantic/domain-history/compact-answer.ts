@@ -248,7 +248,7 @@ import { verifyFactEntry } from "./fact-evidence.ts";
  *  `rep-20270101T153814Z-d430fb`. The reduce's header now prints `chars` and `excerptTruncated` per
  *  section token, exactly as the unit prompt always has. A v15 shard answered a header that could not
  *  decide the question, so its citations were a coin flip. */
-export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v16";
+export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v17";
 
 /** The answer schemas a v5 reply declares. Distinct from the v4 schema strings on purpose: a reply
  *  that declares v4 in a v5 slot is `answer-contract-mismatch`, not a shape error to be patched.
@@ -292,8 +292,21 @@ export const COMPACT_SYNTHESIS_ANSWER_SCHEMA = "quay-domain-history-task-synthes
  *  section it resolves to), where v5 refused it as a shape error — `rep-20270101T145213Z-356203` spent
  *  50,061 tokens on that, on `unit.tasks[0].development.evidence[2]`. ⛔ Any other key set stays a
  *  shape error: a misspelled or extra field is never silently dropped. Both moves are folded into ONE
- *  version because v6 has no accepted shard anywhere yet — a version names one set of readings. */
-export const COMPACT_CODEC_VERSION = "quay-domain-history-task-codec/compact/v6";
+ *  version because v6 has no accepted shard anywhere yet — a version names one set of readings.
+ *
+ *  `compact/v7` stops ASKING for a comparison the reply cannot make (task
+ *  gap-domain-history-counts-drop-refs). The prompt prints a section as its first 600 characters; the
+ *  decoder knows exactly which sections those are and the reply does not, so requiring the reply to
+ *  DECLARE it made the answer depend on an invisible threshold. Measured across three paid runs
+ *  (`rep-20270101T173416Z-b9bd17` u003: 48,820 then 4,529; `rep-20270101T161808Z-4a8448` u003: 57,822;
+ *  `rep-20270101T173215Z-eeb1bf` u002: 25,141) a reply declared a prefix on a section that FITS and
+ *  then omitted it on a 612-char one — both spellings wrong in the same shard, because 612 and 600 are
+ *  indistinguishable in the printed excerpt. The boundary is now ANNOTATED from the frozen lengths for
+ *  every citation of an over-window section, and a written declaration is IGNORED (its SHAPE is still
+ *  checked: a malformed field is a spelling error, ⛔ never silently dropped). Two refusal codes retire
+ *  with it — `answer-truncated-citation-undeclared` and `answer-prefix-declaration-unfounded` — because
+ *  ⛔ a payload this codec refuses must be one the reply could have made right, and this one could not. */
+export const COMPACT_CODEC_VERSION = "quay-domain-history-task-codec/compact/v7";
 
 /** The catalog schema a v5 reply echoes. Stated here so a stored reply names the contract it answered. */
 export const COMPACT_CATALOG_SCHEMA_VERSION = REFERENCE_CATALOG_VERSION;
@@ -358,7 +371,7 @@ const COMPACT_RULES = [
   // reports cited a section and asserted something only its prefix supports. So a citation of a
   // truncated section must now DECLARE it, and the decoder refuses one that does not. The spelling is
   // stated exactly, because it is the thing the judge parses.
-  "CITING A TRUNCATED SECTION: a citation of a section printed with `excerptTruncated: true` must DECLARE that you were shown only its prefix — write it as the object {\"ref\": \"s…\", \"readPrefix\": true} in the `evidence` array instead of the bare token. ⛔ A bare `s…` token for such a section is refused (`answer-truncated-citation-undeclared`), and ⛔ `readPrefix` on a section that FITS the window (printed with `excerptTruncated: false`) is refused too — never declare a prefix that does not exist.",
+  "CITING A LONG SECTION: a section printed with `excerptTruncated: true` was shown to you only as its first characters. You do NOT have to declare that — the report records the boundary from the frozen lengths for you. Cite such a section like any other, and ⛔ do not assert anything that would need the bytes past the printed window (what sits past it is NOT VISIBLE; the honest reading of not-visible is `null`, or the item not made).",
   "A fact family prints its own `recordCount` beside the rows this prompt prints for it, and those rows can be FEWER than that count. Any count you state comes from `recordCount`: ⛔ never count the rows printed here, and ⛔ never report the printed slice as the family's size.",
   "Domain structure belongs in the named fields (theme, member, relation, development, openItem). Do NOT encode structure in a `claims` array or in a free-text claim string.",
   "A theme's members keep the ORIGINAL label sets they carry in the frozen rows: a many-label member is not reduced to one label.",

@@ -544,24 +544,18 @@ function resolveRef(
   const sectionChars = typeof section.excerpt === "string" ? section.excerpt.length : 0;
   const window = TASK_SECTION_EXCERPT_CHARS;
   const overWindow = sectionChars > window;
-  if (citationMode === "live") {
-    if (overWindow && !ref.readPrefix) {
-      return refuseAnalyzer(
-        "answer-truncated-citation-undeclared",
-        `${at}.readPrefix`,
-        `this citation names ${JSON.stringify(ref.section)} of ${JSON.stringify(ref.taskId)}, a frozen section of ${sectionChars} chars, but the prompt printed only its first ${window} chars (it is marked \`excerptTruncated: true\` in the material) and the citation does not declare that — a claim whose support may sit past char ${window} cannot be cited as a complete read; set \`readPrefix: true\` on THIS reference, or cite a section that fits the window`,
-      );
-    }
-    if (!overWindow && ref.readPrefix) {
-      // The MIRROR refusal: a declaration that is not true. Accepting it silently would let the report
-      // print a boundary the material does not have (and would make the field unfalsifiable, 硬规则 4).
-      return refuseAnalyzer(
-        "answer-prefix-declaration-unfounded",
-        `${at}.readPrefix`,
-        `this reference declares \`readPrefix: true\` for ${JSON.stringify(ref.section)} of ${JSON.stringify(ref.taskId)}, but that frozen section is ${sectionChars} chars — at or under the prompt's ${window}-char window, so the WHOLE section was printed and there is no prefix to declare; drop the declaration (⛔ a boundary the material does not have is not a safer claim)`,
-      );
-    }
-  }
+  // ── THE BOUNDARY IS COMPUTED, ⛔ NOT ASKED FOR (task gap-domain-history-counts-drop-refs) ──────
+  // The prompt prints a section as its first `TASK_SECTION_EXCERPT_CHARS` characters, and WHICH
+  // sections those are is a property of the FROZEN material — this decoder knows it exactly, the reply
+  // does not. Asking the reply to declare it made the answer depend on a comparison the model cannot
+  // make: measured across three paid runs (`rep-20270101T173416Z-b9bd17` u003 at 48,820 + 4,529,
+  // `rep-20270101T161808Z-4a8448` u003 at 57,822, `rep-20270101T173215Z-eeb1bf` u002 at 25,141) the
+  // reply declared a prefix on a section that FITS (`answer-prefix-declaration-unfounded`) and then
+  // omitted it on a 612-char one (`answer-truncated-citation-undeclared`) — the same shard, both ways
+  // wrong, because 612 and 600 are indistinguishable in the printed excerpt.
+  // So neither spelling is refused here: the boundary is ANNOTATED from the frozen lengths for every
+  // citation of an over-window section, and a written declaration is IGNORED (its SHAPE is still
+  // checked upstream — a malformed field is a spelling error, ⛔ never silently dropped).
   // ── THE BOUNDARY IS MEASURED FROM THE FROZEN SECTION, ⛔ NEVER TAKEN FROM THE REPLY ───────────
   // The reply's `readPrefix: true` is a DECLARATION; the numbers printed beside it are the codec's own
   // reading of the frozen section against the shipping window, so a report cannot print a softer
@@ -574,6 +568,10 @@ function resolveRef(
   // is recorded exactly where the declaration was required AND made: a LIVE answer.
   return {
     ok: true,
+    // ⛔ `overWindow` ALONE decides the annotation now — not `overWindow && the reply declared it`.
+    // The qualifier is printed because the material has a boundary, ⛔ not because the reply admitted
+    // one; `citationMode` still keeps a HISTORICAL replay unannotated, because its answer object is
+    // folded into the reduce's `corpusDigest` and must stay the object the earlier codec produced.
     value: overWindow && citationMode === "live" ? { ...resolved, readPrefix: { shownChars: window, sectionChars } } : resolved,
   };
 }

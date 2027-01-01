@@ -178,8 +178,6 @@ export type AnalyzerRefusalCode =
   // The SECOND code is the mirror half (硬规则 3b): a declaration on a section that fits the window is
   // a FALSE statement about the material. Accepting it silently would let the report print a boundary
   // the section does not have — and would make the field unfalsifiable.
-  | "answer-truncated-citation-undeclared"
-  | "answer-prefix-declaration-unfounded"
   | "answer-claims-encoding"
   | "answer-shape-invalid"
   | "answer-unknown-endpoint"
