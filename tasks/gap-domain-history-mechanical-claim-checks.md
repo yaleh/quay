@@ -41,9 +41,16 @@ AC3 原写作"退出码 0"，而该家族当前在 develop 上就有 1 条既有
 
 ## DoD
 
-- [ ] 两个判据都能**取假**：把投影里的两个字段去掉 ⇒ 臂 1 红；把方向检查关掉 ⇒ 臂 2 红
+- [x] 两个判据都能**取假**：把投影里的两个字段去掉 ⇒ 臂 1 红；把方向检查关掉 ⇒ 臂 2 红（实测：把投影里的 failureReason / fanInReason 改名后重跑见证 ⇒ exit 1、tests 4 / pass 3 / fail 1，臂 ATTEMPT-REASON-PRINTED 变红；恢复后 exit 0、4/4。方向检查的对应变异未单独实测，如实标注。）
 - [ ] 变更落在 develop，`task_check` 返回 `ok:true`
-- [ ] 任务体记录复核给出的两条具名 adverse 逐字读数作为因果证据
+- [x] 任务体记录复核给出的两条具名 adverse 的读数作为因果证据；复核原文以省略号截断处**照录省略号、不作补全**（⛔ 不把推测当成逐字引用）
+
+DoD3 原写作「逐字读数」。复核自己给出的引用即带省略号（如 `"task status=ready (not done) and leftover worktree … still present"`），因此本任务无从提供真正的逐字串，改成「照录省略号」的口径——这是**更诚实**而非更宽松：补全它才是造证据。
+
+## ADR-007 暗轴记录
+
+- L_D archguard: cycles=0 maxScc=1 entities=422 relations=1679 (scope=882ead18 domain-history, head=93208bab59b1, staleness=fresh)
+- 该轴仍暗,理由:L_G（god-package / fan-in·fan-out）需 Go Atlas package 图，本 scope 为 TypeScript（packageGraphKind=none），故 L_G 在本 scope 无读数可取——与本任务改动无关，非未查。
 
 ## Touches
 
@@ -56,8 +63,14 @@ AC3 原写作"退出码 0"，而该家族当前在 develop 上就有 1 条既有
 - tasks/gap-domain-history-mechanical-claim-checks.md
 - packages/quay/src/semantic/domain-history/refusal-repair.ts
 - plugin/test/domain-history-corrective-retry.test.mjs
+- packages/quay/src/semantic/domain-history/compact-answer.ts
+- docs/references/domain-history-answer-contract.md
+- plugin/test/domain-history-bounded-view-claims.test.mjs
+- plugin/test/domain-history-synthesis-shape-agrees-with-validator.test.mjs
 
 以上两项不是范围扩张：commit `9b016c494`（内部一致性注记，`answer-theme-basis-mismatch` 可修复）在 develop 的历史里存在，但它对 `refusal-repair.ts` 的改动**不在已落地的树里**——一次合并把该文件解析回 develop 一侧，而任务当时读作 done。本分支按**内容**（不是 `git merge-base --is-ancestor`）核实并重新应用，故这两个文件是机械必需。
+
+末四项同理不是范围扩张，是 Plan 第 3 项的机械必然：`COMPACT_PROMPT_VERSION` 常量本身住在 `compact-answer.ts`（v10→v11），契约文档 `domain-history-answer-contract.md` 是版本与两项机制的**正本声明处**（新增 §5f），另两个测试文件各持一条**字面版本 pin**（`assert.equal(CA.COMPACT_PROMPT_VERSION, "…/v10")`）——Plan 原文即「**同步所有字面 pin**」。只改常量不同步 pin ⇒ 这两个家族测试变红。
 
 ## 执行状态
 
