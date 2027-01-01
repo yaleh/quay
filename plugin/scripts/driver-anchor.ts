@@ -334,9 +334,17 @@ export function decideRefreshDefer(input: {
   // （`value.stop.by=anchor-kind-stop:self-refresh`，`drivers.meta.consecutiveFailedRounds=4`）。
   //
   // 新形状：**一条在飞项的上界是它自己声明的截止**（例程 = `watchdogDeadlineMs`，派发 = `timeoutDeadlineMs`），
-  // 只有**没声明**的项才回落到 cap。总体 = 各在飞项上界的最小值 ⇒ 「等到最晚结束的那一项，但一秒也不多等」。
+  // 只有**没声明**的项才回落到 cap。总体 = 各在飞项上界的**最大值** ⇒ 「等到最晚结束的那一项，但一秒也不多等」。
   // ⛔ 这不是抬高字面量：cap 仍是「没声明界的项」的界（硬规则 4 推论二——一个只为今天这一例
   // 调大的数会在下一次换 kind 时又变成闸）。
+  //
+  // ⚠️ 取**最大值**而不是最小值（tasks/gap-meta-capfallback，实测读数见任务体）：聚合口径必须与
+  // 「等到最晚结束的那一项」这个意图同向。取最小值时，**任何一个界更早的兄弟项**都会把整体压下去——
+  // 包括①没声明界、只能回落到 cap 的那一项，②界**早已到期**（余量为负）的那一项；于是「一条 25 分钟的
+  // meta 轮声明了 ~2 小时看门狗界」照样在 10 分钟 cap 上被放行，anchor 自刷新把仍在 during-criteria 的轮
+  // 停掉（`drivers.meta.consecutiveFailedRounds=2`，最近两轮 not-evaluated）。最大值口径下，**每个在飞项
+  // 都等到了它自己的上界**才算放行；所有项都到期/为负 ⇒ 整体 ⇒ 放行（`remainingMs <= 0` 那条不变）。
+  // 有界性不变：每一项的上界都是有限的（声明的截止，或 cap），故整体上界有限（⛔ 无界推迟）。
   //
   // ⚠️ 派发轴保留它**既有的** `min(cap, 记录截止)`：那条 cap 行为是 drivers.yml 里写明的策略
   // （「与派发记录的 timeoutDeadlineMs 取更小者」），本轮不授权改它；例程轴之所以能越过 cap，是因为
@@ -363,7 +371,9 @@ export function decideRefreshDefer(input: {
       bounds.push(typeof dl === "number" && Number.isFinite(dl) && dl > 0 ? dl - input.nowMs : capFallback);
     }
   }
-  const remainingMs = bounds.length > 0 ? Math.min(...bounds) : capFallback;
+  // 总体 = 各在飞项上界的**最大值**：「等到最晚结束的那一项」。⛔ 取最小值会让界更早的兄弟项
+  // （含没声明界 ⇒ 回落 cap 的、含界已过期的）把一条声明了长界的轮压回 cap 之内。
+  const remainingMs = bounds.length > 0 ? Math.max(...bounds) : capFallback;
 
   // ⚠️ `remainingMs <= 0` ⇒ 放行（接管兜底）。`deferSinceMs` 保留：读方仍能看到「这次推迟从何时开始」。
   if (remainingMs <= 0) return { defer: false, state: "released-budget", deferSinceMs: since, remainingMs };
@@ -377,19 +387,22 @@ export function decideRefreshDefer(input: {
   };
 }
 
-/** 在飞例程里**最早**的一条自己声明的截止（ISO）；没有任何一条声明 ⇒ null。
+/** 在飞例程里**最晚**的一条自己声明的截止（ISO）；没有任何一条声明 ⇒ null。
  *
  *  纯函数、⛔ 不做 IO：`routineBoundUntil` 只是把 `decideRefreshDefer` 已经用过的那个量**发布**出来
- *  （读数与判定同源，⛔ 不各自解析一遍载体——两份解析会漂移，且漂移只在「推迟该不该放行」上显形）。 */
+ *  （读数与判定同源，⛔ 不各自解析一遍载体——两份解析会漂移，且漂移只在「推迟该不该放行」上显形）。
+ *  ⚠️ 是**最晚**而不是最早（tasks/gap-meta-capfallback）：判定取各在飞项上界的最大值 ⇒ 例程轴把 anchor
+ *  按住的终点就是**最晚**那一条的界；发布最早那条会让读数说「推迟已在 X 结束」而判定仍在等 Y > X，
+ *  正是上面那条「读数与判定同源」要防的漂移。 */
 export function routineBoundUntilIso(routine: RoutineInflightReading | null | undefined): string | null {
   if (!routine || routine.status !== "ok") return null;
-  let earliest = 0;
+  let latest = 0;
   for (const e of routine.entries) {
     if (e.state !== "live") continue;
     const dl = e.record?.watchdogDeadlineMs;
-    if (typeof dl === "number" && Number.isFinite(dl) && dl > 0 && (earliest === 0 || dl < earliest)) earliest = dl;
+    if (typeof dl === "number" && Number.isFinite(dl) && dl > 0 && dl > latest) latest = dl;
   }
-  return earliest > 0 ? new Date(earliest).toISOString() : null;
+  return latest > 0 ? new Date(latest).toISOString() : null;
 }
 
 // ── 停机等待的上界 = 派发记录自己声明的截止（gap-anchor-refresh-loses-inflight-worker-round）──────

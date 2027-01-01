@@ -19,6 +19,9 @@
 //   ⑤ **声明自带界**（tasks/gap-meta-routineroundinflightrecord）：声明带 `watchdogDeadlineMs` ⇒ 推迟
 //      按**它自己的界**（可以越过全局 cap，这正是 meta 复核那一半边）；未声明界 ⇒ 逐字回到 cap 口径
 //      （今天的行为，判据因此能取假）。生产者一侧：`runRoutineWithWatchdog` 把**已解析的**看门狗界写进声明。
+//   ⑥ **多条在飞项的聚合口径 = 最大值**（tasks/gap-meta-capfallback）：总体是「等到最晚结束的那一项」，
+//      ⛔ 不是最小——取最小时，一条自带长界的 meta 轮会被**任何**界更早的兄弟项（没声明界 ⇒ 回落 cap 的
+//      派发、界早已过期的例程）压回 cap，anchor 于是自刷新并在 during-criteria 把这一轮停掉。
 //
 // ⚠️ 走**子进程 harness 直接 import 本 worktree 的 driver-anchor.ts**（与 driver-anchor.test.mjs 同法）：
 // `preferredAnchorKernel()` 优先主检出 ⇒ 经 `quay driver` 起的那条路结构上验不到本 worktree 对
@@ -31,7 +34,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { decideRefreshDefer, runAnchor } from "../scripts/driver-anchor.ts";
+import { decideRefreshDefer, routineBoundUntilIso, runAnchor } from "../scripts/driver-anchor.ts";
 import {
   clearRoutineRoundInflight,
   markRoutineRoundInflight,
@@ -470,6 +473,52 @@ test("no-declared-bound-releases-at-cap", (t) => {
   const atCap = decideRefreshDefer({ reading: storeReading(0), routine: reading, capMs, deferSinceMs: now, nowMs: now + capMs });
   assert.equal(atCap.state, "released-budget", "没有声明界 ⇒ cap 到期即放行（今天的行为逐字保留）");
   assert.equal(atCap.defer, false);
+});
+
+test("declared-routine-bound-outlasts-unbounded-sibling", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "routine-inflight-outlasts-sibling-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // 读数照抄任务体（tasks/gap-meta-capfallback）：cap = drivers.yml 的 10 分钟；一轮 meta 复核**自己声明**的界
+  // 由判据条数派生（实测 ≈126 分钟）⇒ 后者必须撑住推迟，⛔ 被任何界更早的兄弟项压回 cap。
+  const now = 1_000_000;
+  const capMs = 10 * 60_000;
+  const roundBoundMs = 126 * 60_000;
+  const roundDeadline = now + roundBoundMs;
+  // 真载体（mark → read），⛔ 不手工拼 reading：判定必须看到盘上真正写着的那一条。
+  markRoutineRoundInflight(root, { kind: "meta", routine: "meta-round", startedAtMs: now, watchdogDeadlineMs: roundDeadline });
+  // 兄弟例程：界**早已过期**（余量为负）。⛔ 不得把整体压到 ≤0。
+  markRoutineRoundInflight(root, { kind: "quality", routine: "expired-sibling", startedAtMs: now, watchdogDeadlineMs: now - 1_000 });
+  const routine = readRoutineInflightClassified(root);
+  assert.deepEqual([...routine.liveNames].sort(), ["meta:meta-round", "quality:expired-sibling"], "两条都 live（真载体分类）");
+  // 派发轴：一条**不声明截止**（`timeoutDeadlineMs: 0`）的在飞派发 ⇒ 它自己的界只能回落到 cap。
+  const store = storeReading(1);
+  const pastCap = now + capMs + 15 * 60_000; // 越过 cap 足足 15 分钟
+
+  const d = decideRefreshDefer({ reading: store, routine, capMs, deferSinceMs: now, nowMs: pastCap });
+  assert.equal(d.defer, true, "声明自带界 ⇒ 越过 cap 仍在推迟（正是本任务的修法）");
+  assert.equal(d.state, "deferred-routine");
+  assert.equal(
+    d.remainingMs,
+    roundDeadline - pastCap,
+    "剩余预算 = **最晚结束**那项的界（⛔ 被「无界的派发」或「已过期的兄弟」压回 cap 之内）",
+  );
+  assert.ok(d.remainingMs > capMs, `越过 cap 的那一半必须真的可观测（剩余 ${d.remainingMs} > cap ${capMs}）`);
+  // 读数与判定同源：发布的 routineBoundUntil 必须是**最晚**那条的界（报最早那条会让读数说「推迟已结束」
+  // 而判定仍在等更晚的那一条——正是文件头 ⑤ 要防的漂移）。
+  assert.equal(
+    routineBoundUntilIso(routine),
+    new Date(roundDeadline).toISOString(),
+    "routineBoundUntil 发布的是撑住推迟的那条界",
+  );
+
+  // 负臂（只改一个量就翻面）：把那条长界改成**未声明** ⇒ 同一时刻立刻放行（撑长推迟的是那个界本身）。
+  const unbounded = {
+    ...routine,
+    entries: routine.entries.map((e) => (e.key === "meta:meta-round" ? { ...e, record: { ...e.record, watchdogDeadlineMs: 0 } } : e)),
+  };
+  const flipped = decideRefreshDefer({ reading: store, routine: unbounded, capMs, deferSinceMs: now, nowMs: pastCap });
+  assert.equal(flipped.defer, false, "没有声明界 ⇒ 越过 cap 不推迟（判据能取假）");
+  assert.equal(flipped.state, "released-budget");
 });
 
 test("routine-inflight-record-carries-resolved-watchdog-bound", async (t) => {

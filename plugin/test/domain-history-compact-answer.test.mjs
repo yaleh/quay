@@ -1697,7 +1697,7 @@ test("16 MULTI-LABEL-BASIS: a cluster no single label expresses decodes under th
 // this contract's answer — and the pilot's run/preflight identity comparison keeps rejecting an
 // older preflight. ⛔ Zero model calls: the identity is read from the shipping constants and the
 // shard cache is exercised through its own writer/reader.
-test("17 IDENTITY-MOVE: the ask moved to v10 and the reading to compact/v3, so a v6/v7/v8/v9 reply is not servable", () => {
+test("17 IDENTITY-MOVE: the ask moved to v11 and the reading to compact/v3, so a v6/v7/v8/v9/v10 reply is not servable", () => {
   const paid = FIXTURE.paidReplay;
   const replay = FIXTURE.paidBasisReplay;
 
@@ -1716,7 +1716,14 @@ test("17 IDENTITY-MOVE: the ask moved to v10 and the reading to compact/v3, so a
   // judgement: every validator is untouched; what moved is what the reply is TOLD about its window.
   // Unlike v8/v9 (GLOBAL-block-only), v10's block is printed by the UNIT prompt too, so this UNIT
   // hash moves through bytes the unit pass really reads.
-  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v10");
+  // v11 (task gap-domain-history-mechanical-claim-checks): the printed FACT line for an `attempt`
+  // now states WHY it ended that way (`process.failureReason`, `fanIn.reason`, plus the sibling
+  // scalars the frozen `raw` drops), because the projection had stopped at the state and a reviewer
+  // reported 「the frozen attempt rows carry no failure reason」 about rows that carry one. ⛔ No
+  // judgement moved: every validator and every refusal is the one v10 had, and `corpusDigest` is
+  // unchanged (it folds `(factId, rawHash)`, ⛔ not the summary). The label moves because the FACTS
+  // BLOCK — printed by BOTH passes — changed, so a v10-cached shard is stale beyond the label.
+  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v11");
   assert.equal(CA.COMPACT_CODEC_VERSION, "quay-domain-history-task-codec/compact/v3");
   assert.equal(TA.TASK_DOMAIN_PROMPT_VERSION_COMPACT, CA.COMPACT_PROMPT_VERSION, "the adapter reports another prompt version than the contract");
   assert.equal(TA.TASK_DOMAIN_CODEC_VERSION_COMPACT, CA.COMPACT_CODEC_VERSION, "the adapter reports another codec version than the contract");
@@ -1749,7 +1756,8 @@ test("17 IDENTITY-MOVE: the ask moved to v10 and the reading to compact/v3, so a
     assert.notEqual(promptHash, paid.repairedPromptHashV7, "the ask did NOT move — a v7 reply would still be served as this contract's answer");
     assert.notEqual(promptHash, paid.repairedPromptHashV8, "the ask did NOT move — a v8 reply would still be served as this contract's answer");
     assert.notEqual(promptHash, paid.repairedPromptHashV9, "the ask did NOT move — a v9 reply would still be served as this contract's answer");
-    console.log(`# IDENTITY-MOVE ${paid.unitShardId}: v6=${paid.repairedPromptHashV6}\n#   v7=${paid.repairedPromptHashV7}\n#   v8=${paid.repairedPromptHashV8}\n#   v9=${paid.repairedPromptHashV9}\n#   v10=${paid.repairedPromptHash}`);
+    assert.notEqual(promptHash, paid.repairedPromptHashV10, "the ask did NOT move — a v10 reply would still be served as this contract's answer");
+    console.log(`# IDENTITY-MOVE ${paid.unitShardId}: v6=${paid.repairedPromptHashV6}\n#   v7=${paid.repairedPromptHashV7}\n#   v8=${paid.repairedPromptHashV8}\n#   v9=${paid.repairedPromptHashV9}\n#   v10=${paid.repairedPromptHashV10}\n#   v11=${paid.repairedPromptHash}`);
   }
 
   // ── (b) A v6 REPLY IS NOT SERVABLE, and the miss is the IDENTITY — not an empty cache. The
@@ -1966,9 +1974,10 @@ test("19 ROUND7-REPLAY: the frozen corpus's repeated heading is addressable and 
   assert.equal(catalog.digest, real.catalogDigest, "the catalog digest moved — already-accepted shards would stop being cache hits");
   const prompt = CA.compactUnitPrompt({ corpus, unit, inputHash: real.inputHash });
   assert.equal(sha256Of(prompt), real.promptSha256, "the prompt bytes moved — already-accepted shards would stop being cache hits");
-  // …and they moved for a REAL reason, not a re-recording: the v9 value is not these bytes, so a
-  // round-7 shard cached under v9 cannot be served as a v10 reading (硬规则 3b).
+  // …and they moved for a REAL reason, not a re-recording: neither the v9 nor the v10 value is these
+  // bytes, so a round-7 shard cached under EITHER label cannot be served as a v11 reading (硬规则 3b).
   assert.notEqual(sha256Of(prompt), real.promptSha256V9, "the ask did NOT move — a v9-cached round-7 shard would still be served");
+  assert.notEqual(sha256Of(prompt), real.promptSha256V10, "the ask did NOT move — a v10-cached round-7 shard would still be served");
   assert.ok(prompt.includes(replay.citedToken), `the repaired prompt no longer prints ${replay.citedToken}`);
 
   // ── EVERY occurrence of the repeated heading re-derives to ITS OWN span ─────────────────────

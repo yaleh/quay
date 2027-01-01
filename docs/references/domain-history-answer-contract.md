@@ -1,6 +1,6 @@
 # The domain-history answer contract — the v5 short-reference protocol
 
-Status: **shipped** (`quay-domain-history-task-prompt/v10`, `…-task-codec/compact/v3`,
+Status: **shipped** (`quay-domain-history-task-prompt/v11`, `…-task-codec/compact/v3`,
 `quay-domain-history-reference-catalog/v1`).
 Criterion: `node scripts/analysis/domain-history-compact-answer.mjs --check`.
 Witness: `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs`.
@@ -181,6 +181,41 @@ material, and an `evidence` array therefore accepts **both** kinds. A fact refer
 
 ---
 
+## 4c. A token written in PROSE is a reference too
+
+Status: shipped (`compact-answer.ts#proseReferenceRefusal`; task
+`gap-domain-history-prose-token-resolution`). Witness:
+`plugin/test/domain-history-prose-token-resolution.test.mjs`.
+
+Tokens were resolved in the **structured** slots only — `evidence[]`, `from`/`to`, `taskRef`,
+`members[].taskRef`, `basis.value` — each with its own named refusal. Prose is by construction the
+part of an answer no validator reads, so a reply could invent a token-shaped referent, say anything
+it liked about it, and publish it.
+
+Measured on the independent review of `rep-20270101T061738Z-852dd9` (quay-cohort, v11): 27 of 32
+sampled items supported, 5 adverse, one of them a relation note reading 「task **tbbd11d-02** consumes
+… that **tbbd11d-01** establishes」 where `tbbd11d` occurs **zero** times in the frozen
+`snapshot.json` and `plan.json`. Every validator passed it.
+
+| code | when | what it means |
+|---|---|---|
+| `answer-prose-ref-unresolved` | a PROSE field carries a token-shaped substring (`/[tsf][0-9a-f]{6}-\d+/`) that this shard's catalog does not bind | the reply **fabricated a referent in a sentence** — the one place references were not being resolved |
+
+* **Which fields are prose** is ONE enumeration (`PROSE_SLOTS`), per answer shape: the unit pass
+  `development.expectation` / `.interpretation` / `.currentBoundary`, `openItems[].question` /
+  `.reason`, `relations[].note`; the global pass `themes[].title` / `.summary`, `relations[].note`.
+  ⛔ Not a walk over arbitrary JSON, and ⛔ not the structured citation slots — those already resolve,
+  and re-scanning them would make one defect report two codes.
+* **A token the catalog BINDS is legal in prose.** A note may refer back to a ref the reply already
+  cites; refusing that would reject correct answers. Only the unbound token is the defect.
+* **⛔ Non-token-shaped text is never refused** — no reading of a sentence, no language judgement.
+  `s7f3a1-03` (five hex chars), a date, a raw hash all pass.
+* **Repairable** (`reference` note kind): the correction is to cite the object by the token this
+  prompt printed, or to say it in words. ⛔ It may not be blind-re-asked — the repair carries the
+  verdict back, which is the whole point of §6b.
+
+---
+
 ## 5. Why this is not a relaxation
 
 The truth conditions are unchanged, and the guarantee is **structural**, not a promise:
@@ -313,9 +348,10 @@ catalog). 「Carry it unchanged」 becomes both satisfiable and the only correct
   off the page), the build refuses `answer-unit-evidence-unprintable` and prints **no** prompt. ⛔ A
   silent fallback to the v4 form would re-introduce exactly the spelling this section removes.
 
-The version moved to `…/v9` for this change (and to `…/v10` for §5e), each time because the prompt
-BYTES moved; a shard cached under v8 is not a reading of v9, and one cached under v9 is not a reading
-of v10 (硬规则 3b), so it may not be served as one.
+The version moved to `…/v9` for this change (and to `…/v10` for §5e, `…/v11` for §5f), each time
+because the prompt BYTES moved; a shard cached under v8 is not a reading of v9, one cached under v9 is
+not a reading of v10, and one cached under v10 is not a reading of v11 (硬规则 3b), so it may not be
+served as one.
 
 ---
 
@@ -349,11 +385,43 @@ subject is a stated limitation of the reading, not a claim that the subject is a
 
 ---
 
+## 5f. A projection may not make a stated fact look absent (v11)
+
+The same review that produced §5e also found two errors that are **mechanically checkable**, and
+both had a cause in this contract rather than in the model's judgement.
+
+**a. The printed ATTEMPT line carried the state but not the reason.** The frozen attempt row states
+`processFinalState` / `fanInOutcome`; the frozen row does **not** state why (its `processReason` /
+`fanInReason` live on the fact, not on the excerpt the prompt quotes). The projection printed only
+the state, so a reviewer read the block and reported 「the frozen attempt rows carry no failure
+reason」 — about rows whose `process.failureReason` and `fanIn.reason` the corpus really holds. That
+is an absence of the **projection** read as an absence of the **fact** (硬规则 3/3b).
+v11 prints, on ONE line and only when the record states them, `processReason=` / `fanInReason=`,
+plus the sibling scalars the same excerpt drops (`exit=`, `signal=`, `timedOut=true`, `fanInStep=`,
+`landed=`). ⛔ A field the record does not state is printed **nowhere at all** — never as `reason=""`,
+`reason=null` or `reason=unknown`, each of which would let a reply quote back a value nobody read.
+⛔ The fan-in LOG PATHS are deliberately not printed: a path is a locator whose bytes the prompt never
+carried. ⛔ No validator moved and `corpusDigest` is unchanged (it folds `(factId, rawHash)`).
+
+**b. A `depends_on` edge's DIRECTION was never checked** — a codec change, not a prompt change.
+`dependsOn` is the one relation the frozen corpus states directionally, and a reply may write
+`from → to` while the corpus says `to.dependsOn ∋ from`. Measured on the same report: 9 `depends_on`
+relations, **3 inverted** against the frozen field (e.g. `evaluation → release` while
+`gap-domain-history-release-standalone-verification.dependsOn` is
+`['gap-domain-history-real-project-evaluation']`). All 9 passed, because nothing read the direction.
+The new refusal `answer-relation-direction-contradicts-frozen` is raised **only** when the `from`
+row does not declare `to` **and** the `to` row declares `from` — i.e. only an INVERTED declared edge.
+⛔ A `depends_on` that agrees with the frozen field stays legal, a relation whose kind is not
+`depends_on` is not judged by this rule (the corpus states no direction for those), and a
+non-task endpoint (a theme) is outside it (there is no frozen row to contradict).
+
+---
+
 ## 6. Version axes
 
 | axis | v4 | v5 (fact-citation repair → multi-label basis repair → synthesis-shape repair → units[] projection) |
 |---|---|---|
-| prompt | `quay-domain-history-task-prompt/v4` | `quay-domain-history-task-prompt/v10` |
+| prompt | `quay-domain-history-task-prompt/v4` | `quay-domain-history-task-prompt/v11` |
 | codec | `quay-domain-history-task-codec/v2` | `quay-domain-history-task-codec/compact/v3` |
 | unit answer schema | `…task-unit-answer/v1` | `…task-unit-answer/compact/v1` |
 | synthesis schema | `…task-synthesis/v1` | `…task-synthesis/compact/v1` |
@@ -406,7 +474,7 @@ A refused reply is now classified into **one of two families** by **one table**
 
 | family | codes | why |
 |---|---|---|
-| REPAIRABLE | `answer-unknown-ref`, `answer-foreign-ref`, `answer-ref-kind-mismatch`, `answer-fact-unbound-task`, `answer-malformed-json`, `answer-not-an-object` | a token the reply named does not address an object of the catalog its prompt printed, or the bytes were not one well-formed answer object. Both are answered by **re-reading the material the reply was already given**. |
+| REPAIRABLE | `answer-unknown-ref`, `answer-foreign-ref`, `answer-ref-kind-mismatch`, `answer-fact-unbound-task`, `answer-prose-ref-unresolved`, `answer-malformed-json`, `answer-not-an-object` | a token the reply named does not address an object of the catalog its prompt printed (including an id-shaped string written INSIDE prose — §4c), or the bytes were not one well-formed answer object. Both are answered by **re-reading the material the reply was already given**. |
 | NOT REPAIRABLE | every semantic/factual claim — `answer-missing-ref`, `answer-unlabelled-member`, `answer-theme-basis-mismatch`, `answer-basis-partial-label`, `answer-basis-not-a-label`, `answer-relation-drift`, `answer-omitted-relation`, `answer-multi-evidence-missing`, `answer-fabricated-coverage`, `answer-excerpt-mismatch`, `answer-fact-hash-mismatch`, `answer-ref-reassigned`, `answer-cross-scope-ref`, `answer-catalog-drift`, `answer-contract-mismatch`, `answer-truncated`, `answer-absent` — plus every terminal/transport code | a factual disagreement must never be re-rolled until it passes. A repaired acceptance would be a **relaxed truth condition**. |
 
 **Any code not in the table is NOT repairable** (fail-closed): an unclassified or newly added refusal

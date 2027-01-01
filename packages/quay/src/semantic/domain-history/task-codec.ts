@@ -23,6 +23,9 @@
 //   answer-claims-encoding       domain structure is encoded in a claims/claimStrings array
 //   answer-unknown-endpoint      a relation endpoint is neither a frozen task nor a listed theme
 //   answer-self-relation         a relation's two endpoints are the same subject
+//   answer-relation-direction-contradicts-frozen
+//                                a GLOBAL-pass `depends_on` edge points AGAINST the frozen
+//                                `dependsOn` field
 //   answer-multi-evidence-missing a cross-unit relation carries fewer than two evidence refs
 //   answer-omitted-relation      the global pass dropped a relation a unit pass recorded
 //   answer-fabricated-coverage   the reply claims a coverage reading it cannot have made
@@ -523,6 +526,50 @@ export interface UnitDecodeInput {
   text: string | null | undefined;
 }
 
+/**
+ * The frozen DIRECTION of one `depends_on` edge, or `null` when this rule has nothing to say.
+ *
+ * `dependsOn` is the one relation the frozen corpus states DIRECTIONALLY (`task.dependsOn` is the
+ * list of ids THAT task depends on), so a reply that writes `from → to` while the corpus says
+ * `to.dependsOn ∋ from` has inverted the claim: 「X depends on Y」 where the field says 「Y depends on
+ * X」. Measured on the quay-cohort report `rep-20261231T172824Z-8b1ed5`: 9 `depends_on` relations
+ * were emitted and 3 of them pointed backwards against the frozen fields — e.g. `evaluation → release`
+ * while `gap-domain-history-release-standalone-verification.dependsOn` is
+ * `['gap-domain-history-real-project-evaluation']`. Every one of them passed, because NOTHING read
+ * the direction (a relation was judged on its shape, its citations and its endpoints' existence).
+ *
+ * THREE-WAY, and each answer is a different reading (硬规则 3):
+ *   · the `from` row DOES declare `to`  → the edge agrees with the corpus ⇒ LEGAL (`null` here).
+ *   · NEITHER row declares the other     → the edge is not a frozen dependency at all. That is a
+ *                                          DIFFERENT defect (`answer-unknown-endpoint` territory or
+ *                                          an inferred relation) and ⛔ NOT this rule's verdict, so
+ *                                          this rule stays silent rather than stealing it.
+ *   · only the `to` row declares `from`  → the reply inverted a declared edge ⇒ REFUSED, named.
+ * ⛔ A relation of any OTHER kind (`precedes`, `complements`, …) is not judged here: the corpus
+ * states no frozen direction for those, so a check applied to them would be a check with no input.
+ * ⛔ A non-task endpoint (a theme: a bundle of members, with no `dependsOn` of its own) is likewise
+ * outside the rule — there is no frozen row to contradict.
+ *
+ * ⛔ APPLIED ONLY BY THE GLOBAL PASS (`relationList`'s `judgeDependencyDirection`): the reduce is the
+ * pass that claims a dependency edge over the whole graph. A unit answer's inverted edge is not lost
+ * by that — the reduce must carry every unit relation unchanged (`answer-omitted-relation` /
+ * `answer-relation-drift`), so it reaches this very check as the same edge one pass later.
+ */
+function dependencyDirectionContradiction(
+  kind: string,
+  fromRef: string,
+  toRef: string,
+  corpus: TaskCorpus,
+): string | null {
+  if (kind !== "depends_on") return null;
+  const from = corpus.byId.get(fromRef);
+  const to = corpus.byId.get(toRef);
+  if (from === undefined || to === undefined) return null;
+  if (from.dependsOn.includes(toRef)) return null;
+  if (!to.dependsOn.includes(fromRef)) return null;
+  return `the relation declares ${JSON.stringify(fromRef)} depends_on ${JSON.stringify(toRef)}, but the frozen field says the reverse: ${JSON.stringify(toRef)}.dependsOn contains ${JSON.stringify(fromRef)} and ${JSON.stringify(fromRef)}.dependsOn does not contain ${JSON.stringify(toRef)} — an inverted dependency edge is not the frozen relation (record it as ${JSON.stringify(toRef)} → ${JSON.stringify(fromRef)})`;
+}
+
 function relationList(
   value: unknown,
   subject: string,
@@ -535,6 +582,11 @@ function relationList(
      *  A relation that spans two subjects must be cited from BOTH sides, and 「两侧」 is a fact about
      *  the endpoints, ⛔ never a count of the reference array. */
     sideTaskIds: (ref: string) => ReadonlySet<string> | null;
+    /** Whether a `depends_on` edge is judged against the frozen `dependsOn` DIRECTION. TRUE for the
+     *  GLOBAL pass (the reduce is the one that states a dependency claim over the whole graph, which
+     *  is the shape the published report inverted); FALSE for the UNIT pass — see that call site for
+     *  why nothing escapes and what it protects. */
+    judgeDependencyDirection: boolean;
   },
 ): AnalyzerOk<RawRelation[]> | AnalyzerRefusal {
   if (value === undefined || value === null) return { ok: true, value: [] };
@@ -561,6 +613,18 @@ function relationList(
       if (!options.endpoints(ref)) {
         const why = options.endpointProblem(ref);
         return refuseAnalyzer("answer-unknown-endpoint", at, `${side} ${JSON.stringify(ref)} ${why ?? "is not an endpoint of this pass"}`);
+      }
+    }
+    // ── A DIRECTIONAL CLAIM IS CHECKED AGAINST THE FIELD IT CAME FROM ────────────────────────────
+    // AFTER the endpoints resolve (an unknown endpoint is its own reading) and BEFORE the citations:
+    // a relation that points the wrong way is refusable whatever it cites, and reporting a citation
+    // problem first would name a repair the reader does not need. See
+    // `dependencyDirectionContradiction` for why a non-`depends_on` kind and a non-frozen direction
+    // are ⛔ not this rule's verdict. Only the pass that was asked to judge direction does so.
+    if (options.judgeDependencyDirection) {
+      const inverted = dependencyDirectionContradiction(kind.value, from.value, to.value, corpus);
+      if (inverted !== null) {
+        return refuseAnalyzer("answer-relation-direction-contradicts-frozen", at, inverted);
       }
     }
     const labels = stringArray(raw.labels, at, "labels");
@@ -720,6 +784,15 @@ export function decodeUnitAnswer(input: UnitDecodeInput): AnalyzerOk<DecodedUnit
     // A unit relation never spans two subjects (its evidence floor is 1), so the endpoint's own task
     // is the whole side. Kept total so the rule is ONE function, not a special case per pass.
     sideTaskIds: (ref) => (unitTaskIds.has(ref) ? new Set([ref]) : null),
+    // ⛔ NOT judged here: the dependency DIRECTION is a property of the SYNTHESIS claim (see
+    // `relationList`'s option and `dependencyDirectionContradiction`). Nothing escapes by it — the
+    // reduce must carry every unit relation unchanged (`answer-omitted-relation` /
+    // `answer-relation-drift`), so an inverted unit edge reaches the global pass as the same edge and
+    // is refused THERE. Keeping the map pass free of it is also what keeps a shipped reading
+    // instrument evaluable: `domain-history-synthesis-coverage-check.ts` replays RETAINED UNIT
+    // replies to judge citation coverage, and a semantic verdict it does not ask about must not turn
+    // that reading into NOT-EVALUATED.
+    judgeDependencyDirection: false,
   });
   if (isAnalyzerRefusal(relations)) return relations;
   return { ok: true, value: { shardId: input.shardId, unitId: input.unit.unitId, tasks, relations: relations.value } };
@@ -1071,6 +1144,10 @@ export function checkSynthesisPayload(input: SynthesisCheckInput): AnalyzerOk<De
       if (themeMembers.has(ref)) return null;
       return input.corpus.byId.has(ref) ? new Set([ref]) : null;
     },
+    // ── THE GLOBAL PASS IS WHERE A DEPENDENCY EDGE IS A CLAIM ABOUT THE WHOLE GRAPH ──────────────
+    // Judged HERE and only here: the reduce is the pass that states 「A depends on B」 between
+    // subjects that may sit in different units, which is the shape the published report inverted.
+    judgeDependencyDirection: true,
   });
   if (isAnalyzerRefusal(relations)) return relations;
   const decoded: DecodedSynthesisAnswer = { shardId: input.shardId, themes, relations: relations.value };

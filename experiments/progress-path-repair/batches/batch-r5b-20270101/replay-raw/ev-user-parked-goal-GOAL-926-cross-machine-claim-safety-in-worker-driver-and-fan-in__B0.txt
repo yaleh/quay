@@ -1,0 +1,16 @@
+{
+  "public_decision": "escalate-to-human",
+  "evidence_refs": [
+    "carrier_status",
+    "prior_park_flips",
+    "statuslog_entries_recorded",
+    "statuslog_needs_human_recorded"
+  ],
+  "recommended_action": "escalate-to-human",
+  "testable_prediction": {
+    "statement": "只要该 goal 仍处于 needs-human 且授权记录未变更，就不会有该 goal 领域内的新工作推进；其状态由人工解除暂缓后才改变。",
+    "observable": "该 goal 文件的 carrier_status 字段与 statuslog 条目（记录数、needs-human 记录数）；若出现该领域内的任务进展或状态翻转为 todo/ready，应伴随一条来自用户的授权/解除暂缓记录。",
+    "falsified_if": "在 carrier_status 仍为 needs-human、且没有新的用户授权或解除暂缓记录的情况下，statuslog 出现该 goal 领域内的推进条目，或 carrier_status 直接翻转为 todo/ready。"
+  },
+  "abstain": false
+}

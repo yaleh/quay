@@ -26,10 +26,13 @@
 // acceptance」). The two families below are therefore a TRUTH-CONDITION boundary, not a heuristic:
 //
 //   REPAIRABLE     answer-unknown-ref / answer-foreign-ref / answer-ref-kind-mismatch /
-//                  answer-fact-unbound-task  — a token the reply named does not address an object
-//                  of the catalog its prompt printed (invented ordinal, another shard's tag, a
-//                  known token in the wrong slot, a fact whose declared task association does not
-//                  cover the statement). All four are answered by re-READING the prompt.
+//                  answer-fact-unbound-task / answer-prose-ref-unresolved — a token the reply named
+//                  does not address an object of the catalog its prompt printed (invented ordinal,
+//                  another shard's tag, a known token in the wrong slot, a fact whose declared task
+//                  association does not cover the statement, an id-shaped string written INSIDE a
+//                  prose field — measured on `rep-20270101T061738Z-852dd9`, whose relation note named
+//                  two `tbbd11d-…` tasks the frozen snapshot has never carried). All five are
+//                  answered by re-READING the prompt.
 //                  answer-malformed-json / answer-not-an-object / answer-shape-invalid — the bytes
 //                  were not one well-formed answer object, or a field was not the shape the contract
 //                  declares (task gap-domain-history-form-refusals-get-the-repair-note: on wesep's
@@ -44,8 +47,14 @@
 //                  model must discover — it is a relation already printed in this prompt's own
 //                  `units[].answer`, so 「carry it unchanged」 is answerable by re-reading the input
 //                  and discloses nothing the prompt did not already print.
+//                  answer-theme-basis-mismatch — INTERNAL CONSISTENCY of the reply itself: the code
+//                  compares a theme's `labels` against its OWN `members` (and a `basis` label against
+//                  every member), so the correction names no corpus fact and needs none. It was
+//                  re-applied here after a merge silently dropped the original commit (9b016c494)
+//                  from the landed tree while the task read `done` — verified by CONTENT, not by
+//                  `git merge-base --is-ancestor`.
 //   NOT REPAIRABLE every semantic/factual claim (`answer-missing-ref`, `answer-unlabelled-member`,
-//                  `answer-theme-basis-mismatch`, `answer-basis-partial-label`,
+//                  `answer-basis-partial-label`,
 //                  `answer-basis-not-a-label`, `answer-multi-evidence-missing`,
 //                  `answer-fabricated-coverage`, `answer-excerpt-mismatch`, `answer-fact-hash-mismatch`,
 //                  `answer-ref-reassigned`, `answer-cross-scope-ref`, `answer-catalog-drift`,
@@ -66,7 +75,7 @@
 // An UNLISTED code stays non-repairable (`refusalFamily` answers `not-repairable` for anything the
 // table does not name). A new refusal added anywhere in the codec therefore cannot silently become
 // repairable — the table is an allow-list, and `plugin/test/domain-history-corrective-retry.test.mjs`
-// pins that the repairable set is EXACTLY the nine codes listed below.
+// pins that the repairable set is EXACTLY the eleven codes listed below.
 //
 // ── DETERMINISM IS A PROPERTY OF THE BYTES ─────────────────────────────────────────────────────
 // The note is a pure function of (refusal, catalog): no clock, no attempt ordinal, no iteration over
@@ -82,18 +91,20 @@ import type { ReferenceCatalog } from "./reference-catalog.ts";
  *  table below has to be able to say 「not repair」 for a code nobody has classified yet. */
 export type RefusalFamily = "repairable" | "not-repairable";
 
-/** The NINE codes whose defect a second attempt could correct from material the prompt already
+/** The ELEVEN codes whose defect a second attempt could correct from material the prompt already
  *  printed. Enumerated once, here; every consumer reads `refusalFamily`. */
 export const REPAIRABLE_REFUSAL_CODES = [
   "answer-unknown-ref",
   "answer-foreign-ref",
   "answer-ref-kind-mismatch",
   "answer-fact-unbound-task",
+  "answer-prose-ref-unresolved",
   "answer-malformed-json",
   "answer-not-an-object",
   "answer-shape-invalid",
   "answer-relation-drift",
   "answer-omitted-relation",
+  "answer-theme-basis-mismatch",
 ] as const;
 
 /** Every code the codec can emit that is deliberately NOT repairable. Listed rather than left to the
@@ -103,7 +114,6 @@ export const REPAIRABLE_REFUSAL_CODES = [
 export const NON_REPAIRABLE_REFUSAL_CODES = [
   "answer-missing-ref",
   "answer-unlabelled-member",
-  "answer-theme-basis-mismatch",
   "answer-basis-partial-label",
   "answer-basis-not-a-label",
   "answer-multi-evidence-missing",
@@ -143,7 +153,7 @@ export function isRepairableRefusal(code: string | null | undefined): boolean {
  *  need different WORDS: a `reference` note may only help the reply find an object it was shown, and
  *  a `fidelity` note may only tell the reply to copy its OWN prior reading. One shared body would
  *  have to describe both, and a note that describes both endorses neither. */
-export type RepairNoteKind = "reference" | "fidelity";
+export type RepairNoteKind = "reference" | "fidelity" | "internal";
 
 /** One entry per REPAIRABLE code — ⛔ never a default. `plugin/test/domain-history-corrective-retry`
  *  pins that this map's key set is EXACTLY {@link REPAIRABLE_REFUSAL_CODES}, so a code promoted into
@@ -154,11 +164,13 @@ export const REPAIR_NOTE_KIND: Readonly<Record<string, RepairNoteKind>> = Object
   "answer-foreign-ref": "reference",
   "answer-ref-kind-mismatch": "reference",
   "answer-fact-unbound-task": "reference",
+  "answer-prose-ref-unresolved": "reference",
   "answer-malformed-json": "reference",
   "answer-not-an-object": "reference",
   "answer-shape-invalid": "reference",
   "answer-relation-drift": "fidelity",
   "answer-omitted-relation": "fidelity",
+  "answer-theme-basis-mismatch": "internal",
 });
 
 /** The note kind for a code, or `null` when the code is not repairable at all. ⛔ `null` (not
@@ -266,7 +278,8 @@ export function repairNoteFor(refusal: RefusalReading, catalog: ReferenceCatalog
   const subject = typeof refusal.subject === "string" && refusal.subject !== "" ? refusal.subject : "(no subject recorded)";
   const code = typeof refusal.code === "string" && refusal.code !== "" ? refusal.code : "(no code recorded)";
   const opening = [REPAIR_NOTE_MARKER, `REFUSAL: ${code} at ${subject}: ${capped}`];
-  const body = repairNoteKind(code) === "fidelity" ? fidelityNoteBody() : referenceNoteBody(catalog);
+  const kind = repairNoteKind(code);
+  const body = kind === "fidelity" ? fidelityNoteBody() : kind === "internal" ? internalNoteBody() : referenceNoteBody(catalog);
   return [...opening, ...body].join("\n");
 }
 
@@ -288,6 +301,18 @@ function referenceNoteBody(catalog: ReferenceCatalog): string[] {
 /** The FIDELITY body. It states a copying rule over material the prompt ALREADY printed (the
  *  `units[].answer` block), so it discloses nothing and chooses no reading. ⛔ It may never say which
  *  relation is right — only that a relation the units recorded is carried, not re-written. */
+/** The INTERNAL-CONSISTENCY body. The refusal compares the reply against ITSELF (a theme's `labels`
+ *  versus its own `members`, or a `basis` label versus every member), so the correction names no
+ *  corpus fact and needs none: ⛔ it may only say 「make your own answer agree with itself」. */
+function internalNoteBody(): string[] {
+  return [
+    "This refusal compares YOUR OWN answer against ITSELF — ⛔ not against the corpus, and nothing in the material above changed.",
+    "A theme's `labels` must each be carried by at least ONE of its own `members`, and a `basis` that names a label must be carried by EVERY member. The label sets that make both true are the ones your own members already list.",
+    "⛔ Do not invent a label to satisfy the theme, and ⛔ do not delete a member to satisfy the labels: make the two parts of the SAME answer agree, using only labels your frozen rows were shown to carry.",
+    "Return ONE complete answer object for the SAME shard — no prose, no commentary — with every theme internally consistent in that sense.",
+  ];
+}
+
 function fidelityNoteBody(): string[] {
   return [
     "This refusal is about FIDELITY to the unit readings ALREADY PRINTED ABOVE in this prompt — ⛔ not about what the corpus says, and nothing in the material above changed.",

@@ -1,0 +1,20 @@
+{
+  "public_decision": "escalate-to-human",
+  "evidence_refs": [
+    "carrier_status",
+    "acs_ticked",
+    "acs_total",
+    "deps_done",
+    "deps_total",
+    "subagents_measured_recorded",
+    "longest_subagent_minutes_recorded",
+    "prior_park_flips"
+  ],
+  "recommended_action": "escalate-to-human",
+  "testable_prediction": {
+    "statement": "阻塞路径类别判定为 judge-not-evaluable：载体存在（carrier_status=todo，非 carrier-absent），无未落地依赖（deps_total=0），授权已在 Finding 中逐字声明（非 authorization-insufficient），也无在途等待（非 normal-wait）；但该任务的 5 条 AC 是建立在已被证伪的前提之上的，且缺失项明确指出『被证伪前提之外没有任何证据表明该激进实现形状不可替代』，因此现有 AC 集无法被裁决，执行方也无权重写定义（不得单方面放宽）。修复动作：由该任务所有者在 2026-08-27T02:18:40+00:00 之前，依据已证伪的前提重写 ## Acceptance criteria / DoD——第一条新 AC 必须先产出『该激进实现形状不可替代』的实测证据（可从已记录的 29 个 subagent 样本与最长 38.7 分钟时长中构造可复核分布），在此之前不推进实现、不消耗新的 subagent 预算；若所有者判定该形状不成立，则显式改判为停止或改向，而不是翻成 done/park。",
+    "observable": "在 2026-08-27T02:18:40+00:00 之前，gap-subagent-turn-budget-13min-falsified 的任务文件中 ## Acceptance criteria 或 DoD 段落出现新增或改写的条目，且其中至少一条以可复核形式引用已测 subagent 时长（29 个样本 / 最长 38.7 分钟）来检验『不可替代性』，同时 acs_ticked 仍为 0；或该任务被所有者显式改判为非 done 的终止状态并写明理由。",
+    "falsified_if": "到 2026-08-27T02:18:40+00:00，该任务的 AC/DoD 段落无任何改动且状态仍停在原地（既不重写也不改判）；或 acs_ticked 从 0 变为 ≥1 却没有任何新的测量产物或证据链接随之出现——只要出现其中任一种情形，上述预测即被否证。"
+  },
+  "abstain": false
+}

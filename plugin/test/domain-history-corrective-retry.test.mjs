@@ -655,14 +655,18 @@ test("4c ARM FIDELITY: a drifted relation is repaired — attempt 2 copies the u
   assert.equal(result.run.phase, "succeeded", `the repaired run did not publish: ${result.error ?? ""}`);
 });
 
-// ══ 5. THE TABLE: EXACTLY NINE REPAIRABLE CODES, EACH WITH ITS OWN NOTE KIND, ELSE FAIL CLOSED ══
+// ══ 5. THE TABLE: EXACTLY ELEVEN REPAIRABLE CODES, EACH WITH ITS OWN NOTE KIND, ELSE FAIL CLOSED ══
 
-test("5 the refusal families are ONE table: nine repairable codes, each with a note kind", () => {
+test("5 the refusal families are ONE table: eleven repairable codes, each with a note kind", () => {
   const expected = [
     "answer-unknown-ref",
     "answer-foreign-ref",
     "answer-ref-kind-mismatch",
     "answer-fact-unbound-task",
+    // task gap-domain-history-prose-token-resolution: an id-shaped string written INSIDE prose
+    // (`rep-20270101T061738Z-852dd9`'s `tbbd11d-…` relation note) — a reference defect like its four
+    // siblings, answered by re-reading the prompt, so it belongs in THIS family and nowhere else.
+    "answer-prose-ref-unresolved",
     "answer-malformed-json",
     "answer-not-an-object",
     // task gap-domain-history-form-refusals-get-the-repair-note: a FIELD of the wrong shape is the
@@ -671,6 +675,7 @@ test("5 the refusal families are ONE table: nine repairable codes, each with a n
     "answer-shape-invalid",
     "answer-relation-drift",
     "answer-omitted-relation",
+    "answer-theme-basis-mismatch",
   ].sort();
   assert.deepEqual([...RR.REPAIRABLE_REFUSAL_CODES].sort(), expected, "the repairable family moved");
   assert.equal(Object.keys(RR.REFUSAL_REPAIR_TABLE).length, expected.length + RR.NON_REPAIRABLE_REFUSAL_CODES.length);
@@ -685,7 +690,8 @@ test("5 the refusal families are ONE table: nine repairable codes, each with a n
   for (const code of ["answer-relation-drift", "answer-omitted-relation"]) {
     assert.equal(RR.repairNoteKind(code), "fidelity", `${code} must take the fidelity note`);
   }
-  for (const code of expected.filter((entry) => !["answer-relation-drift", "answer-omitted-relation"].includes(entry))) {
+  assert.equal(RR.repairNoteKind("answer-theme-basis-mismatch"), "internal", "a self-inconsistency must take the INTERNAL note");
+  for (const code of expected.filter((entry) => !["answer-relation-drift", "answer-omitted-relation", "answer-theme-basis-mismatch"].includes(entry))) {
     assert.equal(RR.repairNoteKind(code), "reference", `${code} must take the reference note`);
   }
   // THE SECOND, INDEPENDENT DECISION: a blind re-ask is worth its cost only for a FORM defect.

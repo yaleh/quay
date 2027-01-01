@@ -141,7 +141,34 @@ import { verifyFactEntry } from "./fact-evidence.ts";
  *  the repair is what the reply is TOLD about the window, not the window's size. The version moves
  *  because the prompt BYTES move for BOTH passes — `COMPACT_RULES` is printed by the UNIT and the
  *  GLOBAL prompt alike — so a shard cached under v9 must not be served as a reading of v10 (硬规则 3b). */
-export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v10";
+/** v11 (task gap-domain-history-mechanical-claim-checks; GOAL-932): the printed FACT line for an
+ *  `attempt` now states WHY the attempt ended that way, because the `raw` bytes printed beside it do
+ *  not. The frozen attempt row carries `processFinalState` / `fanInOutcome` and ⛔ no reason, so the
+ *  projection stopped at the state and a reviewer reading the prompt reported 「the frozen attempt
+ *  rows carry no failure reason」 about rows that DO carry one — an absence of the PROJECTION read as
+ *  an absence of the FACT (quay-cohort `rep-20261231T172824Z-8b1ed5`, re-review).
+ *    · `process.failureReason` and `fanIn.reason` are printed under their OWN keys, each only when
+ *      the record states it (⛔ never `reason=""`), so 「the record does not say」 stays visible as an
+ *      ABSENT key rather than as an empty value a reply could quote back;
+ *    · the sibling scalars the same `raw` drops (`exit`, `signal`, `timedOut`, `fanInStep`,
+ *      `landed`) are printed on the same rule — one scalar each, clipped; the fan-in LOG PATHS are
+ *      deliberately NOT printed (a locator whose bytes the prompt never carried).
+ *  ⛔ NO validator moved for this: the answer shape, the codec and every refusal are the ones v10
+ *  had, and `corpusDigest` is unchanged (it folds `(factId, rawHash)`, ⛔ not the summary). The label
+ *  moves because the prompt BYTES move for BOTH passes — the facts block is printed by the UNIT and
+ *  the GLOBAL prompt alike — so a shard cached under v10 must not be served as a reading of v11
+ *  (硬规则 3b).
+ *
+ *  The `depends_on` DIRECTION refusal added in the same task
+ *  (`answer-relation-direction-contradicts-frozen`) is ⛔ NOT why this label moves: it touches no
+ *  prompt byte. It is also deliberately NOT a `COMPACT_CODEC_VERSION` move (that axis stays
+ *  `compact/v3`): the codec version labels how an ACCEPTED payload is READ, and `compact/v2`/`v3`
+ *  each REINTERPRETED a field (`f…` citations; a three-way `label` basis). This rule reinterprets
+ *  nothing — it cross-checks an already-read `kind`/`from`/`to` against the frozen `dependsOn` and
+ *  refuses; every payload it accepts reads exactly as it did under v3. ⛔ No stale-cache hazard
+ *  either way: the shard identity is (prompt, codec), and the prompt axis moved to v11 here, so no
+ *  shard written under v10 can be served. */
+export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v11";
 
 /** The answer schemas a v5 reply declares. Distinct from the v4 schema strings on purpose: a reply
  *  that declares v4 in a v5 slot is `answer-contract-mismatch`, not a shape error to be patched.
@@ -698,6 +725,123 @@ function checkDeclaration(
   return null;
 }
 
+// ── A TOKEN INSIDE PROSE IS STILL A REFERENCE (task gap-domain-history-prose-token-resolution) ──
+//
+// ── THE DEFECT THIS CLOSES, MEASURED ON A PUBLISHED REPORT ────────────────────────────────────
+// The independent review of `rep-20270101T061738Z-852dd9` (quay-cohort, v11) sampled 32 items and
+// found 27 supported, 5 adverse. One of the five was a NEW KIND: the relation `rel:15623fedbdf32181`
+// said 「task tbbd11d-02 consumes … that tbbd11d-01 establishes」 — and `tbbd11d` occurs ZERO times in
+// the frozen `snapshot.json` and `plan.json`, only in that one note. Two fabricated task tokens, in a
+// sentence, in prose.
+//
+// EVERY VALIDATOR PASSED IT, and the reason is structural rather than an oversight in one of them:
+// tokens are resolved in the STRUCTURED slots (`evidence[]`, `from`/`to`, `taskRef`,
+// `members[].taskRef`, `basis.value`) — each of which has its own resolution check and its own named
+// refusal — and prose is, by construction, the material no validator reads. A reply could therefore
+// invent a token-shaped referent, say anything it liked about it, and nothing noticed.
+//
+// ── WHAT IS SCANNED, AND WHAT IS NOT ─────────────────────────────────────────────────────────
+// `PROSE_SLOTS` is the ONE enumeration: every field of each compact answer object whose value is a
+// SENTENCE the reply writes rather than a token, an enum, a label or a count. ⛔ Not a walk over
+// arbitrary JSON: a scan that visits whatever it finds cannot state which slots the contract carries,
+// and would start judging material the contract never asked for. And ⛔ not the structured citation
+// slots — they already resolve, and re-scanning them here would make one defect report two codes.
+//
+// ── WHAT IS LEGAL, AND WHAT IS REFUSED ──────────────────────────────────────────────────────
+// A token the shard's catalog BINDS is legal in prose: a note legitimately refers back to a ref the
+// reply already cites, and refusing that would reject correct answers. A token-SHAPED substring the
+// catalog does NOT bind is `answer-prose-ref-unresolved`, naming the field path, the token and the
+// shard. ⛔ Text that is not token-shaped is never refused — no reading of a sentence, no language
+// judgement, no `answer-...` opinion about what a note MEANS. This is a resolution check on a
+// reference, in the one place references were not being resolved.
+//
+// ── NO VERSION AXIS MOVES, AND THAT IS THE `depends_on` DIRECTION REFUSAL'S OWN ARGUMENT ─────
+// ⛔ The prompt bytes do not move (no rule was added to `COMPACT_RULES`: the correction reaches the
+// model through the REPAIR NOTE, which carries the refusal's code, subject and reason), so
+// `COMPACT_PROMPT_VERSION` stays `v11`. ⛔ And `COMPACT_CODEC_VERSION` stays `compact/v3`: it labels
+// how an ACCEPTED payload is READ, and every payload this check accepts reads exactly as it did
+// before — the check only REFUSES more (the same distinction
+// `answer-relation-direction-contradicts-frozen` records). A reply refused here is re-asked instead
+// of served, which is the whole intended effect.
+
+/** Which answer object's prose is being scanned. Two shapes, two tables — ⛔ never one merged list,
+ *  because a slot that exists in one shape and not the other would silently become dead code. */
+type ProseAnswerShape = "unit" | "synthesis";
+
+/** THE ONE ENUMERATION of the contract's prose slots, as paths over each answer object's OWN shape
+ *  (`*` = one array element). Derived from the shipping answer schema, not guessed: `development` is
+ *  where the unit answer states what a task EXPECTS, what the record SHOWS and where it STOPS;
+ *  `openItems[]` is where it asks a QUESTION (and, when it gives one, a `reason`); a theme is named
+ *  by `title` and described by `summary`; a relation states what it MEANS in `note`. Every other
+ *  field in these objects is a token, an enum, a label list, a count or a digest. */
+const PROSE_SLOTS: Readonly<Record<ProseAnswerShape, ReadonlyArray<readonly string[]>>> = Object.freeze({
+  unit: Object.freeze([
+    Object.freeze(["tasks", "*", "development", "expectation"]),
+    Object.freeze(["tasks", "*", "development", "interpretation"]),
+    Object.freeze(["tasks", "*", "development", "currentBoundary"]),
+    Object.freeze(["tasks", "*", "openItems", "*", "question"]),
+    Object.freeze(["tasks", "*", "openItems", "*", "reason"]),
+    Object.freeze(["relations", "*", "note"]),
+  ] as ReadonlyArray<readonly string[]>),
+  synthesis: Object.freeze([
+    Object.freeze(["themes", "*", "title"]),
+    Object.freeze(["themes", "*", "summary"]),
+    Object.freeze(["relations", "*", "note"]),
+  ] as ReadonlyArray<readonly string[]>),
+});
+
+/** The token SHAPE as it can appear INSIDE a sentence — unanchored on purpose, because a note writes
+ *  it mid-sentence (`… consumes what tbbd11d-01 establishes`). `\d+`, ⛔ not the printed `\d{2}`:
+ *  ordinals are zero-padded to two digits but not CAPPED at two, so a 100th token is `…-100`, and a
+ *  `\d{2}` scan would judge the `-10` prefix nobody wrote. Constructed per call from this source: a
+ *  module-level `/g` regex carries `lastIndex` between calls and would silently skip matches. */
+const PROSE_TOKEN_SOURCE = "[tsf][0-9a-f]{6}-\\d+";
+
+/** Every `(path, text)` pair this answer shape's prose slots carry. ⛔ TOLERANT of a malformed reply:
+ *  a slot that is not a string, or a branch that is not an array/record, is SKIPPED — its shape is
+ *  the shipping judge's reading (`answer-shape-invalid`), ⛔ never a second opinion invented here. */
+function proseOccurrencesOf(shape: ProseAnswerShape, payload: Json): Array<{ path: string; text: string }> {
+  const out: Array<{ path: string; text: string }> = [];
+  const visit = (value: unknown, path: readonly string[], at: string): void => {
+    if (path.length === 0) {
+      if (typeof value === "string") out.push({ path: at, text: value });
+      return;
+    }
+    const [head, ...rest] = path;
+    if (head === "*") {
+      if (!Array.isArray(value)) return;
+      for (const [index, entry] of value.entries()) visit(entry, rest, `${at}[${index}]`);
+      return;
+    }
+    if (!isPlainRecord(value)) return;
+    visit(value[head], rest, `${at}.${head}`);
+  };
+  for (const path of PROSE_SLOTS[shape]) visit(payload, path, shape);
+  return out;
+}
+
+/** Resolve every token-shaped substring the reply wrote in PROSE against the shard's own catalog, or
+ *  refuse by name. `null` ⇔ every prose reference the reply wrote names an object this prompt printed. */
+function proseReferenceRefusal(
+  shape: ProseAnswerShape,
+  payload: Json,
+  catalog: ReferenceCatalog,
+  shardId: string,
+): AnalyzerRefusal | null {
+  for (const occurrence of proseOccurrencesOf(shape, payload)) {
+    for (const token of occurrence.text.match(new RegExp(PROSE_TOKEN_SOURCE, "g")) ?? []) {
+      // A token THIS catalog binds is a legal back-reference: a note may name a ref the reply cites.
+      if (catalogEntryOf(catalog, token) !== null) continue;
+      return refuseAnalyzer(
+        "answer-prose-ref-unresolved",
+        occurrence.path,
+        `${JSON.stringify(token)} is written inside the prose of ${occurrence.path}, and no token of shard ${JSON.stringify(shardId)}'s catalog binds it (this catalog's tag is ${JSON.stringify(catalog.tag)}) — a token-shaped id is a REFERENCE wherever it is written, and prose may refer back only to an object this prompt printed. Cite that object by its own printed \`t…\`/\`s…\`/\`f…\` token, or say it in words with no id-shaped text in it`,
+      );
+    }
+  }
+  return null;
+}
+
 /** Resolve ONE task token to the task id it binds, or refuse by name. */
 function taskIdOfRef(
   catalog: ReferenceCatalog,
@@ -877,6 +1021,14 @@ export function translateCompactUnitPayload(
     input.shardId,
   );
   if (declaration !== null) return declaration;
+  // ── PROSE IS RESOLVED BEFORE THE STRUCTURED WALK, AND THAT ORDER IS A DECISION ────────────────
+  // The scan is a function of (this reply's prose, this catalog) alone — no translated value feeds
+  // it — so it can run first, and running it first keeps the verdict independent of which structured
+  // slot the walk happens to reach first. ⛔ It neither relaxes nor pre-empts anything: a reply whose
+  // prose is clean proceeds into the SAME walk it always did, and every structured-slot defect still
+  // carries its OWN code (a bad `evidence` token is still `answer-unknown-ref`, ⛔ never this one).
+  const prose = proseReferenceRefusal("unit", payload, input.catalog, input.shardId);
+  if (prose !== null) return prose;
   const out: Json = {
     schema: TASK_UNIT_ANSWER_SCHEMA,
     shardId: payload.shardId,
@@ -946,6 +1098,10 @@ export function translateCompactSynthesisPayload(
     input.shardId,
   );
   if (declaration !== null) return declaration;
+  // The SAME prose scan as the unit pass, over the GLOBAL object's own prose slots (`title`,
+  // `summary`, `note`) — see `PROSE_SLOTS`. ⛔ Same rule, same code, same repair.
+  const prose = proseReferenceRefusal("synthesis", payload, input.catalog, input.shardId);
+  if (prose !== null) return prose;
   const out: Json = {
     schema: TASK_SYNTHESIS_ANSWER_SCHEMA,
     shardId: payload.shardId,

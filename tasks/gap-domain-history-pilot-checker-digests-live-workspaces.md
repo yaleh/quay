@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-pilot-checker-digests-live-workspaces
 title: "domain-history: pilot checker 臂摘要真实工作区的 .quay 整树，导致 fan-in 间歇性红"
-status: ready
+status: done
 labels:
   - gap
   - defect

@@ -170,6 +170,16 @@ export type AnalyzerRefusalCode =
   | "answer-shape-invalid"
   | "answer-unknown-endpoint"
   | "answer-self-relation"
+  // ── A DECLARED DEPENDENCY EDGE HAS ONE DIRECTION, AND THE FROZEN ROW OWNS IT ─────────────────
+  // Not a shape error and not an unknown endpoint: both endpoints are real frozen tasks and the
+  // relation is well formed — what is wrong is that the reply's arrow points the OTHER way, so the
+  // claim it makes ("A depends on B") contradicts the field it was derived from ("B dependsOn A").
+  // Measured (quay-cohort `rep-20261231T172824Z-8b1ed5`): 3 of 9 `depends_on` relations were
+  // inverted against the frozen `dependsOn` and every one of them passed, because no validator read
+  // the direction at all. A separate code because the repair is separate: the reader must swap the
+  // endpoints, ⛔ not re-derive the material or re-cite it. Raised by the GLOBAL pass only (a unit
+  // answer's inverted edge reaches the same judge through the reduce's carry-forward rule).
+  | "answer-relation-direction-contradicts-frozen"
   | "answer-multi-evidence-missing"
   | "answer-omitted-relation"
   | "answer-fabricated-coverage"
@@ -205,6 +215,18 @@ export type AnalyzerRefusalCode =
   // this, which said 「unknown」 about an id the runtime itself had printed — the paid pilot's
   // `f497486-19` was refused that way although the catalog bound it and the prompt printed it.
   | "answer-ref-kind-mismatch"
+  // ── THE FIFTH REFERENCE READING: A TOKEN WRITTEN IN PROSE (task
+  //    gap-domain-history-prose-token-resolution) ─────────────────────────────────────────────────
+  // Tokens were resolved in the STRUCTURED slots (`evidence[]`, `from`/`to`, `taskRef`, `members[]`,
+  // `basis.value`) and NOWHERE ELSE, so prose — the one part of an answer no validator reads — could
+  // carry a fabricated referent and be published as a reading. Measured on the independent review of
+  // `rep-20270101T061738Z-852dd9` (quay-cohort, v11): 27 of 32 sampled items supported, 5 adverse,
+  // one of them a relation note saying 「task tbbd11d-02 consumes … that tbbd11d-01 establishes」
+  // where `tbbd11d` occurs ZERO times in the frozen `snapshot.json`/`plan.json`. A separate code
+  // because it is a separate repair — re-read the prompt for the token that names the object, or say
+  // it in words — and because a token this catalog DOES bind is legal in prose (a note may refer back
+  // to a ref the reply cites), so this is not 「prose is forbidden」.
+  | "answer-prose-ref-unresolved"
   // ── FACT CITATIONS (task gap-domain-history-compact-fact-citations; AC-1104) ─────────────────
   // A fact is a second admissible evidence KIND, and it fails in ways a section cannot. Each code
   // below is a DIFFERENT repair: a fact the corpus never collected (identity is source+factId, so

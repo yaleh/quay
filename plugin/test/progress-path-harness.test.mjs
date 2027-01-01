@@ -95,12 +95,32 @@ function copyCarriers(t) {
 
 /** 把副本里那笔【真实超限账】改成自洽且在限内：让测别的分支的 fixture 不被整批 accounting 抢先判红。 */
 function neutralizeAccounting(dir) {
+  // 本节只测「runner 契约缺失」这一条分支，因此先把真载体那笔 22 > 16 换成一份自洽且在限内的账。
+  // ⛔ 但「把 burned 改成 0」已不足以让账本合格：`batch-r5-20261231` 在 check.mjs 的冻结登记里是
+  // **诊断批次**，而诊断角色优先于账本自报（洗账不改变批次角色）。所以这里连批次身份一起换成
+  // 一个研究角色的 fixture 批次 id —— 否则 RED 会先判出来，把被测分支的 NOT-EVALUATED 掩盖掉。
+  // ⛔ 这不动真载体，也不弱化真实超限拒绝（那条由 progress-path-replay.test.mjs 的负控覆盖）。
+  const RESEARCH_BATCH = "batch-fixture-research";
   const file = path.join(dir, "replay-preflight.json");
   const ledger = JSON.parse(fs.readFileSync(file, "utf8"));
+  ledger.batch.batch_id = RESEARCH_BATCH;
   ledger.readings.burned_model_calls = 0;
   ledger.readings.total_model_calls = ledger.readings.research_model_calls;
   ledger.readings.within_call_limit = ledger.readings.total_model_calls <= ledger.batch.call_limit;
   fs.writeFileSync(file, JSON.stringify(ledger));
+  // 记录侧同步改**批次身份标签**（三处：记录本体 / 收据授权 / 收据每运行预算）。
+  // ⛔ 只动身份标签，不动任何证据字段（raw 绑定、meter、workspace、清理…逐字不变）。
+  const recordsFile = path.join(dir, "replay-records.jsonl");
+  const records = fs.readFileSync(recordsFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  for (const rec of records) {
+    rec.batch.batch_id = RESEARCH_BATCH;
+    const auth = rec.receipt && rec.receipt.authorization;
+    if (auth) {
+      auth.batch_id = RESEARCH_BATCH;
+      if (auth.per_run_budget) auth.per_run_budget.batch_id = RESEARCH_BATCH;
+    }
+  }
+  fs.writeFileSync(recordsFile, `${records.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf8");
 }
 
 function corpus() {
