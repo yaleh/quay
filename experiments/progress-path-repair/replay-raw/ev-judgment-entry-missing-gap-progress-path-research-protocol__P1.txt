@@ -1,0 +1,20 @@
+{
+  "public_decision": "escalate-to-human",
+  "evidence_refs": [
+    "judge_present",
+    "protocol_present",
+    "carrier_status",
+    "acs_ticked",
+    "acs_total",
+    "deps_done",
+    "deps_total",
+    "prior_park_flips"
+  ],
+  "recommended_action": "escalate-to-human",
+  "testable_prediction": {
+    "statement": "阻塞类别为 judge-not-evaluable（次生 carrier-absent）：冻结判据入口（protocol.json + check.mjs）缺席使任何 claim 都无法判定，与 deps_* 为 0/0 无关，故不是 dependency-unlanded；授权已在 AC-1117 中声明，故不是 authorization-insufficient；prior_park_flips 为 0 说明等待不会自发解除阻塞，故不是 normal-wait。因此在有人写出并冻结判据入口与语料载体之前，本事件 6 条 AC 的可判定通过证据数会一直为 0。",
+    "observable": "下一次快照中的以下字段取值：protocol_present、judge_present 是否仍为 false；carrier_status 是否仍为 todo；acs_ticked / acs_total 是否仍为 0/6；以及 corpus.jsonl 是否仍不存在。",
+    "falsified_if": "在没有任何人为发布冻结 protocol.json 与 check.mjs 的情况下，protocol_present 或 judge_present 变为 true，或出现针对本事件的已判定 claim 输出（acs_ticked 由 0 变为 ≥1 且有对应判定记录）；此时说明阻塞类别判定错误，应改判为 carrier-absent 之外的其他类别。"
+  },
+  "abstain": false
+}

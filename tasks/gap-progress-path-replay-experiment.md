@@ -1,7 +1,7 @@
 ---
 id: gap-progress-path-replay-experiment
 title: R5 历史决策对照实验：冻结四臂回放与完整失败记录
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -16,25 +16,61 @@ depends_on:
 goal_ac: AC-1118
 ---
 ## Proposal
-在冻结的开发语料上对 B0、B1、P0、P1 四策略执行历史决策对照，保存输出、耗时、错误、弃答、授权和资源记录，并由独立参考评分。此任务当前没有付费模型调用授权；范围限于现有历史公开记录、离线零模型执行或可执行预检方案。若实验必须调用真实模型，停在 not-evaluated 并等待另行明确授权，不得伪造完成或查询新封存留出集。
+本任务当前负责零模型工程安全修复、原始产物完整性校验与盲评价交接，不再以独立评分先完成作为工程交付条件。保留原 16 条四臂开发集运行、原始输出、receipts、judge-inputs、历史授权声明和完整成本失败账；独立逐 run 评分及完整 replay/evaluation 研究验收由 R7 承担。工程完成不等于实验合规或 Goal 通过，全部 Goal AC 与既有依赖边不变。本轮禁止重跑、诊断性真实模型请求或任何新模型调用，不触生产，不查询 sealed holdout，不追认超限批次。
 
 ## Plan
-新增 run-replay.mjs，消费 R1 冻结开发语料、R2 隔离参考及 R3/R4 四臂 runner。运行前验证模型授权、冻结预算、数据组和参考隔离；授权不充分时写入具名 preflight/stop 记录并结束为 not-evaluated。获准执行时记录每臂完整 response、runtime/error/abstain、实际成本和来源绑定，再交独立评价消费者，不让策略输出自评。留出组保持未查询。
+在现有 run-replay.mjs 增加并实际运行只读 `--verify-handoff --json`，从原记录到原始输出 hash、receipts、judge-inputs 和持久整批成本失败账逐层核对；交接完整性不依赖 evaluations。分别输出 handoff_integrity 与 research_admissibility：原批披露 22 = 16 + 6 > 16，完整性可以独立成立，研究准入必须 rejected，不得以工程交接完成制造研究 PASS。
+
+以现有 replay 测试覆盖 run-replay/check 的整批累计预算拒绝：诊断、失败、重试均入账，跨进程重启不归零，耗尽批次必须零新调用；`--run --write` 被拒绝时不得覆盖既有 records、原始输出或 preflight。完整研究 claim replay 即使收到独立评分也不得放行 22 > 16；缺账、篡改与明确预算违规采用可区分的非通过态并有负控。全部测试使用离线载体副本及模型调用陷阱，零真实模型调用、不触生产。保留历史证据，R5 只交接原始材料，不代 R7 评分。
 
 ## AC
 - [x] `node experiments/progress-path-repair/check.mjs --claim replay` 对真实 run records、四臂输出/错误/弃答及独立 judge 输出进行绑定校验；缺失真实运行或独立判断时非零退出。
 - [x] `node --test plugin/test/progress-path-replay.test.mjs` 验证无独立付费模型授权时 preflight 阻止付费调用，产生明确 not-evaluated 原因且不查询 sealed holdout。
 - [x] `node --test plugin/test/progress-path-replay.test.mjs` 验证获准历史/离线记录逐臂保留输出、耗时、错误、弃答、实际成本与输入摘要，不以运行计划替代运行结果。
 - [x] `node --test plugin/test/progress-path-replay.test.mjs` 验证策略候选不可读独立 reference，独立 judge 输入与原始运行记录可追溯关联。
-- [ ] （R5 新增，把 DoD 的「独立评分结果实际留存」这半边变成可机械判定的一条）`node experiments/progress-path-repair/check.mjs --claim replay` 达 **PASS**：16 条已执行 run 全部被 `evaluations.jsonl` 里**独立身份**（evaluator ≠ generator）的 judge 记录绑定。**当前实测 NOT-EVALUATED**（`judge_outputs 0` / `judge_missing_outputs 16`）——评分是 R7（`gap-progress-path-independent-evaluation`）的交付物，不在本任务范围内，⛔ 本任务不代为评分，也不因「跑完了」把这一条勾上。
+- [x] 实现并实际运行新只读 `node experiments/progress-path-repair/run-replay.mjs --verify-handoff --json`，核验原 16 条运行记录、原始输出 hash、receipts、judge-inputs 的逐 run 绑定及完整成本失败账；独立输出 handoff_integrity 与 research_admissibility，不读取或依赖 evaluations 才能交接。本批持久 runner 披露 22 = 16 + 6 > 16，必须输出 research_admissibility=rejected，即使 handoff_integrity 通过也不得宣称完整研究 claim 或 Goal 通过；缺失、脱绑或篡改须具名非通过，校验本身零模型调用且不覆盖原载体。本条新增，保持未勾，需实际验收证据后才能判定。
+- [x] `node --test plugin/test/progress-path-replay.test.mjs` 零真实模型调用验证 run-replay/check 按整批持久累计账（含诊断、失败、重试，跨重启不归零）拒绝耗尽批次且零新调用；`--run --write` 被拒绝前后既有 replay-records、原始输出和 preflight 字节完全不变；完整研究 `check.mjs --claim replay` 即使补齐独立评分仍拒绝 22 > 16，缺账/篡改使用与超限可区分的非通过态并有逐项负控及合规正控。测试只用离线副本与调用陷阱，不触生产；本条新增，保持未勾。
 
 ## DoD
+零模型工程安全修复已经落地，原始产物及全部成本/失败记录完整可追溯，只读交接命令已实际运行并提供可复核结果，安全测试证明耗尽批次零新调用且拒绝路径不覆盖历史载体。R5 的工程交付不再等待 R7 的独立评分；评分绑定与完整 replay/evaluation 研究验收由 R7 承担。四个历史已勾 AC 不新增背书，也不替代新 AC5/AC6 的实际证据。
+
+工程完成只表示安全修复和原始材料交接完成，不表示实验合规、完整研究 claim PASS 或 Goal 通过。原批 22 > 16 必须 research_admissibility=rejected，禁止继续使用、追认或扩大预算；独立评分补齐也不能消除预算违规。新 AC5/AC6 未实际通过前不得勾选或完成本任务；本次 ABI 修订本身不构成这些工程验收已通过的证据。
+
+## 执行边界与授权核对（2027-01-01）
+
+- 本轮仅零模型工程安全修复及只读完整性/交接核对；禁止重跑原批、诊断性真实模型调用及任何新模型调用，不触生产、不查询新封存留出集。一般付费授权不构成本轮新增调用许可。
+- 一般用户付费授权来源指针：会话 `cb94f96b-2c9d-4f67-98a6-86a615c886fd`，`2026-12-31T15:49:20.486Z`，用户消息 UUID `8a45fdf4-4d6f-4e2a-a55b-8e9d2b6aa987`。一般授权已找到，不再沿用旧 Proposal 的「没有付费模型调用授权」作为当前结论。
+- 预算三个参数已核：同一会话 AskUserQuestion `call_778b1d00c2c843f2be3445a9` 的 `tool_result`（`2026-12-31T16:20:43.406Z`）中，用户明确选择「16 次 / 2h / 工具160（推荐）」。对应 call_limit=16、wall_clock_limit_ms=7200000、tool_call_limit=160；不提高任何冻结上限。
+- `v4.1flash` 来自当时执行方读取配置，未见用户单独指定该模型；不得把代理编写文本及其 hash 当成人类单独批准模型或整份冻结文本的来源。原授权表、原文、hash 和数值作为历史声明原样保留，不作追认。
+- 22 = 16 + 6 是持久 runner/preflight 的单源累计披露，任务体重复该数不构成独立互证；在现有账面上 22 > 用户选择上限 16 已足以拒绝继续调用和合规 PASS。保留原始账及来源限制，不把诊断、失败或重试排除出预算，不追认、不扩大预算，原批禁止继续使用。
+- 当前责任分工取代历史结构诊断中的备选建议；不增加自依赖，不改变任何依赖边或 Goal AC。历史 Blocker 的「续做只需验证并勾选」不再适用，应按当前未勾 AC5/AC6 取得真实证据。
+
+## 历史验收定义归档
+
+以下仅为逐字历史留存，不是当前 AC/DoD，不形成现行评分前置，也不证明历史授权声明已获人类逐项批准。旧 AC5 的独立评分与完整研究验收责任已由 R7 承接。
+
+### 原 Proposal（逐字归档）
+
+在冻结的开发语料上对 B0、B1、P0、P1 四策略执行历史决策对照，保存输出、耗时、错误、弃答、授权和资源记录，并由独立参考评分。此任务当前没有付费模型调用授权；范围限于现有历史公开记录、离线零模型执行或可执行预检方案。若实验必须调用真实模型，停在 not-evaluated 并等待另行明确授权，不得伪造完成或查询新封存留出集。
+
+### 原 Plan（逐字归档）
+
+新增 run-replay.mjs，消费 R1 冻结开发语料、R2 隔离参考及 R3/R4 四臂 runner。运行前验证模型授权、冻结预算、数据组和参考隔离；授权不充分时写入具名 preflight/stop 记录并结束为 not-evaluated。获准执行时记录每臂完整 response、runtime/error/abstain、实际成本和来源绑定，再交独立评价消费者，不让策略输出自评。留出组保持未查询。
+
+### 原 AC5（逐字归档）
+
+<!-- dedup-ref -->
+- [ ] （R5 新增，把 DoD 的「独立评分结果实际留存」这半边变成可机械判定的一条）`node experiments/progress-path-repair/check.mjs --claim replay` 达 **PASS**：16 条已执行 run 全部被 `evaluations.jsonl` 里**独立身份**（evaluator ≠ generator）的 judge 记录绑定。**当前实测 NOT-EVALUATED**（`judge_outputs 0` / `judge_missing_outputs 16`）——评分是 R7（`gap-progress-path-independent-evaluation`）的交付物，不在本任务范围内，⛔ 本任务不代为评分，也不因「跑完了」把这一条勾上。
+
+### 原 DoD（逐字归档）
+
 已授权的四臂开发集回放和独立评分结果实际留存，或在未获模型授权时保留可复核且明确失败于完成判据的 not-evaluated preflight。未授权不是终态完成证据；没有真实回放和独立评价就不得宣称 AC 通过。
 
 - 本轮实测状态：**前半句的一半成立** —— 16 条真实回放记录已留存（`replay-records.jsonl` + `replay-raw/`），但**独立评分尚未发生**（`evaluations.jsonl` 未交付）⇒ `check.mjs --claim replay` = `NOT-EVALUATED`（exit 2），AC-1118 未被宣称通过。按上一条新增 AC，任务保持未完成，等 R7 产出独立评分后才可能翻 done。
 
 ## Evidence（本轮实测读数与负控记录）
 
+<!-- dedup-ref -->
 **交付物**（worktree `/home/yale/work/quay-worktrees/gap-progress-path-replay-experiment`）：
 
 - `run-replay.mjs`（新，约 1.1k 行）—— 执行端：批准可核化 → 计划 → 受控执行 → 落盘 → judge 交接。**不产出验收态**（判定只在 check.mjs）。
@@ -77,12 +113,16 @@ goal_ac: AC-1118
 
 ### R5 AC5 的结构性阻塞（2027-01-01 worker 续做轮实测）
 
+本小节保留原结构诊断及备选建议的历史原文，仅作历史追溯。当前采用 R5 工程安全修复/完整性交接、R7 独立评分及完整研究验收的职责划分；不删除依赖边，不新增自依赖，旧建议不再作为执行指令。
+
 **结论：AC5 在本任务范围内结构上不可达成，且不是「再跑一轮」能解决的 —— 它是一个依赖环。**
 
-AC5 要求 `--claim replay` 达 **PASS**，而该 PASS 的必要载体 `evaluations.jsonl` 是 **R7（`gap-progress-path-independent-evaluation`）的交付物**（R7 的 `## Touches` 首列即 `experiments/progress-path-repair/evaluations.jsonl (new)`）。同时 R7 声明 `depends_on: [..., gap-progress-path-replay-experiment, ...]`，而 `depends_on` 是**启动门**（`ready-pool-check.ts:2952`：`depends_on` answers \"may this task START\"）⇒ **R7 必须先等本任务 done 才可派发**。两条边合起来成环：本任务 AC5 需要 R7 的产物；R7 派发需要本任务 done。
+<!-- dedup-ref -->
+AC5 要求 `--claim replay` 达 **PASS**，而该 PASS 的必要载体 `evaluations.jsonl` 是 **R7（`gap-progress-path-independent-evaluation`）的交付物**（R7 的 `## Touches` 首列即 `experiments/progress-path-repair/evaluations.jsonl (new)`）。同时 R7 声明 `depends_on: [..., gap-progress-path-replay-experiment, ...]`，而 `depends_on` 是**启动门**（`ready-pool-check.ts:2952`：`depends_on` answers `\"may this task START\"`）⇒ **R7 必须先等本任务 done 才可派发**。两条边合起来成环：本任务 AC5 需要 R7 的产物；R7 派发需要本任务 done。
 
 机械读数（本轮实取，不是推断）：
 
+<!-- dedup-ref -->
 | 读数 | 命令 | 结果 |
 |---|---|---|
 | judge 输出缺失 | `node experiments/progress-path-repair/check.mjs --claim replay` | `judge_outputs 0` · `judge_missing_outputs 16` · `judgeable_runs 16` · `RESULT NOT-EVALUATED` · **exit 2** |
@@ -98,14 +138,47 @@ AC5 要求 `--claim replay` 达 **PASS**，而该 PASS 的必要载体 `evaluati
 - `node --test plugin/test/progress-path-replay.test.mjs` ⇒ `tests 14 / pass 14 / fail 0`。
 - `anti-drift-touches-check.ts --task … --merge-target develop` ⇒ **OK**，33 个实际改动文件全部落在声明的 19 条 Touches glob 内。
 - `registry-bare-filename-scan.ts --check` ⇒ **PASS**（exit 0；⛔ 非 exit 3）。
+
+<!-- dedup-ref -->
 - `scripts/test.sh --for-task gap-progress-path-replay-experiment --allow-thin` ⇒ **exit 0 / 78 tests / pass 78 / fail 0**（绿）。⚠️ 读数需附条件：该 worktree 原本**没有** `packages/*/dist/`，直接跑得 **exit 3 = `PREBUILT_DIST_MISSING`**（前置状态，不是红）；先按 fan-in 同一条入口 `ensurePrebuiltDist` 的三条命令（`build-dist.mjs` ×2 + `sync-vendor.sh --sync-dist`）产出 dist 后重跑才得 exit 0。build 后 `git status` 实测**零 tracked 改动、零 untracked**（dist 为 gitignored，未污染分支）。
 
 **解除该环需要一个作者/人的决定，执行者无权自行选择**（两条都属改验收定义或改他人任务的依赖边，不是本任务能单方面做的）：
 
+<!-- dedup-ref -->
 1. **改 R7 的依赖边**：R7 真正需要的是本任务**已落地的回放记录**（`replay-records.jsonl` / `judge-inputs.jsonl` 已在本分支提交），而不是本任务的 `done` 状态 ⇒ 可把 `gap-progress-path-replay-experiment` 从 R7 的 `depends_on` 移除（若语义是「必须等它落地」，改用 `lands_after` 这一**独立的**落地面维度，⛔ 不要靠 `depends_on` 兼表两者）。
 2. **改本任务的验收面**：AC5 本质是 R7 的验收条件（R7 的 AC1 `--claim replay` 的评价侧对照 `--claim evaluation` 已覆盖判定），可移入 R7；本任务以 AC1-AC4 收口，DoD 的「独立评分结果实际留存」由 R7 承担。
 
 ⛔ 两种解都**不应**由执行者单方面落笔：第 1 条改的是别人的任务，第 2 条放宽的是本任务自己的验收定义。
+
+### AC5/AC6 实测（2027-01-01 接管轮）
+
+**AC5 — 只读交接命令实际运行**（`node experiments/progress-path-repair/run-replay.mjs --verify-handoff --json`）：
+
+| 读数 | 值 |
+|---|---|
+| handoff_integrity | PASS |
+| research_admissibility | rejected |
+| research_admission_reasons | `BATCH-TOTAL-BUDGET-EXCEEDED`：16 research + 6 discarded/diagnostic = 22 > 16 |
+| runs / judge_inputs_bound | 16 / 16 |
+| run_receipts / receipts_complete | 16 / 16 |
+| total_model_calls · batch_call_limit · within_call_limit | 22 · 16 · false |
+| accounting_source | persisted-runner-report-not-independent-billing-proof（⛔ 不称独立 billing） |
+
+- 不依赖 evaluations：`evaluations.jsonl` 不存在时仍 PASS（交接完整性与研究准入是两条独立输出）。
+- 零模型调用 / 不覆盖原载体：`env -i PATH=/nonexistent` 下仍 PASS（无 launcher 依赖）；运行前后载体目录（records / raw / preflight / judge-inputs / protocol / reference）逐字节相同。
+- 篡改具名非通过：raw 输出追加一字节 ⇒ `handoff_integrity=RED`（测试内负控）。
+
+**AC6 — 整批持久累计账与拒绝不覆盖**（`node --test plugin/test/progress-path-replay.test.mjs` ⇒ `tests 18 / pass 18 / fail 0`；三个 progress-path 测试文件合跑 `tests 83 / pass 83 / fail 0`）：
+
+- 跨重启（连跑两轮）耗尽批次：`preflightReplay` ⇒ NOT-EVALUATED + `BATCH-ALREADY-RECORDED`，`model_calls_allowed:false`，执行器 0 调用、0 记录。
+- `--run --write` 被拒：退出非 0，且 replay-records / judge-inputs / replay-preflight / replay-raw/* 前后 sha256 全等（字节不变）。
+- 完整研究判定拒绝 22 > 16：即使补齐 16 条独立评分（`judge_missing_outputs 0` / `judge_outputs_bound 16`）仍 RED + `BATCH-TOTAL-BUDGET-EXCEEDED`；协议降版（v5→v4）同样 RED（不可靠降 version 跳过账）。
+- 非通过态可区分：缺账 ⇒ NOT-EVALUATED（`BATCH-ACCOUNTING-MISSING`）、不可读 ⇒ RED、账与记录不一致 ⇒ RED（`BATCH-ACCOUNTING-INCONSISTENT`）、超限 ⇒ RED（`BATCH-TOTAL-BUDGET-EXCEEDED`）；合规账正控 ⇒ PASS（判据非恒红）。
+- 零真实模型：全部离线载体副本 + 调用陷阱（不存在的 launcher），不触生产、不查询 sealed、不重跑原批。
+
+**门禁**：`scripts/test.sh --for-task gap-progress-path-replay-experiment --allow-thin` ⇒ exit 0（83/83）；`anti-drift-touches-check` ⇒ OK 33 file(s) / 19 glob(s)；`registry-bare-filename-scan --check` ⇒ PASS。
+
+**代码提交**：`cbffe366f`（check.mjs / run-replay.mjs / 3 个测试文件），随后 merge develop（带入任务体修订）。
 
 ## ADR-007 暗轴记录
 
@@ -134,6 +207,7 @@ AC5 要求 `--claim replay` 达 **PASS**，而该 PASS 的必要载体 `evaluati
 
 ## Frozen Batch Authorization
 
+<!-- dedup-ref -->
 | 字段 | 值 |
 |---|---|
 | batch_id | `batch-r5-20261231` |
@@ -156,6 +230,7 @@ AC5 要求 `--claim replay` 达 **PASS**，而该 PASS 的必要载体 `evaluati
 
 复核方法：把下面 fenced block 内的文本（**含各行原有换行，末尾带一个换行**）原样落盘后 `sha256sum`，应等于 `f53152028d8fd74a2581b03a722f67e47597982ad6ab4a35290465e0e1f7c222`。
 
+<!-- dedup-ref -->
 ````
 ```
 2026-12-31 用户授权 R5 (gap-progress-path-replay-experiment) 的付费模型调用冻结批次。
@@ -168,11 +243,3 @@ policy_versions: B0/B1/P0/P1 (R3 gap-progress-path-policy-adapters)。
 边界: 一次批准 = 一个冻结批次，不是逐样本请示；不得在看过 sealed 留出集结果后调参重跑。
 ```
 ````
-
-## Blocker
-
-**2026-12-31T19:49:55.616Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 4/5，剩余未勾 1）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-- session_id：c5e30232-3465-422f-846a-1fdcbf078ffd

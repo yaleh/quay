@@ -78,8 +78,8 @@ export const EXIT = { PASS: 0, RED: 1, NOT_EVALUATED: 3, USAGE: 2 };
 
 export const CLAIM_ORDER = ["corpus", "replay", "counterfactual", "evaluation", "conclusion"];
 
-/** 本 checker 实现的协议版本集合（v2 = R2 的 reference 分支，v3 = R3 的 policy 分支，v4 = R4 的 run-receipt 分支）。 */
-export const SUPPORTED_PROTOCOL_VERSIONS = [2, 3, 4];
+/** 本 checker 实现的协议版本集合（v2 = R2 的 reference 分支，v3 = R3 的 policy 分支，v4 = R4 的 run-receipt 分支，v5 = R5 的 judge-handoff 分支）。 */
+export const SUPPORTED_PROTOCOL_VERSIONS = [2, 3, 4, 5];
 
 // 载体可以声明的「这不是研究证据」标记。验收态出现任意一个 ⇒ RED。
 const SYNTHETIC_FLAGS = ["synthetic", "fixture", "simulated", "planned", "budget_plan_only", "dry_run"];
@@ -1534,9 +1534,41 @@ function verifyReplayPolicyBranch(c) {
   };
 }
 
+/** Whole-batch accounting, including discarded diagnostics; a runner report is not independent billing proof. */
+export function verifyReplayAccounting(records, { repoRoot = path.resolve(HERE, "..", ".."), carrierRoot = path.join(repoRoot, "experiments/progress-path-repair") } = {}) {
+  const file = path.join(carrierRoot, "replay-preflight.json");
+  let ledger;
+  try { ledger = JSON.parse(fs.readFileSync(file, "utf8")); }
+  catch (e) {
+    return { state: e.code === "ENOENT" ? STATE.NOT_EVALUATED : STATE.RED,
+      reasons: [{ code: e.code === "ENOENT" ? "BATCH-ACCOUNTING-MISSING" : "BATCH-ACCOUNTING-UNREADABLE", detail: `${file}: ${e.code || e.message}` }], readings: {} };
+  }
+  const reasons = [];
+  const r = ledger?.readings;
+  const batch = ledger?.batch;
+  const number = (v) => Number.isSafeInteger(v) && v >= 0;
+  if (!isObj(r) || !isObj(batch) || ![r.research_model_calls, r.burned_model_calls, r.total_model_calls].every(number) || !isPositiveInt(batch.call_limit)) {
+    return { state: STATE.RED, reasons: [{ code: "BATCH-ACCOUNTING-INVALID", detail: "research/burned/total calls and a positive batch.call_limit are required" }], readings: {} };
+  }
+  if (!("within_call_limit" in r) || !("batch_call_limit" in r)) return { state: STATE.NOT_EVALUATED, reasons: [{ code: "BATCH-ACCOUNTING-INCOMPLETE", detail: "persisted accounting lacks within_call_limit/batch_call_limit" }], readings: {} };
+  const successful = records.reduce((n, x) => n + (number(x?.usage?.model_calls) ? x.usage.model_calls : 0), 0);
+  const total = r.research_model_calls + r.burned_model_calls;
+  if (successful !== r.research_model_calls || total !== r.total_model_calls || r.within_call_limit !== (total <= batch.call_limit) || r.batch_call_limit !== batch.call_limit) {
+    reasons.push({ code: "BATCH-ACCOUNTING-INCONSISTENT", detail: `records=${successful}, research=${r.research_model_calls}, burned=${r.burned_model_calls}, total=${r.total_model_calls}, limit=${batch.call_limit}` });
+  }
+  if (records.some((x) => x?.batch?.batch_id !== batch.batch_id || x?.batch?.call_limit !== batch.call_limit)) {
+    reasons.push({ code: "BATCH-ACCOUNTING-MISBOUND", detail: "accounting batch identity/limit differs from recorded runs" });
+  }
+  if (total > batch.call_limit) reasons.push({ code: "BATCH-TOTAL-BUDGET-EXCEEDED", detail: `${r.research_model_calls} research + ${r.burned_model_calls} discarded/diagnostic = ${total} > ${batch.call_limit}` });
+  return { state: reasons.length ? STATE.RED : STATE.PASS, reasons,
+    readings: { research_model_calls: r.research_model_calls, burned_model_calls: r.burned_model_calls, total_model_calls: total, batch_call_limit: batch.call_limit, within_call_limit: total <= batch.call_limit, accounting_source: "persisted-runner-report-not-independent-billing-proof" } };
+}
+
 function verifyReplay(c) {
   const { records, def, protocol, ctx, depRecords } = c;
   const reasons = [];
+  const accounting = !ctx.instrumentOnly ? verifyReplayAccounting(records, ctx) : null;
+  if (accounting?.state === STATE.RED) reasons.push(...accounting.reasons);
   const arms = def.enums?.arm || ["B0", "B1", "P0", "P1"];
   const outcomeEnum = def.enums?.outcome || [];
   const corpus = corpusEventIndex(depRecords.corpus);
@@ -1666,7 +1698,9 @@ function verifyReplay(c) {
 
   return {
     reasons,
+    missing: accounting?.state === STATE.NOT_EVALUATED ? accounting.reasons.map((r) => r.detail) : [],
     readings: {
+      ...(accounting?.readings || {}),
       runs: records.filter(isObj).length,
       events: byEvent.size,
       // R3 的 policy 分支与本判定都对【不同载体】数同一件事（策略记录 vs 运行记录）。
@@ -1948,6 +1982,184 @@ export function verifyRunReceipts(records, { def, protocol, ctx } = {}) {
     readings.receipts_complete += 1;
   }
   return { reasons, readings };
+}
+
+// ── judge-handoff 分支（AC-1118 的 judge 半边 / R5）────────────────────────────────────────────
+//
+// 回答的问题：回放跑完之后，**谁**读了它、读的是不是那一次运行、他有没有被策略自己评分？
+//
+// 为什么必须单独有一条判据（而不是「跑完了就算」）：AC-1118 的结论要求「真实回放 + 独立评价」两件
+// 事都成立。运行收据只能证明前一件；如果 judge 交接面没人判，「跑完但没人读」与「跑完并被独立评价」
+// 在载体上同形（硬规则 3b）。本分支把后一件变成具名读数：
+//   · 已执行且有响应的 run ⇒ 必须在 judge-inputs.jsonl 里有绑定（缺 ⇒ NOT-EVALUATED，具名 run）；
+//   · 该输入必须逐字段绑回同一次运行（run_id / info_set / raw_response 摘要）；
+//   · 输入里不得出现参考标记（评价者也不许读到候选不可读的独立参考）；
+//   · 输出（evaluations.jsonl）必须由**不同身份**给出，且以 carrier-record 绑回 run_id；
+//     缺输出 ⇒ NOT-EVALUATED（独立判断未发生），悬空输出 ⇒ RED。
+//
+// ⛔ 本函数不产出评分、不读参考内容：它只核「交接发生了没有、绑得住绑不住」。
+
+/**
+ * @returns {{reasons:Array, missing:Array, readings:object}}
+ */
+export function verifyReplayJudgeBranch({ def, protocol, ctx, replayRecords = [] } = {}) {
+  const reasons = [];
+  const missing = [];
+  const readings = { judge_branch: "not-declared" };
+  if (Number(protocol?.schemaVersion || 0) < 5) return { reasons, missing, readings };
+  const jb = isObj(def?.judgeHandoffBranch) ? def.judgeHandoffBranch : null;
+  if (!jb) {
+    reasons.push({ code: "JUDGE-BRANCH-UNDECLARED", detail: "schemaVersion>=5 但 claims.replay.judgeHandoffBranch 未声明" });
+    return { reasons, missing, readings };
+  }
+  const inputRel = jb.judgeInputCarrier || "judge-inputs.jsonl";
+  const outputRel = jb.judgeOutputCarrier || "evaluations.jsonl";
+  const requiredFields = Array.isArray(jb.requiredJudgeInputFields) ? jb.requiredJudgeInputFields : [];
+  const forbiddenKeys = Array.isArray(jb.forbiddenJudgeInputKeys) ? jb.forbiddenJudgeInputKeys : [];
+  const repoRoot = ctx.repoRoot;
+
+  const inputRead = readJsonlFile(path.join(ctx.carrierRoot, inputRel));
+  const outputRead = readJsonlFile(path.join(ctx.carrierRoot, outputRel));
+  readings.judge_branch = "declared";
+  readings.judge_input_carrier = inputRel;
+  readings.judge_output_carrier = outputRel;
+  readings.judge_inputs = inputRead.state === "ok" ? inputRead.records.length : 0;
+  readings.judge_outputs = outputRead.state === "ok" ? outputRead.records.length : 0;
+  readings.judge_inputs_bound = 0;
+  readings.judge_outputs_bound = 0;
+  readings.judge_self_evaluations = 0;
+
+  // 已执行且有响应的 run 是「必须被评价」的集合；失败/取消的运行没有可比输出，不在此列
+  // （它们照样是记录，但不是可评价的对象——⛔ 不把「跑失败」当成「没评价」）。
+  const judgeable = replayRecords.filter((r) => isObj(r) && r.executed === true && isObj(r.raw_response));
+  if (judgeable.length === 0) {
+    readings.judge_scope = "no-executed-runs";
+    return { reasons, missing, readings };
+  }
+  readings.judge_scope = "executed-runs";
+  readings.judgeable_runs = judgeable.length;
+
+  if (inputRead.state !== "ok") {
+    missing.push(
+      inputRead.state === "missing"
+        ? `${inputRel} (已执行 ${judgeable.length} 条 run 但独立评价输入未交付 —— 缺值 = 未查，⛔ 不是「都合格」)`
+        : `${inputRel} (${inputRead.state}: ${inputRead.error || "unreadable"})`,
+    );
+    return { reasons, missing, readings };
+  }
+  const inputs = inputRead.records;
+  const inputById = new Map(inputs.filter(isObj).map((i) => [i.judge_input_id, i]));
+  if (inputById.size !== inputs.length) {
+    reasons.push({ code: "JUDGE-INPUT-ID-DUPLICATED", detail: `${inputRel}: judge_input_id 不唯一` });
+  }
+  const inputsObjs = inputs.filter(isObj);
+
+  // ① 每条 judge 输入的形状 / 参考隔离。
+  for (const input of inputsObjs) {
+    const tag = String(input.judge_input_id || "?");
+    for (const f of requiredFields) {
+      if (!(f in input)) reasons.push({ code: "JUDGE-INPUT-FIELD-MISSING", detail: `${tag}: ${f}` });
+    }
+    const leak = findForbiddenKeys(input, forbiddenKeys);
+    if (leak.length) {
+      reasons.push({ code: "JUDGE-INPUT-REFERENCE-MARKER", detail: `${tag}: ${leak.slice(0, 3).join(",")}` });
+    }
+    if (input.reference_visible !== false) {
+      reasons.push({ code: "JUDGE-INPUT-REFERENCE-VISIBLE", detail: `${tag}: reference_visible=${JSON.stringify(input.reference_visible)}` });
+    }
+    if (input.reference_marker_hits !== 0) {
+      reasons.push({ code: "JUDGE-INPUT-REFERENCE-HITS", detail: `${tag}: reference_marker_hits=${JSON.stringify(input.reference_marker_hits)}` });
+    }
+  }
+
+  // ② 每条可评价的 run 必须被交接，且交接的正是那一次运行。
+  const outputs = outputRead.state === "ok" ? outputRead.records.filter(isObj) : [];
+  const outputsByRun = new Map();
+  for (const o of outputs) {
+    const refs = Array.isArray(o.source_refs) ? o.source_refs : [];
+    for (const ref of refs) {
+      if (!isObj(ref) || ref.kind !== "carrier-record") continue;
+      if (path.basename(String(ref.carrier || "")) !== "replay-records.jsonl") continue;
+      if (!isNonEmptyString(ref.id)) continue;
+      if (!outputsByRun.has(ref.id)) outputsByRun.set(ref.id, []);
+      outputsByRun.get(ref.id).push(o);
+    }
+  }
+  const knownRunIds = new Set(replayRecords.filter((r) => isObj(r) && isNonEmptyString(r.run_id)).map((r) => r.run_id));
+  const missingOutputs = [];
+
+  for (const r of judgeable) {
+    const tag = String(r.run_id);
+    const binding = r.judge_input;
+    if (!isObj(binding)) {
+      reasons.push({ code: "JUDGE-HANDOFF-MISSING", detail: `${tag}: 已执行的运行没有 judge_input 绑定` });
+      continue;
+    }
+    if (binding.kind !== "carrier-record" || path.basename(String(binding.carrier || "")) !== path.basename(inputRel)) {
+      reasons.push({ code: "JUDGE-HANDOFF-MISBOUND", detail: `${tag}: judge_input=${JSON.stringify(binding)}` });
+      continue;
+    }
+    const input = inputById.get(binding.id);
+    if (!input) {
+      reasons.push({ code: "JUDGE-INPUT-DANGLING", detail: `${tag}: ${binding.id} 不在 ${inputRel} 里` });
+      continue;
+    }
+    if (input.run_id !== r.run_id) {
+      reasons.push({ code: "JUDGE-INPUT-RUN-MISMATCH", detail: `${binding.id}: run_id=${input.run_id} != ${r.run_id}` });
+      continue;
+    }
+    if (input.info_set_sha256 !== r.info_set_sha256) {
+      reasons.push({ code: "JUDGE-INPUT-INFO-SET-DRIFT", detail: `${tag}: 输入=${input.info_set_sha256} 记录=${r.info_set_sha256}` });
+    }
+    // response_binding 必须逐字段等于记录里的 raw_response（评价者读到的就是那一次运行的原始输出）。
+    if (stableStringify(input.response_binding ?? null) !== stableStringify(r.raw_response ?? null)) {
+      reasons.push({ code: "JUDGE-INPUT-RESPONSE-DRIFT", detail: `${tag}: 交接的响应绑定与记录不一致` });
+    } else {
+      const v = verifyBinding(input.response_binding, ctx);
+      if (!v.ok || v.verified !== true) {
+        reasons.push({ code: "JUDGE-INPUT-RESPONSE-UNVERIFIED", detail: `${tag}: ${v.code || "unverified"} ${v.detail || ""}`.trim() });
+      } else {
+        readings.judge_inputs_bound += 1;
+      }
+    }
+
+    // ③ 独立 judge 输出。
+    const outs = outputsByRun.get(r.run_id) || [];
+    if (outs.length === 0) {
+      missingOutputs.push(tag);
+      continue;
+    }
+    readings.judge_outputs_bound += 1;
+    const forbiddenEvaluators = new Set([...(Array.isArray(input.evaluator_must_differ_from) ? input.evaluator_must_differ_from : []), r.generator_id].filter(isNonEmptyString));
+    for (const o of outs) {
+      const evaluatorId = isObj(o.evaluator) ? o.evaluator.id : null;
+      if (!isNonEmptyString(evaluatorId)) {
+        reasons.push({ code: "JUDGE-OUTPUT-EVALUATOR-MISSING", detail: `${tag}: evaluator.id` });
+        continue;
+      }
+      if (forbiddenEvaluators.has(evaluatorId) || evaluatorId === o.generator_id) {
+        readings.judge_self_evaluations += 1;
+        reasons.push({ code: "JUDGE-SELF-EVALUATION", detail: `${tag}: evaluator=${evaluatorId} 与生成者同身份` });
+      }
+    }
+  }
+
+  // 悬空输出：指向 replay-records.jsonl 里不存在的 run。
+  for (const runId of outputsByRun.keys()) {
+    if (!knownRunIds.has(runId)) {
+      reasons.push({ code: "JUDGE-OUTPUT-DANGLING", detail: `${outputRel} 指向不存在的 run ${runId}` });
+    }
+  }
+
+  if (missingOutputs.length) {
+    missing.push(
+      outputRead.state === "ok"
+        ? `${outputRel} (独立 judge 输出缺 ${missingOutputs.length}/${judgeable.length} 条 run: ${missingOutputs.slice(0, 3).join(", ")}${missingOutputs.length > 3 ? " …" : ""})`
+        : `${outputRel} (独立 judge 输出未交付：${judgeable.length} 条已执行 run 待评 —— 缺值 = 未查，⛔ 不得用「跑完了」冒充「被独立评价了」)`,
+    );
+  }
+  readings.judge_missing_outputs = missingOutputs.length;
+  return { reasons, missing, readings };
 }
 
 function verifyCounterfactual(c) {
@@ -2301,15 +2513,17 @@ const VERIFIERS = {
  */
 const SUB_BRANCHES = {
   replay: (c) => {
-    // 两个独立契约分支各自有载体，缺谁都要具名（⛔ 不许一个的缺席掩盖另一个）：
+    // 三个独立契约分支各自有载体，缺谁都要具名（⛔ 不许一个的缺席掩盖另一个）：
     //   ① R3 的 policy 分支：policy-schema.json + policy-records.jsonl
     //   ② R4 的 run-receipt 分支：runner-protocol.json（执行边界与运行收据形状）
+    //   ③ R5 的 judge-handoff 分支：judge-inputs.jsonl + evaluations.jsonl（谁读了这次运行、他是不是独立身份）
     const policy = verifyReplayPolicyBranch({ def: c.def, ctx: c.ctx, corpusRecords: c.depRecords.corpus || [], replayRecords: c.records || [] });
     const runner = verifyReplayRunnerBranch({ def: c.def, protocol: c.protocol, ctx: c.ctx });
+    const judge = verifyReplayJudgeBranch({ def: c.def, protocol: c.protocol, ctx: c.ctx, replayRecords: c.records || [] });
     return {
-      reasons: [...(policy.reasons || []), ...(runner.reasons || [])],
-      missing: [...(policy.missing || []), ...(runner.missing || [])],
-      readings: { ...(policy.readings || {}), ...(runner.readings || {}) },
+      reasons: [...(policy.reasons || []), ...(runner.reasons || []), ...(judge.reasons || [])],
+      missing: [...(policy.missing || []), ...(runner.missing || []), ...(judge.missing || [])],
+      readings: { ...(policy.readings || {}), ...(runner.readings || {}), ...(judge.readings || {}) },
     };
   },
 };
