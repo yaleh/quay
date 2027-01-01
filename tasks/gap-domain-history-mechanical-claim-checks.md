@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-mechanical-claim-checks
 title: "domain-history: 可机械核的断言要有真判据（attempt 失败原因 + depends_on 方向）"
-status: needs-human
+status: todo
 labels:
   - gap
   - defect
