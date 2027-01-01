@@ -34,7 +34,7 @@
 //
 // Run: node --test plugin/test/report-failed-run-repair-handoff.test.mjs
 
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -279,8 +279,23 @@ test("the scope binding is a REAL re-derivation: unit id = hash of the unit's ow
 
 // ── CONSUMER: the driver layer reads the projection in three states ─────────────────────────
 
+/** Every per-run temp root this file creates, reaped once at the end (⛔ a test that leaks temp
+ *  dirs is its own leak: the suite's `tmp-leak-pairing-check` reads exactly this pairing). */
+const TEMP_ROOTS = [];
+after(() => {
+  for (const root of TEMP_ROOTS) {
+    try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* best effort */ }
+  }
+});
+
+function makeTempRoot(prefix) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  TEMP_ROOTS.push(root);
+  return root;
+}
+
 function tmpRoot(tag) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), `report-repair-${tag}-`));
+  const root = makeTempRoot(`report-repair-${tag}-`);
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
   return root;
 }
@@ -462,8 +477,8 @@ function realCarriersPresent() {
  * re-derived this」 from 「the chain remembered what it wrote last time」. The copy is byte-identical
  * for everything that is JUDGED, so the baseline digests in the evidence doc still apply.
  */
-function fixtureWorkspace(tag, { withLink = true, withMeta = false } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), `cab602-${tag}-`));
+function fixtureWorkspace(tag, { withLink = true, withMeta = false, withParking = "not-evaluated" } = {}) {
+  const root = makeTempRoot(`cab602-${tag}-`);
   const reportsSrc = path.join(REPO_ROOT, ".quay", "reports");
   const reportsDst = path.join(root, ".quay", "reports");
   fs.mkdirSync(path.join(reportsDst, "runs"), { recursive: true });
@@ -486,10 +501,16 @@ function fixtureWorkspace(tag, { withLink = true, withMeta = false } = {}) {
   if (withLink) fm.extra.report_repair_links = [VALID_LINK];
   fs.writeFileSync(path.join(root, "tasks", "gap-domain-history-real-project-evaluation.md"), `---\n${YAML.stringify(fm)}---\n${body}`, "utf8");
 
-  // The PARKING carrier comes along when production has one: whether a readable parking record is
-  // treated as a parking (and an UNREADABLE one is not) is decided by this file's own state.
-  const parking = path.join(REPO_ROOT, ".quay", "needs-human-parking-recheck.json");
-  if (fs.existsSync(parking)) fs.copyFileSync(parking, path.join(root, ".quay", "needs-human-parking-recheck.json"));
+  // A SYNTHETIC parking carrier in the private fixture — ⛔ the test never reads production runtime
+  // state for this. It carries the production shape for this obligation: `not-evaluated` («the
+  // parking record carries no readable reason»), which is NOT a parking.
+  if (withParking !== null) {
+    fs.writeFileSync(
+      path.join(root, ".quay", "needs-human-parking-recheck.json"),
+      JSON.stringify({ at: "2027-01-01T00:00:00.000Z", tasks: [{ id: "gap-domain-history-real-project-evaluation", state: withParking, judge: null, recordedReason: withParking === "still-blocked" ? "a human said: wait for compute" : null, currentHits: [], note: "fixture" }] }),
+      "utf8",
+    );
+  }
 
   if (withMeta) {
     const fact = { name: "meta-driver", state: "verified", reason: "fixture", value: { scope: "report-repair-only", reportRepair: { runId: REAL_RUN_ID } } };
@@ -552,6 +573,24 @@ test("REAL cab602: unit 4 of corpus 10 re-derived, same bytes re-judged by the S
   //    appeared — the re-judgment spent nothing.
   assert.ok(before.equals(fs.readFileSync(runFile)), "the failed run.json must be byte-identical");
   assert.deepEqual(fs.readdirSync(attemptDir).sort(), attemptsBefore, "no new analyzer attempt may appear");
+});
+
+test("REAL cab602: a READABLE parking record is a parking; an unreadable one is not", (t) => {
+  if (!realCarriersPresent()) return t.skip("cab602-carriers-absent");
+  // The carrier this repo publishes for this obligation says `not-evaluated` («the parking record
+  // carries no readable reason»). Reading that as 「parked」 would park the obligation forever — the
+  // 硬规则 3b defect in its most expensive form. The SAME fixture with a readable `still-blocked`
+  // record must flip to `awaiting-human`, so the two readings are provably different.
+  const unreadableParking = fixtureWorkspace("park-unreadable", { withParking: "not-evaluated" });
+  const a = JSON.parse(runScript(["--emit", "--json"], unreadableParking).stdout);
+  assert.notEqual(a.state, "awaiting-human");
+  assert.equal(a.nextAction.kind, "land-repair-revision");
+
+  const readableParking = fixtureWorkspace("park-still-blocked", { withParking: "still-blocked" });
+  const b = JSON.parse(runScript(["--emit", "--json"], readableParking).stdout);
+  assert.equal(b.state, "awaiting-human");
+  assert.equal(b.nextAction.kind, "await-human");
+  assert.match(b.reason, /still-blocked/);
 });
 
 test("REAL cab602: the criterion reports every arm, and its four controls each go red by name", (t) => {
