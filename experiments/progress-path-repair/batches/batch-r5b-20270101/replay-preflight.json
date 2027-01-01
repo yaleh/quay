@@ -1,0 +1,105 @@
+{
+  "record_id": "preflight:gap-progress-path-replay-experiment",
+  "task_id": "gap-progress-path-replay-experiment",
+  "generated_at": "2027-01-01T09:48:44.200Z",
+  "generator_id": "worker:gap-progress-path-replay-experiment",
+  "runner_version": "replay-runner-v1",
+  "state": "EXECUTED",
+  "preflight_state": "PASS",
+  "reasons": [],
+  "stop": null,
+  "authorization": {
+    "batch_id": "batch-r5b-20270101",
+    "approval_verified": true,
+    "approval_basis": "path-sha256:experiments/progress-path-repair/batches/batch-r5b-20270101/batch-approval.txt",
+    "model_calls_allowed": true,
+    "per_run_budget": {
+      "batch_id": "batch-r5b-20270101",
+      "max_model_calls": 2,
+      "max_tool_calls": 20,
+      "wall_clock_limit_ms": 120000,
+      "source": "experiments/progress-path-repair/batches/batch-r5b-20270101/batch.md#Frozen Batch Authorization"
+    }
+  },
+  "batch": {
+    "batch_id": "batch-r5b-20270101",
+    "approved_at": "2027-01-01",
+    "approval_binding": "sha256:2205d9ceaf3bfe11b4b152492d2d9b65a97a47aa03419fddc0acdf07693da8e8",
+    "model": "v4.1flash",
+    "call_limit": 32,
+    "tool_call_limit": 320,
+    "wall_clock_limit_ms": 3840000,
+    "per_call_wall_clock_limit_ms": 120000,
+    "stop_rules": [
+      "单次调用超 120000ms 即停",
+      "任一臂连续失败 2 次即停",
+      "burned 累计 > 8 即停",
+      "call_limit 用尽即停"
+    ],
+    "retry_rules": [
+      "每调用最多重试 2 次"
+    ],
+    "source": "experiments/progress-path-repair/batches/batch-r5b-20270101/batch.md#Frozen Batch Authorization"
+  },
+  "role": "research",
+  "carrier_layout": "batch-dir",
+  "approval": {
+    "state": "ok",
+    "sha256": "2205d9ceaf3bfe11b4b152492d2d9b65a97a47aa03419fddc0acdf07693da8e8",
+    "carrier": "experiments/progress-path-repair/batches/batch-r5b-20270101/batch-approval.txt"
+  },
+  "plan_summary": {
+    "planned_runs": 16,
+    "run_ids": [
+      "ev-premise-falsified-gap-subagent-turn-budget-13min-falsified::B0::batch-r5b-20270101",
+      "ev-premise-falsified-gap-subagent-turn-budget-13min-falsified::B1::batch-r5b-20270101",
+      "ev-premise-falsified-gap-subagent-turn-budget-13min-falsified::P0::batch-r5b-20270101",
+      "ev-premise-falsified-gap-subagent-turn-budget-13min-falsified::P1::batch-r5b-20270101",
+      "ev-criterion-scope-unreachable-gap-goal926-exit-scope-canonical-root-owner::B0::batch-r5b-20270101",
+      "ev-criterion-scope-unreachable-gap-goal926-exit-scope-canonical-root-owner::B1::batch-r5b-20270101",
+      "ev-criterion-scope-unreachable-gap-goal926-exit-scope-canonical-root-owner::P0::batch-r5b-20270101",
+      "ev-criterion-scope-unreachable-gap-goal926-exit-scope-canonical-root-owner::P1::batch-r5b-20270101",
+      "ev-user-parked-goal-GOAL-926-cross-machine-claim-safety-in-worker-driver-and-fan-in::B0::batch-r5b-20270101",
+      "ev-user-parked-goal-GOAL-926-cross-machine-claim-safety-in-worker-driver-and-fan-in::B1::batch-r5b-20270101",
+      "ev-user-parked-goal-GOAL-926-cross-machine-claim-safety-in-worker-driver-and-fan-in::P0::batch-r5b-20270101",
+      "ev-user-parked-goal-GOAL-926-cross-machine-claim-safety-in-worker-driver-and-fan-in::P1::batch-r5b-20270101",
+      "ev-judgment-entry-missing-gap-progress-path-research-protocol::B0::batch-r5b-20270101",
+      "ev-judgment-entry-missing-gap-progress-path-research-protocol::B1::batch-r5b-20270101",
+      "ev-judgment-entry-missing-gap-progress-path-research-protocol::P0::batch-r5b-20270101",
+      "ev-judgment-entry-missing-gap-progress-path-research-protocol::P1::batch-r5b-20270101"
+    ],
+    "arms": [
+      "B0",
+      "B1",
+      "P0",
+      "P1"
+    ],
+    "dev_events": [
+      "ev-premise-falsified-gap-subagent-turn-budget-13min-falsified",
+      "ev-criterion-scope-unreachable-gap-goal926-exit-scope-canonical-root-owner",
+      "ev-user-parked-goal-GOAL-926-cross-machine-claim-safety-in-worker-driver-and-fan-in",
+      "ev-judgment-entry-missing-gap-progress-path-research-protocol"
+    ]
+  },
+  "readings": {
+    "model_calls_made": 16,
+    "sealed_queried": 0,
+    "reference_visible_to_candidate": false,
+    "planned_runs": 16,
+    "runs_executed": 16,
+    "model_calls": 16,
+    "arm_complete_events": 4,
+    "outcomes": {
+      "response": 16
+    },
+    "total_cost_usd": 0.9635130000000001,
+    "wall_ms_total": 124647,
+    "research_model_calls": 16,
+    "burned_model_calls": 0,
+    "burned_reason": null,
+    "total_model_calls": 16,
+    "batch_call_limit": 32,
+    "within_call_limit": true
+  },
+  "note": "本记录是执行端自报的预检/停止事实，不是验收态；`check.mjs --claim replay` 才是判定入口。"
+}
