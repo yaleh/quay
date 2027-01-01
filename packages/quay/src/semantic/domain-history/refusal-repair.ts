@@ -118,6 +118,14 @@ export const NON_REPAIRABLE_REFUSAL_CODES = [
   "answer-basis-not-a-label",
   "answer-multi-evidence-missing",
   "answer-fabricated-coverage",
+  // The three quantitative readings sit beside `answer-fabricated-coverage` for the SAME reason: each
+  // is a claim the codec compares against FROZEN material, so a second attempt that did not re-read
+  // that material would reproduce the same verdict. ⛔ Not repairable, and listed (rather than left to
+  // the allow-list's default) so the boundary stays readable.
+  "answer-count-contradicts-frozen",
+  "answer-count-unverifiable",
+  "answer-scope-contradicts-frozen",
+  "answer-scope-subject-unfrozen",
   "answer-excerpt-mismatch",
   "answer-fact-hash-mismatch",
   "answer-ref-reassigned",

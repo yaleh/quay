@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-structured-quantitative-claims
 title: "domain-history: 数量/范围搬进结构化字段并由判据核对，不再只写在散文里"
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -140,3 +140,20 @@ prompt 字节移动 ⇒ 版本轴必须移动（各测试自己的 guard：「�
 ## 政策依据
 
 2027-01-01 采纳的取舍：**结构化 0 容错；散文不追 0，靠缩小散文面降错。** 本任务是把散文面缩小的第一步（数量与归属），也是收益最大的一步：今天的 adverse 里约一半属于这一类。
+
+---
+## 并发重复实现的处置（2027-01-01）
+
+同一个 worktree 路径被两个执行者同时写入：manager 起的实现 agent 与 driver 派发的 worker。两者都完成了，产物**不兼容**（一份把 `counts`/`scope` 放在条目上并由渲染层合成句子；另一份在 `DomainHistoryReport` 上放顶层 `quantitativeClaims`）。
+
+**决定：采纳规范 worktree 上的这一份**（分支 `task/gap-domain-history-structured-quantitative-claims`），理由是我自己实测的读数，不是它的自述：
+
+| 项 | 读数（manager 亲跑） |
+|---|---|
+| 见证 `domain-history-structured-claims` | **8/8**，含 `6 ARM UNVERIFIABLE-IS-NOT-PASS`（未采集族/未冻结主体 ⇒ 判「无法评估」，⛔ 不是「一致」）与 `7 ARM COMPACT-CARRIES-THE-CLAIM` |
+| domain-history 家族串行 | **276/276** |
+| 分层 | **8/8** |
+
+另一支（`…-b`，commit `857359878`）已删除：它只有 5 臂，且没有「无法评估 ≠ 通过」这一条；两条不可合并，保留会造成两份并行机制。
+
+**教训（机制级）**：`todo` 任务会被 promotion driver 在分钟级晋升为 `ready` 并被 worker-driver 派发到**由 task id 派生的固定 worktree 路径**；manager 若也按同一路径开工，两者必然撞车，且没有任何守卫会拦。要 manager 亲自实现，必须先把任务停在不可派发状态（本仓库只有 `needs-human` 能表达），否则就是这次的重演。
