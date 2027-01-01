@@ -223,6 +223,14 @@ both `needs-human`). The `parsed`/`pending` split is what makes this a reading r
 `parsed=21` says the reader saw the declarations, `pending=0` says none of them names a still-achieved
 target.
 
+
+## ADR-007 dark axes
+
+- L_G goals-store: parsed=21, pending=0 — the criterion itself, executed on the goal/GOAL-927 tree
+  (436 AC records) and on the develop tree (443 records); both report the same two numbers, and this
+  is the goal-closure quantity whose READABILITY this task changed.
+- L_D 该轴仍暗,理由:本任务零 `packages/` 与 `plugin/` 代码改动（只改 goals/AC-1111 的 criterion/origin 与任务体），依赖图上没有可读增量。
+
 ## Touches
 
 - goals/AC-1111-a-declared-replacement-must-have-an-executor-a-non-supersede.md（criterion/origin 重锚，经 `quay goal write` 写面）
