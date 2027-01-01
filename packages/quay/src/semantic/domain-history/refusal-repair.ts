@@ -105,6 +105,16 @@ export const REPAIRABLE_REFUSAL_CODES = [
   "answer-relation-drift",
   "answer-omitted-relation",
   "answer-theme-basis-mismatch",
+  // ── A CITATION OF A SECTION THE PROMPT ONLY SHOWED AS A PREFIX (task
+  //    gap-domain-history-truncated-citation-must-declare-prefix) ──────────────────────────────────
+  // REPAIRABLE, and the repair is a SPELLING one: the reply cited a section the prompt printed as a
+  // prefix without saying so. The validator's own reason NAMES the field (`…evidence[i].readPrefix`),
+  // the heading, the task and both lengths, so the note carries the whole correction — ⛔ it discloses
+  // no frozen content and chooses no reading. Its mirror (`…-unfounded`, a declaration on a section
+  // that fits the window) is repairable for the same reason: the fix is to drop a field, not to
+  // re-judge the material.
+  "answer-truncated-citation-undeclared",
+  "answer-prefix-declaration-unfounded",
 ] as const;
 
 /** Every code the codec can emit that is deliberately NOT repairable. Listed rather than left to the
@@ -179,6 +189,8 @@ export const REPAIR_NOTE_KIND: Readonly<Record<string, RepairNoteKind>> = Object
   "answer-relation-drift": "fidelity",
   "answer-omitted-relation": "fidelity",
   "answer-theme-basis-mismatch": "internal",
+  "answer-truncated-citation-undeclared": "reference",
+  "answer-prefix-declaration-unfounded": "reference",
 });
 
 /** The note kind for a code, or `null` when the code is not repairable at all. ⛔ `null` (not

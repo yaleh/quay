@@ -655,9 +655,9 @@ test("4c ARM FIDELITY: a drifted relation is repaired — attempt 2 copies the u
   assert.equal(result.run.phase, "succeeded", `the repaired run did not publish: ${result.error ?? ""}`);
 });
 
-// ══ 5. THE TABLE: EXACTLY ELEVEN REPAIRABLE CODES, EACH WITH ITS OWN NOTE KIND, ELSE FAIL CLOSED ══
+// ══ 5. THE TABLE: EXACTLY THIRTEEN REPAIRABLE CODES, EACH WITH ITS OWN NOTE KIND, ELSE FAIL CLOSED ══
 
-test("5 the refusal families are ONE table: eleven repairable codes, each with a note kind", () => {
+test("5 the refusal families are ONE table: thirteen repairable codes, each with a note kind", () => {
   const expected = [
     "answer-unknown-ref",
     "answer-foreign-ref",
@@ -676,6 +676,14 @@ test("5 the refusal families are ONE table: eleven repairable codes, each with a
     "answer-relation-drift",
     "answer-omitted-relation",
     "answer-theme-basis-mismatch",
+    // task gap-domain-history-truncated-citation-must-declare-prefix: a citation of a section the
+    // prompt only printed as a PREFIX must DECLARE it (`readPrefix: true`). Two codes, one repair
+    // class: the refusal NAMES the field path and both lengths, so a `reference` note carries the
+    // whole correction — and its mirror (a declaration on a section that fits the window) is repaired
+    // the same way, by dropping a field. ⛔ Neither is repairable by copying a prior reading and ⛔
+    // neither is a blind re-ask (the bytes were well-formed; the citation was not).
+    "answer-truncated-citation-undeclared",
+    "answer-prefix-declaration-unfounded",
   ].sort();
   assert.deepEqual([...RR.REPAIRABLE_REFUSAL_CODES].sort(), expected, "the repairable family moved");
   assert.equal(Object.keys(RR.REFUSAL_REPAIR_TABLE).length, expected.length + RR.NON_REPAIRABLE_REFUSAL_CODES.length);

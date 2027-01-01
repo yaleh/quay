@@ -166,6 +166,20 @@ export type AnalyzerRefusalCode =
   | "answer-cross-scope-ref"
   | "answer-unsafe-locator"
   | "answer-excerpt-mismatch"
+  // ── A CITATION OF A SECTION THE PROMPT ONLY SHOWED AS A PREFIX (task
+  //    gap-domain-history-truncated-citation-must-declare-prefix) ──────────────────────────────────
+  // NOT an excerpt mismatch and NOT a missing ref: the hash is right, the section exists, the bytes
+  // are the frozen ones. What is missing is the DECLARATION that the reply only saw the first
+  // `TASK_SECTION_EXCERPT_CHARS` characters of it, so 「the record never states X」 can be asserted
+  // about a record whose X sits one window past where the reply stopped. A prompt rule (v10) forbade
+  // that and measurably did not work (three published reports), so the boundary is now a FIELD the
+  // judge verifies instead of a rule it hopes was followed.
+  //
+  // The SECOND code is the mirror half (硬规则 3b): a declaration on a section that fits the window is
+  // a FALSE statement about the material. Accepting it silently would let the report print a boundary
+  // the section does not have — and would make the field unfalsifiable.
+  | "answer-truncated-citation-undeclared"
+  | "answer-prefix-declaration-unfounded"
   | "answer-claims-encoding"
   | "answer-shape-invalid"
   | "answer-unknown-endpoint"

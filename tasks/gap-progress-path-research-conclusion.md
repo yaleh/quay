@@ -1,7 +1,7 @@
 ---
 id: gap-progress-path-research-conclusion
 title: R8 研究结论：元机制的支持、反驳或未区分结果可追溯
-status: ready
+status: done
 labels:
   - gap
 parent: null
