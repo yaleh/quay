@@ -1,7 +1,7 @@
 ---
 id: gap-meta-call-goal-933-r5b-ac-1118
 title: GOAL-933 的 r5b 冻结批次仍在等一个人签字：AC-1118 的四臂真实回放因此机制上无法判真
-status: needs-human
+status: done
 labels:
   - meta-human-call
   - meta-driver
