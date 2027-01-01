@@ -102,3 +102,11 @@ v10 已加了一条 prompt 规则（不得从截断节选断言不存在），**
 ## 暗轴（ADR-007）
 
 该轴仍暗,理由:本任务只在既有 domain-history 编解码/查询/渲染层内新增一个引用限定与两个具名拒绝，未新增跨包或跨层依赖边、不改包边界与调度路径，L_D/L_G 无变化可测。
+
+## Blocker
+
+**2027-01-01T14:18:23.418Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: expected pass against this repo's real workspace; got reason=acceptance failed (exit 1) — npm notice npm notice New major version of npm available! 11.19.0 -> 12.2.3 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3 npm notice To update run: npm install -g npm@12.2.3 npm notice [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/ts-typecheck-gate-config-wiring.test.mjs,packages/quay/test/ts-typecheck-gate-config-wiring.test.mjs,packages/quay/test/ts-typecheck-gate-cli-event.test.mjs,packages/quay/test/ts-typecheck-gate-cli-event.test.mjs,packages/quay/test/ts-typecheck-gate-pass.test.mjs,packages/quay/test/ts-typecheck-gate-pass.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：85bde39a-ec5f-43df-829f-c6f2a6398f74

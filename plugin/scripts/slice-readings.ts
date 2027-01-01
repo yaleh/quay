@@ -79,6 +79,9 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
 import { repoRoot as findRepoRoot } from "./repo-root.ts";
+// worktree 销毁的唯一出口（unlock → remove -f -f，三态可区分）
+// — gap-fan-in-cleanup-locked-worktree-falsifies-landed-round.
+import { disposeWorktree } from "./worktree-disposal.ts";
 // 单一解析器（硬规则 5b）：⛔ 不在这里重写 PATH / ARCHGUARD_RUNNER_CLI 的语义。
 import { resolveArchguardCli } from "./archguard-runner.ts";
 // 声明与口径的单一真相源：subsystem 的 central / modules 定义、提交解析、行数口径。
@@ -495,11 +498,14 @@ export function prepareAnalysisTree(opts: {
       root: tmp,
       kind: "temp-worktree",
       cleanup: () => {
-        const rm = gitRead(opts.root, ["worktree", "remove", "--force", tmp]);
-        // A failed `git worktree remove` must not leave the directory behind as a phantom worktree;
+        // 经共享叶子（unlock → remove -f -f，三态）：本函数自己 `worktree add --detach` 出来的临时树
+        // 正常不会被锁，但「不会被锁」是期望不是读数 —— 走同一条出口，读数才随结果带得出去
+        // （gap-fan-in-cleanup-locked-worktree-falsifies-landed-round）。
+        const disposal = disposeWorktree({ root: opts.root, path: tmp });
+        // A failed disposal must not leave the directory behind as a phantom worktree;
         // the filesystem removal is the fallback, and `git worktree prune` is left to the caller's
         // own housekeeping (⛔ no destructive global prune from a reading).
-        if (!rm.ok) fs.rmSync(tmp, { recursive: true, force: true });
+        if (disposal.removed !== true) fs.rmSync(tmp, { recursive: true, force: true });
       },
     },
   };
