@@ -92,13 +92,13 @@ $ git worktree remove --force --force ../wt                        ⇒ exit=0
 
 ## AC
 
-1. **正臂**（真实 git，非 fixture）：临时仓库里 `git worktree lock` 后，`disposeWorktree` 返回 `removed:true`；贴命令与 exit code。
-2. **负臂**：同一输入下关掉 unlock（或 `unlock:false`）⇒ `remove` exit 128，返回 `removed:false` + 逐字 stderr。证明 1 号臂测的是 unlock 这一步。
-3. **判定正臂**：`computeLandingState(root, task, <develop 祖先 sha>)` 在 worktree 仍存在时**不返回 failed**，且结果里带独立的 cleanup 读数；`computeOutcome` 写成 `completed`（贴 JSON 片段）。
-4. **判定负臂（防放宽）**：`computeLandingState(root, task, null)` + status=ready + worktree 在 ⇒ 仍 `failed`。
-5. **9 个调用点全部走 helper**：贴改后 `grep -rn '"worktree", "remove"' plugin/` 的计数（应为 1，只在 helper 内）与改前计数 9，并给每处一行说明。
-6. **5b 读数**：同一原则（删 worktree 前先 unlock / 用 `-f -f`）在本仓其它适用点的命中数 + 前 3 条实际内容。
-7. `node scripts/test.sh --for-task <本任务 id>` 通过，贴末 20 行。
+- [ ] **正臂**（真实 git，非 fixture）：临时仓库里 `git worktree lock` 后，`disposeWorktree` 返回 `removed:true`；贴命令与 exit code。
+- [ ] **负臂**：同一输入下关掉 unlock（或 `unlock:false`）⇒ `remove` exit 128，返回 `removed:false` + 逐字 stderr。证明 1 号臂测的是 unlock 这一步。
+- [ ] **判定正臂**：`computeLandingState(root, task, <develop 祖先 sha>)` 在 worktree 仍存在时**不返回 failed**，且结果里带独立的 cleanup 读数；`computeOutcome` 写成 `completed`（贴 JSON 片段）。
+- [ ] **判定负臂（防放宽）**：`computeLandingState(root, task, null)` + status=ready + worktree 在 ⇒ 仍 `failed`。
+- [ ] **9 个调用点全部走 helper**：贴改后 `grep -rn '"worktree", "remove"' plugin/` 的计数（应为 1，只在 helper 内）与改前计数 9，并给每处一行说明。
+- [ ] **5b 读数**：同一原则（删 worktree 前先 unlock / 用 `-f -f`）在本仓其它适用点的命中数 + 前 3 条实际内容。
+- [ ] `node scripts/test.sh --for-task <本任务 id>` 通过，贴末 20 行。
 
 ## DoD
 
@@ -118,3 +118,4 @@ $ git worktree remove --force --force ../wt                        ⇒ exit=0
 - plugin/scripts/goal-driver.ts
 - plugin/test/worker-driver.test.mjs
 - plugin/test/fan-in-driver-mechanical-orchestration.test.mjs
+- tasks/gap-fan-in-cleanup-locked-worktree-falsifies-landed-round.md
