@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-structured-quantitative-claims
 title: "domain-history: 数量/范围搬进结构化字段并由判据核对，不再只写在散文里"
-status: ready
+status: done
 labels:
   - gap
   - defect
