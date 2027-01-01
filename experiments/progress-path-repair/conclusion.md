@@ -92,6 +92,7 @@
 
 - 样本量：每臂只有 4 个 dev 事件、单次运行（无重复），区间分离对小差异无能为力 ⇒ 区间重叠不等于「无效果」，只等于「本样本不能区分」。
 - 比较方法不是统计检验：只做区间分离 + 方向表，⛔ 不设百分比阈值、不给 p 值（阈值/检验选择需要事先注册，本报告没有那份注册）。
+- 成本维度彼此相关：wall_ms / input_tokens / output_tokens / total_cost_usd 由同一批 token 计量派生（token → 时长 → 报价）⇒ 按一条信号读，⛔ 不当四条独立证据、也不做加权求和。
 - 没有下游证据：16 条 run 都是单回合、无决策后快照 ⇒「建议是否真的推进了该事件」整维未评估。
 - P1 的顺序反馈收益未评测：没有任何一条 run 带 sequential_link。
 - 留出泛化未测量：sealed 事件只有受保护指针，本批未回放。
@@ -105,6 +106,7 @@
 - REFUTE-DO-NOT-BUILD：H1 的一个合取项被严格分离的读数否证：成本维度 wall_ms/input_tokens/output_tokens/total_cost_usd 上修复臂严格更高；而推进质量维度没有一条严格更优 ⇒ 当前形状不值得建设。
 - NOT-A-ZERO-EFFECT-CLAIM：推进质量维度 legality_violations/ineffective_actions/unkept_retentions/predictions_grounded_in_input 是**区间重叠**（样本不能区分），⛔ 本建议不声称「没有效果」。
 - CHEAPER-SHAPE-IS-A-NEW-HYPOTHESIS：若要挽救，降成本后重测属于**新**假说（需新批次授权），不是本结论的延伸。
+- COST-READINGS-ARE-CORRELATED：分离的 4 条成本读数（wall_ms/input_tokens/output_tokens/total_cost_usd）是同一批 token 计量的不同视图（token → 时长 → 报价）⇒ 按**一条**成本信号读，⛔ 不是四条独立证据，也不做加权求和。
 
 - 在 legality_violations/ineffective_actions/unkept_retentions/predictions_grounded_in_input/model_calls/tool_calls 这类重叠维度上增大样本（更多事件或重复运行）后重测
   - 需要：新批次授权 + 事先注册判定规则
@@ -731,6 +733,10 @@
     {
       "code": "CHEAPER-SHAPE-IS-A-NEW-HYPOTHESIS",
       "detail": "若要挽救，降成本后重测属于**新**假说（需新批次授权），不是本结论的延伸。"
+    },
+    {
+      "code": "COST-READINGS-ARE-CORRELATED",
+      "detail": "分离的 4 条成本读数（wall_ms/input_tokens/output_tokens/total_cost_usd）是同一批 token 计量的不同视图（token → 时长 → 报价）⇒ 按**一条**成本信号读，⛔ 不是四条独立证据，也不做加权求和。"
     }
   ],
   "explanation": [
@@ -1198,6 +1204,7 @@
   "scope_limits": [
     "样本量：每臂只有 4 个 dev 事件、单次运行（无重复），区间分离对小差异无能为力 ⇒ 区间重叠不等于「无效果」，只等于「本样本不能区分」。",
     "比较方法不是统计检验：只做区间分离 + 方向表，⛔ 不设百分比阈值、不给 p 值（阈值/检验选择需要事先注册，本报告没有那份注册）。",
+    "成本维度彼此相关：wall_ms / input_tokens / output_tokens / total_cost_usd 由同一批 token 计量派生（token → 时长 → 报价）⇒ 按一条信号读，⛔ 不当四条独立证据、也不做加权求和。",
     "没有下游证据：16 条 run 都是单回合、无决策后快照 ⇒「建议是否真的推进了该事件」整维未评估。",
     "P1 的顺序反馈收益未评测：没有任何一条 run 带 sequential_link。",
     "留出泛化未测量：sealed 事件只有受保护指针，本批未回放。",
