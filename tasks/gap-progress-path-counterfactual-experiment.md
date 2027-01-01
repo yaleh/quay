@@ -1,7 +1,7 @@
 ---
 id: gap-progress-path-counterfactual-experiment
 title: R6 隔离反事实执行：配对计划动作能否生成缺失证据
-status: todo
+status: ready
 labels:
   - gap
 parent: null
