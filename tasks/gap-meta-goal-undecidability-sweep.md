@@ -2,7 +2,7 @@
 id: gap-meta-goal-undecidability-sweep
 title: "Give AC-1124's declared replacement an executor: a cross-checked
   undecidability sweep"
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
