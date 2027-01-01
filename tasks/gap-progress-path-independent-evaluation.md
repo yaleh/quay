@@ -1,7 +1,7 @@
 ---
 id: gap-progress-path-independent-evaluation
 title: R7 独立评价与消融：推进效用、合法性、误介入和实验成本分开
-status: ready
+status: done
 labels:
   - gap
 parent: null
