@@ -3,7 +3,7 @@ id: gap-meta-goal-ac-cost-calibration-check
 title: AC-990 declares no record timeoutMs although its criterion runs a whole
   test file, so the store-wide calibration invariant (AC-1087) is permanently
   red on one unowned field
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
