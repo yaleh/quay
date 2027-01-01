@@ -27,8 +27,8 @@ compact 回答契约在真实付费 run 上暴露的每一条都是「**一个�
 ## AC
 
 - [x] `grep -n 'COMPACT_PROMPT_VERSION = ' packages/quay/src/semantic/domain-history/compact-answer.ts` 读出 `…/task-prompt/v16`；`grep -n 'COMPACT_CODEC_VERSION = '` 同文件读出 `…/task-codec/compact/v6`。**读数**：`251:export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v16";` / `296:export const COMPACT_CODEC_VERSION = "quay-domain-history-task-codec/compact/v6";`
-- [x] `bash scripts/test.sh --test-concurrency=1 plugin/test/domain-history-*.test.mjs` 退出码 0（分支尖 287 tests / 287 pass / 0 fail）。**读数**：`EXIT=0`，`ℹ tests 289 / ℹ pass 289 / ℹ fail 0`（289 而非立案时的 287：合并 develop tip 后多 2 条同族用例）。首次跑得 `EXIT=3 PREBUILT_DIST_STALE`（merge develop 后 dist 早于源）——按其指示跑了**真实 build 步**（`packages/quay/scripts/build-dist.mjs` + `packages/quay-native/scripts/build-dist.mjs` + `sync-vendor.sh --sync-dist`）后转绿；⛔ 未在测试内跑 build。
-- [x] `node --test packages/quay/test/domain-history-layering.test.mjs` 退出码 0（8/8）。**读数**：`ℹ tests 8 / ℹ pass 8 / ℹ fail 0`，EXIT=0。
+- [x] `bash scripts/test.sh --test-concurrency=1 plugin/test/domain-history-*.test.mjs` 退出码 0（分支尖 287 tests / 287 pass / 0 fail）。**读数（最终树，静止树上重跑）**：`EXIT=0`，`ℹ tests 289 / ℹ pass 289 / ℹ fail 0 / ℹ cancelled 0`（289 而非立案时的 287：合并 develop tip 后多 2 条同族用例）。首次跑得 `EXIT=3 PREBUILT_DIST_STALE`（merge develop 后 dist 早于源）——按其指示跑了**真实 build 步**（`packages/quay/scripts/build-dist.mjs` + `packages/quay-native/scripts/build-dist.mjs` + `sync-vendor.sh --sync-dist`）后转绿；⛔ 未在测试内跑 build。
+- [x] `node --test packages/quay/test/domain-history-layering.test.mjs` 退出码 0（8/8）。**读数**：`ℹ tests 8 / ℹ pass 8 / ℹ fail 0`，EXIT=0（合并 develop 后复跑仍 8/8）。
 - [x] 六条见证臂按名存在（`grep -c` 于 plugin/test）：`ARM TASK-COUNT-IS-UNIT-SCOPED`、`ARM RAW-TASK-ID-BINDS`、`ARM WRAPPED-TOKEN-IS-THE-TOKEN`、`PREFIX-READING-IS-IN-THE-CLOSED-SET`、`declaration` 注记臂（`domain-history-corrective-retry` 内）、`ARM REFS-IS-NAMED`。**读数**：前四条各 `1` 命中、`ARM REFS-IS-NAMED` `2` 命中；declaration 臂 = `domain-history-corrective-retry.test.mjs:708` 断言 `RR.repairNoteKind(code) === "declaration"`（覆盖 `answer-truncated-citation-undeclared` 与 `answer-prefix-declaration-unfounded` 两码）。
 - [x] 本条契约下的 quay-cohort 评估 PUBLISHED：`rep-20270101T160821Z-640c67`，`phase: succeeded`，producer 报 `reportValidated: true` 且 `replayed: "0/4"`。**读数**（`.quay/archive/domain-history-evaluation/quay-cohort-2027-01-01T16-08-10-603Z/producer.json`）：`run.runId=rep-20270101T160821Z-640c67`、`run.phase=succeeded`、`report.validated=true`、`report.contractIssues=[]`、`replay.shardsOnDisk=4` + `replay.replayed=0`（⇒ `"0/4"`）；且确为**本条契约**产出：`producer.promptVersion=…/task-prompt/v16`、`producer.codecVersion=…/task-codec/compact/v6`，`sourceUnchanged=true`、`claimsLatestUnchanged=true`、`report.counts={taskSemantics:10,themes:4,relations:70,developments:10,openItems:76}`。
 - [ ] 8 个提交经机械 fan-in 落进 develop（`git log --oneline develop | grep -c 'domain-history:'` 至少含 `c23ca3a9d6`、`5c6a44dde3`、`266140c57c`、`a417e6d81f`、`8749b2dea8`、`a0163704da`）。**未勾——本轮取不到该读数，原因见 `## Evidence` 的「为什么 AC6 / DoD1 / DoD2 未勾」一节**（不是遗漏，是结构上本执行者取不到）。
@@ -36,7 +36,7 @@ compact 回答契约在真实付费 run 上暴露的每一条都是「**一个�
 ## DoD
 
 - [ ] 落进 develop 后，上面每一条 AC 的读数**从 develop 重新取**（⛔ 不引用分支读数），并写进 `## Evidence`。—— 落地后的复取义务，本轮无 develop 侧读数可取（原因同上）。
-- [ ] `quay task check` 返回 `ok:true`；未落地前本任务不得为 done（merge ≠ done 的反向同样成立：done 需要 develop 上的读数）。—— 当前读数 `ok:false, acChecked 5/6, dodChecked 1/3`（本轮取，逐字见 Evidence）；它只在前两条落地读数成立后才可能转 true。
+- [ ] `quay task check` 返回 `ok:true`；未落地前本任务不得为 done（merge ≠ done 的反向同样成立：done 需要 develop 上的读数）。—— 当前读数 `ok:false, acChecked 5/6, dodChecked 1/3`（本轮经 ABI 取）；它只在前两条落地读数成立后才可能转 true。
 - [x] 本任务体记录 9 次 run 的逐条 run id 与 tokens（已在 Proposal 中）。**读数**：Proposal 列 9 条 run（`d2948b` / `f6f62e` / `a00f89` / `cab602` / `2fe2d7` / `356203` / `f5f459` / `d430fb` / `640c67`），其中 6 条带实测 tokens。
 
 ## Evidence
@@ -48,12 +48,21 @@ compact 回答契约在真实付费 run 上暴露的每一条都是「**一个�
 
 **AC1–AC5 / DoD3 的逐条读数**：已逐条附在上面对应 AC/DoD 行的「**读数**」里（版本号两行、289/289/0、8/8、六臂命中数、producer 的 8 个字段、9 条 run 清单）。
 
-**落地前机械态（本轮实测）**
+**本轮采纳的两处改动（两个提交，均含核验读数）**
 
-- 分支尖 `488be3ab21`，其上 11 个 `domain-history:` 提交（含 AC6 点名的 6 个 sha）＋ 合并 develop 的 merge commit；`git merge develop` 两次均**零冲突**（一处 goals/*.md 新增、一处 tasks/*.md 新增，均 develop 侧新文件）。
+1. `71b67c3a71 domain-history: a theme member's labels keep the frozen row's order` —— 采纳本轮在工作树里发现的**未提交**改动（它自己点名了本任务与 `rep-20270101T172736Z-ba80bd` 的独立复核）。该复核唯一的 `[structured-adverse]` 是 S11：theme member 记录重发布了**回复的** label 顺序，而契约（`contract.ts:396`）承诺「source order, duplicates preserved」——同一文档对同一冻结数组给出两种顺序。修法：成员的 label 取冻结行顺序、再用回复的子集过滤（子集仍是回复的，顺序是源的）。
+2. `a42c41c691 domain-history: the replay fixture's expected member labels record the FROZEN ROW order` —— 上一条的直接配套：`plugin/test/fixtures/domain-history-task-replay.json` 的 `expected` 记的是**回复顺序**，所以 1 落地后 `domain-history-task-analysis.mjs` 的 `SEMANTIC-MISMATCH` 臂立刻红；把 16 处按冻结行顺序重锚。**本轮机械核验（不是引用提交者说法）**：fixture 里 26 个 member 记录**全部**等于「冻结语料行 ∩ 回复子集」（26/26），且改动是**纯重排**——16 次两元素交换、零 label 集合变化、零结构增删（逐位置比对：`identical-order=32 / reordered=16 / set-changed=0`）。比较仍是结构相等，改的是「比的是哪一个顺序」。同提交的 `scripts/analysis/domain-history-task-analysis.mjs` diff 只有 3 行注释，零行为变化。
+
+**并发写入事件（影响读数可信度，故记录）**
+
+本轮期间**另一个 Claude 会话**在同一 worktree 内写文件（`scripts/analysis/domain-history-task-analysis.mjs` + 上面那个 fixture），并同时在跑同一条家族测试。我最初那次 AC2 读数与该写入窗口重叠 ⇒ **作废**（隔着别人写的树取的读数不是读数；仓库自己的 `gap-suite-glob-universe-fixture-write-toctou` 就是这个形态）。处置：停掉自己那次跑 → 经 `SendMessage` 与对方约定「只一方 exit 进 fan-in」→ 对方交棒并承诺不再写 → 我核验、提交它的两处改动 → **在静止树上重取**全部读数。上面所有数字都来自**静止树**上的复跑。
+
+**落地前机械态（本轮实测，静止树）**
+
+- 分支尖 `a42c41c691` 之上共 12 个 `domain-history:` 提交（含 AC6 点名的 6 个 sha）＋ develop 合并提交；`git merge develop` 三次均**零冲突**。
 - `registry-bare-filename-scan.ts --check --root <WT>` ⇒ exit 0（`PASS … none in dead set (after=15)`）。
-- scoped 门 `bash scripts/test.sh --for-task gap-domain-history-counts-drop-refs --allow-thin` ⇒ **exit 0**（`tests 140 / pass 140 / fail 0`，14877ms）。
-- `anti-drift-touches-check.ts --merge-target develop` ⇒ 本轮此前报 7 处 out-of-declared（分析器/提示词/绑定脚本族），已把 7 个路径**经本 ABI 补进 `## Touches`**（它们确实由本分支的提交改动），补后复跑为 OK。
+- scoped 门 `bash scripts/test.sh --for-task gap-domain-history-counts-drop-refs --allow-thin` ⇒ **exit 0**（`tests 160 / pass 160 / fail 0`）。
+- `anti-drift-touches-check.ts --merge-target develop` ⇒ 修好前报 7 处 out-of-declared（分析器/提示词/绑定脚本族）+ 本轮新增 2 个路径；已**经 ABI 补进 `## Touches`**（共 21 条，全部由本分支提交真实改动），补后 **OK**。
 
 **为什么 AC6 / DoD1 / DoD2 未勾（不是遗漏，是取不到）**
 
@@ -64,6 +73,10 @@ compact 回答契约在真实付费 run 上暴露的每一条都是「**一个�
 3. `task check` 是这 9 个框的函数（固定点）：只有全部勾上它才回 `ok:true`，因此它不可能是「先把 `ok:true` 作为读数取到、再勾」的次序。
 
 **需要作者侧（人或 manager）做的一步**：给 AC6 / DoD1 / DoD2 加 `（待外部）` 标注（或改写成可由执行者在本轮取到的读数）。加了之后 `isLandedCodeComplete` 的 pass-external 臂即可放行 flip（`plugin/scripts/fan-in-ac-completion-gate.ts` 的 `pass-external` 分支），fan-in 的 ff 一完成，这三条就都为真。**这一步本 worker 不做**：`plugin/scripts/ready-pool-check.ts:1325-1331` 明写「The annotation stays the author's to write; ⛔ a worker must never add it itself … a HUMAN/authoring decision, not a worker's」。本 worker 的边界是「把能取的读数全取到、把取不到的那几条连原因一起留痕」，不是自行豁免。
+
+**边界（不属本条，仅登记，未在此实施）**
+
+`gap-domain-history-prefix-boundary-computed-not-declared`（todo，独立分支 `task/domain-history-annotation-not-declaration` @ `14c4fa5614`）要重锚 6 个文件的 10 条臂——**不在本条落地分支上**。因此本条落地后 Q8 仍不会变绿，那是那条任务的事，不是本条漏项。同理 `gap-domain-history-shard-output-cap-divides-by-shard-count` 的实施已在本分支（`b126cf4708`），勿重做。
 
 ## Touches
 
@@ -84,5 +97,7 @@ compact 回答契约在真实付费 run 上暴露的每一条都是「**一个�
 - plugin/test/domain-history-execution-binding.test.mjs
 - plugin/test/domain-history-mechanical-claim-checks.test.mjs
 - plugin/test/fixtures/domain-history-compact-answer.json
+- plugin/test/fixtures/domain-history-task-replay.json
 - scripts/analysis/domain-history-execution-binding.mjs
+- scripts/analysis/domain-history-task-analysis.mjs
 - tasks/gap-domain-history-counts-drop-refs.md

@@ -313,6 +313,131 @@ export function snapshotQuayDirInto(mainRoot: string, previewRoot: string, opts:
   return { state: "copied", copied, excluded, reasons };
 }
 
+// ── the criterion CARRIERS: linked to the live ones, ⛔ never copied ─────────────────────────────
+//
+// The snapshot above answers "what does a worktree need to RUN here" (config.yml, gate definitions,
+// control state). A criterion asks a different question — "what does the WORKSPACE record" — and the
+// answer lives at the main root, not in a copy: the goal store appends a criterion's `gate:"goal"`
+// event to the MAIN root's ledger even when the criterion ran in the criterion worktree (`logPath`
+// is derived from the root, ⛔ from the criterion's cwd — `goal-store.ts`). Copying that ledger in
+// makes the two disagree, and a COPY is frozen: events written after the snapshot are invisible to
+// the criterion, so an achieved AC re-judged on a `current` worktree reads a ledger that stopped at
+// the last refresh. That is the defect AC-1110 measures (2026-12-31: 4 of 4 in-scope achieved ACs of
+// GOAL-927 un-evaluable at `goal-GOAL-927`, AC-1069/AC-1072/AC-1110 on `.quay/gate-events.jsonl`,
+// AC-1114 on `.quay/goal-round.jsonl` — the worktree carried a 71-file `.quay/` snapshot and none of
+// the ledgers).
+// ⇒ a carrier a criterion NAMES (`carrierRefsOf`, `core/goal-store-criterion-address.ts`) is LINKED
+// to the main checkout's live carrier, and the snapshot is told to SKIP it (a copy and a link at the
+// same path would be two readers disagreeing about one name).
+// Precedent, same reason: `throughput-ab.ts`'s `buildCarrierOverlayWorkspace` links `.quay/` entries
+// into the workspace a criterion is judged in ("cwd=root would judge the PREVIOUS carrier").
+// ⛔ NOT a whole-`.quay` symlink: instance-identity files and the worktree's own writes stay its own
+// (the snapshot's header above); only the few names a criterion actually opens are re-addressed.
+
+/** What happened to ONE criterion-referenced carrier. Six values, ⛔ never a boolean (硬规则 3/3b):
+ *   `linked`            — the criterion root now resolves it to the main checkout's live carrier;
+ *   `already-linked`    — it already did (idempotent re-run);
+ *   `present-local`     — the criterion root carries its OWN file at that path. NOT overwritten: a
+ *                         regular file there is the worktree's, and an unattended driver must not
+ *                         destroy it. This state is the visible residue of a snapshot made before
+ *                         this policy — a stale local ledger reads as a stale answer, never as a
+ *                         missing one, so it is reported rather than folded into `linked`;
+ *   `source-absent`     — the main checkout has no such carrier (nothing to resolve to);
+ *   `target-is-source`  — the criterion root IS the main checkout (no re-addressing needed);
+ *   `failed`            — the link could not be created (permission / a directory in the way). */
+export type CriterionCarrierState =
+  | "linked"
+  | "already-linked"
+  | "present-local"
+  | "source-absent"
+  | "target-is-source"
+  | "failed";
+
+/** One carrier's disposal reading. `target` is the absolute main-checkout path the link resolves to
+ *  (null when there is no source). */
+export interface CriterionCarrierReading {
+  ref: string;
+  state: CriterionCarrierState;
+  target: string | null;
+  reason: string | null;
+}
+
+/** Only `<workspace>/.quay/<file>.<ext>` is eligible: the refs come from criterion TEXT, so a
+ *  `..`-bearing or absolute-ish path must never be turned into a link target (fail-closed). */
+function isEligibleCarrierRef(ref: string): boolean {
+  if (!ref.startsWith(".quay/")) return false;
+  const rest = ref.slice(".quay/".length);
+  if (rest === "" || rest.includes("/") || rest.includes("..") || rest.includes("\\")) return false;
+  return true;
+}
+
+/**
+ * Make every criterion-referenced carrier in `criterionRoot` RESOLVE to the main checkout's live
+ * carrier (relative to the criterion root, `refs` are workspace-relative like `.quay/x.jsonl`).
+ * Idempotent. Returns ONE enumerated reading per ref — a carrier that could not be resolved says so
+ * by name (⛔ never silently absent, ⛔ never folded into the linked set).
+ */
+export function linkCriterionCarriers(
+  mainRoot: string,
+  criterionRoot: string,
+  refs: readonly string[],
+): CriterionCarrierReading[] {
+  const out: CriterionCarrierReading[] = [];
+  const same = samePath(path.join(mainRoot, ".quay"), path.join(criterionRoot, ".quay"));
+  for (const ref of [...new Set(refs)].sort()) {
+    if (!isEligibleCarrierRef(ref)) {
+      out.push({ ref, state: "failed", target: null, reason: `not a <workspace>/.quay/<file>.<ext> ref: ${JSON.stringify(ref)}` });
+      continue;
+    }
+    if (same) {
+      out.push({ ref, state: "target-is-source", target: path.join(mainRoot, ref), reason: null });
+      continue;
+    }
+    const target = path.join(mainRoot, ref);
+    const linkPath = path.join(criterionRoot, ref);
+    if (!fs.existsSync(target)) {
+      out.push({ ref, state: "source-absent", target: null, reason: `no ${target} in the main checkout` });
+      continue;
+    }
+    try {
+      fs.mkdirSync(path.dirname(linkPath), { recursive: true });
+      let st: fs.Stats | null = null;
+      try {
+        st = fs.lstatSync(linkPath);
+      } catch {
+        st = null; // absent — the ordinary case
+      }
+      if (st !== null) {
+        if (!st.isSymbolicLink()) {
+          out.push({ ref, state: "present-local", target, reason: `${linkPath} is the criterion root's OWN file — not overwritten` });
+          continue;
+        }
+        let current: string | null = null;
+        try {
+          current = path.resolve(path.dirname(linkPath), fs.readlinkSync(linkPath));
+        } catch {
+          current = null;
+        }
+        if (current !== null && realpathOrSelf(current) === realpathOrSelf(target)) {
+          out.push({ ref, state: "already-linked", target, reason: null });
+          continue;
+        }
+        // A link we (or a moved checkout) left pointing elsewhere: replace it — re-addressing our
+        // own link is not the destructive act that overwriting a real file would be.
+        fs.rmSync(linkPath, { force: true });
+        fs.symlinkSync(target, linkPath);
+        out.push({ ref, state: "linked", target, reason: `replaced a stale link (was ${current ?? "unreadable"})` });
+        continue;
+      }
+      fs.symlinkSync(target, linkPath);
+      out.push({ ref, state: "linked", target, reason: null });
+    } catch (err) {
+      out.push({ ref, state: "failed", target, reason: String((err as Error)?.message ?? err) });
+    }
+  }
+  return out;
+}
+
 // ── reading the preview's carrier ────────────────────────────────────────────────────────────────
 
 export interface PreviewStatusReading {

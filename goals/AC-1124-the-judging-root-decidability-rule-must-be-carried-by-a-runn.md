@@ -4,7 +4,7 @@ title: The judging-root decidability rule must be carried by a runnable sweep
   whose 'undecidable' verdicts are cross-checked by executing the named
   criterion, so a carrier read through the canonical common dir is not reported
   unreadable
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: |-
@@ -50,6 +50,17 @@ origin: "divergences[AC-1110] reports '4 of 4 in-scope AC(s) ... cannot be
   status done, so no live carrier exists to correct the rule; retiring AC-1110
   itself remains a human decision and this supersede only declares the
   replacement."
+activatedAt: 2027-01-01T18:44:14.140Z
+statusLog:
+  - at: 2027-01-01T18:44:14.140Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
 supersedes:
   - AC-1110
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2027-01-01T18:44:14.140Z
 ---

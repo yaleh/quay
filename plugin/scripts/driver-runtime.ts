@@ -1111,10 +1111,23 @@ export {
   stopPreviewServe,
   previewWorktreeDir,
   ensureWorktreeNodeModules,
+  // The criterion KEY half: a `.quay/` carrier a criterion NAMES is re-addressed to the main
+  // checkout's LIVE carrier (⛔ not copied) — see `goal-preview.ts`'s carrier section for why a
+  // frozen copy makes an achieved AC judge a ledger that stopped at the last refresh (AC-1110).
+  linkCriterionCarriers,
   type QuaySnapshotReading,
   type PreviewStopReading,
   type WorktreeNodeModulesReading,
+  type CriterionCarrierReading,
+  type CriterionCarrierState,
 } from "../../packages/quay/src/goal-preview.ts";
+// The carrier POPULATION (`carrierRefsOf` / `carrierRefsByGoal`) lives beside the tree derivation in
+// Core `goal-store-criterion-address.ts`: "which tree" and "which carrier" are two halves of one
+// address (hard rule 5b). Surfaced here so the driver takes the symbol, ⛔ never the Core layout.
+export {
+  carrierRefsOf,
+  carrierRefsByGoal,
+} from "../../packages/quay/src/core/goal-store-criterion-address.ts";
 // GOAL-032：judge-stdout → 三态 verdict 的解析算法（Core kernel leaf）。goal-driver 的
 // `parseSemanticSufficiencyVerdict` 与产品侧 `criterion-fidelity.ts::parseFidelityVerdict` 此前各有一份
 // 逐字相同的解析循环，现收敛到 Core 的单一实现；driver 只是**取符号**，布局知识仍只在本节出现一次

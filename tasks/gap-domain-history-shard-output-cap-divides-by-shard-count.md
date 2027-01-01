@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-shard-output-cap-divides-by-shard-count
 title: "domain-history: 每个 shard 的输出上限被「总 reserve ÷ shard 数」压到 2k，答案被截断两次且重问同样字节"
-status: needs-human
+status: ready
 labels:
   - gap
   - defect
@@ -47,7 +47,7 @@ const reservation = taskShardOutputReservation(budget.outputReserveTokens, shard
 
 ## DoD
 
-- [ ] 上面每条 AC 的读数都从 develop 取（落地后重取，⛔ 不引用分支读数）
+- [ ] 上面每条 AC 的读数都从 develop 取（落地后重取，⛔ 不引用分支读数）（待外部）
 - [ ] 本任务体记录 `rep-20270101T161808Z-4a8448` 的逐字拒绝、40,366×2 的读数，以及三个判据面的名字
 - [ ] 若决定改运行期上限语义，则 `requestEnvelopeProblem` 的「never truncate」纪律必须被显式修订并记录理由，⛔ 不得在注释不变的情况下改行为
 
@@ -59,8 +59,21 @@ const reservation = taskShardOutputReservation(budget.outputReserveTokens, shard
 - plugin/test/domain-history-execution-binding.test.mjs
 - scripts/analysis/domain-history-execution-binding.mjs
 - tasks/gap-domain-history-shard-output-cap-divides-by-shard-count.md
+
 ## Needs-Human
 
 **执行 2027-01-01T17:09:11.218Z — 连续修满重试上限仍不合格（标 needs-human）**
 
 - 阻碍原因：unsatisfiableUnannotatedAc=[上面每条 AC 的读数都从 develop 取（落地后重取，⛔ 不引用分支读数）]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
+
+## 实施记录（2027-01-02，勿重复实现）
+
+本条缺陷在立案之后、在落地分支 `task/gap-domain-history-counts-drop-refs` 上已经修好：commit `b126cf4708`。
+
+- `taskShardOutputReservation(plannedOutputTokens, promptTokens, contextTokens)` = `max(1024, min(reserve, context − 该 shard 自己的 prompt 估计))`，⛔ 不再除以 shard 数；调用点在 `plannedShards` 内按每个 shard 自己的 prompt 计算。
+- 见证臂 `ARM OUTPUT-CAP-IS-PER-CALL`（`plugin/test/domain-history-mechanical-claim-checks.test.mjs`）：实测形状 16 shards / 40k prompt 必须读出 32,000；负控制写成算术（`≠ ceil(reserve/16)`），重引入除法即变红；另有窗口封顶与 floor 两条。
+- 连带修正两处判据面（⛔ 不是放宽）：`ENVELOPE-HIGH` 正面控制改为把窗口抬到 `actualInput + ACCEPTED RESERVE`（原来的 `actualInput + 被拒计划自己的 reservation` 在新语义下会自我追逐，实测 7,681 → 11,436 对 17,029 仍拒于 20,784），`plugin/test/domain-history-execution-binding.test.mjs` 同一条控制同步改。读数：`node scripts/analysis/domain-history-execution-binding.mjs --check` → **12 pass / 0 fail / 0 not-evaluated**；`bash scripts/test.sh --test-concurrency=1 plugin/test/domain-history-*.test.mjs` → **289 / 289**；分层 **8/8**。
+
+因此 **AC1–AC5 已由分支读数满足，只剩 AC6**（wesep-js 的付费重跑）。⛔ 任何 worker 重新实现本条 = 重复劳动：先核 `git log --oneline | grep b126cf4708`，若已在 develop 上，只做 AC6。
+
+**2027-01-02 更正**：本任务的阻碍只是上面这条 DoD 缺 `（待外部）` 注解（落地后才可能满足的判据被当成可派判据），已补注解；缺陷本身在落地分支上已修好（见 `## 实施记录`）。

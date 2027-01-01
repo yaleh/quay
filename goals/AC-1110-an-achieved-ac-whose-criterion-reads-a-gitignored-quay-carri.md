@@ -3,7 +3,7 @@ id: AC-1110
 title: An achieved AC whose criterion reads a gitignored `.quay/` carrier must
   be decidable at the root the goal gate judges it in, or declare superseded-by
   — a permanently un-evaluable criterion is not a passing one
-status: achieved
+status: superseded
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const
@@ -66,10 +66,18 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2027-01-01T18:44:14.142Z
+    from: achieved
+    to: superseded
+    actor: goal-driver
+    reason: "supersede mirror: AC-1124 is in force (active) and declares supersedes:
+      [AC-1110]"
 supersedes:
   - AC-1059
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
   at: 2026-12-29T18:54:03.153Z
+superseded-by:
+  - AC-1124
 ---
