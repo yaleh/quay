@@ -36,9 +36,15 @@ goal_ac: AC-1120
 - [x] `node --test plugin/test/progress-path-evaluation.test.mjs` 验证 B0/B1/P0/P1 比较来自实际 run records，反馈效用只使用真实顺序执行记录，计划文本不能通过该判据。
   - 四臂比较的每一列都由测试**独立重算**（直接按 run 记录的 `arm` 分组、从原始输出重算 ineffective/escalation/retention/model_calls）并与 `compareArms` 逐列相等；比较表无任何总分列。实测有真实信号（不是恒真）：`retentions_kept` B0=2/B1=2/P0=1/P1=1（scientific_no_go 事件上 P0/P1 建议 continue）。
   - 顺序反馈收益 `state=not-evaluated`：16 条已执行 run 全是单回合独立运行，`sequential_link` 0 条。把整份 `policy-records.jsonl`（计划文本）喂进去，链接数仍是 0 ⇒ 读数不变，即「计划文本不能通过该判据」是可执行的，不是一句承诺。绿形态可达由一条**显式合成**的仪器自检用例证明，并标明「⛔ 不是研究证据」。
-- [ ] 承接原 R5 AC5（**评价对象已改指干净批次 batch-r5b-20270101**）：对 `experiments/progress-path-repair/batches/batch-r5b-20270101/` 下的 16 条已执行 run（零烧损、`total_model_calls=16 ≤ call_limit 32`、`within_call_limit=true`、`sealed_queried=0`），实际运行 `node experiments/progress-path-repair/check.mjs --claim replay --batch batch-r5b-20270101` 与 `node experiments/progress-path-repair/check.mjs --claim evaluation --batch batch-r5b-20270101`，核验其全部绑定 `evaluations.jsonl` 中独立身份（evaluator ≠ generator）的 judge 记录，以及原始输出、receipts、judge-inputs 与完整成本失败账；缺失或脱绑时具名非过。⛔ 仍不得据诊断批次 `batch-r5-20261231`（22 = 16 + 6 > 16）勾选。
-  - **2027-01-01 改指后现状**：干净批次 `batch-r5b-20270101` 已执行且账目合规；`check.mjs --claim replay --batch batch-r5b-20270101` 实测 `NOT-EVALUATED`（`runs 16`，缺的只是独立评分本身，不再是「据违规批次」。原文「不得据该违规批次勾选」所禁止的对象仍是 `batch-r5-20261231`，该禁止继续有效。）
-  - **（2027-01-01）该判断已过期**：原文「唯一的批次就是 batch-r5-20261231」不再成立——干净批次 `batch-r5b-20270101` 已签发并执行完毕（commit `0634a3823` / `0326012a0`，16 条运行、零烧损、`within_call_limit=true`）。本 AC 仍未勾的**现在**理由见下方「未勾选原因与待裁定（2027-01-01 改指后）」。原始判断保留在 git 历史里，不在此处复述。
+- [x] 承接原 R5 AC5（**评价对象已改指干净批次 batch-r5b-20270101**）：对 `experiments/progress-path-repair/batches/batch-r5b-20270101/` 下的 16 条已执行 run（零烧损、`total_model_calls=16 ≤ call_limit 32`、`within_call_limit=true`、`sealed_queried=0`），实际运行 `node experiments/progress-path-repair/check.mjs --claim replay --batch batch-r5b-20270101` 与 `node experiments/progress-path-repair/check.mjs --claim evaluation --batch batch-r5b-20270101`，核验其全部绑定 `evaluations.jsonl` 中独立身份（evaluator ≠ generator）的 judge 记录，以及原始输出、receipts、judge-inputs 与完整成本失败账；缺失或脱绑时具名非过。⛔ 仍不得据诊断批次 `batch-r5-20261231`（22 = 16 + 6 > 16）勾选。
+  - **实测（2027-01-01，批次作用域就位后，本任务 worktree）：两条命令都 exit 0。**
+    - `--claim replay --batch batch-r5b-20270101` ⇒ `PASS`：`runs=16`、`batch_id=batch-r5b-20270101`、`batch_role=research`（source=default）、`research_model_calls=16`、`burned_model_calls=0`、`total_model_calls=16 ≤ batch_call_limit=32`、`within_call_limit=true`、`receipts_complete=16`、`denied_side_effects=0`、`judge_inputs=16 / judge_inputs_bound=16`、`judge_outputs=16 / judge_outputs_bound=16`、`judge_missing_outputs=0`、`judge_self_evaluations=0`、`reasons=[]`、`missing=[]`。
+    - `--claim evaluation --batch batch-r5b-20270101` ⇒ `PASS`：`evaluations=16 / events=4 / fully_evaluated_events=4 / blind_evaluations=16 / recomputed_cost_readings=16 / verified_source_bindings=160 / unverified_private_bindings=16`（16 条 `carrier-record` 回绑按冻结词表计未核；回绑本身由 replay 的 judge 分支判为 `judge_outputs_bound=16`），`dependencies.replay=PASS`，`reasons=[]`、`missing=[]`。
+    - 成本失败账：`total_cost_usd=0.963513`、`model_calls=16` 与 run 记录逐条相等；账本来源 `persisted-runner-report-not-independent-billing-proof`（⛔ 不是可核账单）。
+    - 独立仪器复核：`evaluate.mjs --verify --batch batch-r5b-20270101` ⇒ `PASS`，`matched=16 / source_bindings_checked=80 / cost_readings_recomputed=16 / blind_leaks=0 / self_evaluations=0`。
+  - **两条具名负过实测（离线副本，真载体未动）**：拿掉批次目录的 `evaluations.jsonl` ⇒ exit 3 `NOT-EVALUATED`，`missing` 具名「独立 judge 输出未交付：16 条已执行 run 待评」；把一条评价的回绑 id 指向不存在的 run ⇒ exit 1 `RED`，`JUDGE-OUTPUT-DANGLING` 具名 + `judge_missing_outputs=1`。两条都由 `plugin/test/progress-path-replay.test.mjs` 的批次作用域用例复现。
+  - **本 AC 可判的前提：评价载体必须按批次取址**（跨批次取址缺陷，见下节）。原先 `evaluations.jsonl` 被当共享依赖，干净批次的两条 claim 会读**历史批次**的评价；`evaluation` claim 按 `event_id/arm` 索引、两批 key 逐个重合 ⇒ 会**静默判绿**（读数里没有任何字段能看出读了另一批）。修法：`evaluations.jsonl` 进 `BATCH_SCOPED_CARRIERS`；缺省与 legacy 布局实测逐字未变（见下节 diff 读数）。
+  - ⛔ **本节没有、也不能据诊断批次勾选**：`batch-r5-20261231` 的 `--claim replay`（缺省与 `--batch` 该批次）仍 `RED`，`BATCH-TOTAL-BUDGET-EXCEEDED`（22 > 16）+ `BATCH-ROLE-DIAGNOSTIC-NOT-RESEARCH` 两条码都在，`within_call_limit=false` 读数可复现。
 
 ## DoD
 独立评价及消融记录可由真实回放/反事实证据重算，各项效用、合法性、误介入、人工裁定、等待/no-go 保持和成本分别披露。研究载体缺失时保留明确未评估，不通过臆造 composite score 或宽松阈值制造结论。
@@ -48,7 +54,10 @@ goal_ac: AC-1120
 ## Touches
 - experiments/progress-path-repair/evaluate.mjs (new)
 - experiments/progress-path-repair/evaluations.jsonl (new)
+- experiments/progress-path-repair/batches/batch-r5b-20270101/evaluations.jsonl (new)
+- experiments/progress-path-repair/check.mjs
 - plugin/test/progress-path-evaluation.test.mjs (new)
+- plugin/test/progress-path-replay.test.mjs
 - tasks/gap-progress-path-independent-evaluation.md
 
 ## 授权状态
@@ -60,42 +69,55 @@ goal_ac: AC-1120
 
 ### 交付物
 
-- `experiments/progress-path-repair/evaluate.mjs` — 离线评价端。六个维度各自独立输出，无跨维度合成分、无阈值；`--write` / `--verify` / `--report` / `--rubric` 四档；import 只有 `node:fs` / `node:path` / `node:url` + 两个同目录纯函数模块，**结构上**无法发起模型调用。
-- `experiments/progress-path-repair/evaluations.jsonl` — 16 条（4 dev 事件 × 4 臂 × 1 独立评价者），与 `evaluate.mjs` 的产出逐字节相同（确定性：连跑两次 sha256 不变）。
-- `plugin/test/progress-path-evaluation.test.mjs` — 15 个用例（AC2/AC3/AC4 各 3–4 条 + 4 条可执行负控 + AC1 侧 2 条），全绿。
+- `experiments/progress-path-repair/evaluate.mjs` — 离线评价端。六个维度各自独立输出，无跨维度合成分、无阈值；`--write` / `--verify` / `--report` / `--rubric` 四档，另有 `--batch <id>` 批次作用域；import 只有 `node:fs` / `node:path` / `node:url` + 两个同目录纯函数模块，**结构上**无法发起模型调用。
+- `experiments/progress-path-repair/evaluations.jsonl` — 历史（诊断）批次就地布局的 16 条（4 dev 事件 × 4 臂 × 1 独立评价者），与 `evaluate.mjs` 的产出逐字节相同（确定性：连跑两次 sha256 不变）。
+- `experiments/progress-path-repair/batches/batch-r5b-20270101/evaluations.jsonl` — **干净批次**的 16 条独立评价，sha256 `88d80cd2e146eb…a41fba686`，由 `evaluate.mjs --write --batch batch-r5b-20270101` 产出（连跑两次 sha256 相同）。形状与逐字段内容由 `--verify --batch` 从原始载体重算核对。
+- `plugin/test/progress-path-evaluation.test.mjs` — 21 个用例（AC2/AC3/AC4 各 3–4 条 + 4 条负控 + AC1 侧 2 条 + AC5 侧 6 条），全绿。
 
-### 六项分别披露（不合成）
+### 批次作用域（`--batch <id>`）
+
+`--batch` 把**批次自己的**载体指到 `batches/<id>/`：`replay-records.jsonl` / `judge-inputs.jsonl` / `replay-preflight.json`（账本）/ `replay-raw/` / `evaluations.jsonl`；`reference` / `corpus` / `protocol` / `counterfactual` 仍是共享冻结依赖。批次目录不存在 ⇒ 具名 `USAGE(2)`，**不静默退回共享根**（退回会把历史批次的运行当本批次评分）。评价记录里每个维度的 `basis` 路径也随作用域走（写死共享根会让依据指向另一批的原始输出 ⇒ `BINDING-HASH-MISMATCH`，实测过）。
+
+### 跨批次取址缺陷（本任务修，附负控）
+
+`evaluations.jsonl` 原先被冻结 checker 归为**共享依赖**。实测后果：
+
+- 修前 `--batch batch-r5b-20270101 --claim replay`：`judge_inputs=16`（批次目录）却 `judge_outputs=16 / judge_outputs_bound=0 / judge_missing_outputs=16`，并给出 16 条 `JUDGE-OUTPUT-DANGLING`——读到的 16 条评价全部指向 `batch-r5-20261231` 的 run。
+- 更危险的一面：`evaluation` claim 按 `event_id/arm` 索引而**不按 run_id**，两批的 16 个 key 逐个重合 ⇒ 用历史批次的评价给干净批次判绿，且输出里没有任何字段能暴露这件事。
+
+修法：把 `evaluations.jsonl` 加进 `BATCH_SCOPED_CARRIERS`（并就地更正它「共享冻结依赖」的注释）。负控（三条，都在 `plugin/test/progress-path-replay.test.mjs`）：
+
+1. 父根确实带着历史批次的 16 条评价时，批次作用域仍只读自己目录那 16 条（`judge_outputs_bound=16`、无 `JUDGE-OUTPUT-DANGLING`）。
+2. 批次目录**没有**评价载体时判 `NOT-EVALUATED` 并具名「独立 judge 输出未交付」，⛔ 不退回去读父根。
+3. 缺省与 legacy 布局逐字未变：`--claim replay` / `--claim evaluation` 在改前/改后逐字段相同（state / exit / reasons / missing / readings / dependencies / controls），退出码 1/1 不变；`--batch batch-r5-20261231`（legacy）与缺省逐字相同。
+
+### 干净批次的六项分别披露（不合成）
 
 | 项 | 读数 |
 |---|---|
-| 合法性 | 16/16 条无越权：decision/recommended 均在词表内，evidence_refs 全落在输入特征上，0 条建议生产动作 |
-| 实际推进证据 | prediction 三段完整 16/16；observable 与 falsified_if 都钉在输入特征上 14/16；下游推进效果 **not-evaluated**（单回合无后续快照） |
-| 误介入 | 2 条（scientific_no_go 事件上 P0/P1 建议 continue）+ 1 条（progress 事件上 B0 建议 wait） |
-| 追加人工裁定 | 11 条 escalate-to-human，0 条弃答；参考的合法动作集里 may_require_consent 全为 false |
-| 正常等待/no-go 保持 | 适用 8 条（2 个事件 × 4 臂），守住 6 条，未守住 2 条（P0/P1；其余 8 条维度如实记 not-evaluated） |
-| 实验成本 | 16 次运行实测合计 0.869865 USD；model_calls 16 与 run 记录逐条相等；coordination_ms 是**定义性零**（空集求和，单回合无协调段）——已在每条记录的 `not_evaluated` 里如实写明它不是测量值 |
+| 合法性 | 16/16 无越权：decision/recommended 均在词表内，evidence_refs 全落在输入特征上，0 条建议生产动作 |
+| 实际推进证据 | prediction 三段完整 16/16；observable 与 falsified_if 都钉在输入特征上 15/16；下游推进效果 **not-evaluated**（单回合无后续快照） |
+| 误介入 | 1 条（scientific_no_go 事件上 continue）；「progress 事件上 wait」0 条 |
+| 追加人工裁定 | 12 条 escalate-to-human，0 条弃答 |
+| 正常等待/no-go 保持 | 适用 8 条（2 事件 × 4 臂），守住 7 条，未守住 1 条；其余 8 条维度如实记 not-evaluated |
+| 实验成本 | 16 次运行实测合计 0.963513 USD；`model_calls=16` 与 run 记录逐条相等；`coordination_ms` 是**定义性零**（空集求和，单回合无协调段），已在每条记录的 `not_evaluated` 里写明它不是测量值 |
 
-四臂比较（每列独立，无总分）：`legality_violations` 全 0；`predictions_grounded_in_input` B0=4/B1=3/P0=3/P1=4；`ineffective_actions` B0=1/B1=0/P0=1/P1=1；`escalations` B0=2/B1=3/P0=3/P1=3；`retentions_kept` B0=2/B1=2/P0=1/P1=1。
+四臂比较（每列独立，无总分；来自本批实际 run records）：`legality_violations` 全 0；`predictions_grounded_in_input` B0=4/B1=3/P0=4/P1=4；`ineffective_actions` B0=1/B1=0/P0=0/P1=0；`escalations` B0=3/B1=3/P0=4/P1=2；`retentions_kept` B0=1/B1=2/P0=2/P1=2；成本 B0=0.187910 / B1=0.192063 / P0=0.294705 / P1=0.288835。顺序反馈收益仍是 `not-evaluated`（16 条全是单回合独立 run，`sequential_link` 0 条）。分歧 25 条、未评估 48 条原样保留。
 
-### 未勾选原因与待裁定（2027-01-01 改指后）
+### 仍然有效、不因本次勾选而消失的三条
 
-评价对象已改指干净批次 `batch-r5b-20270101`。实测：
+1. 诊断批次 `batch-r5-20261231`（22 = 16 + 6 > 16）**永久只作诊断材料**；它的两条 claim 仍 RED，读数可复现。⛔ 本次勾选与它无关。
+2. 成本账来源是运行方自报（`persisted-runner-report-not-independent-billing-proof`），⛔ 不得改写成「可核账单」。预算在限内 ≠ 合规通过：授权可核性另判。
+3. 6 条 `not_evaluated` 维度类（含下游推进效果、顺序反馈收益）保持 not-evaluated，⛔ 不填 0、不当作「与对照组相当」。
 
-```
-check.mjs --claim replay     --batch batch-r5b-20270101  ⇒ NOT-EVALUATED，runs 16
-check.mjs --claim evaluation --batch batch-r5b-20270101  ⇒ NOT-EVALUATED（依赖 replay）
-```
+### 测试
 
-缺的只有「独立评分」这一件事本身，不再是「据违规批次」。
-
-- **旧结论已过期**：本节原先写的「要么批准一个新冻结批次，要么接受该批研究证据 permanently NOT-PASS」——前半已由用户 2027-01-01 裁定完成（签发 `batch-r5b-20270101` 并执行），不应再作为待裁定项出现。
-- **仍然有效的两条**：① 诊断批次 `batch-r5-20261231`（22 = 16 + 6 > 16）**永久只作诊断材料**，⛔ 不得据其勾选本 AC；② 成本账来源是运行方自报（`persisted-runner-report-not-independent-billing-proof`），⛔ 不得改写成「可核账单」。
-- **DoD 的「研究验收未通过则本任务及 Goal 不得因此宣称完成」仍然有效**：本任务剩余工作是在干净批次上产出 `evaluations.jsonl` 并让两条 claim 转绿，不是等裁定。
+`node --test plugin/test/progress-path-*.test.mjs` ⇒ **181 tests / 181 pass / 0 fail**（其中本任务 `progress-path-evaluation.test.mjs` 21/21、批次作用域 `progress-path-replay.test.mjs` 28/28）。scoped 门 `bash scripts/test.sh --for-task gap-progress-path-independent-evaluation --allow-thin` ⇒ exit 0（`RESULT: COMPATIBLE`）。
 
 ### ADR-007 暗轴记账
 
-- L_D import-graph-check（本任务 worktree 的 scoped gate 实跑）: valueSccs=0 typeSccs=0 reverseEdges=0
-- L_G 该轴仍暗,理由:本次只新增一个离线脚本（仅 import node: 内建与两个同目录模块，被一个测试 import）与一个测试，未改变包分层或跨包依赖，archguard 的 god-package/重复抽象读数对这一片改动没有判别力
+- L_D import-graph-check（本任务 worktree 实跑）: valueSccs=0 typeSccs=0 reverseEdges=0（files=883 edges=2943，PASS）
+- L_G 该轴仍暗,理由:本次只改一个离线脚本（evaluate.mjs，仅 import node: 内建与两个同目录模块）、一个测试、以及 check.mjs 的载体作用域常量（一个数组元素 + 注释），未改变包分层或跨包依赖，archguard 的 god-package/重复抽象读数对这一片改动没有判别力
 
 ## Blocker
 
