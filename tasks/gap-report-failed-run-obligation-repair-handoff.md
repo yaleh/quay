@@ -55,7 +55,7 @@ depends_on: []
 - scripts/analysis/report-failed-run-repair-handoff.mjs (new)
 - docs/evidence/report-failed-run-repair-handoff.json (new)
 - tasks/gap-domain-history-real-project-evaluation.md
-- tasks/gap-report-failed-run-obligation-repair-handoff.md (new)
+- tasks/gap-report-failed-run-obligation-repair-handoff.md
 
 ## Verification notes
 
