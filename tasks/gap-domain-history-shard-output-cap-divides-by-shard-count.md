@@ -43,7 +43,7 @@ const reservation = taskShardOutputReservation(budget.outputReserveTokens, shard
 - [ ] `node --test packages/quay/test/domain-history-layering.test.mjs` 退出码 0
 - [ ] `node scripts/analysis/domain-history-execution-binding.mjs --check` 退出码 0，`ENVELOPE-LOW` 与 `ENVELOPE-HIGH` 两臂仍 PASS（⛔ 不许把这两臂删掉或放宽成恒真）
 - [ ] 一条新见证臂：同一份输入下，一个 shard 的输出上限**不随 shard 数变化**；并给出该臂的负控制（把上限改回除以 shard 数 ⇒ 该臂红）
-- [ ] 修好后在 wesep-js 上重跑一次真实评估，`u008` 一类 unit **不再出现 `answer-truncated` 的同一字节重问**；读数（run id、tokens、是否发布）记进 `## Evidence`（待外部：需要一次付费 run 与人的授权）
+- [ ] 修好后在 wesep-js 上重跑一次真实评估，`u008` 一类 unit 不再出现 `answer-truncated` 的同一字节重问；读数（run id、tokens、是否发布）记进 `## Evidence`（待外部：需要一次付费 run 与人的授权）（待外部）
 
 ## DoD
 
