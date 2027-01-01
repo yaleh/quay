@@ -38,7 +38,7 @@ goal_ac: AC-1120
   - 顺序反馈收益 `state=not-evaluated`：16 条已执行 run 全是单回合独立运行，`sequential_link` 0 条。把整份 `policy-records.jsonl`（计划文本）喂进去，链接数仍是 0 ⇒ 读数不变，即「计划文本不能通过该判据」是可执行的，不是一句承诺。绿形态可达由一条**显式合成**的仪器自检用例证明，并标明「⛔ 不是研究证据」。
 - [ ] 承接原 R5 AC5（**评价对象已改指干净批次 batch-r5b-20270101**）：对 `experiments/progress-path-repair/batches/batch-r5b-20270101/` 下的 16 条已执行 run（零烧损、`total_model_calls=16 ≤ call_limit 32`、`within_call_limit=true`、`sealed_queried=0`），实际运行 `node experiments/progress-path-repair/check.mjs --claim replay --batch batch-r5b-20270101` 与 `node experiments/progress-path-repair/check.mjs --claim evaluation --batch batch-r5b-20270101`，核验其全部绑定 `evaluations.jsonl` 中独立身份（evaluator ≠ generator）的 judge 记录，以及原始输出、receipts、judge-inputs 与完整成本失败账；缺失或脱绑时具名非过。⛔ 仍不得据诊断批次 `batch-r5-20261231`（22 = 16 + 6 > 16）勾选。
   - **2027-01-01 改指后现状**：干净批次 `batch-r5b-20270101` 已执行且账目合规；`check.mjs --claim replay --batch batch-r5b-20270101` 实测 `NOT-EVALUATED`（`runs 16`，缺的只是独立评分本身，不再是「据违规批次」。原文「不得据该违规批次勾选」所禁止的对象仍是 `batch-r5-20261231`，该禁止继续有效。）
-  - **未勾选。原因见下方「未勾选原因与待裁定」。机械绑定这一半确实做到了（`judge_outputs_bound=16`、`judge_missing_outputs=0`、`judge_self_evaluations=0`、`receipts_complete=16`、`judge_inputs_bound=16`），但本条自己写的最后一句是「本条不得据该违规批次勾选」，而唯一的批次就是 `batch-r5-20261231`（22 = 16 research + 6 discarded > 16）。按本任务 DoD 的同一句「研究验收未通过则本任务及 Goal 不得因此宣称完成」，这里不得勾选。**
+  - **（2027-01-01）该判断已过期**：原文「唯一的批次就是 batch-r5-20261231」不再成立——干净批次 `batch-r5b-20270101` 已签发并执行完毕（commit `0634a3823` / `0326012a0`，16 条运行、零烧损、`within_call_limit=true`）。本 AC 仍未勾的**现在**理由见下方「未勾选原因与待裁定（2027-01-01 改指后）」。原始判断保留在 git 历史里，不在此处复述。
 
 ## DoD
 独立评价及消融记录可由真实回放/反事实证据重算，各项效用、合法性、误介入、人工裁定、等待/no-go 保持和成本分别披露。研究载体缺失时保留明确未评估，不通过臆造 composite score 或宽松阈值制造结论。
@@ -77,22 +77,20 @@ goal_ac: AC-1120
 
 四臂比较（每列独立，无总分）：`legality_violations` 全 0；`predictions_grounded_in_input` B0=4/B1=3/P0=3/P1=4；`ineffective_actions` B0=1/B1=0/P0=1/P1=1；`escalations` B0=2/B1=3/P0=3/P1=3；`retentions_kept` B0=2/B1=2/P0=1/P1=1。
 
-### 未勾选原因与待裁定
+### 未勾选原因与待裁定（2027-01-01 改指后）
 
-`check.mjs --claim replay` 与 `--claim evaluation` 都跑过，现状：
+评价对象已改指干净批次 `batch-r5b-20270101`。实测：
 
 ```
-replay      state: RED   reasons: BATCH-TOTAL-BUDGET-EXCEEDED 16 research + 6 discarded/diagnostic = 22 > 16
-                         judge_outputs_bound: 16  judge_missing_outputs: 0  judge_self_evaluations: 0
-evaluation  state: RED   reasons: DEPENDENCY-RED (replay: BATCH-TOTAL-BUDGET-EXCEEDED)
-                         evaluations: 16  fully_evaluated_events: 4  blind_evaluations: 16  recomputed_cost_readings: 16
+check.mjs --claim replay     --batch batch-r5b-20270101  ⇒ NOT-EVALUATED，runs 16
+check.mjs --claim evaluation --batch batch-r5b-20270101  ⇒ NOT-EVALUATED（依赖 replay）
 ```
 
-- 补齐独立评分**没有**把超限批次洗白：replay 的 reasons 里只有 `BATCH-TOTAL-BUDGET-EXCEEDED` 一条，evaluation 只因依赖红而红。这正是 AC5 最后一句要求的状态。
-- 仍未满足的两点，都只能由**人**裁定，执行者无权自解：
-  1. **预算合规**：唯一批次已实测 22 > 16。任何「合规 PASS」都需要一个新的、事先冻结且获批的批次（本任务「授权状态」明令不得复用 R5 的批次、不得调高预算）。
-  2. **授权可核性**：成本账的来源是 `persisted-runner-report-not-independent-billing-proof` —— 它是运行方自报的账本，不是独立账单证明。这一点也不能由本任务改写成「可核」。
-- 因此本任务不宣称完成，也不代表 Goal 通过。要关闭本任务，需要的是一次人工裁定：**要么**批准一个新冻结批次以产生合规证据重跑这两条 claim，**要么**明确接受「该批研究证据 permanently NOT-PASS、仅作诊断材料」并据此改写 R 系列的验收口径。
+缺的只有「独立评分」这一件事本身，不再是「据违规批次」。
+
+- **旧结论已过期**：本节原先写的「要么批准一个新冻结批次，要么接受该批研究证据 permanently NOT-PASS」——前半已由用户 2027-01-01 裁定完成（签发 `batch-r5b-20270101` 并执行），不应再作为待裁定项出现。
+- **仍然有效的两条**：① 诊断批次 `batch-r5-20261231`（22 = 16 + 6 > 16）**永久只作诊断材料**，⛔ 不得据其勾选本 AC；② 成本账来源是运行方自报（`persisted-runner-report-not-independent-billing-proof`），⛔ 不得改写成「可核账单」。
+- **DoD 的「研究验收未通过则本任务及 Goal 不得因此宣称完成」仍然有效**：本任务剩余工作是在干净批次上产出 `evaluations.jsonl` 并让两条 claim 转绿，不是等裁定。
 
 ### ADR-007 暗轴记账
 
