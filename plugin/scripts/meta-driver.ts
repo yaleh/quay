@@ -286,7 +286,11 @@ export type DivergenceKind =
 /** 处理者的三态 + 「读不出」+「停在人手上」。⛔ 读不懂 ≠ 不存在 ≠ 停在人手上：三者处置相反
  *  （硬规则 3b）。「不存在」是【确实没有处理者】（escalate），「读不出」是【读了但没读到】
  *  （不得 escalate），「停在人手上」是【处理者是人、对象是一条具名的 needs-human 载体】
- *  （不得报成「没人管」，也不得重复立一条同样的任务）。 */
+ *  （不得报成「没人管」，也不得重复立一条同样的任务）。
+ *  `parked` 的第二个来源（gap-meta-handlerdependencyblock）：载体**自己声明的依赖未满足** ⇒ 它今天
+ *  不在派发池里，处理者动不了它，而对象（载体）与卡因（前置 id）都具名。两种来源都读成 `parked`，
+ *  由 `carrier` 的字段区分（`status`+`blockingDeps` vs 只有 `status: needs-human`）——⛔ 不新增第四个
+ *  状态值：probe 的处置（「点名对象、别重复立案、别当瞬态窗口沉默」）对两者相同。 */
 export type DivergenceHandlerState = "healthy" | "stalled" | "absent" | "unreadable" | "parked";
 
 /** 一条偏离的处理者信息（机械可算，由 drivers 读数派生，⛔ 非语义判断）。
@@ -304,22 +308,32 @@ export interface DivergenceHandler {
   carrier?: DivergenceHandlerCarrier;
 }
 
-/** 把一条 AC 停在人手上的**那条载体**，由机械读数派生（⛔ 不是语义判断）。两种形态各带自有字段
- *  （同一 `carrier` 字段、两个来源；⛔ 不造第二个顶层字段，probe 只需看「carrier 点名了什么」）：
+/** 把一条 AC 停在非在办状态的**那条载体**，由机械读数派生（⛔ 不是语义判断）。三种形态各带自有
+ *  字段（同一 `carrier` 字段、三个来源；⛔ 不造第二个顶层字段，probe 只需看「carrier 点名了什么」）：
  *  · `{taskId, status}`——`goal_ac` 链接的载体停在 `status: needs-human`（gap-meta-handlerstatefor）；
  *    对象是那条任务，status 是它的状态。
  *  · `{draftGoalId, subjectGoal}`——本轮 store 里有 `status: draft` 的 GOAL 正由人裁定**这个 goal**
  *    （`subjectGoal` = 被裁的 goal，`draftGoalId` = 那条 draft；gap-meta-handlerkindfor-2）；对象是
- *    那条 draft GOAL。两条都只认**记录下来的字段**，⛔ 不从标题/散文抽 id。 */
+ *    那条 draft GOAL。两条都只认**记录下来的字段**，⛔ 不从标题/散文抽 id。
+ *  · `{taskId, status, blockingDeps}`——载体自己在 `todo`/`ready`、未被 body-PARKED，但**它声明的
+ *    依赖里有未满足的**（`blockingDeps` 非空，取准入判官的同一份三值判定）⇒ 今天不可派发
+ *    （gap-meta-handlerdependencyblock）。第三个字段非空即此形态 ⇒ 它同时回答了「卡在哪」：
+ *    ⛔ 不再允许 probe 写「无法判断为何没被选中」。 */
 export interface DivergenceHandlerCarrier {
   /** needs-human 任务载体的 id（与 `status` 同现）。 */
   taskId?: string;
-  /** 该任务的 status（当前实现恒为 `needs-human`；原样带出，⛔ 不在这里二次判定）。 */
+  /** 该任务的 status（`needs-human`，或依赖未满足时的 `todo`/`ready`；原样带出，⛔ 不在这里二次判定）。 */
   status?: string;
   /** 目标级待裁定的 draft GOAL id（与 `subjectGoal` 同现）。 */
   draftGoalId?: string;
   /** 那条 draft GOAL 要裁的 goal（本 AC 的所属 goal）——两侧都是具名对象，probe 可直接点名。 */
   subjectGoal?: string;
+  /** 该载体**自己声明的** `depends_on` 里仍未满足、因而把它挡在派发池外的 id 集
+   *  （`GoalAcTaskLink.blockingDeps` 的原样投影，⛔ 不在这里重新判依赖）。非空 ⇒ 本 carrier 是
+   *  「依赖未满足」形态；缺失/空 ⇒ 不是这个来源（needs-human 形态没有它）。
+   *  ⚠️ 它名的是**前置**，不是「处理者是人」：一条等的只是另一个普通任务落地的载体也有它——
+   *  所以 probe 读 `parked` 时按 `blockingDeps` 里那几条去说，⛔ 别一律说成「等人裁定」。 */
+  blockingDeps?: string[];
 }
 
 export interface Divergence {
@@ -810,7 +824,10 @@ export interface GoalAcTaskLink {
   /** 该任务**自己声明的 `depends_on`** 里仍阻塞的 id 集（`judgeDeps` 的 `blockingDeps`：
    *  非 done / 非 superseded 的都算阻塞，含读不出 ⇒ fail-closed）。空数组 = 未被依赖阻塞。
    *  ⛔ 它**不是**「读不懂」的承载者——整份读数读不懂走 `evaluated:false`（见 GoalAcTasksReading）；
-   *  也⛔ 不含 parent 边（本字段按契约只答「它自己声明的依赖里哪些还没满足」）。 */
+   *  也⛔ 不含 parent 边（本字段按契约只答「它自己声明的依赖里哪些还没满足」）。
+   *  消费方（gap-meta-handlerdependencyblock）：`handlerKindFor` 的 `live` 谓词要求它**为空**——
+   *  非空 = 该载体被准入判官挡在待派池外 = 今天不可派发 ⇒ 不得报 `worker/healthy`（那会被
+   *  probe 规格当瞬态窗口沉默），而报 `parked` + 具名 carrier（见 `DivergenceHandlerCarrier`）。 */
   blockingDeps: string[];
   /** 任务体是否带**行首 `**PARKED**` 标记**（由 `ready-pool-check.isParked` 判定：行锚定 +
    *  code-span/fence 掩码 ⇒ 正文里「引用」该标记不算「打上」它）。
@@ -835,7 +852,11 @@ export type GoalAcTasksReading =
  *  是**停放**：它的处理者是人，不是 worker 流水线，故不构成「在办」（⛔ 也不得读成「没人管」）。
  *  ⚠️ status 只是**必要条件**，不是充分条件：body 带 `**PARKED**` 的载体仍是 `todo`/`ready`
  *  （停放不改 frontmatter），却已被派发池排除 ⇒ 是否「在办」由 `handlerKindFor` 同时读
- *  `GoalAcTaskLink.parked` 判定（gap-meta-handlerkindfor）。 */
+ *  `GoalAcTaskLink.parked` 判定（gap-meta-handlerkindfor）。
+ *  ⚠️ 还有**第三个**必要条件：`GoalAcTaskLink.blockingDeps` 必须为空——准入判官同样因「依赖未满足」
+ *  把载体挡在待派池外，只读 status 会把它读成「正在被落地的在办任务」（gap-meta-handlerdependencyblock：
+ *  AC-1113 / AC-1121 的载体 status 都是 `todo`、`depends_on` 里都有 needs-human 前置 ⇒ 读出
+ *  `worker/healthy` ⇒ 偏离被当瞬态窗口沉默）。 */
 export const GOAL_AC_LIVE_TASK_STATUSES: readonly string[] = ["todo", "ready"];
 
 /** 「这条 AC 停在人手上」的载体状态（gap-meta-handlerstatefor）：`needs-human` 是 task schema 里
@@ -1014,9 +1035,15 @@ export function handlerStateFor(handlerKind: string, drivers: DriverReading[] | 
  *    `backed`/`unlinked` 放行 I2 翻转，需人裁定的载体是 `not-done` ⇒ 结构上永不翻，静态
  *    `goal/healthy` 会让 probe 规格把这条偏离当瞬态窗口沉默掉（AC-1049：判据连过 19 轮、
  *    记录仍 active）。⛔ 修法不新建机制——复用 `active-but-failing` 已落地的同一份链接裁定。
- *  **「在办」= status 在流动区间 ∧ 载体未被 body `**PARKED**` 标记**（gap-meta-handlerkindfor）：
+ *  **「在办」= status 在流动区间 ∧ 载体未被 body `**PARKED**` 标记 ∧ 载体自己声明的依赖已满足**
+ *  （gap-meta-handlerkindfor / gap-meta-handlerdependencyblock）：
  *  停放不改 frontmatter 的 status，但该载体已被派发池排除（`ready-pool-check.isParked`），
  *  它不是一条会落地的在办任务 ⇒ 报 `worker/healthy` 会把「没人会来落地」伪装成瞬态窗口。
+ *  同理，`blockingDeps` 非空 ⇒ 准入判官不把它放进待派池 ⇒ 它今天也不会落地；把它读成在办同样
+ *  是假象（gap-meta-handlerdependencyblock：AC-1113 / AC-1121 的载体 status `todo`、前置未满足，
+ *  却读出 `worker/healthy` ⇒ probe 规格当瞬态窗口沉默）。这种载体⛔ 不落回 `none/absent`
+ *  （「没人管」会诱发重复立案）：返回 `carrier: {taskId, status, blockingDeps}`（调用方落 `parked`），
+ *  对象与卡因都具名。⛔ `blockingDeps` 缺失（旧调用方手工构造链接）⇒ 按「未提供」处理，行为不变。
  *  **第三个取值 `carrier`**（gap-meta-handlerstatefor）：链接载体的 status 是 `needs-human` ⇒
  *  处理者是人、对象是那条具名任务 ⇒ 返回 `carrier`（⛔ 既不落成 `none/absent`=「没人管」，
  *  也不升级成 `worker`=「在办」——两者都是把「人还没裁定」读成别的处置）。
@@ -1085,7 +1112,40 @@ export function handlerKindFor(
   const staticRoute = { kind: staticKind, taskId: null };
   if (!Array.isArray(goalAcTasks)) return parkedOnGoal ?? staticRoute;
   const onAc = goalAcTasks.filter((l) => l && l.ac === d.id);
-  const live = onAc.find((l) => GOAL_AC_LIVE_TASK_STATUSES.includes(l.status) && l.parked !== true);
+  // 「在办」的第三个必要条件（gap-meta-handlerdependencyblock）：该载体**自己声明的依赖已满足**。
+  // `status ∈ todo/ready` ∧ 未被 body-PARKED 只说明「它在流动区间且没被人按停」，⛔ 不说明「它可派发」：
+  // 准入判官（`ready-pool-check.depsReadinessFor` / `driver-filters.judgeDeps`）还会因
+  // `blockingDeps` 非空把它排除出待派池 ⇒ 一条依赖未满足的载体**正在等前置落地**，worker 流水线
+  // 今天不会碰它。把它读成 `worker/healthy`，probe 规格就把这条偏离当「瞬态窗口 ⇒ 沉默」，
+  // 于是「卡在未满足前置上的 AC」永远不报（本轮 AC-1113 的载体 status:todo，depends_on 里
+  // gap-domain-history-real-project-evaluation 是 needs-human；AC-1121 的载体同样卡在
+  // gap-progress-path-independent-evaluation 上 ⇒ 两条都读出 worker/healthy）。
+  // ⛔ 修法不新建判定：`blockingDeps` 已由 `collectGoalAcTasks` 用同一份准入判官算出
+  // （gap-meta-goalactasks），这里只是让 `live` 把它读进去（硬规则 5b：同一原则的其它适用点）。
+  // `undefined`（旧调用方手工构造链接、未提供该维）⇒ 按「未提供」处理，行为与加入前一致。
+  const depsSatisfied = (l: GoalAcTaskLink): boolean => !Array.isArray(l.blockingDeps) || l.blockingDeps.length === 0;
+  const live = onAc.find(
+    (l) => GOAL_AC_LIVE_TASK_STATUSES.includes(l.status) && l.parked !== true && depsSatisfied(l),
+  );
+  // 流动区间内、未被停放、**但依赖未满足** ⇒ 当前不可派发，却有一个具名对象 + 具名前因。
+  // ⛔ 不得落回 `none/absent`（「没人管」）：这正是本文件反复要消除的那类误读——对象存在、
+  // 卡因可枚举，只是处理者今天动不了它。⇒ 复用已有的停放载体通道（`carrier` ⇒ `state:"parked"`），
+  // 并**具名点名未满足的前置**，让 probe 能说「等哪几条」，⛔ 不必再写「无法判断为何没被选中」。
+  const depsBlocked = onAc.find(
+    (l) => GOAL_AC_LIVE_TASK_STATUSES.includes(l.status) && l.parked !== true && !depsSatisfied(l),
+  );
+  const parkedOnDeps = depsBlocked
+    ? {
+      kind: "none",
+      taskId: null,
+      carrier: {
+        taskId: depsBlocked.taskId,
+        status: depsBlocked.status,
+        // 原样带出（⛔ 不在这里重新判依赖）：它是准入判官算出的那一份，不是第二份谓词。
+        blockingDeps: [...depsBlocked.blockingDeps],
+      },
+    }
+    : null;
   // 载体停在 `needs-human` ⇒ 处理者是人，对象是这条具名任务（gap-meta-handlerstatefor）。
   // ⛔ 不得落回 `none/absent`：那段读数是「确实没人管」⇒ probe 只能每轮重述「由人裁定」而说不出
   // 对象是谁（AC-1004 已 44 轮、AC-1020 已 38 轮）——与本任务同一份读数里就有的载体同形被抹掉。
@@ -1096,8 +1156,9 @@ export function handlerKindFor(
     : null;
   if (d.kind === "active-but-failing") {
     if (live) return { kind: "worker", taskId: live.taskId };
-    // 顺序：在办任务（正在落地的机制）> 具名 needs-human 任务（更具体的停放对象）> 目标级待裁。
-    return parkedOnHuman ?? parkedOnGoal ?? { kind: "none", taskId: null };
+    // 顺序：在办任务（正在落地的机制）> 具名 needs-human 任务（人已持有它）> 依赖未满足的具名载体
+    // （对象与卡因都具名，只是今天不可派发）> 目标级待裁。
+    return parkedOnHuman ?? parkedOnDeps ?? parkedOnGoal ?? { kind: "none", taskId: null };
   }
   if (d.kind === "pass-but-unflipped") {
     // 已有 `done` 载体 ⇒ `acCarrierGate` 给 `backed`，goal-driver 下一轮就翻 active→achieved：
@@ -1105,11 +1166,12 @@ export function handlerKindFor(
     if (onAc.some((l) => l.status === "done")) return { kind: staticKind, taskId: null };
     // 有在办载体 ⇒ 该任务落地（done）后闸才变 backed，同样是正常窗口。
     if (live) return { kind: staticKind, taskId: null };
-    // 无在办/已 done 载体、只有 `needs-human` 载体 ⇒ 闸值 `not-done`（needs-human 的载体不派发、
+    // 只有 `needs-human` 载体、或只有**依赖未满足**的载体 ⇒ 闸值 `not-done`（这两种载体都不派发、
     // 也不会自己 done）⇒ goal-driver 的 I2 分支结构上永不翻它。静态 `goal` + goal-driver 在跑
     // = healthy，而 probe 规格把 healthy 当「瞬态窗口 ⇒ 沉默」⇒ 这条永不消解的偏离每轮被抑制
     // （AC-1049：判据连过 19 轮、记录仍 active）。⇒ 复用 active-but-failing 的 parked 裁定。
-    return parkedOnHuman ?? { kind: staticKind, taskId: null };
+    // gap-meta-handlerdependencyblock：依赖未满足的载体是同一形态的另一个来源（taskId 具名 + 前置具名）。
+    return parkedOnHuman ?? parkedOnDeps ?? { kind: staticKind, taskId: null };
   }
   // 其余 kind 的处理者身份是静态的。静态 `none` 的那些（achieved-but-failing / not-evaluated /
   // achieved-but-superseder-unmet）：静态映射那句「没有机制会来消解」说的是**机制**，⛔ 不是
@@ -1121,10 +1183,11 @@ export function handlerKindFor(
   // 未被 body-PARKED），⛔ 不新建机制、⛔ 不加第二份谓词。
   if (staticKind !== "none") return { kind: staticKind, taskId: null };
   // 顺序与 `active-but-failing` 一致：在办载体（正在落地的机制）> 具名 needs-human 任务
-  // （更具体的停放对象）> 目标级待裁。都没有才落回静态 none/absent（「升级」必须由一个读到的
-  // 正向事实支撑，⛔ 不得把所有静态 none 一律报成有主）。
+  // （人已持有它）> 依赖未满足的具名载体（对象与卡因都具名，今天不可派发）> 目标级待裁。
+  // 都没有才落回静态 none/absent（「升级」必须由一个读到的正向事实支撑，⛔ 不得把所有静态 none
+  // 一律报成有主）。
   if (live) return { kind: "worker", taskId: live.taskId };
-  return parkedOnHuman ?? parkedOnGoal ?? { kind: staticKind, taskId: null };
+  return parkedOnHuman ?? parkedOnDeps ?? parkedOnGoal ?? { kind: staticKind, taskId: null };
 }
 
 /** 把 goal 维的待裁读数归约到 AC 维（`divergences` 按 AC 派生，`handlerKindFor` 只认 AC id）：
@@ -1151,9 +1214,11 @@ function pendingAdjudicationsForCriteria(
  *     `pass-but-unflipped`（无在办/已 done 载体、只有 needs-human 载体 ⇒ `state:"parked"` +
  *     具名 `carrier`；有在办或已有 done 载体 ⇒ 静态 goal），以及静态 `none` 的三个 kind
  *     （`not-evaluated` / `achieved-but-failing` / `achieved-but-superseder-unmet`：有在办且
- *     未 body-PARKED 的载体 ⇒ `worker` + `taskId`（同 `active-but-failing` 的 `live` 判定，
- *     gap-meta-parkedapplies）；否则有具名 needs-human 载体 ⇒ `parked` + 该 `carrier`；
- *     都没有 ⇒ `absent`——gap-meta-humanheld）的处理者；
+ *     **依赖已满足**且未 body-PARKED 的载体 ⇒ `worker` + `taskId`（同 `active-but-failing` 的
+ *     `live` 判定，gap-meta-parkedapplies）；否则有具名 needs-human 载体 ⇒ `parked` + 该 `carrier`；
+ *     **否则有依赖未满足的载体 ⇒ `parked` + `carrier:{taskId, status, blockingDeps}`**
+ *     （gap-meta-handlerdependencyblock——它今天不可派发，报 `worker/healthy` 会被当瞬态窗口沉默，
+ *     报 `absent` 又会把具名对象说成「没人管」）；都没有 ⇒ `absent`——gap-meta-humanheld）的处理者；
  *   · `null` = 读不懂 ⇒ `active-but-failing` 的 handler.state 是独立取值 `unreadable`（硬规则 3b：
  *     ⛔ 不冒充 absent =「确实没人管」——也⛔ 不冒充 parked =「停在人手上」）。`pass-but-unflipped`
  *     保持静态 goal：**读不懂≠停在人手上**（硬规则 3b），而「链接读数读不出」这件事由
