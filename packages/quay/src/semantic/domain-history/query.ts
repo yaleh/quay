@@ -393,6 +393,63 @@ export function evidenceRefsOf(report: DomainHistoryReport): {
   return { refs: [...byId.values()], collisions: [...new Set(collisions)].sort() };
 }
 
+// ── THE EVIDENCE BOUNDARY PRINTED BESIDE A CLAIM (task
+//    gap-domain-history-truncated-citation-must-declare-prefix) ────────────────────────────────────
+//
+// The prompt shows a section as its first `TASK_SECTION_EXCERPT_CHARS` characters, while a citation
+// resolves to the WHOLE frozen span — so a reader of the report cannot tell, from the citation alone,
+// whether the reply saw the section or only its opening. Three published reports were read that way
+// (plantuml `open:gap-compound-layout-proportion#0` / `open:gap-placement-strategy-encapsulation#0`,
+// wesep `dev:wesep-web-runtime`). The codec now REFUSES an undeclared prefix-only citation; this is
+// the other half — the boundary is PRINTED beside the claim, from the numbers the codec recorded at
+// decode time (⛔ never from the reply's own claim about how much it read).
+//
+// ⛔ It is derived from the recorded `readPrefix` block ALONE. A reference without one is printed with
+// NO qualifier — which is the honest reading: it means the section fit the window, ⛔ not 「the reply
+// read everything」 about a section that was truncated (that reference could not have been decoded).
+
+/** The qualifier for ONE citation, or `null` when it declares no boundary. */
+export function prefixQualifierOf(ref: EvidenceRef): string | null {
+  const read = ref?.readPrefix;
+  if (!read || typeof read.shownChars !== "number" || typeof read.sectionChars !== "number") return null;
+  return `（仅前 ${read.shownChars} / ${read.sectionChars} 字符）`;
+}
+
+export interface ClaimBoundaryLine {
+  /** The claim's own key in the report collection (the value `report query` pages by). */
+  itemKey: string;
+  evidenceId: string;
+  qualifier: string;
+}
+
+/** Every PREFIX-ONLY citation carried by the given items, with the claim that carries it. `[]` ⇔
+ *  every citation in these items was a complete read (⛔ not 「no citations at all」 — the reading
+ *  that distinction matters is the one this function's own items provide). */
+export function claimCitationBoundaries(items: ReadonlyArray<{ key: string; value: unknown }>): ClaimBoundaryLine[] {
+  const lines: ClaimBoundaryLine[] = [];
+  for (const item of items) {
+    const value = item.value as { evidence?: unknown; evidenceId?: unknown; readPrefix?: unknown } | null;
+    if (value === null || typeof value !== "object") continue;
+    const refs = Array.isArray(value.evidence) ? (value.evidence as EvidenceRef[]) : [value as EvidenceRef];
+    for (const ref of refs) {
+      if (ref === null || typeof ref !== "object" || typeof ref.evidenceId !== "string") continue;
+      const qualifier = prefixQualifierOf(ref);
+      if (qualifier === null) continue;
+      lines.push({ itemKey: item.key, evidenceId: ref.evidenceId, qualifier });
+    }
+  }
+  return lines;
+}
+
+/** The boundary lines a `report query` page prints under its summary: ONE line per prefix-only
+ *  citation, naming the claim, the citation and the boundary. `""` ⇔ no citation on this page read a
+ *  prefix (so the ordinary page output is unchanged). */
+export function renderClaimBoundaryLines(items: ReadonlyArray<{ key: string; value: unknown }>): string {
+  return claimCitationBoundaries(items)
+    .map((line) => `  readPrefix ${line.itemKey} → ${line.evidenceId} ${line.qualifier}\n`)
+    .join("");
+}
+
 function evidenceSelection(report: DomainHistoryReport): Selection {
   const { refs, collisions } = evidenceRefsOf(report);
   const reading: QueryReading = {

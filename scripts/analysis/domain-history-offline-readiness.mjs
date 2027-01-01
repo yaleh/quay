@@ -276,6 +276,18 @@ function generate(workspace, options = {}) {
 
 /** A GENERATED OFFLINE LAUNCHER: every planned shard answered from material derived from the frozen
  *  artifact, decoded by the SHIPPING codec before it is recorded. ⛔ Not a model, ⛔ not a fixture. */
+/** THE CITATION OF ONE FROZEN SECTION, DECLARING THE PREFIX WHEN THE PROMPT ONLY SHOWED ONE (task
+ *  gap-domain-history-truncated-citation-must-declare-prefix). The replies this criterion generates are
+ *  answers to TODAY'S contract, which refuses a citation of a section longer than
+ *  `TASK_SECTION_EXCERPT_CHARS` unless the reference says it saw only the prefix. ⛔ The declaration is
+ *  DERIVED from the frozen section, never hard-coded. */
+const citationOf = (taskId, section) => ({
+  taskId,
+  section: section.heading,
+  excerptHash: section.excerptHash,
+  ...(String(section.excerpt ?? "").length > TP.TASK_SECTION_EXCERPT_CHARS ? { readPrefix: true } : {}),
+});
+
 function generatedReplies(snapshot, plan, adapter, input) {
   const observedAt = { basis: "observed", precision: "second", at: snapshot.frozenAt ?? null, interval: null };
   const corpus = TP.buildTaskCorpus(snapshot, observedAt);
@@ -313,7 +325,7 @@ function generatedReplies(snapshot, plan, adapter, input) {
               return { taskId: task.taskId, labels: [frozen.labels.includes(label) ? label : frozen.labels[0]] };
             }),
             basis: { kind: "label", value: label },
-            evidence: [{ taskId: first.taskId, section: section.heading, excerptHash: section.excerptHash }],
+            evidence: [citationOf(first.taskId, section)],
           }],
           relations: [],
         };
@@ -422,7 +434,7 @@ async function armCodecGrounded() {
       labels: [fromTask.labels[0]],
       members: [{ taskId: fromTask.taskId, labels: [fromTask.labels[0]] }, { taskId: toTask.taskId, labels: [toTask.labels[0]] }],
       basis: { kind: "dependency-edge", value: basis },
-      evidence: [{ taskId: fromTask.taskId, section: section.heading, excerptHash: section.excerptHash }],
+      evidence: [citationOf(fromTask.taskId, section)],
     }],
     relations: [],
   });

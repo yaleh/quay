@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-duplicate-two-probe-regex-helper-linets-st
 title: "architecture-analysis: both bodies are `const m = /re/.exec(line); if
   (m) return m[1];` twice then `return null` — a Type-2 structural clone
   (identifiers and regex literals normali"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
