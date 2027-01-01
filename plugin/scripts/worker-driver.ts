@@ -272,6 +272,10 @@ import { isDue } from "./routine-scheduler.ts";
 // 枚举器 enumerateProcs + cwdUnder——⛔ 不手搓 /proc 扫描，同 concurrent-batch-scheduler.ts 的 in-flight
 // worktree 活性判定）。reaper 步骤亦复用同一脚本（--worktree <path> 模式，先 reaper 再 remove）。
 import { enumerateProcs, cwdUnder, type ProcInfo } from "./worktree-process-reaper.ts";
+// worktree 销毁的**唯一**出口（先 unlock 再 remove，三态可区分）：harness 锁定（`EnterWorktree`）的
+// worktree 上单 `--force` 必 exit 128 ⇒ 已落地轮次被记 exited-not-landed
+// （gap-fan-in-cleanup-locked-worktree-falsifies-landed-round）。⛔ 不再在本文件手拼 worktree remove。
+import { disposeWorktree, disposeWorktreeAsync } from "./worktree-disposal.ts";
 // AC151：worker 继承 Layer 0（driver-runtime：profile/liveness/loop/stopCondition）+ Layer 1a
 // （task-processing：source/select）。⛔ 不各写一遍 launchArgv/liveness/shuffle/readyPoolCheck/
 // selector——全部经 import 消费单一实现。runAsync 只 import 不 re-export（本文件内部用，非公开面）。
@@ -1979,10 +1983,13 @@ export function cleanupOrphanWorktree(
   let error: string | null = null;
   let removed = true;
   for (const p of paths) {
-    const rm = spawnSync("git", ["-C", root, "worktree", "remove", "--force", p], { encoding: "utf8" });
-    if (rm.status !== 0) {
+    // 经共享叶子（worktree-disposal.ts）：harness 锁定的 worktree 上单 `--force` 必 exit 128，见
+    // gap-fan-in-cleanup-locked-worktree-falsifies-landed-round。`removed !== true` 保持 fail-closed 方向
+    // （null = 读不懂 ⇒ 当没删掉处理，分支保留）。
+    const disposal = disposeWorktree({ root, path: p });
+    if (disposal.removed !== true) {
       removed = false;
-      error = (rm.stderr || "").trim() || `git worktree remove ${p} failed`;
+      error = disposal.removeStderr ?? disposal.reason ?? `git worktree remove ${p} failed`;
     }
   }
   let branchDeleted = false;
@@ -2198,11 +2205,13 @@ export async function reclaimSupersededWorktrees(
       perTask.push({ taskId, status, worktreePath: p, reclaimed: false, skippedLiveWorker: false, liveWorkerSignaled: false, skippedLiveProcess: true, branchPreserved: null, error: null });
       continue;
     }
-    // 回收动作（机件顺序）：先 reaper 再 remove。
+    // 回收动作（机件顺序）：先 reaper 再 remove（经共享叶子：先 unlock 再 remove，见
+    // gap-fan-in-cleanup-locked-worktree-falsifies-landed-round）。异步版因为本函数跑在常驻协调环里，
+    // ⛔ 一次 spawnSync git 会冻住所有任务的回合（同 worktreePresentForTaskAsync 的理由）。
     const reaperArgv = opts.reaperCmd ? opts.reaperCmd(p) : defaultSupersededReaperCmd(root, p);
     await runAsync(reaperArgv, { timeoutMs: 30_000 });
-    const rm = await runAsync(["git", "-C", root, "worktree", "remove", "--force", p], { timeoutMs: 30_000, collectStderr: true });
-    const removed = rm.status === 0;
+    const disposal = await disposeWorktreeAsync({ root, path: p, timeoutMs: 30_000 });
+    const removed = disposal.removed === true;
     let branchPreserved: boolean | null = null;
     if (removed) {
       const br = await runAsync(["git", "-C", root, "rev-parse", "--verify", `task/${taskId}`], { timeoutMs: 5_000 });
@@ -2213,17 +2222,35 @@ export async function reclaimSupersededWorktrees(
       taskId, status, worktreePath: p, reclaimed: removed,
       skippedLiveWorker: false, liveWorkerSignaled: false, skippedLiveProcess: false,
       branchPreserved,
-      error: removed ? null : (rm.stderr || "").trim() || `git worktree remove ${p} failed`,
+      error: removed ? null : (disposal.removeStderr ?? disposal.reason ?? `git worktree remove ${p} failed`),
     });
   }
 
   return { candidateCount: candidates.length, perTask, reclaimed, skipped, mismatchedWorktreeNames };
 }
 
-/** verified 态的证据载体：status 已读为 "done"、worktree 已确认无残留。 */
+/** 「清理」这一面的读数——**独立于落地判定**（gap-fan-in-cleanup-locked-worktree-falsifies-landed-round）。
+ *  它回答的是「worktree 还在不在」，⛔ 不回答「有没有落地」。把它写成 `value` 上并列的一个对象、并带
+ *  `falsifiesLanding` 这个显式字段，理由是：修前 `worktreePresent` 与 `status` 挤在同一层，两个本来
+ *  不同的量在读者眼里同权，于是「清理没做成」被当成「落地被证伪」，五条已落地的轮次被记成
+ *  exited-not-landed。关系的方向现在写在数据里，⛔ 不再只写在注释里。 */
+export interface LandingCleanupReading {
+  /** 残留 worktree 是否存在；读不懂 ⇒ null（⛔ 不与 false 同形，硬规则 3b）。 */
+  worktreePresent: boolean | null;
+  /** 该读数是否参与落地判定：landedSha 分支恒 false（去耦的正是这里），status 分支恒 true。 */
+  falsifiesLanding: boolean;
+  /** 该分支的判据名（可核；⛔ 不靠读调用方猜）。 */
+  judgedBy: "ff-result-ancestry" | "task-status";
+}
+
+/** verified 态的证据载体。 */
 export interface LandingEvidence {
   status: typeof TASK_STATUS.DONE;
-  worktreePresent: false;
+  /** 落地时读到的残留 worktree 读数（清理面；语义见 {@link LandingCleanupReading}）。 */
+  worktreePresent: boolean | null;
+  /** 判定所用的合并目标分支（landedSha 分支为实参；status 分支为缺省 develop）。 */
+  branch: string;
+  cleanup: LandingCleanupReading;
 }
 
 /** `landedSha` 是否为 `branch`（缺省 develop）的 tip 或祖先（`git merge-base --is-ancestor`）。
@@ -2497,7 +2524,8 @@ export function applyDevelopRedObservation(opts: {
 
 /** 落地判定（AC1 判据），经 AC153 单一不变式 verifyIndependently 表达成 DriverResult（⛔ 不信
  *  exitCode，读任务侧独立直接量）。两态输入： *   - `landedSha`（机械 fan-in 落地后传入）= ff 结果的落地 sha ⇒ 判定从 ff 结果派生
- *     （landedSha 是 `branch` tip/祖先 ∧ 无残留 worktree），⛔ 不读 readTaskStatus（D5）；
+ *     （landedSha 是 `branch` tip/祖先）。残留 worktree **不是**本分支的证伪项：它是 cleanup 读数，
+ *     随结果并列带出（`value.cleanup`），⛔ 不参与 verified/failed。⛔ 不读 readTaskStatus（D5）；
  *   - `landedSha` null（未跑机械 fan-in / red / 旧路径）⇒ 沿用 status-based 判定（status=done ∧ 无残留）。
  * `branch`（缺省 develop）= 本任务的合并目标分支名（resolveTaskMergeTarget：`develop` 或 `goal/<GOAL>`）——
  * 落 goal 分支的任务其落地提交按设计不在 develop 上，⛔ 不能拿 develop 当基准判祖先（否则成功落地被记
@@ -2521,28 +2549,38 @@ export function computeLandingState(
   // gap-goal-branch-landing-judged-against-develop-not-merge-target：`branch` = 本任务的合并目标
   // （resolveTaskMergeTarget），落 goal/<id> 的任务落地提交按设计不在 develop 上 ⇒ 拿 develop 判祖先
   // 会把成功落地记成 exited-not-landed。develop 缺省 ⇒ 既有行为逐字不变（AC1②）。
+  //
+  // ── 落地 与 清理 解耦（gap-fan-in-cleanup-locked-worktree-falsifies-landed-round）────────────────
+  // `landedSha` 的祖先关系就是「落地」这件事本身（ff 已经发生过）；`worktreePresent` 是「清理」这件事
+  // 的读数。修前两者同为证伪项 ⇒ 一个下游动作（disposal）的成败能改写一个已经发生的事实。生产实测
+  // 5/5：harness 锁定的 `.claude/worktrees/<task>` 让单 `--force` 的 remove 必然 exit 128（wall_ms 6，
+  // 立即拒绝），于是已 ff 落地、已 flip done 的轮次五条全部被写成 exited-not-landed，而同一个 JSON
+  // 对象里的 `mechanical_fan_in.outcome` 还是 landed。
+  // ⇒ 本分支的判据只剩祖先关系；清理读数降为 {value.cleanup} 上的**并列独立读数**，⛔ 不参与
+  //   verified/failed。cleanup 失败不丢：fan-in 的 `cleanup` 步自己 trace 了 exit 与 stderr。
+  // ⛔ 不得顺带放宽的另一半：`landedSha == null` 的 status 分支判据逐字不变（仍含残留 worktree 证伪），
+  //   由负臂测试钉住（AC4）。
   if (landedSha != null && landedSha !== "") {
     const ancestor = isShaAncestorOfBranch(root, landedSha, branch);
-    const failedParts: string[] = [];
-    if (ancestor === false) failedParts.push(`landedSha ${landedSha} is not ${branch} tip/ancestor`);
-    if (worktreePresent === true) failedParts.push(`leftover worktree task/${taskId} still present`);
     return verifyIndependently(
       {
-        value: { status: "done", worktreePresent: false },
-        verifiedBy: `landedSha is ${branch} tip/ancestor ∧ no leftover worktree (ff-result-derived, ⛔ not stale main-checkout status)`,
-        failedReason: failedParts.join(" and "),
-        notEvaluatedReason:
-          ancestor === null
-            ? "landedSha ancestry unreadable (git merge-base failed)"
-            : "worktree state unreadable (git worktree list failed)",
+        value: {
+          status: "done",
+          worktreePresent,
+          branch,
+          cleanup: { worktreePresent, falsifiesLanding: false, judgedBy: "ff-result-ancestry" },
+        } satisfies LandingEvidence,
+        verifiedBy: `landedSha is ${branch} tip/ancestor (ff-result-derived, ⛔ not stale main-checkout status); cleanup is a separate reading`,
+        failedReason:
+          ancestor === false ? `landedSha ${landedSha} is not ${branch} tip/ancestor` : "",
+        notEvaluatedReason: "landedSha ancestry unreadable (git merge-base failed)",
       },
       () => {
-        // 证伪优先：landedSha 不在 <branch> 历史 / 残留 worktree，任一证伪 ⇒ failed。
+        // 证伪优先：landedSha 不在 <branch> 历史 ⇒ failed（⛔ 残留 worktree 不再是证伪项）。
         if (ancestor === false) return false;
-        if (worktreePresent === true) return false;
-        // 证真：landedSha 是 <branch> tip/祖先 ∧ 确认无残留。
-        if (ancestor === true && worktreePresent === false) return true;
-        // 读不懂（ancestor 或 worktree 读不到，且未证伪）⇒ not-evaluated。
+        // 证真：landedSha 是 <branch> tip/祖先 —— 合并已经发生，清理做没做不改变这件事。
+        if (ancestor === true) return true;
+        // 读不懂（ancestry 读不到）⇒ not-evaluated。
         return null;
       },
     );
@@ -2560,7 +2598,14 @@ export function computeLandingState(
   const lands = landingPrereqVerdict(root, taskId);
   return verifyIndependently(
     {
-      value: { status: TASK_STATUS.DONE, worktreePresent: false },
+      value: {
+        status: TASK_STATUS.DONE,
+        worktreePresent: false,
+        branch,
+        // 本分支的清理读数**是**判据的一部分（`falsifiesLanding: true`）——去耦只发生在 landedSha 分支，
+        // 这一边的「status=done ∧ 无残留」逐字不变（AC4 负臂钉住）。
+        cleanup: { worktreePresent: false, falsifiesLanding: true, judgedBy: "task-status" },
+      } satisfies LandingEvidence,
       verifiedBy: "task status=done ∧ no leftover worktree ∧ lands_after prerequisites landed (independent task-side read)",
       failedReason: landingFailedReason(status, worktreePresent, taskId, lands),
       notEvaluatedReason:

@@ -438,13 +438,97 @@ test("D5 — computeLandingState(root, task, landedSha) derives landing from ff 
   assert.equal(notAncestor.state, "failed", "D5: landedSha not develop tip/ancestor ⇒ failed");
   assert.match(notAncestor.reason, /not develop tip\/ancestor/);
 
-  // 负控制 2：landedSha 是祖先但仍残留 worktree ⇒ failed。
+  // 残留 worktree 不再是本分支的证伪项（gap-fan-in-cleanup-locked-worktree-falsifies-landed-round）：
+  // ff 已发生 = 落地这件事本身，清理是另一件事。这里断言的是【去耦后的】读数，去耦的反面留在下面
+  // 专门的一条测试里（AC3 判定正臂 + AC4 判定负臂）。
   const wtPath = path.join(root, "..", `wt-${path.basename(root)}`);
   runGit(root, ["worktree", "add", "-q", "-b", "task/gap-d5", wtPath]);
   const leftover = computeLandingState(root, "gap-d5", landedSha);
-  assert.equal(leftover.state, "failed", "D5: landedSha ancestor but leftover worktree ⇒ failed");
-  assert.match(leftover.reason, /leftover worktree/);
+  assert.equal(leftover.state, "verified", "D5: landedSha ancestor + leftover worktree ⇒ STILL verified (cleanup is not a landing falsifier)");
+  assert.equal(leftover.value.cleanup.worktreePresent, true, "the cleanup reading is carried out (并列独立读数)");
+  assert.equal(leftover.value.cleanup.falsifiesLanding, false, "and it says it does not falsify landing");
   runGit(root, ["worktree", "remove", "--force", wtPath]);
+});
+
+// ── 落地判定 与 清理读数 去耦（gap-fan-in-cleanup-locked-worktree-falsifies-landed-round）──────────
+// 缺陷：harness（EnterWorktree）锁定的 worktree 上，单 `--force` 的 disposal 必 exit 128（wall_ms 6，
+// 立即拒绝）；而 computeLandingState 把「残留 worktree」当落地证伪项 ⇒ 已 ff 落地、已 flip done 的轮次
+// 被写进唯一的落地载体 `worker-outcome.jsonl` 为 exited-not-landed（2027-01-01 生产 5/5，零例外）。
+// 两个量本来不同：`landedSha` 的祖先关系是「落地」，`worktreePresent` 是「清理」。让下游动作的成败改写
+// 一个已经发生的事实 ⇒ 记录说谎。
+test("AC3 判定正臂 — landedSha 已落地 + HARNESS 锁定的残留 worktree ⇒ verified（⛔ not failed），cleanup 作独立读数带出，computeOutcome 写 completed", (t) => {
+  const root = makeGitRoot("locked-land");
+  const wtPath = path.join(root, "..", `wt-${path.basename(root)}`);
+  // ONE hook, in this order: the worktree has to be disposed of while `root` still exists (the lock
+  // was real). `spawnSync` keeps it silent — a passing test should not print git's `fatal:` lines.
+  t.after(() => {
+    spawnSync("git", ["-C", root, "worktree", "unlock", wtPath], { encoding: "utf8" });
+    spawnSync("git", ["-C", root, "worktree", "remove", "--force", "--force", wtPath], { encoding: "utf8" });
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(wtPath, { recursive: true, force: true });
+  });
+
+  // 生产形态：任务已 done 且已在 develop 上落地（ff 的结果），而 worktree 被 harness 锁定、没删掉。
+  writeTaskFile(root, "gap-locked", "done");
+  runGit(root, ["branch", "develop"]);
+  const landedSha = runGit(root, ["rev-parse", "develop"]).trim();
+  runGit(root, ["worktree", "add", "-q", "-b", "task/gap-locked", wtPath]);
+  runGit(root, ["worktree", "lock", "--reason", "claude session gap-locked (pid 1)", wtPath]);
+  assert.equal(worktreePresentForTask(root, "gap-locked"), true, "precondition: the locked worktree is really there");
+  // 前置（能取假）：旧的单 --force disposal 在这棵树上确实做不到——否则本用例测不到「残留」这一态。
+  assert.equal(
+    spawnSync("git", ["-C", root, "worktree", "remove", "--force", wtPath]).status,
+    128,
+    "precondition: single --force on the locked worktree exits 128 (the production failure)",
+  );
+
+  const landing = computeLandingState(root, "gap-locked", landedSha);
+  assert.equal(landing.state, "verified", "已落地的事实不被清理的成败改写");
+  assert.match(landing.verifiedBy, /landedSha/, "判据是 ff 结果派生的祖先关系");
+  assert.equal(landing.value.cleanup.worktreePresent, true, "结果里带出独立的 cleanup 读数（残留 = true）");
+  assert.equal(landing.value.cleanup.falsifiesLanding, false);
+  assert.equal(landing.value.cleanup.judgedBy, "ff-result-ancestry");
+
+  // 下游：verified ⇒ landed=true ⇒ computeOutcome 写 completed（⛔ exited-not-landed）。
+  const outcome = computeOutcome({
+    task: "gap-locked",
+    selectorReason: "AC3 判定正臂",
+    exitCode: 0,
+    signal: null,
+    startedAtMs: 1_000,
+    endedAtMs: 2_000,
+    workerPid: 4242,
+    runId: "ac3-locked-disposal",
+    landed: landing.state === "verified" ? true : landing.state === "failed" ? false : null,
+    landReason: landing.state === "verified" ? null : landing.reason,
+  });
+  assert.equal(outcome.final_state, "completed", "the record says completed — the only landing carrier no longer contradicts itself");
+  assert.equal(outcome.failure_reason, null);
+});
+
+test("AC4 判定负臂（防放宽）— status 分支的判据逐字不变：status=ready + 残留 worktree ⇒ 仍 failed", (t) => {
+  const root = makeGitRoot("status-notrelaxed");
+  const wtPath = path.join(root, "..", `wt-${path.basename(root)}`);
+  t.after(() => {
+    spawnSync("git", ["-C", root, "worktree", "remove", "--force", wtPath], { encoding: "utf8" });
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(wtPath, { recursive: true, force: true });
+  });
+  writeTaskFile(root, "gap-stillready", "ready");
+  runGit(root, ["worktree", "add", "-q", "-b", "task/gap-stillready", wtPath]);
+  assert.equal(worktreePresentForTask(root, "gap-stillready"), true, "precondition: worktree present");
+
+  // landedSha=null ⇒ status 分支。去耦只发生在 landedSha 分支，这一边「status=done ∧ 无残留」逐字不变。
+  const notLanded = computeLandingState(root, "gap-stillready", null);
+  assert.equal(notLanded.state, "failed", "status=ready ⇒ 仍 failed（⛔ 未被顺手放宽）");
+  assert.match(notLanded.reason, /status=ready/);
+  assert.match(notLanded.reason, /leftover worktree/, "残留 worktree 仍是本分支的证伪项（cleanup 在这一支是判据的一部分）");
+
+  // 另一半：status=done 但残留 worktree ⇒ 本分支仍 failed（去耦没有波及 status 分支的残留判据）。
+  writeTaskFile(root, "gap-stillready", "done");
+  const doneLeftover = computeLandingState(root, "gap-stillready", null);
+  assert.equal(doneLeftover.state, "failed", "status=done + leftover worktree ⇒ 本分支仍 failed");
+  assert.match(doneLeftover.reason, /leftover worktree/);
 });
 
 // gap-goal-branch-landing-judged-against-develop-not-merge-target：落地判定的基准分支 = 本任务的合并
