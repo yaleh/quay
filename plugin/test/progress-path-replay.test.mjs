@@ -857,6 +857,15 @@ test("批次作用域 AC1: --batch 用新批次【自己的】账本 —— clai
   const fx = offlineBatchRepo(t);
   assert.ok(fs.existsSync(path.join(fx.batchDir, "replay-preflight.json")), "前置：批次目录里有它自己的账本");
 
+  // ⚠️ 「独立评分未交付」是**交付状态**，不是机制态：评价载体由另一个任务
+  // （gap-progress-path-independent-evaluation）交付。本用例要验的是「判未评估是因为还没评分，
+  // 不是因为载体读错了」，所以把评分载体显式拿掉，让这条分支在任何交付状态下都可复现；
+  // 它到位后的绿形态由同一个用例的后半段与 AC5 侧用例覆盖。
+  const evalsFile = path.join(fx.batchDir, "evaluations.jsonl");
+  const evalsBytes = fs.existsSync(evalsFile) ? fs.readFileSync(evalsFile) : null;
+  const hadEvals = evalsBytes !== null;
+  if (hadEvals) fs.rmSync(evalsFile);
+
   const res = cli(CHECK_MJS, ["--claim", "replay", "--batch", CLEAN_BATCH, "--json", "--carrier-root", fx.carrierRoot]);
   assert.equal(res.code, 3, `NOT-EVALUATED 的码必须是 3（读它的两个消费者都只认 3）: ${res.stderr}`);
   assert.equal(res.json.state, "NOT-EVALUATED");
@@ -877,9 +886,37 @@ test("批次作用域 AC1: --batch 用新批次【自己的】账本 —— clai
   assert.equal(res.json.missing.length, 1, JSON.stringify(res.json.missing));
   assert.match(res.json.missing[0], /独立 judge 输出未交付/);
 
-  // 作用域被写进输出（读数可核：读者能看出这四个载体取自哪个根）。
+  // 作用域被写进输出（读数可核：读者能看出这些载体取自哪个根）。
   assert.equal(res.json.batch_scope.layout, "batch-dir");
   assert.equal(res.json.batch_scope.batch_id, CLEAN_BATCH);
+
+  // ── 交付之后的绿形态（同一机制的另一条分支）────────────────────────────────────────────
+  // 独立评分载体一旦到位，这条命令必须判 PASS：判据是「该批是否被独立评价过」，不是「评分永远缺席」。
+  // ⛔ 反向的错法（把评分载体留在父根就判绿）由 AC1 末尾的污染用例挡住。
+  if (!hadEvals) return; // 交付前的仓库：只有上面那条分支可跑（⛔ 不伪造评价载体）
+  fs.writeFileSync(evalsFile, evalsBytes);
+  const graded = cli(CHECK_MJS, ["--claim", "replay", "--batch", CLEAN_BATCH, "--json", "--carrier-root", fx.carrierRoot]);
+  assert.equal(graded.code, 0, `评分交付后必须判 PASS: ${graded.stderr}`);
+  assert.equal(graded.json.state, "PASS");
+  assert.deepEqual(graded.json.reasons, []);
+  assert.deepEqual(graded.json.missing, []);
+  assert.equal(graded.json.readings.judge_outputs_bound, 16, "16 条评价必须绑到本批次的 run 上");
+  assert.equal(graded.json.readings.judge_missing_outputs, 0);
+  assert.equal(graded.json.readings.judge_self_evaluations, 0);
+
+  // 污染负控：父根里本来就有**历史批次**的 16 条评价（fixture 从真实载体整份拷来），
+  // 批次作用域必须只读自己目录里的那 16 条——读到父根的就会给出 16 条 JUDGE-OUTPUT-DANGLING
+  // （父根那 16 条指向的 run_id 属于 batch-r5-20261231）。
+  const polluted = offlineBatchRepo(t);
+  const parentEvals = path.join(polluted.carrierRoot, "evaluations.jsonl");
+  assert.ok(fs.existsSync(parentEvals), "前置：父根确实带着历史批次的评价载体（这才构成污染源）");
+  const parentRunIds = fs.readFileSync(parentEvals, "utf8").trim().split("\n").map((l) => JSON.parse(l).run_id);
+  assert.ok(parentRunIds.every((id) => id.endsWith("::batch-r5-20261231")), "前置：父根那 16 条属于历史批次");
+  const scoped = cli(CHECK_MJS, ["--claim", "replay", "--batch", CLEAN_BATCH, "--json", "--carrier-root", polluted.carrierRoot]);
+  assert.equal(scoped.code, 0, `批次作用域不得读父根的评价载体: ${scoped.stdout.slice(0, 400)}`);
+  assert.equal(scoped.json.readings.judge_outputs_bound, 16);
+  assert.equal(scoped.json.readings.judge_missing_outputs, 0);
+  assert.ok(!scoped.json.reasons.some((r) => r.code === "JUDGE-OUTPUT-DANGLING"), JSON.stringify(scoped.json.reasons.slice(0, 3)));
 });
 
 test("批次作用域 负控一: 历史批次的违规读数原样保留，且 --batch <历史批次> 与缺省逐字相同", (t) => {

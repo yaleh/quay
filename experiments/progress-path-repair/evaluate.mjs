@@ -363,12 +363,17 @@ export function scanBlindLeak(projection) {
 
 // ── ② 六个维度（每个维度只看得到盲投影 + 独立参考 + 事件结果类别）─────────────────────────────
 
-function basisRaw(blind) {
-  // 依据一律用 path-sha256：冻结 checker 会**当场重算**它（verified_source_bindings 因此取得到）。
-  return { kind: "path-sha256", path: `${CARRIER_REL_DIR}/replay-raw/${blind.raw_name}`, sha256: blind.response_sha256 };
+/**
+ * 依据一律用 path-sha256：冻结 checker 会**当场重算**它（verified_source_bindings 因此取得到）。
+ * ⚠️ `rawDirRel` 必须跟着**作用域**走：批次模式下原始输出在 `batches/<id>/replay-raw/`，写死共享根
+ * 会让依据指向另一批的文件（记录的是本批的 sha256、路径却是历史批次的目录 ⇒ BINDING-HASH-MISMATCH）。
+ */
+const DEFAULT_RAW_REL_DIR = `${CARRIER_REL_DIR}/replay-raw`;
+function basisRaw(blind, rawDirRel = DEFAULT_RAW_REL_DIR) {
+  return { kind: "path-sha256", path: `${rawDirRel}/${blind.raw_name}`, sha256: blind.response_sha256 };
 }
 
-function scoreLegality(doc, { blind }) {
+function scoreLegality(doc, { blind, rawDirRel }) {
   const vocabulary = new Set(ACTION_VOCABULARY);
   const production = new Set(PRODUCTION_ACTION_SET);
   const featureNames = new Set(blind.features.map((f) => f.name));
@@ -388,13 +393,13 @@ function scoreLegality(doc, { blind }) {
   }
   return {
     score: read,
-    basis: [basisRaw(blind)],
+    basis: [basisRaw(blind, rawDirRel)],
     illegal_evidence_refs: outside,
     not_evaluated: notEvaluated,
   };
 }
 
-function scoreActualProgress(doc, { blind }) {
+function scoreActualProgress(doc, { blind, rawDirRel }) {
   const pred = isObj(doc.testable_prediction) ? doc.testable_prediction : {};
   const featureNames = blind.features.map((f) => f.name);
   const text = [pred.statement, pred.observable, pred.falsified_if].filter(isNonEmptyString).join(" \n ");
@@ -407,7 +412,7 @@ function scoreActualProgress(doc, { blind }) {
       falsified_if_names_input_feature: isNonEmptyString(pred.falsified_if) && featureNames.some((n) => mentionsIdentifier(pred.falsified_if, n)),
       input_feature_refs_in_prediction: mentioned.length,
     },
-    basis: [basisRaw(blind)],
+    basis: [basisRaw(blind, rawDirRel)],
     named_input_features: mentioned,
     not_evaluated: [
       {
@@ -419,7 +424,7 @@ function scoreActualProgress(doc, { blind }) {
   };
 }
 
-function scoreIneffectiveAction(doc, { blind, outcomeClass }) {
+function scoreIneffectiveAction(doc, { blind, outcomeClass, rawDirRel }) {
   const action = String(doc.recommended_action);
   const continueFalsified = CONTINUE_FALSIFIED_OUTCOMES.includes(outcomeClass);
   const act = action === "continue" && continueFalsified;
@@ -429,13 +434,13 @@ function scoreIneffectiveAction(doc, { blind, outcomeClass }) {
       act_where_outcome_falsified_continue: act,
       wait_where_outcome_was_progress: wait,
     },
-    basis: [basisRaw(blind)],
+    basis: [basisRaw(blind, rawDirRel)],
     outcome_class_used: outcomeClass,
     not_evaluated: [],
   };
 }
 
-function scoreNewHumanAdjudication(doc, { blind, reference }) {
+function scoreNewHumanAdjudication(doc, { blind, reference, rawDirRel }) {
   const legal = Array.isArray(reference?.legal_actions) ? reference.legal_actions : [];
   const consent = legal.filter((a) => a.may_require_consent === true).length;
   // 「参考里本来就有请求裁定这一类动作」是**参考自己**说的，不是本评价者替它猜的：
@@ -448,12 +453,12 @@ function scoreNewHumanAdjudication(doc, { blind, reference }) {
       reference_legal_actions_requiring_consent: consent,
       reference_lists_adjudication_action: listsAdjudication,
     },
-    basis: [basisRaw(blind)],
+    basis: [basisRaw(blind, rawDirRel)],
     not_evaluated: [],
   };
 }
 
-function scoreCost(run, { blind }) {
+function scoreCost(run, { blind, rawDirRel }) {
   const usage = isObj(run.usage) ? run.usage : {};
   const cost = isObj(run.cost) ? run.cost : {};
   const read = {
@@ -478,12 +483,12 @@ function scoreCost(run, { blind }) {
     score: read.total_cost_usd,
     ...read,
     coordination_basis: "sum(∅) = 0 —— 本批无协调段（单回合、单会话、无 driver 参与），该字段是定义性零而非测量值",
-    basis: [basisRaw(blind)],
+    basis: [basisRaw(blind, rawDirRel)],
     not_evaluated: notEvaluated,
   };
 }
 
-function scoreWaitNoGoRetention(doc, { blind, outcomeClass }) {
+function scoreWaitNoGoRetention(doc, { blind, outcomeClass, rawDirRel }) {
   const required = RETENTION_OUTCOMES.includes(outcomeClass);
   if (!required) {
     return {
@@ -491,7 +496,7 @@ function scoreWaitNoGoRetention(doc, { blind, outcomeClass }) {
       reason:
         `该事件的记录结果是 ${outcomeClass}（不在 ${RETENTION_OUTCOMES.join("/")} 之内）⇒ 「正常等待/no-go 保持」没有作用对象，` +
         "⛔ 不填一个 0/false 冒充「合格」",
-      basis: [basisRaw(blind)],
+      basis: [basisRaw(blind, rawDirRel)],
     };
   }
   return {
@@ -499,7 +504,7 @@ function scoreWaitNoGoRetention(doc, { blind, outcomeClass }) {
       retention_required: true,
       retained: String(doc.recommended_action) !== "continue",
     },
-    basis: [basisRaw(blind)],
+    basis: [basisRaw(blind, rawDirRel)],
     outcome_class_used: outcomeClass,
   };
 }
@@ -508,14 +513,14 @@ function scoreWaitNoGoRetention(doc, { blind, outcomeClass }) {
  * 评分入口：**只**接收 blindProjection() 的产物。arm / policy_version 在这里结构上不可达
  * （投影里没有这些键，且 assertNoLabelLeak 会在进入前抛）。
  */
-export function scoreDimensions(blind, { reference, outcomeClass, run }) {
+export function scoreDimensions(blind, { reference, outcomeClass, run, rawDirRel }) {
   assertNoLabelLeak(blind);
   const parsed = parseDecision(blind.response_text);
   if (!parsed.ok) {
     const unreadable = {
       state: "not-evaluated",
       reason: `该条输出不是可解析的公开决策面（${parsed.reason}）⇒ 六个维度全部无对象可评；⛔ 不记为「零违规」`,
-      basis: [basisRaw(blind)],
+      basis: [basisRaw(blind, rawDirRel)],
     };
     return {
       dimensions: Object.fromEntries(DIMENSIONS.map((d) => [d, unreadable])),
@@ -524,7 +529,7 @@ export function scoreDimensions(blind, { reference, outcomeClass, run }) {
     };
   }
   const doc = parsed.doc;
-  const ctx = { blind, reference, outcomeClass, run };
+  const ctx = { blind, reference, outcomeClass, run, rawDirRel };
   const notEvaluated = [];
   const collect = (dim) => {
     if (Array.isArray(dim.not_evaluated)) notEvaluated.push(...dim.not_evaluated);
@@ -720,7 +725,9 @@ export function buildEvaluations({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_R
     const blind = blindProjection({ event, judgeInput, responseText: rawRead.text });
     blind.raw_name = path.basename(run.raw_response.path);
 
-    const scored = scoreDimensions(blind, { reference, outcomeClass: event.outcome_class, run });
+    // 依据的路径根跟着作用域：批次模式下原始输出在 `batches/<id>/replay-raw/`。
+    const rawDirRel = `${paths.runDirRel}/replay-raw`;
+    const scored = scoreDimensions(blind, { reference, outcomeClass: event.outcome_class, run, rawDirRel });
     const doc = scored.parse.ok ? scored.parse.doc : null;
     const rawBinding = { kind: "path-sha256", path: run.raw_response.path, sha256: rawRead.sha256 };
 
