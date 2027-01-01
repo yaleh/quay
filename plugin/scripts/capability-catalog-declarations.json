@@ -534,7 +534,8 @@
     "driver-state-readings.ts": "Are the per-kind state READINGS one leaf module — 'is a live carrier hosting this kind' (aliveness), 'is its own round heartbeat advancing or stalled' (roundHeartbeatProbe/kindHeartbeat), 'what does the anchor itself report as running' (readAnchorState), 'what does the desired-state / kind-stop carrier say' (readDesired/readKindStops) — reachable by both driver-runtime.ts and driver-anchor-loop.ts without importing the entry file back, and does aliveness() still keep stalled / not-evaluated / no-host as separate values instead of folding them into running=false?",
     "driver-source-watch.ts": "Which source tree does this kernel's watched code come from, and is the live supervisor/anchor older than it — resolved as one leaf (the watched-source import closure + /proc start-time + the watched/mirror/unwatched three-state), so aliveness() can read supervisor staleness without importing driver-runtime.ts back, and 'unwatched' (no source to advance) never masquerades as 'fresh'?",
     "goal-ac-cost-calibration-check.ts": "Does every goal AC's MEASURED cost still stand calibrated against the acceptance bound IT resolves — arm ① a not-evaluated verdict carrying a timeout/SIGKILL/spawn reason while the record declares no timeoutMs, arm ② a measured payload.durationMs at/over 60% of resolveAcceptanceTimeout(record.timeoutMs) — read over the WHOLE store from the persisted full-history derivation .quay/goal-ac-cost-calibration.json (⛔ never a ledger tail / slice(-400) window, which made the kill arm structurally unreachable: 973,651 goal events, kills at indices 375,530…969,668, window start 973,710), with a missing / unreadable / provenance-less carrier or an empty judged population reported as exit 3 CAUSE=… rather than as a clean store (AC-1087 / gap-ac1087-goal-ac-cost-calibration-store-wide)?",
-    "goal-record-authority.ts": "Does every AC-record authority reading (landed-authoritative / record-behind-branch / not-evaluated) come from ONE implementation that BOTH drivers can import — so that a repair already committed on an unmerged goal/<GOAL> branch is a DISTINGUISHABLE reading on the surface that decides what a round recommends, instead of looking identical to a record that was never repaired (tasks/gap-meta-filegoalbranchunmergedtask)?"
+    "goal-record-authority.ts": "Does every AC-record authority reading (landed-authoritative / record-behind-branch / not-evaluated) come from ONE implementation that BOTH drivers can import — so that a repair already committed on an unmerged goal/<GOAL> branch is a DISTINGUISHABLE reading on the surface that decides what a round recommends, instead of looking identical to a record that was never repaired (tasks/gap-meta-filegoalbranchunmergedtask)?",
+    "not-evaluated-report.ts": "Do the seven report producers share ONE constructor for a report-level NOT-EVALUATED envelope — evaluated:false + reason + countsPolicy + the emptied report skeleton — so the bone key name (reason, never cause) and the null-vs-zero count policy stop drifting between them? (semantic-dedup-scan finding not-evaluated-envelope-nine: the envelope was hand-built 12 times across ready-pool-starvation.ts / sh-census-check.ts / shipped-set-rules.ts / shipped-shell-reachability.ts / touches-relax-tighten.ts / routine-file-gate.ts / role-carrier-criterion-address-check.ts, and it had ALREADY drifted on both bones. driver-result.ts#notEvaluated could not be reused — it is a VERDICT union state:not-evaluated + reason, and a verdict cannot carry a report body — so the missing thing was a constructor, not a bypassed one.)"
   },
   "GUARD_OBJECT": {
     "manager-tick-log-check.sh": "runtime:orchestration/manager-tick-log.md",
@@ -1055,7 +1056,8 @@
     "driver-state-readings.ts": "按需",
     "driver-source-watch.ts": "按需",
     "goal-ac-cost-calibration-check.ts": "按需",
-    "goal-record-authority.ts": "每轮"
+    "goal-record-authority.ts": "每轮",
+    "not-evaluated-report.ts": "按需"
   },
   "INVALIDATION": {
     "agy-compat-probe.ts": "失效前提：① agy still records skill expansion in its --log-file as the printmode.go line 'expanded slash command \"NAME\" (skill)' — that line IS the instrument (agy 1.5.22/1.5.23, measured 2026-12-04); a future agy that stops logging it makes the probe report not-evaluated, not compatible; ② agy still resolves .agents/skills from the workspace root (the enclosing git root), so a nested cwd sees the skill; ③ a symlinked workspace skill is still accepted exactly like a real directory.",
@@ -1566,7 +1568,8 @@
     "driver-state-readings.ts": "失效前提：driver-runtime.ts 与 driver-anchor-loop.ts 仍静态 import 本文件、且 driver-runtime.ts 再导出本节全部名字；若 aliveness/轮心跳/期望态改由 Core 或 driver-anchor.ts 单点提供，本条退休",
     "driver-source-watch.ts": "失效前提：driver-state-readings.ts（aliveness 的 supervisorStaleness）与 driver-runtime.ts（runSupervisor 的 sourceCheck）仍消费本文件、且 driver-runtime.ts 再导出本节全部名字；若源码监视改由 Core 统一实现，本条退休",
     "goal-ac-cost-calibration-check.ts": "失效前提：AC-1087 仍要求全店 AC 的成本对它解析出的界标定、且该读数仍只能由 .quay/goal-ac-cost-calibration.json 派生（goal-store-ledger.ts 的 openAcCostCalibration 与 sweep 的 append hook 是唯一生产面）、界的解析仍单点在 domain/gate-run-options.ts 的 resolveAcceptanceTimeout；若判据改由 Core 直接按需重扫台账、或成本读数的载体被并入更上层的 goal 读数而本检查器不再被任何判据或测试消费，本条退休",
-    "goal-record-authority.ts": "失效前提：判据文本仍只有 landed 一面（分支上的记录不参与验收），且 goal-driver 仍 import meta-driver（⇒ meta-driver 不能反向 import goal-driver，读数必须住在叶子模块）；若权威面裁定改为分支权威、或两个 driver 的依赖方向反转，本条退休"
+    "goal-record-authority.ts": "失效前提：判据文本仍只有 landed 一面（分支上的记录不参与验收），且 goal-driver 仍 import meta-driver（⇒ meta-driver 不能反向 import goal-driver，读数必须住在叶子模块）；若权威面裁定改为分支权威、或两个 driver 的依赖方向反转，本条退休",
+    "not-evaluated-report.ts": "失效前提：仍有 ≥2 个报告生产者需要同一份 NOT-EVALUATED 信封骨（evaluated/reason/countsPolicy）；若七个消费者全部改走别的统一入口、或信封不再携带报告体，本条按 ④ 失效。检测：对 plugin/scripts 下 import 本模块的消费者数（实测 7）。"
   },
   "LAST_REAFFIRMED": {
     "agy-compat-probe.ts": "2026-12-04",
@@ -2077,7 +2080,8 @@
     "driver-state-readings.ts": "2026-12-24",
     "driver-source-watch.ts": "2026-12-24",
     "goal-ac-cost-calibration-check.ts": "2026-12-27",
-    "goal-record-authority.ts": "2026-12-31"
+    "goal-record-authority.ts": "2026-12-31",
+    "not-evaluated-report.ts": "2027-01-01"
   },
   "MATCHING": {
     "agy-compat-probe.ts": "enumerative",
@@ -2588,7 +2592,8 @@
     "driver-state-readings.ts": "n/a",
     "driver-source-watch.ts": "n/a",
     "goal-ac-cost-calibration-check.ts": "n/a",
-    "goal-record-authority.ts": "n/a"
+    "goal-record-authority.ts": "n/a",
+    "not-evaluated-report.ts": "n/a"
   },
   "CONSUMER": {
     "ready-pool-starvation.ts": "谁按：轮次里要回答「为什么没任务可派」的人与会话 —— node --experimental-strip-types plugin/scripts/ready-pool-starvation.ts --root <workspace> [--tasks-dir <dir>] [--develop <ref>] [--top <N>] [--json]；退出码 0=已评估（计数是读数，⛔ 不是通过/失败）/ 2=用法 / 3=NOT-EVALUATED（输入不可读或分区不成立，reasons=null，⛔ 不与「全零」同形）。测试面 = plugin/test/ready-pool-starvation.test.mjs。⛔ 只读：不写 tasks/**、不翻转状态、不改调度、不进 fan-in / scoped-gate / 任何每轮热路径。",
@@ -2896,7 +2901,8 @@
     "driver-state-readings.ts": "谁按：driver-runtime.ts（statusForKind / livenessForKind / kindDeclaration 一族 / supervisor 日志的 ts）；driver-anchor-loop.ts（stopKindViaAnchor 的 aliveness + updateDesired、anchorOwns 的 anchorHosts/readDesired）；测试经 driver-runtime.ts 取 aliveness/anchorHosts/readDesired/updateDesired。",
     "driver-source-watch.ts": "谁按：driver-state-readings.ts（aliveness 的 supervisorStaleness）；driver-runtime.ts（runSupervisor 的 sourceCheck；import + 再导出）；测试经 driver-runtime.ts 取 watchedSourceFiles/sourceFilesMaxMtimeMs/sourceChangedSince/supervisorStaleness/procStartTimeMs。",
     "goal-ac-cost-calibration-check.ts": "谁按：① goals/AC-1087-*.md 的 criterion 本体 —— goal driver 每判一次 AC-1087 就执行 node --no-warnings --experimental-strip-types plugin/scripts/goal-ac-cost-calibration-check.ts --root . --json（这是它在 goal 层的真实节奏；⛔ 不是 task 层 scripts/test.sh 的静态检查，本检查器刻意不进 run_static_checks：它读的是 gitignored 的 goal 层载体，塞进 task 层套件会让无辜任务的 suite 依赖 goal 层运行时态）；② 人或会话在回答「全店 AC 成本是否仍对它自己解析出的界标定」时按同一命令（--json 取 acRecords/measured/judged/undeclaredKill/over60/bad）。退出码三态：0=已评估且无违反；1=有违反（arm ① 被界杀死却无 timeoutMs / arm ② 实测 ≥60% 自界）；3=NOT-EVALUATED 且 stderr 带 CAUSE=（carrier-missing-or-unreadable / carrier-producedby-missing / no-judged-ac，经 acceptance-runner 的 verdictFromAcceptance 记 not-evaluated(declared)，⛔ 绝不与 0 同形）。机械消费者 = plugin/test/goal-ac-cost-calibration-check.test.mjs（scripts/test.sh 泳道内，五臂含衰减臂）。⛔ 只读：不写 goals/**、不改任何 status、不是 Core 运行时依赖、不进 fan-in / scoped-gate 热路径。",
-    "goal-record-authority.ts": "谁按：goal-driver.ts（pass 1 的 criteria 读数 acRecordAuthorityOf / acRecordStateFields）、meta-driver.ts（attachAcRecordAuthority → computeDivergences → finding evidence → readingsDigest）。每轮成本：每条 branch-mode GOAL 一次 ls-tree 列举；实测 105 条 criteria / 472ms。"
+    "goal-record-authority.ts": "谁按：goal-driver.ts（pass 1 的 criteria 读数 acRecordAuthorityOf / acRecordStateFields）、meta-driver.ts（attachAcRecordAuthority → computeDivergences → finding evidence → readingsDigest）。每轮成本：每条 branch-mode GOAL 一次 ls-tree 列举；实测 105 条 criteria / 472ms。",
+    "not-evaluated-report.ts": "谁按：plugin/scripts 下任何「读不到输入 ⇒ 必须产出报告体而非判定」的检查器作者 import；条件=要产出 evaluated:false 的报告信封。API：notEvaluatedReport(reason, countsPolicy, body)（骨最后展开、报告体在类型层禁止携带 evaluated/reason/cause/countsPolicy、空 reason 抛出、countsPolicy 必填且必须是 null 或 zero）、notEvaluatedEnvelope(reason)（无报告体的两骨）、emptiedCountsViolations(report, policy, exempt)（把声明的策略与报告实际数字对照，违约具名到字段路径）。测试面 = plugin/test/not-evaluated-report.test.mjs（含种群守卫与负控制）。⛔ 不读文件、不跑 git、不写状态：纯构造器 + 纯判定。"
   },
   "SUPERSEDED": {
     "send-keys-verified.sh": "REMOVED 2026-08-10 (gap-retired-script-still-callable, human ruling) — superseded by send-keys-reliable.sh under outer ruling F (2026-08-04); its md5 pane-hash criterion is ADR-016-forbidden. Deleted with its test (send-keys-verified.test.mjs) and leak doc (send-keys-verified-test-leaks-tmux-servers.md). Crystallization residue poisons context — the implementation must NOT exist.",
