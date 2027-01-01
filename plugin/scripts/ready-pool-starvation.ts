@@ -68,6 +68,7 @@ import { repoRoot } from "./repo-root.ts";
 import { parseTask, readFrontField } from "./task-schema.ts";
 import { TASK_STATUS, TASK_STATUSES } from "./task-status.ts";
 import { countCompletionCheckboxes, depsReadinessFor, isCompoundTask, isParked } from "./ready-pool-check.ts";
+import { notEvaluatedReport } from "./not-evaluated-report.ts";
 import { checkTaskTouchesResolve, NON_DISPATCHABLE_LABELS } from "./touches-orthogonality-check.ts";
 import { helpExit, isDirectEntrySafe } from "./gate-script-base.ts";
 
@@ -192,24 +193,26 @@ export function analyzeStarvation({ tasksDir, root, develop = "develop", top = 1
   // `reasons: null` (not an all-zero map) is what makes "the store was unreadable" impossible to
   // mistake for "nothing is starved" — the whole point of the reading is that those two states were
   // previously indistinguishable.
-  const notEvaluated = (reason) => ({
-    evaluated: false,
-    reason,
-    root: root || null,
-    tasksDir: tasksDir || null,
-    develop,
-    scanned: null,
-    population: null,
-    excludedTotal: null,
-    total: null,
-    dispatchable: null,
-    reasons: null,
-    acOpenTotal: null,
-    acOpenUnknown: null,
-    top,
-    truncated: false,
-    topBlocked: [],
-  });
+  // The bone (`evaluated`/`reason`/`countsPolicy`) comes from the single envelope constructor; this
+  // file declares the "null" policy — a count that could not be read is `null`, never 0 (硬规则 3b:
+  // "the store was unreadable" and "nothing is starved" must not be the same object).
+  const notEvaluated = (reason) =>
+    notEvaluatedReport(reason, "null", {
+      root: root || null,
+      tasksDir: tasksDir || null,
+      develop,
+      scanned: null,
+      population: null,
+      excludedTotal: null,
+      total: null,
+      dispatchable: null,
+      reasons: null,
+      acOpenTotal: null,
+      acOpenUnknown: null,
+      top,
+      truncated: false,
+      topBlocked: [],
+    });
   const report = {
     evaluated: false,
     reason: null,
