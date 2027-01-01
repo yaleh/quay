@@ -56,6 +56,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { helpExit, isDirectEntry, flagValue, compileGlobPattern, GLOB_DIALECTS } from "./gate-script-base.ts";
+import { notEvaluatedReport, type EmptiedCountsPolicy } from "./not-evaluated-report.ts";
 // The `git show <ref>:<rel>` seam is git-runner.ts's `showFile` (semantic-dedup-scan finding
 // `plugin-readheadbaseline-x4`) — the invocation is not re-declared here, only the shipped-set
 // baseline SCHEMA is.
@@ -185,6 +186,8 @@ export interface ShippedSetReading {
   /** false ⇒ this is NOT a "clean" reading (硬规则 3b). */
   evaluated: boolean;
   reason?: string;
+  /** Declared null-vs-zero policy (not-evaluated-report.ts); present exactly when `evaluated:false`. */
+  countsPolicy?: EmptiedCountsPolicy;
   /** The artifact's OWN totals — reported, and the size ceiling the release gate compares. */
   totals: ShippedSetTotals;
   /** Aggregated over `violations`: the ratchet's three axes. Zero on a correct publish. */
@@ -200,7 +203,14 @@ export interface ShippedSetReading {
 const EMPTY_TOTALS: ShippedSetTotals = { files: 0, bytes: 0, shLines: 0 };
 
 function notEvaluated(reason: string, rulesInForce = 0): ShippedSetReading {
-  return { evaluated: false, reason, totals: { ...EMPTY_TOTALS }, violations: [], unreadable: [], rulesInForce };
+  // "zero" policy, DECLARED: nothing was walked, so the artifact's totals are definitionally 0 —
+  // `evaluated:false` + `reason` are what stop that 0 reading as "the artifact is clean".
+  return notEvaluatedReport(reason, "zero", {
+    totals: { ...EMPTY_TOTALS },
+    violations: [],
+    unreadable: [],
+    rulesInForce,
+  });
 }
 
 /** Walk an assembled artifact. Directories are returned too (a `dirOnly` rule needs to see them).

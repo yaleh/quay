@@ -55,6 +55,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { helpExit, isDirectEntry, flagValue, createSelftest } from "./gate-script-base.ts";
+import { notEvaluatedReport, type EmptiedCountsPolicy } from "./not-evaluated-report.ts";
 // The `git show <ref>:<rel>` / HEAD-existence seam is git-runner.ts's (`plugin-readheadbaseline-x4`):
 // the private `execFileSync("git", …)` pair that stood here kept its own maxBuffer/stdio policy, and
 // the HEAD probe duplicated `headExists`. Only the sh-census baseline SCHEMA is local now.
@@ -711,6 +712,8 @@ export interface CensusReading {
   /** false ⇒ 普查读不出来（NOT-EVALUATED）—— ⛔ 绝不与「读数为 0」同形。 */
   evaluated: boolean;
   reason?: string;
+  /** Declared null-vs-zero policy (not-evaluated-report.ts); present exactly when `evaluated:false`. */
+  countsPolicy?: EmptiedCountsPolicy;
   files: ShCensusFile[];
   duplicates: DuplicatePair[];
   symlinked: SymlinkCopy[];
@@ -735,9 +738,11 @@ const EMPTY_TOTALS: CensusTotals = {
 };
 
 function notEvaluated(reason: string): CensusReading {
-  return {
-    evaluated: false,
-    reason,
+  // "zero" policy, DECLARED: a census that could not run scanned nothing, so every census count is
+  // definitionally 0 for this run — and `evaluated:false` + `reason` are what keep that 0 from
+  // reading as "nothing found". The bone comes from the single envelope constructor so this file
+  // cannot drift onto a different cause key.
+  return notEvaluatedReport(reason, "zero", {
     files: [],
     duplicates: [],
     symlinked: [],
@@ -747,7 +752,7 @@ function notEvaluated(reason: string): CensusReading {
     orphanCandidates: [],
     orphanMethod: "static-basename-match",
     totals: { ...EMPTY_TOTALS },
-  };
+  });
 }
 
 export interface CensusOptions {

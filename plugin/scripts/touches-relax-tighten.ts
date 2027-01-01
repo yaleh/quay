@@ -74,6 +74,7 @@ import { loadTouchesRelaxConfig, type TouchesRelaxAutoTighten, type TouchesRelax
 // same bindings) so this module's import closure stays {control-state, write-json-atomic, node:*}.
 import { CONTROL_STATE_REL, applyRelaxHalt, readControlState, writeControlState, type ControlState } from "../../packages/quay/src/domain/control-state.ts";
 import { isDirectEntry } from "./gate-script-base.ts";
+import { notEvaluatedReport, type EmptiedCountsPolicy } from "./not-evaluated-report.ts";
 
 /** The verdict vocabulary — THE single source (⛔ do not re-spell these three at a call site). */
 export const TIGHTEN_VERDICTS = ["not-evaluated", "within-budget", "halt"] as const;
@@ -134,6 +135,8 @@ export interface AutoTightenDecision {
   evaluated: boolean;
   verdict: TightenVerdict;
   reason: string | null;
+  /** Declared null-vs-zero policy (not-evaluated-report.ts); present exactly when `evaluated:false`. */
+  countsPolicy?: EmptiedCountsPolicy;
   /** True ⟺ EVERY threshold this decision needs was present in the config. A `false` here is one of
    *  the not-evaluated causes and is stated separately so a reader need not parse the reason. */
   thresholdsConfigured: boolean;
@@ -219,7 +222,11 @@ export function evaluateAutoTighten(root: string, opts: EvaluateOptions): AutoTi
     relaxHaltedBefore: controlState.relax_halted,
   };
 
-  const notEvaluated = (reason: string): AutoTightenDecision => ({ evaluated: false, verdict: "not-evaluated", reason, thresholdsConfigured, readings });
+  // "zero" policy, DECLARED: a not-evaluated tighten decision adjudicates nothing, so its verdict
+  // count is definitionally 0 for this run. `readings` is NOT a count — it carries the thresholds
+  // actually read, which is exactly what makes `not-evaluated` auditable rather than a shrug.
+  const notEvaluated = (reason: string): AutoTightenDecision =>
+    notEvaluatedReport(reason, "zero", { verdict: "not-evaluated", thresholdsConfigured, readings });
 
   // ① mode really enabled? With `off` (or an absent block — which reads `off`) there is no relaxation
   //    to tighten. ⛔ This is NOT "evaluated and within budget": it is "there is nothing to judge".
