@@ -47,6 +47,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { helpExit, isDirectEntry } from "./gate-script-base.ts";
+import { resolveTasksDir } from "./tasks-dir-resolve.ts";
+// Re-exported so this checker's existing surface (`resolveTasksDir(root)` off its own module) keeps
+// working — the BODY lives in ./tasks-dir-resolve.ts (see the note at its call site below).
+export { resolveTasksDir };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -60,12 +64,9 @@ async function importStoreFactory(repoRoot) {
 
 // ── Tasks-dir resolution ──────────────────────────────────────────────────────────────────────────
 // SINGLE SOURCE (routine `semantic-dedup-scan`, finding `resolve-tasks-dir-fork`, runId
-// `semantic-dedup-scan-1798803948836`): the body lives in ./tasks-dir-resolve.ts, NOT here.
-// This file and extension-point-criteria-check.ts used to carry two different answers to the same
-// question — this one config-aware, that one a regex over the config text. Re-exported below so
-// this checker's existing surface (`resolveTasksDir(root)` from its own module) keeps working.
-import { resolveTasksDir } from "./tasks-dir-resolve.ts";
-export { resolveTasksDir };
+// `semantic-dedup-scan-1798803948836`): the body lives in ./tasks-dir-resolve.ts (imported at the
+// top), NOT here. This file and extension-point-criteria-check.ts used to carry two different
+// answers to the same question — this one config-aware, that one a regex over the config text.
 
 // ── The core judgment: scan one tasks dir through the store's own parser ───────────────────────────
 // Returns the store's malformed array ({file, error}[]). Throws only on store/environment

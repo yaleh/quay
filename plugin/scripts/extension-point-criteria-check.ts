@@ -385,7 +385,7 @@ async function main(): Promise<number> {
   }
 
   if (scan) {
-    const tasksDir = path.resolve((flagValue(argv, "--tasks-dir") ?? (await resolveTasksDir(root))));
+    const tasksDir = path.resolve(flagValue(argv, "--tasks-dir") ?? (await resolveTasksDir(root)));
     const result = scanTasksDir(tasksDir);
     if (!result.evaluated) {
       return emitNotEvaluated(`NOT-EVALUATED — cannot read the tasks directory ${tasksDir}; no reading was produced`, {
