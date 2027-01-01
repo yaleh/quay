@@ -2407,7 +2407,13 @@ test("AC7③ — 四条续期都是有限日期，且判定时刻跨过新日期
   assert.deepEqual(rateStoppedGroups(before), [], "before any reviewAfter: all four are explained absences");
   assert.deepEqual(before.adjudicated.map((a) => a.group).sort(), FOUR.slice().sort());
 
-  const after = analyzeCarrier(dir, fourSpec, DEFAULT_STALE_SECONDS, Date.parse("2027-01-05T00:00:00.000Z"));
+  // ⛔ 判定时刻**从这四条的 reviewAfter 现推**，⛔ 不写字面日期：旧写法钉死 `2027-01-05T00:00:00.000Z`，
+  //    于是本臂的绿被绑在「哪一天恰好晚于全部生产 reviewAfter」上——任何一条续期到 2027-01-05 之后
+  //    （gap-instrument-decay-suite-rerun-green-adjudication-expired-20270101 把 suite-rerun-green 续到
+  //    2027-01-16 就是这样）都会把这条**未失效**的臂判红，即「续期本身」被读成「白名单」。取全部新日期
+  //    的最大值再 +1 天，本臂在任何续期下都只问「跨过之后还回不回到 decayed[]」，与具体日期解耦。
+  const pastEveryReviewAfter = Math.max(...FOUR.map((g) => Date.parse(sheet.get(g).reviewAfter))) + 86_400_000;
+  const after = analyzeCarrier(dir, fourSpec, DEFAULT_STALE_SECONDS, pastEveryReviewAfter);
   assert.deepEqual(rateStoppedGroups(after), FOUR.slice().sort(), "past every new reviewAfter: all four are decay again");
   for (const d of after.decayed) {
     const expected = sheet.get(d.group).reviewAfter;

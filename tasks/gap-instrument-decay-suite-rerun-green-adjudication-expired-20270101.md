@@ -2,7 +2,7 @@
 id: gap-instrument-decay-suite-rerun-green-adjudication-expired-20270101
 title: "instrument-decay: suite-rerun-green 的 rate-stopped 裁定于 2027-01-01 过期 —
   复核后带可重算证据续期（写手活、窗口内 8 次 rerun 全红 ⇒ 触发未转绿，不是写手腐烂）"
-status: ready
+status: done
 labels:
   - gap
   - defect
