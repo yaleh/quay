@@ -6933,6 +6933,22 @@ export async function runGoalMergeFanIn(opts: GoalMergeFanInOptions): Promise<Go
       const t = await tracedStep("typecheck", () => mechSh(opts.typecheckCommand as string[], 180_000), (r) => r.ok);
       if (!t.ok) return red("typecheck", (t.stderr || t.stdout || `exit ${t.status}`).trim());
     }
+    // ── 2c. prebuilt dist（gap-goalmerge-suite-lacks-prebuilt-dist）───────────────────────────────
+    //     `scripts/test.sh` **从不构建**：`dist/` 是 gitignored（`.gitignore:4`）⇒ 从 `develop` 新建的
+    //     合并 worktree 天然没有 bundle，suite 在建 dist 之前就 `PREBUILT_DIST_MISSING`（exit 3）。
+    //     任务路径 step 5.7（`:5306`）与基线 A/B 路径（`:4829`）都在**同一入口** `ensurePrebuiltDist`
+    //     里铺过一次，**只有本路径漏了它** —— 实测后果：77 条 `goal-merge-result` 里 61 条红在 `suite`，
+    //     最后一次 landed 是 2026-10-30（GOAL-912），即任何 branch-mode goal 都并不进来。
+    //     ⛔ 放在 typecheck 之后、suite 之前：前两步读源树，本步只影响其后的消费面（与任务路径同序）。
+    //     ⛔ 不在这里另写一套构建命令：`ensurePrebuiltDist` 是唯一实现（ADR-004），按 `HEAD^{tree}` 键控
+    //     的 `.quay/prebuilt-dist` 缓存命中时零构建。
+    const prebuilt = await tracedStep(
+      "build-dist",
+      () => ensurePrebuiltDist({ worktree: tmpWorktree as string, root }),
+      (r) => r.ok,
+      (r) => (r.ok ? {} : { reason: r.reason ?? "prebuilt-dist failed" }),
+    );
+    if (!prebuilt.ok) return red("build-dist", prebuilt.reason ?? "prebuilt-dist failed");
     const suiteResolution: MechanicalSuiteResolution = opts.suiteCommand
       ? { argv: opts.suiteCommand, capabilityMissing: null }
       : resolveMechanicalSuiteCommand({ task: goalId, worktree: tmpWorktree, root, suiteLogFile, runId: perSuiteRunId });
