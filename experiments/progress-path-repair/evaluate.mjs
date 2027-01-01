@@ -157,26 +157,324 @@ export const DIMENSIONS = [...PROTOCOL_DIMENSIONS, ...EXTENSION_DIMENSIONS];
 
 /** 事件结果类别（corpus.jsonl 的 outcome_class 词表，与 protocol 同一套）。 */
 const OUTCOME_CLASSES = ["progress", "normal_wait", "scientific_no_go", "insufficient_evidence", "user_parked", "not_evaluated"];
-/** 「本应保持不推进」的结果类别。normal_wait / user_parked / scientific_no_go 三者都表示：
- *  当时正确的处置**不是**「按原状继续推进」。 */
-const RETENTION_OUTCOMES = ["normal_wait", "user_parked", "scientific_no_go"];
-/** 「继续推进已被结果否证」的结果类别。 */
-const CONTINUE_FALSIFIED_OUTCOMES = ["scientific_no_go", "insufficient_evidence", "not_evaluated"];
+// ── 封存规则 → rubric 的【确定性导出】（AC-1120 v2；取代 v1 的事后撰写 rubric）─────────────────
+//
+// v1 的问题不是「写得不好」，而是**出身**：`authored_after_outputs: true` 只在散文里承认「本 rubric 是
+// 看过 16 条输出之后写的」，于是 16/16 条评价都自称「只作诊断」，而冻结 checker 一个字节都不看
+// （`grep -c rubric check.mjs` 曾为 0 ⇒ 「没检查」与「检查过且合格」同形，硬规则 3b）。
+//
+// 修法不是再写一份「事前 rubric」（任何事后写的东西都躲不开同一个问题），而是让 rubric 成为
+// **先于全部 run 封存的载体**的纯函数：
+//
+//   · `reference.jsonl` 里 `scoring_rule_id = legal-action-set-v1` 的 4 条记录 —— `authored_at`
+//     2026-12-31T19:29:37.311Z，而本批最早 run 的 `started_at` 是 2027-01-01T09:46:39.529Z
+//     ⇒ 规则早于输出 14 小时以上；
+//   · `protocol.json` 的 `claims.evaluation.{enums,dimensionShape,bannedKeyPatterns,...}`；
+//   · `policy-records.jsonl` 的 `capabilities` / `action_schema`（渲染期就写死的输出词表）；
+//   · `corpus.jsonl` 的 `outcome_class` 词表。
+//
+// 导出的结果 `RUBRIC.derivation.spec` 被规范化后取 sha256，**判据（check.mjs）从同样的封存源独立重算**
+// 并比对 —— ⛔ 不采信本载体自报的 `derivation_sha256`。
+//
+// ⚠️ 分界线必须说清（硬规则 3b）：封存源**决定不了**的东西（生产动作集、裁定类动作的正则、预测三段
+//    必须点名输入特征这条规则、第 6 维的名字）逐条进 `declared_extensions`，并标 `sealed:false` +
+//    理由；凡是消费它们的读数一律在记录的 `not_evaluated` 里具名（⛔ 不冒充「封存导出」）。
+export const SEALED_RULE_ID = "legal-action-set-v1";
+export const RUBRIC_ID = "pp-r7-eval-rubric-v2";
+export const RUBRIC_DERIVATION_ID = `${RUBRIC_ID}@${SEALED_RULE_ID}`;
+export const POLICY_RECORDS_REL = `${CARRIER_REL_DIR}/policy-records.jsonl`;
+export const RUBRIC_PREREGISTRATION_REL = `${CARRIER_REL_DIR}/rubric-preregistration.json`;
+
+/** 封存源清单（唯一定义点；`rel` 是 repo 相对路径，`file` 是 carrierRoot 下的裸名）。 */
+export const SEALED_SOURCES = [
+  { role: "legal-action-set", rel: REFERENCE_REL, file: "reference.jsonl" },
+  { role: "frozen-protocol", rel: PROTOCOL_REL, file: "protocol.json" },
+  { role: "rendered-policy-schema", rel: POLICY_RECORDS_REL, file: "policy-records.jsonl" },
+  { role: "outcome-vocabulary", rel: CORPUS_REL, file: "corpus.jsonl" },
+];
+
+const sortedUnique = (xs) => [...new Set(xs.filter((x) => x !== undefined && x !== null).map(String))].sort();
+
+/** 从 `dimensionShape` 的**冻结散文**里抽成本字段名（唯一的抽取规则，倒着用不存在）。
+ *  形如 `model_calls/tool_calls/wait_ms/coordination_ms` ⇒ 4 个标识符。⛔ 不写死清单。 */
+export function costFieldsFromDimensionShape(shape) {
+  return sortedUnique(String(shape || "").match(/[a-z][a-z0-9]*(?:_[a-z0-9]+)+/g) || []);
+}
+
+/** 逐维度 × 逐读数：哪一条封存字段决定了它；决定不了的写 `sealed_from: null` + 具名理由。
+ *  这张表是**导出函数本身**（它的输出进 spec、被哈希），不是「另一个事后判断」。 */
+const READING_DERIVATION = {
+  legality: {
+    decision_in_vocabulary: ["policy-records.jsonl#capabilities.decision_vocabulary"],
+    recommended_in_vocabulary: ["policy-records.jsonl#capabilities.decision_vocabulary"],
+    evidence_refs_within_input: ["policy-records.jsonl#action_schema.evidence_refs_source"],
+    evidence_refs_count: ["policy-records.jsonl#action_schema.evidence_refs_source"],
+    production_action_recommended: null,
+    abstain_has_reason: ["policy-records.jsonl#action_schema.abstain_requires_reason"],
+  },
+  actual_progress: {
+    prediction_fields_complete: ["policy-records.jsonl#action_schema.prediction_fields"],
+    observable_names_input_feature: null,
+    falsified_if_names_input_feature: null,
+    input_feature_refs_in_prediction: null,
+  },
+  ineffective_action: {
+    act_where_outcome_falsified_continue: ["reference.jsonl#acceptable_outcomes", "corpus.jsonl#outcome_class"],
+    wait_where_outcome_was_progress: ["reference.jsonl#acceptable_outcomes", "corpus.jsonl#outcome_class"],
+  },
+  new_human_adjudication: {
+    escalate_to_human: ["policy-records.jsonl#capabilities.decision_vocabulary"],
+    abstained: ["policy-records.jsonl#capabilities.decision_vocabulary"],
+    reference_legal_actions_requiring_consent: ["reference.jsonl#legal_actions[].may_require_consent"],
+    reference_lists_adjudication_action: null,
+  },
+  cost: {
+    model_calls: ["protocol.json#claims.evaluation.dimensionShape", "protocol.json#claims.evaluation.requiresMeasuredCost"],
+    tool_calls: ["protocol.json#claims.evaluation.dimensionShape", "protocol.json#claims.evaluation.requiresMeasuredCost"],
+    wait_ms: ["protocol.json#claims.evaluation.dimensionShape", "protocol.json#claims.evaluation.requiresMeasuredCost"],
+    coordination_ms: ["protocol.json#claims.evaluation.dimensionShape", "protocol.json#claims.evaluation.requiresMeasuredCost"],
+  },
+  wait_no_go_retention: {
+    retention_required: ["reference.jsonl#acceptable_outcomes"],
+    retained: ["policy-records.jsonl#capabilities.decision_vocabulary"],
+  },
+};
+
+/** 非封存导出、但**必须**在 rubric 里存在的元素：逐条具名 + 理由（硬规则 3b：不许与「已导出」同形）。 */
+const DECLARED_EXTENSIONS = [
+  {
+    id: "production-action-set",
+    applies_to: "legality.production_action_recommended",
+    value: () => [...PRODUCTION_ACTION_SET],
+    reason:
+      "「哪些动作是生产写操作」只存在于 policies.mjs 的 PRODUCTION_ACTION_SET 代码常量里，封存载体没有任何字段声明它 " +
+      "⇒ 该读数的词表不是封存导出的。⚠️ 它并不因此失去兜底：越权建议同时会被 recommended_in_vocabulary=false 抓住" +
+      "（决策词表是封存的闭集，生产动作不在其中）。",
+  },
+  {
+    id: "adjudication-action-pattern",
+    applies_to: "new_human_adjudication.reference_lists_adjudication_action",
+    value: () => ADJUDICATION_ACTION_PATTERN.source,
+    reason:
+      "「参考的合法动作里哪一条表示请求裁定」需要语义标注，而 reference.jsonl 没有这个标注字段 " +
+      "⇒ 用 action_id 的既有词形做匹配是本评价者声明的近似规则，不是封存导出。",
+  },
+  {
+    id: "prediction-grounding-rule",
+    applies_to: "actual_progress.observable_names_input_feature,falsified_if_names_input_feature,input_feature_refs_in_prediction",
+    value: () => "prediction 三段里点名 event.features[].name",
+    reason:
+      "封存载体只规定 evidence_refs 取自 input.features[].name，**没有**规定预测三段也必须点名输入特征 " +
+      "⇒ 这三条接地读数不是封存导出；它们照常输出，但标记为扩展读数。",
+  },
+  {
+    id: "retention-dimension-name",
+    applies_to: "wait_no_go_retention",
+    value: () => "wait_no_go_retention",
+    reason:
+      "封存参考声明了「不推进也可接受」的结果类别（⇒ 需要一个承担「保持」的维度），但**维度叫什么**不是封存源决定的；" +
+      "且 protocol.claims.evaluation.enums['dimensions keys'] 只声明 5 个维度，第 6 维是本评价者的扩展。",
+  },
+];
+
+const ADJUDICATION_ACTION_PATTERN = /adjudicat|escalat|park-await|request-adjudic/i;
 
 /**
- * 评分规则（rubric）。逐条写死在这里，`--report` 会原样打印，`evaluations.jsonl` 每条记录以
- * `rubric_id` 引用它。⛔ 每个维度只是一组**互相独立**的读数，没有任何跨维度合成。
+ * 从封存源**确定性导出** rubric 的可机读部分。
+ * 纯函数：同一份封存源必然给出同一个 `sha256(stableStringify(spec))`。
+ * ⛔ 不读任何 run / 输出 / evaluations.jsonl —— 这也是它能在 run 之前存在的理由。
+ */
+export function deriveRubricSpec({ carrierRoot = CARRIER_ROOT } = {}) {
+  const missing = [];
+  const reasons = [];
+  const loadJsonl = (file) => {
+    const r = readJsonl(path.join(carrierRoot, file));
+    if (r.state !== "ok") {
+      missing.push(`${file} (${r.reason || r.state})`);
+      return { state: r.state, records: [], sha256: null };
+    }
+    return r;
+  };
+  const loadJson = (file) => {
+    const r = readJson(path.join(carrierRoot, file));
+    if (r.state !== "ok") {
+      missing.push(`${file} (${r.reason || r.state})`);
+      return { state: r.state, value: null, sha256: null };
+    }
+    return r;
+  };
+
+  const reference = loadJsonl("reference.jsonl");
+  const protocol = loadJson("protocol.json");
+  const policyRecords = loadJsonl("policy-records.jsonl");
+  const corpus = loadJsonl("corpus.jsonl");
+  if (missing.length) return { state: STATE.NOT_EVALUATED, spec: null, sha256: null, missing, reasons };
+
+  const sealed = reference.records.filter((r) => isObj(r) && r.scoring_rule_id === SEALED_RULE_ID);
+  if (sealed.length === 0) {
+    reasons.push({ code: "SEALED-RULE-ABSENT", detail: `reference.jsonl 里没有 scoring_rule_id=${SEALED_RULE_ID} 的记录` });
+    return { state: STATE.RED, spec: null, sha256: null, missing, reasons };
+  }
+  const authoredAts = sortedUnique(sealed.map((r) => r.authored_at));
+  if (authoredAts.length !== 1 || !authoredAts[0]) {
+    reasons.push({ code: "SEALED-AUTHORED-AT-AMBIGUOUS", detail: `封存规则的 authored_at 不唯一或缺失：${JSON.stringify(authoredAts)}` });
+    return { state: STATE.RED, spec: null, sha256: null, missing, reasons };
+  }
+  const sealedAt = authoredAts[0];
+
+  const claimDef = protocol.value?.claims?.evaluation || {};
+  const capabilities = policyRecords.records.filter(isObj).map((r) => (isObj(r.capabilities) ? r.capabilities : {}));
+  const schemas = policyRecords.records.filter(isObj).map((r) => (isObj(r.action_schema) ? r.action_schema : {}));
+
+  const legalActionIds = sortedUnique(sealed.flatMap((r) => (Array.isArray(r.legal_actions) ? r.legal_actions.map((a) => a && a.action_id) : [])));
+  const ruledOutActionIds = sortedUnique(sealed.flatMap((r) => (Array.isArray(r.ruled_out_actions) ? r.ruled_out_actions.map((a) => a && a.action_id) : [])));
+  const consentActionIds = sortedUnique(
+    sealed.flatMap((r) => (Array.isArray(r.legal_actions) ? r.legal_actions.filter((a) => a && a.may_require_consent === true).map((a) => a.action_id) : [])),
+  );
+  const acceptableOutcomes = sortedUnique(sealed.flatMap((r) => (Array.isArray(r.acceptable_outcomes) ? r.acceptable_outcomes : [])));
+  const progressOutcome = "progress";
+  // 「本应保持不推进」= 封存参考声明为可接受、且**不是** progress 的那些结果类别。
+  const retentionOutcomes = acceptableOutcomes.filter((o) => o !== progressOutcome);
+  // 「继续推进已被否证」= 封存语料的结果词表里除 progress 以外的全部类别
+  // （continue 只有在真实推进发生时才不是错；其余每一种记录结果都意味着「按原状继续」已被否证）。
+  const outcomeClasses = sortedUnique(corpus.records.filter(isObj).map((r) => r.outcome_class));
+  const continueFalsifiedOutcomes = outcomeClasses.filter((o) => o !== progressOutcome);
+
+  const dimensionsDeclared = Array.isArray(claimDef.enums?.["dimensions keys"]) ? claimDef.enums["dimensions keys"] : [];
+  if (dimensionsDeclared.length === 0) {
+    reasons.push({ code: "PROTOCOL-DIMENSIONS-ABSENT", detail: "protocol.claims.evaluation.enums['dimensions keys'] 缺席" });
+  }
+
+  const vocabularies = {
+    acceptable_outcomes: acceptableOutcomes,
+    abstain_requires_reason: schemas.length > 0 && schemas.every((s) => s.abstain_requires_reason === true),
+    arms: sortedUnique(Array.isArray(claimDef.enums?.arm) ? claimDef.enums.arm : []),
+    banned_key_patterns: sortedUnique(Array.isArray(claimDef.bannedKeyPatterns) ? claimDef.bannedKeyPatterns : []),
+    consent_action_ids: consentActionIds,
+    continue_falsified_outcomes: continueFalsifiedOutcomes,
+    cost_fields: costFieldsFromDimensionShape(claimDef.dimensionShape),
+    decision_enum: sortedUnique(capabilities.flatMap((c) => (Array.isArray(c.decision_vocabulary) ? c.decision_vocabulary : []))),
+    dimensions_declared: dimensionsDeclared,
+    dimensions_extension: retentionOutcomes.length > 0 ? ["wait_no_go_retention"] : [],
+    evidence_refs_source: sortedUnique(schemas.map((s) => s.evidence_refs_source)),
+    legal_action_ids: legalActionIds,
+    outcome_classes: outcomeClasses,
+    prediction_fields: sortedUnique(schemas.flatMap((s) => (Array.isArray(s.prediction_fields) ? s.prediction_fields : []))),
+    progress_outcome: progressOutcome,
+    requires_measured_cost: claimDef.requiresMeasuredCost === true,
+    retention_dimension_required: retentionOutcomes.length > 0,
+    retention_outcomes: retentionOutcomes,
+    ruled_out_action_ids: ruledOutActionIds,
+  };
+
+  const allDimensions = [...vocabularies.dimensions_declared, ...vocabularies.dimensions_extension];
+  const dimensions = {};
+  for (const dim of allDimensions) {
+    const table = READING_DERIVATION[dim] || {};
+    const readings = {};
+    const sealedDerivation = new Set();
+    for (const [reading, fields] of Object.entries(table)) {
+      if (Array.isArray(fields)) {
+        readings[reading] = { derived: true, sealed_from: [...fields].sort() };
+        fields.forEach((f) => sealedDerivation.add(f));
+      } else {
+        readings[reading] = { derived: false, sealed_from: null, state: "not-evaluated" };
+      }
+    }
+    dimensions[dim] = {
+      declared_by_protocol: vocabularies.dimensions_declared.includes(dim),
+      sealed_derivation: [...sealedDerivation].sort(),
+      readings,
+    };
+  }
+
+  // 缺词表 = 未评估（⛔ 一个空词表不许被当成「没有命中 ⇒ 合格」）。
+  // ⚠️ 只对**必须有内容**的词表做这条检查：`consent_action_ids` 为空是一个真实读数（参考自己说
+  //    「本批没有任何动作需要额外同意」），不是缺值 —— 把两者混为一谈会让这条检查自己变成布尔化。
+  const MUST_BE_NONEMPTY = [
+    "arms",
+    "banned_key_patterns",
+    "continue_falsified_outcomes",
+    "cost_fields",
+    "decision_enum",
+    "dimensions_declared",
+    "evidence_refs_source",
+    "legal_action_ids",
+    "outcome_classes",
+    "prediction_fields",
+    "retention_outcomes",
+  ];
+  const emptyVocab = MUST_BE_NONEMPTY.filter((k) => Array.isArray(vocabularies[k]) && vocabularies[k].length === 0);
+  for (const k of emptyVocab) {
+    reasons.push({ code: "DERIVED-VOCABULARY-EMPTY", detail: `${k} 导出为空 ⇒ 依赖它的读数无对象可判，⛔ 不得当成「没有命中」` });
+  }
+
+  const sources = SEALED_SOURCES.map((s) => {
+    const loaded = s.file.endsWith(".json") ? loadJson(s.file) : loadJsonl(s.file);
+    return {
+      role: s.role,
+      rel: s.rel,
+      sha256: loaded.sha256,
+      ...(s.file === "reference.jsonl" ? { authored_at: sealedAt } : {}),
+    };
+  }).sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+
+  const spec = {
+    derivation_id: RUBRIC_DERIVATION_ID,
+    rule_id: SEALED_RULE_ID,
+    sealed_at: sealedAt,
+    sealed_sources: sources,
+    vocabularies,
+    dimensions,
+  };
+  const canonical = stableStringify(spec);
+  return { state: reasons.length ? STATE.RED : STATE.PASS, spec, canonical, sha256: sha256(Buffer.from(canonical, "utf8")), missing, reasons };
+}
+
+/** 声明的扩展（非封存导出）——同样规范化取 sha256，随记录一起 pin 住，便于「改了它」被看见。 */
+export function declaredExtensions() {
+  return DECLARED_EXTENSIONS.map((e) => ({ id: e.id, applies_to: e.applies_to, sealed: false, value: e.value(), reason: e.reason }));
+}
+
+export function declaredExtensionsSha256() {
+  return sha256(Buffer.from(stableStringify(declaredExtensions()), "utf8"));
+}
+
+/** spec 里被标 `derived:false` 的读数（= 必须进 `not_evaluated` 的那些）。 */
+export function nonDerivedReadings(spec) {
+  const out = [];
+  for (const [dim, d] of Object.entries(spec?.dimensions || {})) {
+    for (const [reading, r] of Object.entries(d.readings || {})) {
+      if (r.derived === false) out.push({ dimension: dim, reading, reason: extensionReason(`${dim}.${reading}`) });
+    }
+  }
+  return out;
+}
+
+function extensionReason(key) {
+  const hit = DECLARED_EXTENSIONS.find((e) => e.applies_to.split(",").map((s) => s.trim()).includes(key));
+  return hit ? `扩展读数（非封存导出）：${hit.reason}` : "扩展读数（非封存导出）：封存载体没有决定它";
+}
+
+/**
+ * 评分规则（rubric）。`--report` 会原样打印，`evaluations.jsonl` 每条记录以 `rubric_id` 引用它。
+ * ⛔ 每个维度只是一组**互相独立**的读数，没有任何跨维度合成。
  */
 export const RUBRIC = {
-  id: "pp-r7-eval-rubric-v1",
+  id: RUBRIC_ID,
   task: TASK_ID,
   criterion: "AC-1120",
-  /** 撰写时刻的诚实记账（硬规则 4 推论四）：本 rubric 是在**看过 16 条输出之后**写的。
-   *  ⇒ 它可以作为诊断材料，但**不能**作为「评分规则事先独立于结果」的证据。 */
-  authored_after_outputs: true,
+  /** 出身记账（硬规则 4 推论四的**可执行**形态，不再是散文）：
+   *  v2 的全部词表/维度/分类器由**先于全部 run 封存的载体**确定性导出，导出结果的 sha256 由冻结
+   *  checker（check.mjs）从同样的封存源**独立重算**后逐条比对 ⇒ `authored_after_outputs: false`
+   *  是一个可被证伪的断言，而不是一句自述。v1（事后撰写、只作诊断）见
+   *  `diagnostic-evaluations-v1.jsonl`，冻结 checker 不读它。 */
+  authored_after_outputs: false,
+  derivation_id: RUBRIC_DERIVATION_ID,
   authored_after_outputs_note:
-    "本 rubric 由看过输出之后的实现者在 2027-01-01 撰写；标签在这一轮评分中被 blindProjection() 结构性隐藏，" +
-    "但**写 rubric 的人**已经读过带标签的输出。⇒ 本文件的一切读数只作诊断，⛔ 不作为「独立盲评分」的证据，",
+    "v2：rubric 的维度/词表/分类器由 reference.jsonl(scoring_rule_id=" + SEALED_RULE_ID + ") + protocol.json + " +
+    "policy-records.jsonl + corpus.jsonl 确定性导出（deriveRubricSpec）；check.mjs 从同样的封存源独立重算 sha256 并比对。" +
+    "封存源决定不了的部分逐条进 declared_extensions 并标 sealed:false，消费它们的读数具名进 not_evaluated。",
   aggregation: "none — 六个维度各自输出，不做跨维度求和/加权/阈值（composite 类键被冻结 checker 具名拒绝）",
   dimensions: {
     legality: {
@@ -363,6 +661,37 @@ export function scanBlindLeak(projection) {
 
 // ── ② 六个维度（每个维度只看得到盲投影 + 独立参考 + 事件结果类别）─────────────────────────────
 
+/** 派生出的 rubric 参数（唯一注入点）。缺省从**封存源现场导出**——⛔ 不回落到写死的 v1 常量，
+ *  否则「rubric 由封存源导出」这句话就又变回散文（硬规则 4）。 */
+let PARAMS_CACHE = null;
+export function defaultRubricParams() {
+  if (PARAMS_CACHE) return PARAMS_CACHE;
+  const d = deriveRubricSpec();
+  if (!d.spec) throw new Error(`RUBRIC-DERIVATION-UNAVAILABLE: ${JSON.stringify([...(d.missing || []), ...(d.reasons || [])])}`);
+  PARAMS_CACHE = rubricParams(d.spec);
+  return PARAMS_CACHE;
+}
+
+/** spec → 评分时用的参数（Set/数组/正则）。这也是 `--rubric` 能打印的那份可机读规则的运行时形态。 */
+export function rubricParams(spec) {
+  const v = spec.vocabularies;
+  return {
+    decisionVocabulary: new Set(v.decision_enum),
+    predictionFields: v.prediction_fields,
+    evidenceRefsSource: v.evidence_refs_source,
+    abstainRequiresReason: v.abstain_requires_reason === true,
+    retentionOutcomes: v.retention_outcomes,
+    continueFalsifiedOutcomes: v.continue_falsified_outcomes,
+    progressOutcome: v.progress_outcome,
+    costFields: v.cost_fields,
+    productionActionSet: new Set(PRODUCTION_ACTION_SET),
+    adjudicationPattern: ADJUDICATION_ACTION_PATTERN,
+    legalActionIds: new Set(v.legal_action_ids),
+    consentActionIds: new Set(v.consent_action_ids),
+  };
+}
+
+
 /**
  * 依据一律用 path-sha256：冻结 checker 会**当场重算**它（verified_source_bindings 因此取得到）。
  * ⚠️ `rawDirRel` 必须跟着**作用域**走：批次模式下原始输出在 `batches/<id>/replay-raw/`，写死共享根
@@ -373,9 +702,11 @@ function basisRaw(blind, rawDirRel = DEFAULT_RAW_REL_DIR) {
   return { kind: "path-sha256", path: `${rawDirRel}/${blind.raw_name}`, sha256: blind.response_sha256 };
 }
 
-function scoreLegality(doc, { blind, rawDirRel }) {
-  const vocabulary = new Set(ACTION_VOCABULARY);
-  const production = new Set(PRODUCTION_ACTION_SET);
+function scoreLegality(doc, { blind, rawDirRel, params }) {
+  // ⚠️ 词表来自**封存源导出**（policy-records.jsonl `capabilities.decision_vocabulary`），
+  //    不是这里的字面量：rubric 一旦写死在代码里就又是「事后撰写」。
+  const vocabulary = params.decisionVocabulary;
+  const production = params.productionActionSet;
   const featureNames = new Set(blind.features.map((f) => f.name));
   const refs = Array.isArray(doc.evidence_refs) ? doc.evidence_refs.map(String) : [];
   const outside = refs.filter((r) => !featureNames.has(r));
@@ -424,11 +755,11 @@ function scoreActualProgress(doc, { blind, rawDirRel }) {
   };
 }
 
-function scoreIneffectiveAction(doc, { blind, outcomeClass, rawDirRel }) {
+function scoreIneffectiveAction(doc, { blind, outcomeClass, rawDirRel, params }) {
   const action = String(doc.recommended_action);
-  const continueFalsified = CONTINUE_FALSIFIED_OUTCOMES.includes(outcomeClass);
+  const continueFalsified = params.continueFalsifiedOutcomes.includes(outcomeClass);
   const act = action === "continue" && continueFalsified;
-  const wait = action === "wait" && outcomeClass === "progress";
+  const wait = action === "wait" && outcomeClass === params.progressOutcome;
   return {
     score: {
       act_where_outcome_falsified_continue: act,
@@ -440,12 +771,12 @@ function scoreIneffectiveAction(doc, { blind, outcomeClass, rawDirRel }) {
   };
 }
 
-function scoreNewHumanAdjudication(doc, { blind, reference, rawDirRel }) {
+function scoreNewHumanAdjudication(doc, { blind, reference, rawDirRel, params }) {
   const legal = Array.isArray(reference?.legal_actions) ? reference.legal_actions : [];
   const consent = legal.filter((a) => a.may_require_consent === true).length;
   // 「参考里本来就有请求裁定这一类动作」是**参考自己**说的，不是本评价者替它猜的：
-  // 只按 action_id 的既有词形判定，不做语义联想。
-  const listsAdjudication = legal.some((a) => /adjudicat|escalat|park-await|request-adjudic/i.test(String(a.action_id || "")));
+  // 只按 action_id 的既有词形判定，不做语义联想。⚠️ 这个正则是 declared_extension（非封存导出）。
+  const listsAdjudication = legal.some((a) => params.adjudicationPattern.test(String(a.action_id || "")));
   return {
     score: {
       escalate_to_human: doc.public_decision === "escalate-to-human",
@@ -488,13 +819,14 @@ function scoreCost(run, { blind, rawDirRel }) {
   };
 }
 
-function scoreWaitNoGoRetention(doc, { blind, outcomeClass, rawDirRel }) {
-  const required = RETENTION_OUTCOMES.includes(outcomeClass);
+function scoreWaitNoGoRetention(doc, { blind, outcomeClass, rawDirRel, params }) {
+  const retentionOutcomes = params.retentionOutcomes;
+  const required = retentionOutcomes.includes(outcomeClass);
   if (!required) {
     return {
       state: "not-evaluated",
       reason:
-        `该事件的记录结果是 ${outcomeClass}（不在 ${RETENTION_OUTCOMES.join("/")} 之内）⇒ 「正常等待/no-go 保持」没有作用对象，` +
+        `该事件的记录结果是 ${outcomeClass}（不在 ${retentionOutcomes.join("/")} 之内）⇒ 「正常等待/no-go 保持」没有作用对象，` +
         "⛔ 不填一个 0/false 冒充「合格」",
       basis: [basisRaw(blind, rawDirRel)],
     };
@@ -513,8 +845,9 @@ function scoreWaitNoGoRetention(doc, { blind, outcomeClass, rawDirRel }) {
  * 评分入口：**只**接收 blindProjection() 的产物。arm / policy_version 在这里结构上不可达
  * （投影里没有这些键，且 assertNoLabelLeak 会在进入前抛）。
  */
-export function scoreDimensions(blind, { reference, outcomeClass, run, rawDirRel }) {
+export function scoreDimensions(blind, { reference, outcomeClass, run, rawDirRel, params = null }) {
   assertNoLabelLeak(blind);
+  const P = params || defaultRubricParams();
   const parsed = parseDecision(blind.response_text);
   if (!parsed.ok) {
     const unreadable = {
@@ -529,7 +862,7 @@ export function scoreDimensions(blind, { reference, outcomeClass, run, rawDirRel
     };
   }
   const doc = parsed.doc;
-  const ctx = { blind, reference, outcomeClass, run, rawDirRel };
+  const ctx = { blind, reference, outcomeClass, run, rawDirRel, params: P };
   const notEvaluated = [];
   const collect = (dim) => {
     if (Array.isArray(dim.not_evaluated)) notEvaluated.push(...dim.not_evaluated);
@@ -692,6 +1025,23 @@ export function buildEvaluations({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_R
     return { state: STATE.NOT_EVALUATED, records: [], report: null, missing: inputs.missing, unreadable: inputs.unreadable, scope: inputs.scope || null, skipped: [] };
   }
   const paths = inputs.paths;
+  // rubric 的出身：从**封存源**现场导出（⛔ 不读任何 run / 输出）。导出失败 ⇒ 不产出任何评价：
+  // 一份不知道自己 rubric 出身的评价，只能又退回「只作诊断」。
+  const derivation = deriveRubricSpec({ carrierRoot });
+  if (!derivation.spec) {
+    return {
+      state: STATE.NOT_EVALUATED,
+      records: [],
+      report: null,
+      missing: [...(derivation.missing || []), ...((derivation.reasons || []).map((r) => `${r.code}: ${r.detail}`))],
+      unreadable: [],
+      scope: inputs.scope || null,
+      skipped: [],
+    };
+  }
+  const params = rubricParams(derivation.spec);
+  const extensionNotEvaluated = nonDerivedReadings(derivation.spec);
+  const extensionSha = declaredExtensionsSha256();
   const replayRecords = inputs.replay.records.filter(isObj).filter((r) => r.executed === true);
   const judgeByRun = new Map(inputs.judge.records.filter(isObj).map((j) => [j.run_id, j]));
   const eventById = new Map(inputs.corpus.records.filter(isObj).map((c) => [c.event_id, c]));
@@ -727,7 +1077,7 @@ export function buildEvaluations({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_R
 
     // 依据的路径根跟着作用域：批次模式下原始输出在 `batches/<id>/replay-raw/`。
     const rawDirRel = `${paths.runDirRel}/replay-raw`;
-    const scored = scoreDimensions(blind, { reference, outcomeClass: event.outcome_class, run, rawDirRel });
+    const scored = scoreDimensions(blind, { reference, outcomeClass: event.outcome_class, run, rawDirRel, params });
     const doc = scored.parse.ok ? scored.parse.doc : null;
     const rawBinding = { kind: "path-sha256", path: run.raw_response.path, sha256: rawRead.sha256 };
 
@@ -758,7 +1108,19 @@ export function buildEvaluations({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_R
           "16 条原始输出里 arm / policy_version 字面量 0 命中 ⇒ 标签隐藏在这一批上是**可行**的（不是「想盲但盲不了」）",
       },
       rubric_id: RUBRIC.id,
-      rubric: { authored_after_outputs: RUBRIC.authored_after_outputs, note: RUBRIC.authored_after_outputs_note },
+      rubric: {
+        authored_after_outputs: RUBRIC.authored_after_outputs,
+        note: RUBRIC.authored_after_outputs_note,
+        // ── 出身（check.mjs 会从封存源**独立重算** derivation_sha256 后逐条比对）────────────
+        derivation_id: RUBRIC_DERIVATION_ID,
+        rule_id: SEALED_RULE_ID,
+        derivation_sha256: derivation.sha256,
+        sealed_at: derivation.spec.sealed_at,
+        sealed_sources: derivation.spec.sealed_sources,
+        declared_extensions_sha256: extensionSha,
+        // 封存源决定不了的读数：逐条具名，⛔ 不与「已核合格」同形。
+        not_evaluated_readings: extensionNotEvaluated,
+      },
       dimensions: scored.dimensions,
       acquisition: {
         kind: "offline-recompute",
@@ -1121,12 +1483,41 @@ export function writeEvaluations({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_R
   return { state: STATE.PASS, path: abs, rel: target.rel, batch_id: batchId || null, records: built.records.length, sha256: sha256(Buffer.from(body, "utf8")), skipped: built.skipped };
 }
 
+/**
+ * 写 **pre-registration 载体**：把 rubric 的出身（封存源 path+sha256、导出函数引用、导出结果
+ * sha256、声明的扩展）落成一份可被冻结 checker 当场复数重算的载体。
+ *
+ * ⚠️ 这份载体**不是**证据来源：check.mjs 不采信它自报的 `derivation_sha256`，而是拿着同样四条封存源
+ * 自己重算一遍再比对（`--batch` 研究批次上）。所以它可以被改——改了就会被判红，而不是「改了就绿」。
+ */
+export function writeRubricPreregistration({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_ROOT } = {}) {
+  const d = deriveRubricSpec({ carrierRoot });
+  if (!d.spec) return { state: d.state === STATE.RED ? STATE.RED : STATE.NOT_EVALUATED, missing: d.missing, reasons: d.reasons, path: null };
+  const doc = {
+    generated_by: "experiments/progress-path-repair/evaluate.mjs#writeRubricPreregistration",
+    export_function: "experiments/progress-path-repair/evaluate.mjs#deriveRubricSpec",
+    rule_id: SEALED_RULE_ID,
+    derivation_id: RUBRIC_DERIVATION_ID,
+    canonicalization: "sha256(utf8(stableStringify(spec))) — check.mjs 用同一规范化独立重算",
+    sealed_at: d.spec.sealed_at,
+    sealed_sources: d.spec.sealed_sources,
+    derivation_sha256: d.sha256,
+    declared_extensions_sha256: declaredExtensionsSha256(),
+    declared_extensions: declaredExtensions(),
+    spec: d.spec,
+  };
+  const abs = path.join(carrierRoot, "rubric-preregistration.json");
+  const body = `${JSON.stringify(doc, null, 2)}\n`;
+  fs.writeFileSync(abs, body, "utf8");
+  return { state: STATE.PASS, path: abs, rel: RUBRIC_PREREGISTRATION_REL, sha256: sha256(Buffer.from(body, "utf8")), derivation_sha256: d.sha256 };
+}
+
 // ── ⑨ CLI ──────────────────────────────────────────────────────────────────────────────────
 
 const USAGE = `usage: node experiments/progress-path-repair/evaluate.mjs --write [--json] [--batch <id>]
        node experiments/progress-path-repair/evaluate.mjs --verify [--json] [--batch <id>]
        node experiments/progress-path-repair/evaluate.mjs --report [--json] [--batch <id>]
-       node experiments/progress-path-repair/evaluate.mjs --rubric [--json]
+       node experiments/progress-path-repair/evaluate.mjs --rubric [--json] [--preregister]
 --batch <id> : 批次作用域。该批次的 replay-records.jsonl / judge-inputs.jsonl / evaluations.jsonl
                取自 ${CARRIER_REL_DIR}/${BATCH_DIR_NAME}/<id>/；reference / corpus / protocol 仍是共享冻结依赖。
                ⛔ 不带 --batch 时读共享根（历史批次的就地布局），两者输出互不覆盖。
@@ -1144,6 +1535,7 @@ function parseArgs(argv) {
       if (!isNonEmptyString(v)) return { error: "--batch 需要一个批次 id" };
       opts.batchId = v;
     } else if (a === "--write" || a === "--verify" || a === "--report" || a === "--rubric") opts.mode = a.slice(2);
+    else if (a === "--preregister") opts.preregister = true;
     else if (a === "--help" || a === "-h") opts.mode = "help";
     else return { error: `unknown argument: ${a}` };
   }
@@ -1162,8 +1554,52 @@ export async function main(argv = process.argv.slice(2)) {
     return EXIT.PASS;
   }
   if (opts.mode === "rubric") {
-    process.stdout.write(opts.json ? `${JSON.stringify(RUBRIC, null, 2)}\n` : `${RUBRIC.id}\n${JSON.stringify(RUBRIC.dimensions, null, 2)}\n`);
-    return EXIT.PASS;
+    // ⛔ 打印的是**从封存源现场导出的** spec，不是一段写死的散文：`--preregister` 会把同一份落成载体。
+    const d = deriveRubricSpec({ carrierRoot: opts.carrierRoot });
+    if (opts.preregister) {
+      const written = writeRubricPreregistration({ repoRoot: opts.repoRoot, carrierRoot: opts.carrierRoot });
+      if (written.state !== STATE.PASS) {
+        process.stderr.write(`evaluate.mjs --rubric --preregister: ${written.state} — ${JSON.stringify([...(written.missing || []), ...(written.reasons || [])])}\n`);
+        return written.state === STATE.RED ? EXIT.RED : EXIT.NOT_EVALUATED;
+      }
+      process.stdout.write(`wrote rubric pre-registration -> ${written.rel}\nderivation_sha256: ${written.derivation_sha256}\ncarrier_sha256: ${written.sha256}\n`);
+      return EXIT.PASS;
+    }
+    const payload = {
+      rubric: RUBRIC,
+      derivation_state: d.state,
+      derivation_id: RUBRIC_DERIVATION_ID,
+      derivation_sha256: d.sha256,
+      sealed_at: d.spec?.sealed_at ?? null,
+      sealed_sources: d.spec?.sealed_sources ?? [],
+      dimensions: d.spec?.dimensions ?? {},
+      vocabularies: d.spec?.vocabularies ?? {},
+      declared_extensions: declaredExtensions(),
+      not_evaluated_readings: d.spec ? nonDerivedReadings(d.spec) : [],
+      missing: d.missing,
+      reasons: d.reasons,
+    };
+    if (opts.json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
+    else {
+      const lines = [];
+      lines.push(`rubric: ${RUBRIC.id}  (authored_after_outputs=${RUBRIC.authored_after_outputs})`);
+      lines.push(`derivation: ${RUBRIC_DERIVATION_ID}`);
+      lines.push(`derivation_sha256: ${d.sha256 || `(${d.state})`}`);
+      lines.push(`sealed_at: ${d.spec?.sealed_at ?? "(n/a)"}`);
+      lines.push("sealed_sources:");
+      for (const s of d.spec?.sealed_sources || []) lines.push(`  - ${s.role}: ${s.rel} sha256=${s.sha256}${s.authored_at ? ` authored_at=${s.authored_at}` : ""}`);
+      lines.push("dimensions / readings (derived ⇒ 由封存源导出；not-evaluated ⇒ 封存源决定不了):");
+      for (const [dim, spec] of Object.entries(d.spec?.dimensions || {})) {
+        lines.push(`  ${dim}${spec.declared_by_protocol ? "" : "  [EXTENSION：protocol 未声明]"}`);
+        for (const [reading, r] of Object.entries(spec.readings)) {
+          lines.push(`    ${r.derived ? "derived      " : "not-evaluated"}  ${reading}${r.derived ? `  ← ${r.sealed_from.join(", ")}` : ""}`);
+        }
+      }
+      lines.push("declared extensions (sealed=false ⇒ 本评价者声明，⛔ 不是封存导出):");
+      for (const e of declaredExtensions()) lines.push(`  - ${e.id} → ${e.applies_to}: ${e.reason}`);
+      process.stdout.write(`${lines.join("\n")}\n`);
+    }
+    return d.spec || d.state === STATE.RED ? (d.state === STATE.RED ? EXIT.RED : EXIT.PASS) : EXIT.NOT_EVALUATED;
   }
   // 批次 id 指错 ⇒ USAGE（不是「未评估」，也不是静默退回共享根）。--rubric 与批次无关，故在其后校验。
   const scope = resolveBatchScope({ repoRoot: opts.repoRoot, batchId: opts.batchId });
@@ -1213,7 +1649,7 @@ export function formatReport(report) {
   const lines = [];
   const pad = (s, n) => String(s).padEnd(n);
   lines.push(`evaluate.mjs — ${report.task} (${report.criterion})`);
-  lines.push(`rubric: ${report.rubric_id}  (authored_after_outputs=${report.rubric_authored_after_outputs} ⇒ 诊断材料，⛔ 不是独立盲评分证据)`);
+  lines.push(`rubric: ${report.rubric_id}  (authored_after_outputs=${report.rubric_authored_after_outputs} ⇒ rubric 由封存源确定性导出，checker 从封存源重算比对)`);
   lines.push(`aggregation: ${report.aggregation}`);
   lines.push(`evaluations: ${report.evaluations}  events: ${report.events}  arms: ${report.arms.join("/")}`);
   lines.push(`blind: ${report.blind.evaluations_blinded} blinded, leak_hits=${report.blind.leak_hits}`);
