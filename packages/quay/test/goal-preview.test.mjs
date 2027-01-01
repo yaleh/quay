@@ -40,6 +40,7 @@ import YAML from "yaml";
 
 import {
   snapshotQuayDirInto,
+  linkCriterionCarriers,
   readPreviewStatus,
   stopPreviewServe,
   startPreviewServe,
@@ -48,6 +49,7 @@ import {
 } from "../src/goal-preview.ts";
 import { isQuayServe, readProcCmdline } from "../src/kernel/proc-identity.ts";
 import { syncGoalCriterionWorktrees } from "../../../plugin/scripts/goal-driver.ts";
+import { carrierRefsOf, carrierRefsByGoal } from "../src/core/goal-store-criterion-address.ts";
 import { installLiveWebAddressHelper, derive } from "./helpers/live-web-address-fixture.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -433,6 +435,143 @@ test("AC4: a retired goal's serve is stopped BEFORE its criterion worktree is de
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline && alive(servePid)) await new Promise((r) => setTimeout(r, 100));
     assert.equal(alive(servePid), false, `the preview serve (pid ${servePid}) must NOT survive the removal`);
+  } finally {
+    teardown(fx);
+  }
+});
+
+// ── AC5: the CARRIERS a criterion NAMES are re-addressed to the LIVE ones (AC-1110) ──────────────
+//
+// The defect this measures (2026-12-31, production): 4 of 4 in-scope achieved ACs of GOAL-927 read a
+// gitignored `.quay/` carrier that is absent at `goal-GOAL-927` — the criterion worktree carried a
+// 71-file `.quay/` snapshot and NO ledger. Nothing re-judged them there, so an achieved AC held a
+// criterion that returns ENOENT forever. Two independent halves are measured below:
+//   (a) the ADDRESS derivation (`carrierRefsOf` / `carrierRefsByGoal`, Core) — WHICH names count;
+//   (b) the MATERIALIZATION (`linkCriterionCarriers` + the driver's `current` path) — resolution at
+//       the judging root, with the six disposal states distinguished (⛔ never a boolean).
+
+test("AC5a: carrierRefsOf takes the `.quay/<name>.<ext>` names a record states, in ANY string field", () => {
+  const rec = {
+    id: "AC-000",
+    title: "reads .quay/from-title.json",
+    criterion: "node x.mjs --ledger .quay/gate-events.jsonl --rounds .quay/goal-round.jsonl",
+    expect: "exit 0 only when .quay/gate-events.jsonl has the event",
+    nested: { notWalked: ".quay/structured-data.json" },
+    tags: ["one", ".quay/from-array.jsonl", ".quay/gate-events.jsonl"],
+  };
+  const refs = carrierRefsOf(rec);
+  assert.deepEqual(refs, [
+    ".quay/from-array.jsonl",
+    ".quay/from-title.json",
+    ".quay/gate-events.jsonl",
+    ".quay/goal-round.jsonl",
+  ], `refs must be deduped+sorted across every string field: ${JSON.stringify(refs)}`);
+  assert.equal(carrierRefsOf({ id: "AC-001", criterion: "node x.mjs" }).length, 0, "a criterion naming no carrier yields none");
+  assert.equal(carrierRefsOf(null).length, 0, "a null record is not a crash");
+
+  // Grouping: ONLY AC records, grouped by their own `goal` — a GOAL record's prose names carriers it
+  // does not read, and must not contribute to anybody's population.
+  const byGoal = carrierRefsByGoal([
+    { id: "GOAL-900", status: "active", criterion: "prose naming .quay/goal-prose.jsonl" },
+    { id: "AC-001", goal: "GOAL-900", criterion: "node a.mjs .quay/gate-events.jsonl" },
+    { id: "AC-002", goal: "GOAL-900", criterion: "node b.mjs .quay/goal-round.jsonl" },
+    { id: "AC-003", goal: "GOAL-901", criterion: "node c.mjs .quay/other.jsonl" },
+  ]);
+  assert.deepEqual(byGoal.get("GOAL-900"), [".quay/gate-events.jsonl", ".quay/goal-round.jsonl"]);
+  assert.deepEqual(byGoal.get("GOAL-901"), [".quay/other.jsonl"]);
+  assert.equal(byGoal.has("GOAL-902"), false, "a goal with no AC carrier refs is absent, ⛔ not mapped to []");
+});
+
+test("AC5b: linkCriterionCarriers resolves each ref — six distinct states, ⛔ never a boolean", () => {
+  const fx = mkPreviewFixture();
+  try {
+    // An EXISTING criterion worktree that carries its own `.quay/` (the production shape: a snapshot
+    // of small files, no ledgers) plus one carrier it owns itself.
+    const wtQuay = path.join(fx.wtPath, ".quay");
+    fs.mkdirSync(wtQuay, { recursive: true });
+    fs.writeFileSync(path.join(wtQuay, "notes.txt"), "the worktree's own file\n", "utf8");
+    const liveLedger = path.join(fx.root, ".quay", "gate-events.jsonl");
+    const wtLedger = path.join(wtQuay, "gate-events.jsonl");
+    assert.equal(fs.existsSync(wtLedger), false, "the fixture starts WITHOUT a ledger at the criterion root");
+
+    const read = linkCriterionCarriers(fx.root, fx.wtPath, [
+      ".quay/gate-events.jsonl",   // absent at the criterion root ⇒ linked
+      ".quay/notes.txt",           // the criterion root's OWN file ⇒ present-local, untouched
+      ".quay/absent-anywhere.jsonl", // the main checkout has none ⇒ source-absent
+      ".quay/../escape.jsonl",     // not a <workspace>/.quay/<file>.<ext> ref ⇒ failed (fail-closed)
+    ]);
+    const by = Object.fromEntries(read.map((r) => [r.ref, r]));
+    assert.equal(by[".quay/gate-events.jsonl"].state, "linked", JSON.stringify(read));
+    assert.equal(by[".quay/notes.txt"].state, "present-local", "an existing local file must NOT be overwritten");
+    assert.equal(fs.readFileSync(path.join(wtQuay, "notes.txt"), "utf8"), "the worktree's own file\n");
+    assert.equal(by[".quay/absent-anywhere.jsonl"].state, "source-absent");
+    assert.equal(by[".quay/../escape.jsonl"].state, "failed");
+    assert.ok(by[".quay/../escape.jsonl"].reason, "a failed ref must say why");
+
+    // The link RESOLVES the LIVE carrier: a line appended at the main root after the link is visible
+    // at the criterion root (a COPY would have frozen at snapshot time — the difference that matters).
+    assert.equal(fs.readFileSync(wtLedger, "utf8"), fs.readFileSync(liveLedger, "utf8"));
+    fs.appendFileSync(liveLedger, '{"gate":"x","seq":2}\n');
+    assert.equal(fs.readFileSync(wtLedger, "utf8"), fs.readFileSync(liveLedger, "utf8"), "the criterion root must read the LIVE carrier");
+
+    // Idempotent: the second call reports already-linked and changes nothing.
+    const again = linkCriterionCarriers(fx.root, fx.wtPath, [".quay/gate-events.jsonl"]);
+    assert.equal(again[0].state, "already-linked", JSON.stringify(again));
+
+    // A root that IS the main checkout is a distinct state (⛔ silently "linked").
+    const same = linkCriterionCarriers(fx.root, fx.root, [".quay/gate-events.jsonl"]);
+    assert.equal(same[0].state, "target-is-source", JSON.stringify(same));
+
+    // A stale link (the checkout MOVED) is re-addressed, not reported as already-linked.
+    fs.rmSync(wtLedger, { force: true });
+    fs.symlinkSync(path.join(fx.root, ".quay", "notes.txt"), wtLedger);
+    const moved = linkCriterionCarriers(fx.root, fx.wtPath, [".quay/gate-events.jsonl"]);
+    assert.equal(moved[0].state, "linked", JSON.stringify(moved));
+    assert.equal(fs.readFileSync(wtLedger, "utf8"), fs.readFileSync(liveLedger, "utf8"), "the stale link must be replaced");
+  } finally {
+    teardown(fx);
+  }
+});
+
+test("AC5c: a `current` criterion worktree REPAIRS its carrier resolution — the production defect", () => {
+  // The production shape (2026-12-31): the worktree's HEAD already equals the branch tip, so the
+  // driver takes the `current` branch — which used to do NOTHING about `.quay/`, so a carrier the
+  // criteria name stayed absent forever while the achieved AC holding that criterion stayed red.
+  const fx = mkPreviewFixture();
+  try {
+    // Round 1: no AC records ⇒ no carriers known, worktree created (its own .quay/ snapshot).
+    const r1 = syncGoalCriterionWorktrees(fx.root, [{ id: GOAL, branch: true }]);
+    assert.equal(r1[0].state, "created", JSON.stringify(r1));
+    // Simulate the production worktree: the snapshot carries small files only. Drop the ledger that
+    // the (now existing) criteria name — this is exactly the absent-carrier state measured in prod.
+    fs.rmSync(path.join(fx.wtPath, ".quay", "gate-events.jsonl"), { force: true });
+    fs.rmSync(path.join(fx.wtPath, ".quay", "goal-round.jsonl"), { force: true });
+    fs.writeFileSync(path.join(fx.root, ".quay", "goal-round.jsonl"), '{"round":1}\n', "utf8");
+
+    // Round 2: the ACs are now known. HEAD has NOT moved ⇒ state is `current`.
+    const acs = [
+      { id: "AC-901", goal: GOAL, status: "achieved", criterion: "node exit-closure.mjs" , expect: "reads .quay/gate-events.jsonl" },
+      { id: "AC-902", goal: GOAL, status: "active", criterion: "node -e 'fs.readFileSync(\".quay/goal-round.jsonl\")'" },
+    ];
+    const r2 = syncGoalCriterionWorktrees(fx.root, [{ id: GOAL, branch: true }, ...acs]);
+    assert.equal(r2[0].state, "current", `round 2 must be the \`current\` path: ${JSON.stringify(r2[0])}`);
+    const links = r2[0].carrierLinks;
+    assert.ok(Array.isArray(links), "a worktree that exists must carry its carrierLinks reading");
+    assert.deepEqual(links.map((l) => l.ref), [".quay/gate-events.jsonl", ".quay/goal-round.jsonl"]);
+    for (const l of links) {
+      assert.equal(l.state, "linked", `${l.ref} must be linked on the current path: ${JSON.stringify(l)}`);
+      assert.ok(fs.existsSync(path.join(fx.wtPath, l.ref)), `${l.ref} must RESOLVE at the judging root`);
+      assert.equal(
+        fs.readFileSync(path.join(fx.wtPath, l.ref), "utf8"),
+        fs.readFileSync(path.join(fx.root, l.ref), "utf8"),
+        `${l.ref} must read the main checkout's carrier`,
+      );
+    }
+
+    // A goal with no AC naming a carrier is EVALUATED with an empty set (⛔ not null — null would say
+    // "there was no worktree to address").
+    const plain = syncGoalCriterionWorktrees(fx.root, [{ id: GOAL, branch: true }]);
+    assert.deepEqual(plain[0].carrierLinks, [], "no named carriers ⇒ an EMPTY reading, ⛔ null");
   } finally {
     teardown(fx);
   }
