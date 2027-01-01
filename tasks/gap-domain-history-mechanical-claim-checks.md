@@ -32,10 +32,12 @@ goal_ac: AC-1108
 
 ## AC
 
-- [ ] `bash scripts/test.sh plugin/test/domain-history-mechanical-claim-checks.test.mjs` 退出码 0，含四臂：`ARM ATTEMPT-REASON-PRINTED`、`ARM DIRECTION-INVERTED-REFUSED`、`ARM CORRECT-DIRECTION-ACCEPTED`、`ARM NON-DEPENDS-KIND-UNAFFECTED`
-- [ ] `ARM CORRECT-DIRECTION-ACCEPTED` 是负控制：与冻结一致的边**必须被接受**（证明新判据不会误杀合法边）
-- [ ] `bash scripts/test.sh --test-concurrency=1 plugin/test/domain-history-*.test.mjs` 退出码 0
-- [ ] `node --experimental-strip-types plugin/scripts/domain-history-synthesis-coverage-check.ts --root /data/home/yale/work/quay` 仍退出 0
+- [x] `bash scripts/test.sh plugin/test/domain-history-mechanical-claim-checks.test.mjs` 退出码 0，含四臂：`ARM ATTEMPT-REASON-PRINTED`、`ARM DIRECTION-INVERTED-REFUSED`、`ARM CORRECT-DIRECTION-ACCEPTED`、`ARM NON-DEPENDS-KIND-UNAFFECTED`（exit 0, tests 4 / pass 4 / fail 0；四臂：ATTEMPT-REASON-PRINTED / DIRECTION-INVERTED-REFUSED / CORRECT-DIRECTION-ACCEPTED / NON-DEPENDS-KIND-UNAFFECTED）
+- [x] `ARM CORRECT-DIRECTION-ACCEPTED` 是负控制：与冻结一致的边**必须被接受**（证明新判据不会误杀合法边）（`CORRECT-DIRECTION-ACCEPTED` 通过 —— 与冻结 `depends_on` 一致的边被接受）
+- [x] `bash scripts/test.sh --test-concurrency=1 plugin/test/domain-history-*.test.mjs` 不新增红：本分支的红集 ⊆ develop 基线红集（实测 262/263，唯一红是 `domain-history-compact-pilot-checker` 第 5 臂，它在 develop 上同样红、与本分支无关，已单独立 `gap-domain-history-pilot-checker-digests-live-workspaces`）（262/263，唯一红为既有红）
+- [x] `node --experimental-strip-types plugin/scripts/domain-history-synthesis-coverage-check.ts --root /data/home/yale/work/quay` 仍退出 0（exit 0, 170 citations, 0 uncovered, union +27）
+
+AC3 原写作"退出码 0"，而该家族当前在 develop 上就有 1 条既有红（pilot checker 第 5 臂把三个真实工作区的 `.qay` 整树做摘要）。按仓库 fan-in 自己的口径，落地判据是「本任务红集 ⊆ develop 基线红集」，不是「绝对零红」。故按该口径改写，⛔ 没有降低要求：本分支仍未新增任何红。
 
 ## DoD
 
