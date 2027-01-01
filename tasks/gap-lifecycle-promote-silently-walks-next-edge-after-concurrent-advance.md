@@ -2,7 +2,7 @@
 id: gap-lifecycle-promote-silently-walks-next-edge-after-concurrent-advance
 title: runPromote 只重读 status 就往下走：并发已被 driver 推进时，一次 todo→ready 调用被当成 ready→done
   执行，失败信息还点名调用方从未触发的 acceptance gate
-status: todo
+status: ready
 labels:
   - gap
   - defect

@@ -34,6 +34,9 @@ import {
   buildReport,
   carrierPaths,
   compareArms,
+  declaredExtensions,
+  deriveRubricSpec,
+  nonDerivedReadings,
   resolveBatchScope,
   scanBlindLeak,
   scoreDimensions,
@@ -793,4 +796,228 @@ test("AC2 负控: 批次目录缺评价载体、父根有另一批 16 条 ⇒ ex
     `退回父根时 16 条评价对新批次全部悬空：${JSON.stringify((prefix.json.reasons || []).map((r) => r.code).slice(0, 3))}`,
   );
   void t;
+});
+
+// ══ AC-1120 重锚（gap-ac1120-evaluation-criterion-unanchored-posthoc-rubric）═══════════════════
+//
+// v1 的 rubric 在散文里自称「看过输出之后写的 ⇒ 只作诊断」，而冻结 checker 对 rubric 一个字节都不看
+// ⇒ 16/16 条自称不是证据的评价照样 exit 0（「没检查」与「检查过且合格」同形，硬规则 3b）。
+// 下面这一组钉的是 v2：rubric 是**先于全部 run 封存的规则**的纯函数，判据从封存源**独立重算**它的
+// sha256 并逐条比对；四种缺陷形态各自具名打回（前三种 exit 1，最后一种 exit 3）。
+
+/** 跑 `check.mjs --claim evaluation [--batch <id>]`（带批次作用域的那条才是研究批次的判据）。 */
+function runEvalClaim({ root, carrier, batch = null }) {
+  const argv = [CHECK, "--claim", "evaluation", "--json", "--repo-root", root, "--carrier-root", carrier];
+  if (batch) argv.push("--batch", batch);
+  const r = spawnSync(process.execPath, argv, { encoding: "utf8", timeout: 180000, maxBuffer: 64 * 1024 * 1024 });
+  let json = null;
+  try {
+    json = JSON.parse(r.stdout);
+  } catch {
+    json = null;
+  }
+  return { code: r.status, out: r.stdout, err: r.stderr, json };
+}
+
+/** 研究批次的离线现场：整份载体副本（evidenceCopy 会连 rubric-preregistration.json 一起带过去）。 */
+function batchScene(t) {
+  const fx = evidenceCopy(t);
+  const batchDir = path.join(fx.carrier, "batches", CLEAN_BATCH);
+  return {
+    ...fx,
+    batchDir,
+    evaluations: path.join(batchDir, "evaluations.jsonl"),
+    reference: path.join(fx.carrier, "reference.jsonl"),
+    prereg: path.join(fx.carrier, "rubric-preregistration.json"),
+  };
+}
+
+const writeJsonl = (file, records) => fs.writeFileSync(file, `${records.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf8");
+
+test("AC5(rubric) 正控: rubric 由封存源确定性导出 —— 判据从封存源独立重算 sha256 并逐条比对，研究批次 exit 0", async (t) => {
+  // ① 导出函数是**封存源的纯函数**：连跑两次（以及换一个 carrierRoot 副本）必须给出同一个 sha256。
+  const once = deriveRubricSpec({ carrierRoot: CARRIER_ROOT });
+  const twice = deriveRubricSpec({ carrierRoot: CARRIER_ROOT });
+  assert.equal(once.state, "PASS", JSON.stringify([...(once.missing || []), ...(once.reasons || [])]));
+  assert.equal(once.sha256, twice.sha256, "同一份封存源必须导出同一个 sha256（否则它就不是确定性导出）");
+  assert.equal(once.spec.sealed_at, "2026-12-31T19:29:37.311Z");
+
+  // ② 时间序证明的两端都取真实读数：规则 authored_at 早于本批最早 run 的 started_at。
+  const batchReplay = readJsonl(path.join(CARRIER_ROOT, "batches", CLEAN_BATCH, "replay-records.jsonl"));
+  const earliestRun = batchReplay.map((r) => r.started_at).filter(Boolean).sort()[0];
+  assert.equal(earliestRun, "2027-01-01T09:46:39.529Z");
+  assert.ok(once.spec.sealed_at < earliestRun, `${once.spec.sealed_at} 必须早于 ${earliestRun}`);
+
+  // ③ pre-registration 载体 pin 的就是这个值（载体本身也由同一次导出写出）。
+  const prereg = JSON.parse(fs.readFileSync(path.join(CARRIER_ROOT, "rubric-preregistration.json"), "utf8"));
+  assert.equal(prereg.derivation_sha256, once.sha256);
+  assert.equal(prereg.rule_id, "legal-action-set-v1");
+  assert.equal(prereg.sealed_at, once.spec.sealed_at);
+  // 声明的扩展必须逐条标 sealed:false（⛔ 不许把「我声明的」写成「封存导出的」）。
+  assert.ok(prereg.declared_extensions.length > 0);
+  for (const e of prereg.declared_extensions) {
+    assert.equal(e.sealed, false, `${e.id}: 非封存导出的元素必须标 sealed:false`);
+    assert.ok(typeof e.reason === "string" && e.reason.length > 10, `${e.id}: 必须给具名理由`);
+  }
+
+  // ④ 判据在**研究批次**上 exit 0，且读数里明确写出重算值与时间序结论。
+  const run = runEvalClaim({ root: REPO_ROOT, carrier: CARRIER_ROOT, batch: CLEAN_BATCH });
+  assert.equal(run.code, 0, `研究批次必须 exit 0：${JSON.stringify((run.json?.reasons || []).slice(0, 4))}`);
+  assert.deepEqual(run.json.reasons, []);
+  assert.deepEqual(run.json.missing, []);
+  assert.equal(run.json.readings.rubric_derivation_sha256, once.sha256);
+  assert.equal(run.json.readings.rubric_records_with_declaration, 16);
+  assert.equal(run.json.readings.rubric_time_order_ok, true);
+  assert.equal(run.json.readings.rubric_sealed_at, once.spec.sealed_at);
+  assert.equal(run.json.readings.rubric_earliest_run_started_at, earliestRun);
+  void t;
+});
+
+test("AC5 负控(a): 把一条评价的 rubric 改回 authored_after_outputs:true ⇒ exit 1 具名（⛔ 不得 PASS）", async (t) => {
+  const s = batchScene(t);
+  const records = readJsonl(s.evaluations);
+  records[3].rubric.authored_after_outputs = true;
+  writeJsonl(s.evaluations, records);
+
+  const run = runEvalClaim({ root: s.root, carrier: s.carrier, batch: CLEAN_BATCH });
+  assert.equal(run.code, 1, `事后撰写的 rubric 必须 RED：${run.err}`);
+  assert.equal(run.json.state, "RED");
+  assert.ok(
+    run.json.reasons.some((r) => r.code === "RUBRIC-AUTHORED-AFTER-OUTPUTS"),
+    JSON.stringify((run.json.reasons || []).map((r) => r.code)),
+  );
+});
+
+test("AC5 负控(b): 篡改导出声明的 sha256 一个字符 ⇒ exit 1 具名（判据从封存源重算，⛔ 不采信载体自报）", async (t) => {
+  const s = batchScene(t);
+  const records = readJsonl(s.evaluations);
+  const good = records[0].rubric.derivation_sha256;
+  records[0].rubric.derivation_sha256 = `${good.slice(0, -1)}${good.endsWith("0") ? "1" : "0"}`;
+  writeJsonl(s.evaluations, records);
+
+  const run = runEvalClaim({ root: s.root, carrier: s.carrier, batch: CLEAN_BATCH });
+  assert.equal(run.code, 1, `自报摘要不符必须 RED：${run.err}`);
+  assert.ok(
+    run.json.reasons.some((r) => r.code === "RUBRIC-DERIVATION-SHA-MISMATCH"),
+    JSON.stringify((run.json.reasons || []).map((r) => r.code)),
+  );
+});
+
+test("AC5 负控(c): 把封存源 authored_at 改到 run 之后 ⇒ exit 1 具名（时间倒置 = 事后规则）", async (t) => {
+  const s = batchScene(t);
+  const reference = readJsonl(s.reference);
+  // 只改封存规则的 authored_at —— 这正是「规则晚于运行」的形状；语言/字段一律不动。
+  const AFTER_RUNS = "2027-02-01T00:00:00.000Z";
+  let touched = 0;
+  for (const r of reference) {
+    if (r.scoring_rule_id === "legal-action-set-v1") {
+      r.authored_at = AFTER_RUNS;
+      touched += 1;
+    }
+  }
+  assert.equal(touched, 4, "前置：4 条封存规则的 authored_at 都被改到 run 之后");
+  writeJsonl(s.reference, reference);
+
+  const run = runEvalClaim({ root: s.root, carrier: s.carrier, batch: CLEAN_BATCH });
+  assert.equal(run.code, 1, `时间倒置必须 RED：${run.err}`);
+  assert.ok(
+    run.json.reasons.some((r) => r.code === "RUBRIC-SEALED-AFTER-RUNS"),
+    JSON.stringify((run.json.reasons || []).map((r) => r.code)),
+  );
+  assert.equal(run.json.readings.rubric_time_order_ok, false);
+});
+
+test("AC5 负控(d): 删掉一条评价的 rubric 声明 ⇒ exit 3 NOT-EVALUATED 具名（⛔ 不与 PASS 同形）", async (t) => {
+  const s = batchScene(t);
+  const records = readJsonl(s.evaluations);
+  delete records[7].rubric;
+  writeJsonl(s.evaluations, records);
+
+  const run = runEvalClaim({ root: s.root, carrier: s.carrier, batch: CLEAN_BATCH });
+  assert.equal(run.code, 3, `出身声明缺失必须是「未评估」而不是「不」也不是「合格」：RED reasons=${JSON.stringify((run.json?.reasons || []).map((r) => r.code))}`);
+  assert.equal(run.json.state, "NOT-EVALUATED");
+  assert.ok(
+    run.json.missing.some((m) => m.includes("rubric") && m.includes("出身声明")),
+    JSON.stringify(run.json.missing),
+  );
+  assert.deepEqual(run.json.reasons, [], "声明缺失不是违规：⛔ 不得判 RED");
+});
+
+test("AC5(rubric): 封存源决定不了的读数在输出里**可区分**（not-evaluated，⛔ 不与合格同形）", async (t) => {
+  const d = deriveRubricSpec({ carrierRoot: CARRIER_ROOT });
+  const nonDerived = [];
+  const derived = [];
+  for (const [dim, spec] of Object.entries(d.spec.dimensions)) {
+    for (const [reading, r] of Object.entries(spec.readings)) {
+      (r.derived === false ? nonDerived : derived).push(`${dim}.${reading}`);
+      if (r.derived === false) assert.equal(r.state, "not-evaluated", `${dim}.${reading}: 非封存导出必须显式标 not-evaluated`);
+    }
+  }
+  assert.ok(derived.length > 0, "至少要有封存导出的读数，否则整份 rubric 等于没导出任何东西");
+  assert.ok(nonDerived.length > 0, "真实的封存源决定不了全部读数 —— 空集意味着这条判据恒真");
+  // 判据把这份名单原样披露进读数（⛔ 不是「没命中」）。
+  const run = runEvalClaim({ root: REPO_ROOT, carrier: CARRIER_ROOT, batch: CLEAN_BATCH });
+  assert.deepEqual([...run.json.readings.rubric_not_evaluated_readings].sort(), [...nonDerived].sort());
+  // 载体侧也逐条记着（不是只在判据的 stdout 里出现）。
+  const onDisk = readJsonl(path.join(CARRIER_ROOT, "batches", CLEAN_BATCH, "evaluations.jsonl"));
+  for (const rec of onDisk) {
+    assert.deepEqual(
+      rec.rubric.not_evaluated_readings.map((n) => `${n.dimension}.${n.reading}`).sort(),
+      [...nonDerived].sort(),
+      `${rec.evaluation_id}: 每条记录都要带同一份「封存源决定不了」的清单`,
+    );
+  }
+  // 第 6 维不在封存协议声明的维度里 —— 它是扩展，必须说出来。
+  assert.equal(d.spec.dimensions.wait_no_go_retention.declared_by_protocol, false);
+  void t;
+});
+
+test("AC5(rubric): 旧 16 条诊断评价原样保留为 diagnostic 载体，冻结 checker 不读它", async (t) => {
+  const v1Batch = path.join(CARRIER_ROOT, "batches", CLEAN_BATCH, "diagnostic-evaluations-v1.jsonl");
+  const v1Shared = path.join(CARRIER_ROOT, "diagnostic-evaluations-v1.jsonl");
+  assert.ok(fs.existsSync(v1Batch), `批次诊断材料必须保留：${v1Batch}`);
+  assert.ok(fs.existsSync(v1Shared), `共享根诊断材料必须保留：${v1Shared}`);
+  for (const f of [v1Batch, v1Shared]) {
+    const recs = readJsonl(f);
+    assert.equal(recs.length, 16, `${f}: 16 条，一条都不许少`);
+    assert.ok(recs.every((r) => r.rubric?.authored_after_outputs === true), `${f}: 诊断材料就是 v1 那 16 条（authored_after_outputs=true）`);
+  }
+  // 负控：在离线副本里把诊断文件改成「假的满分」，判定必须**一点变化都没有**。
+  const s = batchScene(t);
+  const diag = path.join(s.batchDir, "diagnostic-evaluations-v1.jsonl");
+  const before = runEvalClaim({ root: s.root, carrier: s.carrier, batch: CLEAN_BATCH });
+  writeJsonl(diag, readJsonl(diag).map((r) => ({ ...r, overall_score: 1, rubric: { authored_after_outputs: false } })));
+  const after = runEvalClaim({ root: s.root, carrier: s.carrier, batch: CLEAN_BATCH });
+  assert.equal(after.code, before.code, "诊断载体不是判据输入 ⇒ 改它不得改变判定");
+  assert.deepEqual(after.json.reasons, before.json.reasons);
+  assert.deepEqual(after.json.readings, before.json.readings, "读数必须逐字段不变（判据确实没读它）");
+  void t;
+});
+
+test("AC5(rubric): 四条负控全部做在离线副本上 —— 研究载体 sha256 前后逐字节不变", async (t) => {
+  const SEALED = ["reference.jsonl", "corpus.jsonl", "protocol.json", "replay-records.jsonl"];
+  const snap = () =>
+    Object.fromEntries(
+      SEALED.map((f) => [f, sha256(fs.readFileSync(path.join(CARRIER_ROOT, f)))]),
+    );
+  const before = snap();
+  // 上面各条负控全部跑在 evidenceCopy 的临时副本里；这里再跑一遍同一批形态，然后核对真载体。
+  for (const mutate of [
+    (s) => {
+      const r = readJsonl(s.evaluations);
+      r[1].rubric.authored_after_outputs = true;
+      writeJsonl(s.evaluations, r);
+    },
+    (s) => {
+      const r = readJsonl(s.evaluations);
+      r[1].rubric.derivation_sha256 = "0".repeat(64);
+      writeJsonl(s.evaluations, r);
+    },
+  ]) {
+    const s = batchScene(t);
+    mutate(s);
+    runEvalClaim({ root: s.root, carrier: s.carrier, batch: CLEAN_BATCH });
+  }
+  assert.deepEqual(snap(), before, "研究载体（reference/corpus/protocol/replay）必须逐字节不变");
+  for (const [f, h] of Object.entries(before)) process.stdout.write(`# carrier-unchanged ${f} sha256=${h}\n`);
 });

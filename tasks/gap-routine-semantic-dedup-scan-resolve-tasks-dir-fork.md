@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-resolve-tasks-dir-fork
 title: "semantic-dedup-scan: one regex-scrapes tasks_dir out of .quay/config.yml
   ignoring provider selection, the other loads the real config via
   loadConfig+activeProvider and resolves aga"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
