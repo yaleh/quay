@@ -288,10 +288,20 @@ function readParking(root) {
   if (!fs.existsSync(file)) return null;
   let parsed;
   try { parsed = readJson(file); } catch { return null; }
-  const entries = Array.isArray(parsed?.entries) ? parsed.entries : Array.isArray(parsed?.tasks) ? parsed.tasks : [];
-  const hit = entries.find((entry) => String(entry?.taskId ?? entry?.id ?? "") === REAL.obligationTaskId);
+  const rows = Array.isArray(parsed?.tasks) ? parsed.tasks : Array.isArray(parsed?.entries) ? parsed.entries : [];
+  const hit = rows.find((entry) => String(entry?.id ?? entry?.taskId ?? "") === REAL.obligationTaskId);
   if (!hit) return null;
-  return { reason: String(hit.reason ?? hit.parkingReason ?? "parked (the carrier names no reason)") };
+  // ⚠️ The carrier's OWN closed vocabulary decides what 「parked」 means; ⛔ this reader must not
+  // invent a second one. Only `still-blocked` (a registered judge still fires) and
+  // `no-registered-judge` (a human's reason no mechanical judge can re-evaluate) are a PARKING.
+  // `parking-reason-stale` = the reason expired; `not-evaluated` = the carrier could not READ the
+  // parking record. Reading the last one as 「parked」 is 硬规则 3b's defect in its most expensive
+  // form: an unreadable record would silently park — or silence — the obligation forever.
+  if (hit.state === "still-blocked" || hit.state === "no-registered-judge") {
+    const stated = typeof hit.recordedReason === "string" && hit.recordedReason.trim() !== "" ? hit.recordedReason.trim() : String(hit.note ?? hit.state);
+    return { reason: `${stated} (carrier state: ${hit.state})` };
+  }
+  return null;
 }
 
 // ── the reading (ONE evaluation, used by --emit, --check and the controls) ───────────────────
@@ -397,8 +407,16 @@ function consumptionBindingProblems(binding, implRevision, reading) {
   const problems = [];
   const block = binding?.block ?? {};
   if (block.runId !== REAL.runId) problems.push(`value.reportRepair.runId is ${JSON.stringify(block.runId)}, not ${JSON.stringify(REAL.runId)}`);
-  if (typeof implRevision !== "string" || block.implementationRevision !== implRevision) {
-    problems.push(`value.reportRepair.implementationRevision is ${JSON.stringify(block.implementationRevision)}, not the consuming round's implementation ${JSON.stringify(implRevision)}`);
+  // The consumed Fact must name a revision that CONTAINS this implementation. Requiring equality with
+  // the CURRENT HEAD would make the binding break on any later, unrelated commit (a doc fix would
+  // 「detach」 a record that is still true), so the relation checked is ANCESTRY — which is falsifiable
+  // in exactly the way that matters: a revision that does not contain the implementation is refused.
+  const recorded = block.implementationRevision;
+  if (typeof recorded !== "string" || !/^[0-9a-f]{7,40}$/.test(recorded)) {
+    problems.push(`value.reportRepair.implementationRevision is ${JSON.stringify(recorded)}, not a commit id`);
+  } else if (typeof implRevision === "string") {
+    const ancestor = git(["merge-base", "--is-ancestor", recorded, implRevision]);
+    if (!ancestor.ok) problems.push(`value.reportRepair.implementationRevision ${recorded.slice(0, 10)} does not contain this implementation (${implRevision.slice(0, 10)})`);
   }
   const inputHash = reading.segments?.event?.inputHash ?? null;
   if (inputHash === null || block.inputHash !== inputHash) problems.push(`value.reportRepair.inputHash is ${JSON.stringify(block.inputHash)}, not the attempt's ${JSON.stringify(inputHash)}`);

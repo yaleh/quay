@@ -486,6 +486,11 @@ function fixtureWorkspace(tag, { withLink = true, withMeta = false } = {}) {
   if (withLink) fm.extra.report_repair_links = [VALID_LINK];
   fs.writeFileSync(path.join(root, "tasks", "gap-domain-history-real-project-evaluation.md"), `---\n${YAML.stringify(fm)}---\n${body}`, "utf8");
 
+  // The PARKING carrier comes along when production has one: whether a readable parking record is
+  // treated as a parking (and an UNREADABLE one is not) is decided by this file's own state.
+  const parking = path.join(REPO_ROOT, ".quay", "needs-human-parking-recheck.json");
+  if (fs.existsSync(parking)) fs.copyFileSync(parking, path.join(root, ".quay", "needs-human-parking-recheck.json"));
+
   if (withMeta) {
     const fact = { name: "meta-driver", state: "verified", reason: "fixture", value: { scope: "report-repair-only", reportRepair: { runId: REAL_RUN_ID } } };
     fs.writeFileSync(path.join(root, ".quay", "meta-driver-round.jsonl"), JSON.stringify({ round: 0, run_id: "fixture", pid: 1, ts: new Date(Date.now() + 60_000).toISOString(), halted: false, facts: [fact] }) + "\n", "utf8");
@@ -524,6 +529,10 @@ test("REAL cab602: unit 4 of corpus 10 re-derived, same bytes re-judged by the S
   // ④ the state is the HONEST one for a tree that does not ship the repair, and the next action names
   //    exactly what must land. ⛔ `rejudge-passed` here would be a lie about this checkout.
   assert.ok(["repair-not-ready", "rejudge-passed", "rejudge-refused"].includes(readingA.state), `unexpected state ${readingA.state}: ${readingA.reason}`);
+  // ④b the parking carrier MUST NOT be read as a parking unless it actually says so: this obligation's
+  //     production entry is `not-evaluated` (「the parking record carries no readable reason」), and an
+  //     unreadable record that silently became `awaiting-human` would park the obligation forever.
+  assert.notEqual(readingA.state, "awaiting-human", "an `not-evaluated` parking record is NOT a parking (硬规则 3b)");
   if (readingA.state !== "rejudge-passed") assert.equal(readingA.nextAction.kind, "land-repair-revision");
 
   // ⑤ a FRESH PROCESS reaches the same substantive state and next action (no parent memory)
