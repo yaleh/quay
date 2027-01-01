@@ -655,14 +655,18 @@ test("4c ARM FIDELITY: a drifted relation is repaired — attempt 2 copies the u
   assert.equal(result.run.phase, "succeeded", `the repaired run did not publish: ${result.error ?? ""}`);
 });
 
-// ══ 5. THE TABLE: EXACTLY TEN REPAIRABLE CODES, EACH WITH ITS OWN NOTE KIND, ELSE FAIL CLOSED ══
+// ══ 5. THE TABLE: EXACTLY ELEVEN REPAIRABLE CODES, EACH WITH ITS OWN NOTE KIND, ELSE FAIL CLOSED ══
 
-test("5 the refusal families are ONE table: ten repairable codes, each with a note kind", () => {
+test("5 the refusal families are ONE table: eleven repairable codes, each with a note kind", () => {
   const expected = [
     "answer-unknown-ref",
     "answer-foreign-ref",
     "answer-ref-kind-mismatch",
     "answer-fact-unbound-task",
+    // task gap-domain-history-prose-token-resolution: an id-shaped string written INSIDE prose
+    // (`rep-20270101T061738Z-852dd9`'s `tbbd11d-…` relation note) — a reference defect like its four
+    // siblings, answered by re-reading the prompt, so it belongs in THIS family and nowhere else.
+    "answer-prose-ref-unresolved",
     "answer-malformed-json",
     "answer-not-an-object",
     // task gap-domain-history-form-refusals-get-the-repair-note: a FIELD of the wrong shape is the

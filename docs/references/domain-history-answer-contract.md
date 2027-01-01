@@ -181,6 +181,41 @@ material, and an `evidence` array therefore accepts **both** kinds. A fact refer
 
 ---
 
+## 4c. A token written in PROSE is a reference too
+
+Status: shipped (`compact-answer.ts#proseReferenceRefusal`; task
+`gap-domain-history-prose-token-resolution`). Witness:
+`plugin/test/domain-history-prose-token-resolution.test.mjs`.
+
+Tokens were resolved in the **structured** slots only — `evidence[]`, `from`/`to`, `taskRef`,
+`members[].taskRef`, `basis.value` — each with its own named refusal. Prose is by construction the
+part of an answer no validator reads, so a reply could invent a token-shaped referent, say anything
+it liked about it, and publish it.
+
+Measured on the independent review of `rep-20270101T061738Z-852dd9` (quay-cohort, v11): 27 of 32
+sampled items supported, 5 adverse, one of them a relation note reading 「task **tbbd11d-02** consumes
+… that **tbbd11d-01** establishes」 where `tbbd11d` occurs **zero** times in the frozen
+`snapshot.json` and `plan.json`. Every validator passed it.
+
+| code | when | what it means |
+|---|---|---|
+| `answer-prose-ref-unresolved` | a PROSE field carries a token-shaped substring (`/[tsf][0-9a-f]{6}-\d+/`) that this shard's catalog does not bind | the reply **fabricated a referent in a sentence** — the one place references were not being resolved |
+
+* **Which fields are prose** is ONE enumeration (`PROSE_SLOTS`), per answer shape: the unit pass
+  `development.expectation` / `.interpretation` / `.currentBoundary`, `openItems[].question` /
+  `.reason`, `relations[].note`; the global pass `themes[].title` / `.summary`, `relations[].note`.
+  ⛔ Not a walk over arbitrary JSON, and ⛔ not the structured citation slots — those already resolve,
+  and re-scanning them would make one defect report two codes.
+* **A token the catalog BINDS is legal in prose.** A note may refer back to a ref the reply already
+  cites; refusing that would reject correct answers. Only the unbound token is the defect.
+* **⛔ Non-token-shaped text is never refused** — no reading of a sentence, no language judgement.
+  `s7f3a1-03` (five hex chars), a date, a raw hash all pass.
+* **Repairable** (`reference` note kind): the correction is to cite the object by the token this
+  prompt printed, or to say it in words. ⛔ It may not be blind-re-asked — the repair carries the
+  verdict back, which is the whole point of §6b.
+
+---
+
 ## 5. Why this is not a relaxation
 
 The truth conditions are unchanged, and the guarantee is **structural**, not a promise:
@@ -439,7 +474,7 @@ A refused reply is now classified into **one of two families** by **one table**
 
 | family | codes | why |
 |---|---|---|
-| REPAIRABLE | `answer-unknown-ref`, `answer-foreign-ref`, `answer-ref-kind-mismatch`, `answer-fact-unbound-task`, `answer-malformed-json`, `answer-not-an-object` | a token the reply named does not address an object of the catalog its prompt printed, or the bytes were not one well-formed answer object. Both are answered by **re-reading the material the reply was already given**. |
+| REPAIRABLE | `answer-unknown-ref`, `answer-foreign-ref`, `answer-ref-kind-mismatch`, `answer-fact-unbound-task`, `answer-prose-ref-unresolved`, `answer-malformed-json`, `answer-not-an-object` | a token the reply named does not address an object of the catalog its prompt printed (including an id-shaped string written INSIDE prose — §4c), or the bytes were not one well-formed answer object. Both are answered by **re-reading the material the reply was already given**. |
 | NOT REPAIRABLE | every semantic/factual claim — `answer-missing-ref`, `answer-unlabelled-member`, `answer-theme-basis-mismatch`, `answer-basis-partial-label`, `answer-basis-not-a-label`, `answer-relation-drift`, `answer-omitted-relation`, `answer-multi-evidence-missing`, `answer-fabricated-coverage`, `answer-excerpt-mismatch`, `answer-fact-hash-mismatch`, `answer-ref-reassigned`, `answer-cross-scope-ref`, `answer-catalog-drift`, `answer-contract-mismatch`, `answer-truncated`, `answer-absent` — plus every terminal/transport code | a factual disagreement must never be re-rolled until it passes. A repaired acceptance would be a **relaxed truth condition**. |
 
 **Any code not in the table is NOT repairable** (fail-closed): an unclassified or newly added refusal

@@ -26,10 +26,13 @@
 // acceptance」). The two families below are therefore a TRUTH-CONDITION boundary, not a heuristic:
 //
 //   REPAIRABLE     answer-unknown-ref / answer-foreign-ref / answer-ref-kind-mismatch /
-//                  answer-fact-unbound-task  — a token the reply named does not address an object
-//                  of the catalog its prompt printed (invented ordinal, another shard's tag, a
-//                  known token in the wrong slot, a fact whose declared task association does not
-//                  cover the statement). All four are answered by re-READING the prompt.
+//                  answer-fact-unbound-task / answer-prose-ref-unresolved — a token the reply named
+//                  does not address an object of the catalog its prompt printed (invented ordinal,
+//                  another shard's tag, a known token in the wrong slot, a fact whose declared task
+//                  association does not cover the statement, an id-shaped string written INSIDE a
+//                  prose field — measured on `rep-20270101T061738Z-852dd9`, whose relation note named
+//                  two `tbbd11d-…` tasks the frozen snapshot has never carried). All five are
+//                  answered by re-READING the prompt.
 //                  answer-malformed-json / answer-not-an-object / answer-shape-invalid — the bytes
 //                  were not one well-formed answer object, or a field was not the shape the contract
 //                  declares (task gap-domain-history-form-refusals-get-the-repair-note: on wesep's
@@ -72,7 +75,7 @@
 // An UNLISTED code stays non-repairable (`refusalFamily` answers `not-repairable` for anything the
 // table does not name). A new refusal added anywhere in the codec therefore cannot silently become
 // repairable — the table is an allow-list, and `plugin/test/domain-history-corrective-retry.test.mjs`
-// pins that the repairable set is EXACTLY the nine codes listed below.
+// pins that the repairable set is EXACTLY the eleven codes listed below.
 //
 // ── DETERMINISM IS A PROPERTY OF THE BYTES ─────────────────────────────────────────────────────
 // The note is a pure function of (refusal, catalog): no clock, no attempt ordinal, no iteration over
@@ -88,13 +91,14 @@ import type { ReferenceCatalog } from "./reference-catalog.ts";
  *  table below has to be able to say 「not repair」 for a code nobody has classified yet. */
 export type RefusalFamily = "repairable" | "not-repairable";
 
-/** The NINE codes whose defect a second attempt could correct from material the prompt already
+/** The ELEVEN codes whose defect a second attempt could correct from material the prompt already
  *  printed. Enumerated once, here; every consumer reads `refusalFamily`. */
 export const REPAIRABLE_REFUSAL_CODES = [
   "answer-unknown-ref",
   "answer-foreign-ref",
   "answer-ref-kind-mismatch",
   "answer-fact-unbound-task",
+  "answer-prose-ref-unresolved",
   "answer-malformed-json",
   "answer-not-an-object",
   "answer-shape-invalid",
@@ -160,6 +164,7 @@ export const REPAIR_NOTE_KIND: Readonly<Record<string, RepairNoteKind>> = Object
   "answer-foreign-ref": "reference",
   "answer-ref-kind-mismatch": "reference",
   "answer-fact-unbound-task": "reference",
+  "answer-prose-ref-unresolved": "reference",
   "answer-malformed-json": "reference",
   "answer-not-an-object": "reference",
   "answer-shape-invalid": "reference",
