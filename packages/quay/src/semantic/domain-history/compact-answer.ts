@@ -49,6 +49,7 @@ import {
   decodeSynthesisAnswer,
   parseReply,
   parseDependencyEdge,
+  type CitationContractMode,
   type DecodedUnitAnswer,
   type DecodedSynthesisAnswer,
 } from "./task-codec.ts";
@@ -168,7 +169,35 @@ import { verifyFactEntry } from "./fact-evidence.ts";
  *  refuses; every payload it accepts reads exactly as it did under v3. ⛔ No stale-cache hazard
  *  either way: the shard identity is (prompt, codec), and the prompt axis moved to v11 here, so no
  *  shard written under v10 can be served. */
-export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v11";
+/** v12 (task gap-domain-history-truncated-citation-must-declare-prefix; GOAL-932): a citation of a
+ *  TRUNCATED section must now DECLARE it — `{"ref": "s…", "readPrefix": true}` in the `evidence` array —
+ *  because the v10 RULE measurably did not work. Three published reports cited a section and asserted
+ *  something only its prefix supports, with every validator green: plantuml
+ *  `open:gap-compound-layout-proportion#0` (「no AC/DoD line covers the flat degradation」; the refuting
+ *  clause begins at char 637 of 788), plantuml `open:gap-placement-strategy-encapsulation#0` (「render
+ *  comparison output not reproduced」; in the cited section, from char 1087 of 1535) and wesep-js
+ *  `dev:wesep-web-runtime` (「the Verification span is cut at 1855 chars … the record never states the
+ *  AC4 exit code」 about a COMPLETE 1854-char section that states it).
+ *  ⛔ The window is NOT raised (`TASK_SECTION_EXCERPT_CHARS` stays 600 — moving the wall does not fix
+ *  「asserting beyond your view」). What moved is that the boundary is now a FIELD: the codec REFUSES a
+ *  citation of an over-window section that omits it (`answer-truncated-citation-undeclared`) and one
+ *  that declares it on a section that fits the window (`answer-prefix-declaration-unfounded`), and the
+ *  report prints the qualifier beside the claim.
+ *  ⛔ BOTH AXES MOVE, AND THAT IS THE Q8 DISTINCTION APPLIED RATHER THAN SUSPENDED. The ASK moved
+ *  (a rule line in `COMPACT_RULES`, printed by BOTH passes) → `COMPACT_PROMPT_VERSION` v11 → v12. The
+ *  READING moved too: a compact payload whose `evidence` entry is the bare token of an over-window
+ *  section was ACCEPTED under `compact/v3` and is REFUSED now, and the object spelling
+ *  `{ref, readPrefix}` (a shape error under v3) is accepted — so a v3-recorded acceptance replayed
+ *  against this codec must not read as this codec's answer → `COMPACT_CODEC_VERSION` v3 → `compact/v4`.
+ *  The retained PAID replies of the earlier campaigns are therefore decoded through the explicit
+ *  `citationMode: "historical"` seam (`task-codec.ts#CitationContractMode`), ⛔ never by relaxing this
+ *  contract: a replay reproduces the answer an earlier codec produced, and the run path never takes it.
+ *  ⛔ The window is NOT raised (`TASK_SECTION_EXCERPT_CHARS` stays 600: moving the wall does not fix
+ *  「asserting beyond your view」), and ⛔ the v4 (`TASK_PROMPT_VERSION`) prompt is untouched — its bytes
+ *  are pinned GOLDEN by `plugin/test/domain-history-answer-protocol-on-run-path.test.mjs` as the
+ *  PRE-CHANGE contract a compact run is measured against, so the v4 path learns the field from the
+ *  refusal and its repair note (which names `readPrefix`) rather than from a moved prompt. */
+export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v12";
 
 /** The answer schemas a v5 reply declares. Distinct from the v4 schema strings on purpose: a reply
  *  that declares v4 in a v5 slot is `answer-contract-mismatch`, not a shape error to be patched.
@@ -185,8 +214,14 @@ export const COMPACT_SYNTHESIS_ANSWER_SCHEMA = "quay-domain-history-task-synthes
  *  (`answer-basis-not-a-label` / `answer-basis-partial-label` / `answer-theme-basis-mismatch`) instead
  *  of one, because 「not a label」, 「a real label that does not cover the cluster」 and 「no member
  *  carries it」 are three different repairs. A v2 reply is therefore not servable as this codec's
- *  answer: the axis below is part of every shard cache key and of every attempt's producer identity. */
-export const COMPACT_CODEC_VERSION = "quay-domain-history-task-codec/compact/v3";
+ *  answer: the axis below is part of every shard cache key and of every attempt's producer identity.
+ *  `compact/v4` (task gap-domain-history-truncated-citation-must-declare-prefix) reads ONE new field:
+ *  a section citation of an over-window section must DECLARE `readPrefix: true`, and an `evidence`
+ *  entry may be the object `{ref, readPrefix}` instead of a bare token. Both directions change how an
+ *  already-shaped payload is READ — v3 ACCEPTED the bare token of a long section and now refuses it,
+ *  and now accepts a spelling v3 refused as a shape error — so a v3 acceptance is not servable as this
+ *  codec's answer. ⛔ No frozen material moved: `corpusDigest` is unchanged, the catalog is unchanged. */
+export const COMPACT_CODEC_VERSION = "quay-domain-history-task-codec/compact/v4";
 
 /** The catalog schema a v5 reply echoes. Stated here so a stored reply names the contract it answered. */
 export const COMPACT_CATALOG_SCHEMA_VERSION = REFERENCE_CATALOG_VERSION;
@@ -245,6 +280,13 @@ const COMPACT_RULES = [
   // and a capped fact family — and the replies that broke them were green on every validator, because
   // a negative existential about a window is not a false citation. ⛔ Neither rule relaxes a check.
   "A section printed with `excerptTruncated: true` is a PREFIX of the frozen section — you are reading its first characters, not the whole of it. ⛔ Never report that the record does not say, never states, omits or leaves out something on the strength of a truncated excerpt: what sits past the window is NOT VISIBLE, and the honest reading of not-visible is `null` (or the item simply not made) — ⛔ never 「the source does not contain it」.",
+  // ── THE SAME BOUNDARY, AS A FIELD THE DECODER CHECKS (task
+  //    gap-domain-history-truncated-citation-must-declare-prefix) ─────────────────────────────────
+  // The rule above is a PROMPT rule, and a prompt rule measurably did not work: three published
+  // reports cited a section and asserted something only its prefix supports. So a citation of a
+  // truncated section must now DECLARE it, and the decoder refuses one that does not. The spelling is
+  // stated exactly, because it is the thing the judge parses.
+  "CITING A TRUNCATED SECTION: a citation of a section printed with `excerptTruncated: true` must DECLARE that you were shown only its prefix — write it as the object {\"ref\": \"s…\", \"readPrefix\": true} in the `evidence` array instead of the bare token. ⛔ A bare `s…` token for such a section is refused (`answer-truncated-citation-undeclared`), and ⛔ `readPrefix` on a section that FITS the window (printed with `excerptTruncated: false`) is refused too — never declare a prefix that does not exist.",
   "A fact family prints its own `recordCount` beside the rows this prompt prints for it, and those rows can be FEWER than that count. Any count you state comes from `recordCount`: ⛔ never count the rows printed here, and ⛔ never report the printed slice as the family's size.",
   "Domain structure belongs in the named fields (theme, member, relation, development, openItem). Do NOT encode structure in a `claims` array or in a free-text claim string.",
   "A theme's members keep the ORIGINAL label sets they carry in the frozen rows: a many-label member is not reduced to one label.",
@@ -755,14 +797,17 @@ function checkDeclaration(
 // judgement, no `answer-...` opinion about what a note MEANS. This is a resolution check on a
 // reference, in the one place references were not being resolved.
 //
-// ── NO VERSION AXIS MOVES, AND THAT IS THE `depends_on` DIRECTION REFUSAL'S OWN ARGUMENT ─────
-// ⛔ The prompt bytes do not move (no rule was added to `COMPACT_RULES`: the correction reaches the
-// model through the REPAIR NOTE, which carries the refusal's code, subject and reason), so
-// `COMPACT_PROMPT_VERSION` stays `v11`. ⛔ And `COMPACT_CODEC_VERSION` stays `compact/v3`: it labels
-// how an ACCEPTED payload is READ, and every payload this check accepts reads exactly as it did
-// before — the check only REFUSES more (the same distinction
-// `answer-relation-direction-contradicts-frozen` records). A reply refused here is re-asked instead
-// of served, which is the whole intended effect.
+// ── NO VERSION AXIS MOVES FOR THIS CHECK, AND THAT IS ITS OWN ARGUMENT ───────────────────────
+// ⛔ The prompt bytes do not move (no rule was added to `COMPACT_RULES` for the prose check: the
+// correction reaches the model through the REPAIR NOTE, which carries the refusal's code, subject and
+// reason), and the codec axis did not move for it either: it labels how an ACCEPTED payload is READ,
+// and every payload this check accepts reads exactly as it did before — the check only REFUSES more
+// (the same distinction `answer-relation-direction-contradicts-frozen` records). A reply refused here
+// is re-asked instead of served, which is the whole intended effect. ⚠️ THE AXES NAMED IN THE PREVIOUS
+// SENTENCE ARE THE ONES THIS CHECK LEFT ALONE; the shipping axes themselves sit at v12 / `compact/v4`,
+// moved by task gap-domain-history-truncated-citation-must-declare-prefix for its OWN reasons (a prompt
+// rule AND a new reading of the same payloads) — ⛔ that task's move is not evidence that a
+// refusals-only change needs one.
 
 /** Which answer object's prose is being scanned. Two shapes, two tables — ⛔ never one merged list,
  *  because a slot that exists in one shape and not the other would silently become dead code. */
@@ -869,8 +914,36 @@ function taskIdOfRef(
  *  paths re-derive against the corpus in hand, so a mapping modified after the prompt was printed
  *  cannot smuggle a citation through whichever kind it is. */
 type LegacyEvidenceEntry =
-  | { taskId: string; section: string; excerptHash: string }
+  | { taskId: string; section: string; excerptHash: string; readPrefix?: true }
   | { source: string; factId: string; rawHash: string };
+
+/** The ONE object form an `evidence` ENTRY may take: a token plus the declaration that the prompt
+ *  showed only that section's prefix (task gap-domain-history-truncated-citation-must-declare-prefix).
+ *  ⛔ Read BY POSITION — exactly `{ref, readPrefix}` and nothing else. A bare token stays legal and
+ *  stays UNDECLARED (which is what the judge refuses for an over-window section); this form exists so
+ *  a reply has a way to SAY 「I only saw the first characters」 at all. */
+function declaredTokenOf(value: unknown, at: string): AnalyzerOk<{ ref: string; readPrefix: boolean }> | AnalyzerRefusal | null {
+  if (!isPlainRecord(value)) return null;
+  const keys = Object.keys(value).sort();
+  if (keys.join(",") !== "readPrefix,ref") {
+    return refuseAnalyzer(
+      "answer-shape-invalid",
+      at,
+      `an evidence entry is either ONE catalog token (\`"s…"\`) or the declaration object \`{ref, readPrefix}\` — this object carries ${JSON.stringify(keys)}, which is neither; ⛔ the field names are the contract, not a suggestion`,
+    );
+  }
+  if (typeof value.ref !== "string" || value.ref.trim() === "") {
+    return refuseAnalyzer("answer-shape-invalid", `${at}.ref`, "the declaration object must carry the token it declares in `ref` (a string, copied as one unit)");
+  }
+  if (typeof value.readPrefix !== "boolean") {
+    return refuseAnalyzer(
+      "answer-shape-invalid",
+      `${at}.readPrefix`,
+      "`readPrefix` is a boolean declaration (`true` ⇔ 「the prompt showed me only this section's prefix」); ⛔ a string, a number or an explicit null does not declare anything",
+    );
+  }
+  return { ok: true, value: { ref: value.ref, readPrefix: value.readPrefix } };
+}
 
 function legacyRefOfToken(
   catalog: ReferenceCatalog,
@@ -879,7 +952,21 @@ function legacyRefOfToken(
   subject: string,
   shardId: string,
 ): AnalyzerOk<LegacyEvidenceEntry> | AnalyzerRefusal {
-  const resolved = resolveReference(catalog, ref, { shardId, echoedDigest: null, subject });
+  // ── AN ENTRY MAY DECLARE A PREFIX-ONLY READ (task
+  //    gap-domain-history-truncated-citation-must-declare-prefix) ──────────────────────────────────
+  // The token is resolved exactly as before and the declaration is CARRIED, ⛔ not judged here: whether
+  // the declaration is REQUIRED (the frozen section is longer than the window) or FALSE (it fits) is
+  // the v4 judge's reading of the frozen section, and deciding it here too would be the second judge
+  // this module exists to avoid.
+  let declared = false;
+  let token = ref;
+  const declaration = declaredTokenOf(ref, subject);
+  if (declaration !== null && isAnalyzerRefusal(declaration)) return declaration;
+  if (declaration !== null && !isAnalyzerRefusal(declaration)) {
+    token = declaration.value.ref;
+    declared = declaration.value.readPrefix;
+  }
+  const resolved = resolveReference(catalog, token, { shardId, echoedDigest: null, subject });
   if (isAnalyzerRefusal(resolved)) return resolved;
   if (resolved.value.kind === "section") {
     const entry = resolved.value as CatalogSectionEntry;
@@ -891,9 +978,26 @@ function legacyRefOfToken(
     //    (taskId, heading, excerptHash), which the shipping codec resolves to the same occurrence.
     const verified = verifySectionEntry(entry, corpus, subject);
     if (isAnalyzerRefusal(verified)) return verified;
-    return { ok: true, value: { taskId: entry.taskId, section: entry.heading, excerptHash: entry.excerptHash } };
+    return {
+      ok: true,
+      value: {
+        taskId: entry.taskId,
+        section: entry.heading,
+        excerptHash: entry.excerptHash,
+        ...(declared ? { readPrefix: true as const } : {}),
+      },
+    };
   }
   if (resolved.value.kind === "fact") {
+    // A FACT is not a section: `readPrefix` declares a SECTION window a fact does not have, so a fact
+    // entry carrying it is a NAMED shape error rather than a silently dropped field.
+    if (declared) {
+      return refuseAnalyzer(
+        "answer-shape-invalid",
+        `${subject}.readPrefix`,
+        "`readPrefix` declares the first characters of a frozen SECTION — this token names a FACT, whose printed line is never truncated, so the declaration has nothing to describe",
+      );
+    }
     // ── THE DEFECT THIS TASK FIXES was HERE: a bound, printed `f…` token was refused as
     // `answer-unknown-ref` with 「an evidence token (`s…`) is required here」. The prompt publishes
     // both kinds as citable; the decoder now resolves both, and the fact's OWN identity
@@ -1181,6 +1285,10 @@ export interface CompactUnitDecodeInput {
   corpus: TaskCorpus;
   catalog: ReferenceCatalog | null | undefined;
   text: string | null | undefined;
+  /** `historical` ⇔ these bytes were produced under an EARLIER contract and are being REPLAYED (see
+   *  `task-codec.ts#CitationContractMode`): the prefix declaration is still MEASURED and recorded, but
+   *  not demanded of a reply that was never asked for it. ⛔ Default `live`. */
+  citationMode?: CitationContractMode;
 }
 
 export function decodeCompactUnitAnswer(input: CompactUnitDecodeInput): AnalyzerOk<DecodedUnitAnswer> | AnalyzerRefusal {
@@ -1200,7 +1308,7 @@ export function decodeCompactUnitAnswer(input: CompactUnitDecodeInput): Analyzer
     catalog: input.catalog,
   });
   if (isAnalyzerRefusal(translated)) return translated;
-  return decodeUnitAnswer({ shardId: input.shardId, unit: input.unit, corpus: input.corpus, text: JSON.stringify(translated.value) });
+  return decodeUnitAnswer({ shardId: input.shardId, unit: input.unit, corpus: input.corpus, text: JSON.stringify(translated.value), citationMode: input.citationMode ?? "live" });
 }
 
 export interface CompactSynthesisDecodeInput {
@@ -1227,7 +1335,7 @@ export function decodeCompactSynthesisAnswer(input: CompactSynthesisDecodeInput)
     catalog: input.catalog,
   });
   if (isAnalyzerRefusal(translated)) return translated;
-  return decodeSynthesisAnswer({ shardId: input.shardId, corpus: input.corpus, units: input.units, text: JSON.stringify(translated.value) });
+  return decodeSynthesisAnswer({ shardId: input.shardId, corpus: input.corpus, units: input.units, text: JSON.stringify(translated.value), citationMode: input.citationMode ?? "live" });
 }
 
 // ── semantic equivalence of two reports (⛔ never a hash comparison) ───────────────────────

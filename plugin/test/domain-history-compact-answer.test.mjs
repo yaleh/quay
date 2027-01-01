@@ -1539,7 +1539,11 @@ test("15 PAID-REPLAY: the unchanged paid reply now decodes, and the recorded ori
   assert.ok(prompt.includes(paid.citedToken), "the repaired prompt no longer prints the token the paid reply cited");
   assert.equal(crypto.createHash("sha256").update(prompt, "utf8").digest("hex"), paid.repairedPromptHash, "the repaired prompt bytes moved (re-record the intent, do not edit the paid reply)");
 
-  const replayed = CA.decodeCompactUnitAnswer({ shardId: paid.unitShardId, unit, corpus, catalog, text: rawText });
+  // `citationMode: "historical"` (task gap-domain-history-truncated-citation-must-declare-prefix): these
+  // bytes were produced under the v7-era contract, which never asked for a `readPrefix` declaration. The
+  // replay exists to re-derive the spans/hashes of that acceptance, ⛔ not to re-ask a question the reply
+  // was never given — and it must decode to the SAME answer object, which is why it is not annotated.
+  const replayed = CA.decodeCompactUnitAnswer({ shardId: paid.unitShardId, unit, corpus, catalog, text: rawText, citationMode: "historical" });
   assert.equal(isOk(replayed), true, `the unchanged paid reply still does not decode: ${describe(replayed)}`);
   const factCited = replayed.value.tasks
     .flatMap((task) => [...task.development.evidence, ...task.openItems.flatMap((item) => item.evidence)])
@@ -1723,8 +1727,14 @@ test("17 IDENTITY-MOVE: the ask moved to v11 and the reading to compact/v3, so a
   // judgement moved: every validator and every refusal is the one v10 had, and `corpusDigest` is
   // unchanged (it folds `(factId, rawHash)`, ⛔ not the summary). The label moves because the FACTS
   // BLOCK — printed by BOTH passes — changed, so a v10-cached shard is stale beyond the label.
-  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v11");
-  assert.equal(CA.COMPACT_CODEC_VERSION, "quay-domain-history-task-codec/compact/v3");
+  // v12 (task gap-domain-history-truncated-citation-must-declare-prefix): the SHARED rule set gained
+  // the declaration rule (`readPrefix` on a citation of a truncated section) — the prompt axis moves
+  // for BOTH passes again — AND the reading moved (a bare token for an over-window section was accepted
+  // under compact/v3 and is refused now; the `{ref, readPrefix}` entry was a shape error and is
+  // accepted), so the CODEC axis moves here too. ⛔ The window (`TASK_SECTION_EXCERPT_CHARS`) and the
+  // catalog did NOT move.
+  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v12");
+  assert.equal(CA.COMPACT_CODEC_VERSION, "quay-domain-history-task-codec/compact/v4");
   assert.equal(TA.TASK_DOMAIN_PROMPT_VERSION_COMPACT, CA.COMPACT_PROMPT_VERSION, "the adapter reports another prompt version than the contract");
   assert.equal(TA.TASK_DOMAIN_CODEC_VERSION_COMPACT, CA.COMPACT_CODEC_VERSION, "the adapter reports another codec version than the contract");
   // the anchor is UNCHANGED: the catalog did not move (a basis READING moved, not the material)
@@ -1757,6 +1767,9 @@ test("17 IDENTITY-MOVE: the ask moved to v11 and the reading to compact/v3, so a
     assert.notEqual(promptHash, paid.repairedPromptHashV8, "the ask did NOT move — a v8 reply would still be served as this contract's answer");
     assert.notEqual(promptHash, paid.repairedPromptHashV9, "the ask did NOT move — a v9 reply would still be served as this contract's answer");
     assert.notEqual(promptHash, paid.repairedPromptHashV10, "the ask did NOT move — a v10 reply would still be served as this contract's answer");
+  // v12 (task gap-domain-history-truncated-citation-must-declare-prefix): the shared rule set gained the
+  // prefix-declaration rule, so the v11 bytes are ALSO not these bytes — re-recorded, ⛔ never edited reply.
+  assert.notEqual(promptHash, paid.repairedPromptHashV11, "the ask did NOT move — a v11 reply would still be served as this contract's answer");
     console.log(`# IDENTITY-MOVE ${paid.unitShardId}: v6=${paid.repairedPromptHashV6}\n#   v7=${paid.repairedPromptHashV7}\n#   v8=${paid.repairedPromptHashV8}\n#   v9=${paid.repairedPromptHashV9}\n#   v10=${paid.repairedPromptHashV10}\n#   v11=${paid.repairedPromptHash}`);
   }
 
@@ -1978,6 +1991,7 @@ test("19 ROUND7-REPLAY: the frozen corpus's repeated heading is addressable and 
   // bytes, so a round-7 shard cached under EITHER label cannot be served as a v11 reading (硬规则 3b).
   assert.notEqual(sha256Of(prompt), real.promptSha256V9, "the ask did NOT move — a v9-cached round-7 shard would still be served");
   assert.notEqual(sha256Of(prompt), real.promptSha256V10, "the ask did NOT move — a v10-cached round-7 shard would still be served");
+  assert.notEqual(sha256Of(prompt), real.promptSha256V11, "the ask did NOT move — a v11-cached round-7 shard would still be served");
   assert.ok(prompt.includes(replay.citedToken), `the repaired prompt no longer prints ${replay.citedToken}`);
 
   // ── EVERY occurrence of the repeated heading re-derives to ITS OWN span ─────────────────────
@@ -2007,14 +2021,14 @@ test("19 ROUND7-REPLAY: the frozen corpus's repeated heading is addressable and 
   const citedEntry = group.find((entry) => entry.ref === replay.citedToken);
   const otherEntry = group.find((entry) => entry.ref !== replay.citedToken);
   const drift = (entry) => ({ ...catalog, sections: catalog.sections.map((candidate) => (candidate.ref === entry.ref ? { ...candidate, end: candidate.end + 1 } : candidate)) });
-  const citedDrift = CA.decodeCompactUnitAnswer({ shardId: replay.shardId, unit, corpus, catalog: drift(citedEntry), text: record.rawText });
+  const citedDrift = CA.decodeCompactUnitAnswer({ shardId: replay.shardId, unit, corpus, catalog: drift(citedEntry), text: record.rawText, citationMode: "historical" });
   assert.equal(isOk(citedDrift), false, `drifting the cited occurrence ${citedEntry.ref} still decoded the reply`);
   assert.equal(citedDrift.code, "answer-ref-reassigned", `expected answer-ref-reassigned, got ${describe(citedDrift)}`);
-  const otherDrift = CA.decodeCompactUnitAnswer({ shardId: replay.shardId, unit, corpus, catalog: drift(otherEntry), text: record.rawText });
+  const otherDrift = CA.decodeCompactUnitAnswer({ shardId: replay.shardId, unit, corpus, catalog: drift(otherEntry), text: record.rawText, citationMode: "historical" });
   assert.equal(isOk(otherDrift), true, `drifting the UNCITED occurrence ${otherEntry.ref} broke the replay: ${describe(otherDrift)}`);
 
   // ── REPLAY: the unchanged bytes now decode, and the refused citation lands on occurrence #2 ─
-  const replayed = CA.decodeCompactUnitAnswer({ shardId: replay.shardId, unit, corpus, catalog, text: record.rawText });
+  const replayed = CA.decodeCompactUnitAnswer({ shardId: replay.shardId, unit, corpus, catalog, text: record.rawText, citationMode: "historical" });
   assert.equal(isOk(replayed), true, `the unchanged round-7 reply still does not decode: ${describe(replayed)}`);
   const citations = replayed.value.tasks
     .flatMap((task, index) => [...task.development.evidence, ...task.openItems.flatMap((item) => item.evidence)].map((ref) => ({ index, ref })))

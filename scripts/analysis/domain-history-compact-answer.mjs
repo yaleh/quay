@@ -1494,7 +1494,7 @@ function armPaidReplay() {
     const prompt = CA.compactUnitPrompt({ corpus, unit, inputHash: paid.inputHash });
     if (!prompt.includes(paid.citedToken)) return fail(ARM, "TOKEN-NOT-PRINTED", `the repaired prompt no longer prints ${paid.citedToken}`);
     if (sha256(prompt) !== paid.repairedPromptHash) return fail(ARM, "PROMPT-MOVED", "the repaired prompt's bytes moved without re-recording the fixture");
-    const replayed = CA.decodeCompactUnitAnswer({ shardId: paid.unitShardId, unit, corpus, catalog, text: record.rawText });
+    const replayed = CA.decodeCompactUnitAnswer({ shardId: paid.unitShardId, unit, corpus, catalog, text: record.rawText, citationMode: "historical" });
     if (!ok(replayed)) return fail(ARM, "REPLAY-REFUSED", `the unchanged paid reply still does not decode: ${why(replayed)}`);
     const factCited = replayed.value.tasks
       .flatMap((task) => [...task.development.evidence, ...task.openItems.flatMap((item) => item.evidence)])
@@ -1711,7 +1711,7 @@ function armPaidBasisReplay() {
       const unitRecord = JSON.parse(fs.readFileSync(paid.mapReplyFile, "utf8"));
       if (unit.shardId !== paid.mapShardId) return fail(ARM, "MAP-SHARD-MOVED", `the fixture names map shard ${paid.mapShardId}, the paid snapshot plans ${unit.shardId}`);
       const unitCatalog = CA.unitCatalogOf(corpus, unit, paid.inputHash);
-      const decoded = CA.decodeCompactUnitAnswer({ shardId: unit.shardId, unit, corpus, catalog: unitCatalog, text: unitRecord.rawText });
+      const decoded = CA.decodeCompactUnitAnswer({ shardId: unit.shardId, unit, corpus, catalog: unitCatalog, text: unitRecord.rawText, citationMode: "historical" });
       if (!ok(decoded)) return fail(ARM, "MAP-REPLAY-REFUSED", `the unchanged paid MAP reply no longer decodes: ${why(decoded)}`);
       answers.push({ unitId: unit.unitId, taskIds: [...unit.taskIds], answer: decoded.value });
     }
@@ -1721,7 +1721,7 @@ function armPaidBasisReplay() {
     const header = headerOf(prompt);
     if (header === null) return fail(ARM, "PROMPT-UNREADABLE", "the rebuilt synthesis prompt carries no readable header");
     if (header.corpusDigest !== paid.corpusDigest) return fail(ARM, "CORPUS-DIGEST-MOVED", `the rebuilt corpusDigest is ${header.corpusDigest}, the reply echoed ${paid.corpusDigest}`);
-    const decode = (text) => CA.decodeCompactSynthesisAnswer({ shardId: TP.TASK_SYNTHESIS_SHARD_ID, corpus, catalog, units: answers, text });
+    const decode = (text) => CA.decodeCompactSynthesisAnswer({ shardId: TP.TASK_SYNTHESIS_SHARD_ID, corpus, catalog, units: answers, text, citationMode: "historical" });
 
     // ── the recorded refusal, re-derived from the UNCHANGED bytes ──────────────────────────────
     const replayed = decode(record.rawText);
@@ -1990,16 +1990,16 @@ function armRound7Replay() {
     const otherEntry = group.find((entry) => entry.ref !== replay.citedToken);
     if (citedEntry === undefined || otherEntry === undefined) return fail(ARM, "TOKEN-GONE", "the catalog no longer binds both recorded occurrences");
     const drift = (entry) => ({ ...catalog, sections: catalog.sections.map((candidate) => (candidate.ref === entry.ref ? { ...candidate, end: candidate.end + 1 } : candidate)) });
-    const citedDrift = CA.decodeCompactUnitAnswer({ shardId: replay.shardId, unit, corpus, catalog: drift(citedEntry), text: record.rawText });
+    const citedDrift = CA.decodeCompactUnitAnswer({ shardId: replay.shardId, unit, corpus, catalog: drift(citedEntry), text: record.rawText, citationMode: "historical" });
     if (ok(citedDrift) || refusalCode(citedDrift) !== "answer-ref-reassigned") {
       return fail(ARM, "DRIFT-CONTROL", `the cited occurrence ${citedEntry.ref} with a moved span read as ${ok(citedDrift) ? "accepted" : refusalCode(citedDrift)} (expected answer-ref-reassigned) — the replay is not checking the bound occurrence`);
     }
-    const otherDrift = CA.decodeCompactUnitAnswer({ shardId: replay.shardId, unit, corpus, catalog: drift(otherEntry), text: record.rawText });
+    const otherDrift = CA.decodeCompactUnitAnswer({ shardId: replay.shardId, unit, corpus, catalog: drift(otherEntry), text: record.rawText, citationMode: "historical" });
     if (!ok(otherDrift)) {
       return fail(ARM, "SIBLING-COLLATERAL", `drifting the UNCIDED occurrence ${otherEntry.ref} broke the replay: ${why(otherDrift)} — the two occurrences are not independently addressable`);
     }
 
-    const replayed = CA.decodeCompactUnitAnswer({ shardId: replay.shardId, unit, corpus, catalog, text: record.rawText });
+    const replayed = CA.decodeCompactUnitAnswer({ shardId: replay.shardId, unit, corpus, catalog, text: record.rawText, citationMode: "historical" });
     if (!ok(replayed)) return fail(ARM, "REPLAY-REFUSED", `the unchanged round-7 reply still does not decode: ${why(replayed)}`);
     // …and the citation that was refused now names the SECOND occurrence (⛔ not the first, which is
     // exactly what the defect substituted).

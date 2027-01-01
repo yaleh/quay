@@ -1,6 +1,6 @@
 # The domain-history answer contract — the v5 short-reference protocol
 
-Status: **shipped** (`quay-domain-history-task-prompt/v11`, `…-task-codec/compact/v3`,
+Status: **shipped** (`quay-domain-history-task-prompt/v12`, `…-task-codec/compact/v4`,
 `quay-domain-history-reference-catalog/v1`).
 Criterion: `node scripts/analysis/domain-history-compact-answer.mjs --check`.
 Witness: `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs`.
@@ -417,12 +417,48 @@ non-task endpoint (a theme) is outside it (there is no frozen row to contradict)
 
 ---
 
+## 5g. A citation must DECLARE that it saw only a prefix (v12)
+
+§5e stated the rule: a section printed with `excerptTruncated: true` is a **prefix**, so a reply may not
+report 「the record never states X」 on the strength of it. That rule is prose, and prose measurably did
+not hold — three published reports cite a section and assert something only its prefix supports, with
+every validator green:
+
+| report | claim | where the support actually is |
+|---|---|---|
+| plantuml `open:gap-compound-layout-proportion#0` | 「no AC/DoD line covers the flat degradation」 | the refuting clause begins at char **637 of 788** |
+| plantuml `open:gap-placement-strategy-encapsulation#0` | 「render comparison output not reproduced」 | in the very section cited, from char **1087 of 1535** |
+| wesep `dev:wesep-web-runtime` | 「the span is cut at 1855 chars … the record never states the AC4 exit code」 | a **complete** 1854-char section that states it |
+
+So the boundary is now a **field the decoder checks**, and the window is ⛔ **not** widened
+(`TASK_SECTION_EXCERPT_CHARS` stays 600 — moving the wall does not fix 「asserting beyond your view」):
+
+* **The declaration.** A citation of a section whose frozen excerpt is longer than the window carries
+  `readPrefix: true` on that evidence reference — in the compact contract, the entry is the object
+  `{"ref": "s…", "readPrefix": true}` instead of a bare token; in the v4 contract, the reference is
+  `{taskId, section, excerptHash, readPrefix: true}`.
+* **Two refusals, one boundary.** `answer-truncated-citation-undeclared` when the declaration is
+  missing (it names the field path, the task, the heading, the window and the section's own length);
+  `answer-prefix-declaration-unfounded` when a declaration is made for a section that FITS the window
+  — accepting that silently would print a boundary the material does not have and would make the field
+  unfalsifiable (硬规则 4). A section at or under the window needs no declaration and is untouched.
+* **The report prints it.** `readPrefix` is recorded from the FROZEN section (⛔ never from the reply's
+  word), and `quay report query` prints, beside the claim that carries the citation,
+  `（仅前 600 / 1854 字符）` — so a reader sees the evidence boundary without re-deriving it.
+* **Historical replays.** The retained paid replies were produced before this field existed. They are
+  decoded through an explicit `citationMode: "historical"` seam (`task-codec.ts`), which reproduces the
+  answer their own codec produced and is ⛔ never reachable from the run path: a reply cannot declare
+  itself old. The version axes moved for the live path — prompt `v11 → v12`, codec
+  `compact/v3 → compact/v4`.
+
+---
+
 ## 6. Version axes
 
 | axis | v4 | v5 (fact-citation repair → multi-label basis repair → synthesis-shape repair → units[] projection) |
 |---|---|---|
-| prompt | `quay-domain-history-task-prompt/v4` | `quay-domain-history-task-prompt/v11` |
-| codec | `quay-domain-history-task-codec/v2` | `quay-domain-history-task-codec/compact/v3` |
+| prompt | `quay-domain-history-task-prompt/v4` | `quay-domain-history-task-prompt/v12` |
+| codec | `quay-domain-history-task-codec/v2` | `quay-domain-history-task-codec/compact/v4` |
 | unit answer schema | `…task-unit-answer/v1` | `…task-unit-answer/compact/v1` |
 | synthesis schema | `…task-synthesis/v1` | `…task-synthesis/compact/v1` |
 | catalog | — | `quay-domain-history-reference-catalog/v1` |

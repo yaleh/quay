@@ -97,6 +97,7 @@ import {
   enumerateDomainQuery,
   normalizeQuery,
   readDomainEvidence,
+  renderClaimBoundaryLines,
   runDomainQuery,
   type DomainQueryPage,
   type FrozenFault,
@@ -1003,7 +1004,7 @@ export function reportQueryCommand(flags: Record<string, any>): ReportReadOutcom
       binding: bindingBlock(bound),
       items: enumerated.items,
     };
-    const text = `query ${query.kind}: ${enumerated.items.length}/${String(last.total)} item(s) over ${enumerated.pages.length} page(s) (${last.state})\n`;
+    const text = `query ${query.kind}: ${enumerated.items.length}/${String(last.total)} item(s) over ${enumerated.pages.length} page(s) (${last.state})\n` + renderClaimBoundaryLines(enumerated.items);
     return { command: "report query", document, stdout: text, error: null, exitCode: last.evaluated ? 0 : 3 };
   }
   const result = runDomainQuery({ report: bound.report, query, cursor: str(flags, "cursor"), frozen });
@@ -1013,6 +1014,7 @@ export function reportQueryCommand(flags: Record<string, any>): ReportReadOutcom
   const text =
     `query ${page.kind}: ${page.returned} of ${String(page.total)} selected item(s) from offset ${page.offset} (state ${page.state}, basis ${page.totalBasis})\n` +
     (page.coverage.reason ? `  coverage: ${page.coverage.reason}\n` : "") +
+    renderClaimBoundaryLines(page.items) +
     (page.hasMore ? `  next cursor: ${page.cursor.next}\n` : "  last page\n");
   return { command: "report query", document, stdout: text, error: null, exitCode: page.evaluated ? 0 : 3 };
 }

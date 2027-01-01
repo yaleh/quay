@@ -73,6 +73,7 @@ import {
   resolveFactReference,
 } from "./fact-evidence.ts";
 import {
+  TASK_SECTION_EXCERPT_CHARS,
   TASK_SYNTHESIS_ANSWER_SCHEMA,
   TASK_UNIT_ANSWER_SCHEMA,
   promptTaskOf,
@@ -321,6 +322,10 @@ interface RefInput {
   section: string;
   excerptHash: string | null;
   workspaceScope: string | null;
+  /** The reply's DECLARATION that it read only the section's prefix (task
+   *  gap-domain-history-truncated-citation-must-declare-prefix). Read here, JUDGED in `resolveRef`
+   *  against the frozen section's own length — ⛔ never trusted as a fact about the material. */
+  readPrefix: boolean;
 }
 
 function readRef(value: unknown, subject: string, index: number): AnalyzerOk<RefInput> | AnalyzerRefusal {
@@ -340,6 +345,17 @@ function readRef(value: unknown, subject: string, index: number): AnalyzerOk<Ref
   if (scope !== undefined && scope !== null && typeof scope !== "string") {
     return refuseAnalyzer("answer-cross-scope-ref", at, "workspaceScope must be a string or null");
   }
+  // ⛔ `readPrefix` is a BOOLEAN declaration, not a truthy value: `"yes"` / `1` / `null` are the shape
+  // error they look like, so a reply cannot satisfy the declaration with something the codec reads
+  // one way and a report prints another.
+  const declared = value.readPrefix;
+  if (declared !== undefined && declared !== null && typeof declared !== "boolean") {
+    return refuseAnalyzer(
+      "answer-shape-invalid",
+      `${at}.readPrefix`,
+      "readPrefix is a boolean declaration (`true` ⇔ 「the prompt showed me only this section's prefix」); ⛔ a string, a number or an explicit null does not declare anything",
+    );
+  }
   return {
     ok: true,
     value: {
@@ -347,6 +363,7 @@ function readRef(value: unknown, subject: string, index: number): AnalyzerOk<Ref
       section: section.value,
       excerptHash: typeof value.excerptHash === "string" ? value.excerptHash : null,
       workspaceScope: typeof scope === "string" ? scope : null,
+      readPrefix: declared === true,
     },
   };
 }
@@ -382,7 +399,13 @@ export function evidenceRefOfSection(
   };
 }
 
-function resolveRef(value: unknown, subject: string, index: number, corpus: TaskCorpus): AnalyzerOk<EvidenceRef> | AnalyzerRefusal {
+function resolveRef(
+  value: unknown,
+  subject: string,
+  index: number,
+  corpus: TaskCorpus,
+  citationMode: CitationContractMode = "live",
+): AnalyzerOk<EvidenceRef> | AnalyzerRefusal {
   const at = `${subject}.evidence[${index}]`;
   // ── TWO ADMISSIBLE EVIDENCE KINDS, ONE RESOLVER (task gap-domain-history-compact-fact-citations)
   // A fact reference is discriminated BY POSITION (see `fact-evidence.ts`), never by resemblance. A
@@ -464,8 +487,73 @@ function resolveRef(value: unknown, subject: string, index: number, corpus: Task
   // bytes such a citation quotes are the same either way. ⛔ It is never a rescan for 「a section
   // with this heading」 — every candidate already matched the hash the reply carried.
   const section = matches[0];
-  return { ok: true, value: evidenceRefOfSection(corpus, ref.taskId, section, ref.section, index) };
+  const resolved = evidenceRefOfSection(corpus, ref.taskId, section, ref.section, index);
+  // ── 「I WAS SHOWN ONLY A PREFIX」 IS A FACT THE REPLY MUST DECLARE AND THIS JUDGE CAN CHECK ──────
+  // (task gap-domain-history-truncated-citation-must-declare-prefix)
+  // The prompt prints a section as its first `TASK_SECTION_EXCERPT_CHARS` characters (`excerptTruncated`
+  // in the material), while the citation below resolves to the WHOLE frozen span — so a citation of a
+  // long section makes an assertion about bytes the reply never saw, and it LOOKS complete. A prompt
+  // rule forbidding that (v10) measurably did not work: three published reports asserted 「the record
+  // never states X」 about sections whose X sits one window past where the reply stopped (plantuml
+  // `open:gap-compound-layout-proportion#0` at char 637/788, plantuml
+  // `open:gap-placement-strategy-encapsulation#0` at char 1087/1535, wesep `dev:wesep-web-runtime`
+  // about a COMPLETE 1854-char section). So the boundary is now a FIELD the reply must set and this
+  // judge verifies — ⛔ the window itself is NOT widened (moving the wall does not fix
+  // 「asserting beyond your view」), and ⛔ a citation at or under the window is untouched.
+  const sectionChars = typeof section.excerpt === "string" ? section.excerpt.length : 0;
+  const window = TASK_SECTION_EXCERPT_CHARS;
+  const overWindow = sectionChars > window;
+  if (citationMode === "live") {
+    if (overWindow && !ref.readPrefix) {
+      return refuseAnalyzer(
+        "answer-truncated-citation-undeclared",
+        `${at}.readPrefix`,
+        `this citation names ${JSON.stringify(ref.section)} of ${JSON.stringify(ref.taskId)}, a frozen section of ${sectionChars} chars, but the prompt printed only its first ${window} chars (it is marked \`excerptTruncated: true\` in the material) and the citation does not declare that — a claim whose support may sit past char ${window} cannot be cited as a complete read; set \`readPrefix: true\` on THIS reference, or cite a section that fits the window`,
+      );
+    }
+    if (!overWindow && ref.readPrefix) {
+      // The MIRROR refusal: a declaration that is not true. Accepting it silently would let the report
+      // print a boundary the material does not have (and would make the field unfalsifiable, 硬规则 4).
+      return refuseAnalyzer(
+        "answer-prefix-declaration-unfounded",
+        `${at}.readPrefix`,
+        `this reference declares \`readPrefix: true\` for ${JSON.stringify(ref.section)} of ${JSON.stringify(ref.taskId)}, but that frozen section is ${sectionChars} chars — at or under the prompt's ${window}-char window, so the WHOLE section was printed and there is no prefix to declare; drop the declaration (⛔ a boundary the material does not have is not a safer claim)`,
+      );
+    }
+  }
+  // ── THE BOUNDARY IS MEASURED FROM THE FROZEN SECTION, ⛔ NEVER TAKEN FROM THE REPLY ───────────
+  // The reply's `readPrefix: true` is a DECLARATION; the numbers printed beside it are the codec's own
+  // reading of the frozen section against the shipping window, so a report cannot print a softer
+  // boundary than the material has.
+  //
+  // ⛔ A HISTORICAL REPLAY IS NOT ANNOTATED. Its whole property is that it decodes to the SAME answer
+  // the earlier codec produced for the same bytes — and the answer object is not inert: it is folded
+  // into a synthesis prompt's `corpusDigest` (the reduce's binding). Adding a field there moved that
+  // digest and broke the retained paid campaign's own replay (`CORPUS-DIGEST-MOVED`). So the boundary
+  // is recorded exactly where the declaration was required AND made: a LIVE answer.
+  return {
+    ok: true,
+    value: overWindow && citationMode === "live" ? { ...resolved, readPrefix: { shownChars: window, sectionChars } } : resolved,
+  };
 }
+
+/**
+ * WHOSE CONTRACT JUDGES A CITATION'S PREFIX DECLARATION (task
+ * gap-domain-history-truncated-citation-must-declare-prefix).
+ *
+ *  · `live` (the default, and the only mode the run path ever uses) — the reply is being read as an
+ *    answer to THIS contract, which ASKED for the declaration, so an over-window citation that omits
+ *    it is refused and a declaration the material does not support is refused too.
+ *  · `historical` — the caller is REPLAYING bytes a model produced under an EARLIER contract, before
+ *    `readPrefix` existed. The acceptance is history: the replay exists to re-derive hashes, spans and
+ *    the SAME answer object, ⛔ not to re-ask a question that reply was never given. Nothing is hidden
+ *    by it — the reply is not re-judged as an answer to today's contract, which is exactly what the
+ *    codec version axis says (`compact/v4` is not `compact/v3`).
+ *
+ * ⛔ It is an explicit caller decision, never inferred from the reply: a reply cannot declare itself
+ * historical, or every reply could escape the check by looking old.
+ */
+export type CitationContractMode = "live" | "historical";
 
 /**
  * Resolve an evidence ARRAY.
@@ -483,6 +571,7 @@ function resolveEvidenceList(
   corpus: TaskCorpus,
   min: number,
   requiredTaskId: string | null = null,
+  citationMode: CitationContractMode = "live",
 ): AnalyzerOk<EvidenceRef[]> | AnalyzerRefusal {
   if (!Array.isArray(value)) {
     return refuseAnalyzer(
@@ -500,7 +589,7 @@ function resolveEvidenceList(
   }
   const out: EvidenceRef[] = [];
   for (const [index, raw] of value.entries()) {
-    const resolved = resolveRef(raw, subject, index, corpus);
+    const resolved = resolveRef(raw, subject, index, corpus, citationMode);
     if (isAnalyzerRefusal(resolved)) return resolved;
     if (requiredTaskId !== null && resolved.value.locator.source !== "task") {
       const declared = evidenceRefTaskIds(resolved.value, corpus);
@@ -524,6 +613,11 @@ export interface UnitDecodeInput {
   unit: TaskUnit;
   corpus: TaskCorpus;
   text: string | null | undefined;
+  /** `historical` ⇔ these bytes were produced under an EARLIER contract and are being REPLAYED, so the
+   *  prefix declaration (which that contract never asked for) is not demanded. ⛔ Default `live`:
+   *  the run path never sets this, and a reply cannot claim it for itself. See
+   *  {@link CitationContractMode}. */
+  citationMode?: CitationContractMode;
 }
 
 /**
@@ -587,6 +681,9 @@ function relationList(
      *  is the shape the published report inverted); FALSE for the UNIT pass — see that call site for
      *  why nothing escapes and what it protects. */
     judgeDependencyDirection: boolean;
+    /** See {@link CitationContractMode} — threaded so a replayed relation's prefix citation is
+     *  measured but not demanded of a reply that was never asked. */
+    citationMode?: CitationContractMode;
   },
 ): AnalyzerOk<RawRelation[]> | AnalyzerRefusal {
   if (value === undefined || value === null) return { ok: true, value: [] };
@@ -638,7 +735,7 @@ function relationList(
     // ONE reference is the floor for any relation (a relation with no citation is an assertion);
     // the cross-subject floor is judged SEPARATELY below, so 「一条证据都没有」 and 「跨主体但只引了一侧」
     // are two different named readings.
-    const evidence = resolveEvidenceList(raw.evidence, at, corpus, 1);
+    const evidence = resolveEvidenceList(raw.evidence, at, corpus, 1, null, options.citationMode ?? "live");
     if (isAnalyzerRefusal(evidence)) return evidence;
     if (min > 1) {
       if (evidence.value.length < min) {
@@ -745,7 +842,7 @@ export function decodeUnitAnswer(input: UnitDecodeInput): AnalyzerOk<DecodedUnit
       if (isAnalyzerRefusal(interpretation)) return interpretation;
       const boundary = requiredString(raw.development.currentBoundary, `${at}.development`, "currentBoundary");
       if (isAnalyzerRefusal(boundary)) return boundary;
-      const evidence = resolveEvidenceList(raw.development.evidence, `${at}.development`, input.corpus, 1, taskId.value);
+      const evidence = resolveEvidenceList(raw.development.evidence, `${at}.development`, input.corpus, 1, taskId.value, input.citationMode ?? "live");
       if (isAnalyzerRefusal(evidence)) return evidence;
       development = { expectation: expectation.value, interpretation: interpretation.value, currentBoundary: boundary.value, evidence: evidence.value };
     }
@@ -765,7 +862,7 @@ export function decodeUnitAnswer(input: UnitDecodeInput): AnalyzerOk<DecodedUnit
         if (isAnalyzerRefusal(category)) return category;
         const status = optionalString(item.status, itemAt, "status");
         if (isAnalyzerRefusal(status)) return status;
-        const evidence = resolveEvidenceList(item.evidence, itemAt, input.corpus, 1, taskId.value);
+        const evidence = resolveEvidenceList(item.evidence, itemAt, input.corpus, 1, taskId.value, input.citationMode ?? "live");
         if (isAnalyzerRefusal(evidence)) return evidence;
         openItems.push({ kind: kind.value, question: question.value, reason: reason.value, category: category.value, status: status.value, evidence: evidence.value });
       }
@@ -778,6 +875,7 @@ export function decodeUnitAnswer(input: UnitDecodeInput): AnalyzerOk<DecodedUnit
   }
   const unitTaskIds = new Set(input.unit.taskIds);
   const relations = relationList(payload.relations, "unit", input.corpus, {
+    citationMode: input.citationMode ?? "live",
     endpoints: (ref) => unitTaskIds.has(ref),
     minEvidence: () => 1,
     endpointProblem: (ref) => (input.corpus.byId.has(ref) ? "sits in another unit — a cross-unit relation belongs to the global pass" : "is not in the frozen corpus"),
@@ -807,6 +905,8 @@ export interface SynthesisDecodeInput {
   units: ReadonlyArray<SynthesisUnitInput>;
   /** reply text */
   text: string | null | undefined;
+  /** See {@link UnitDecodeInput.citationMode}. */
+  citationMode?: CitationContractMode;
 }
 
 const COVERAGE_CLAIM_KEYS = ["coverage", "sources", "families", "evaluatedFamilies"] as const;
@@ -880,6 +980,8 @@ export interface SynthesisCheckInput {
   corpus: TaskCorpus;
   units: ReadonlyArray<SynthesisUnitInput>;
   payload: Record<string, unknown>;
+  /** See {@link UnitDecodeInput.citationMode}. */
+  citationMode?: CitationContractMode;
 }
 
 /** The relations ONE unit reading actually recorded. `answer` is the decoded MAP payload (the same
@@ -948,7 +1050,7 @@ export function decodeSynthesisAnswer(input: SynthesisDecodeInput): AnalyzerOk<D
   if (isAnalyzerRefusal(parsed)) return parsed;
   const claims = claimsProblem(parsed.value, "synthesis");
   if (claims) return claims;
-  return checkSynthesisPayload({ shardId: input.shardId, corpus: input.corpus, units: input.units, payload: parsed.value });
+  return checkSynthesisPayload({ shardId: input.shardId, corpus: input.corpus, units: input.units, payload: parsed.value, citationMode: input.citationMode ?? "live" });
 }
 
 /** Judge an ALREADY-PARSED global payload. The runtime decodes each shard in isolation, so the
@@ -1116,7 +1218,7 @@ export function checkSynthesisPayload(input: SynthesisCheckInput): AnalyzerOk<De
         );
       }
     }
-    const evidence = resolveEvidenceList(raw.evidence, at, input.corpus, 1);
+    const evidence = resolveEvidenceList(raw.evidence, at, input.corpus, 1, null, input.citationMode ?? "live");
     if (isAnalyzerRefusal(evidence)) return evidence;
     themes.push({ key: key.value, title: title.value, summary: summary.value, labels: labels.value, members, basis: { kind: basisKind.value as "label" | "dependency-edge" | "none", value: storedBasisValue }, evidence: evidence.value });
   }
@@ -1125,6 +1227,7 @@ export function checkSynthesisPayload(input: SynthesisCheckInput): AnalyzerOk<De
   const themeMembers = new Map<string, Set<string>>();
   for (const theme of themes) themeMembers.set(theme.key, new Set(theme.members.map((member) => member.taskId)));
   const relations = relationList(payload.relations, "synthesis", input.corpus, {
+    citationMode: input.citationMode ?? "live",
     // An endpoint is a frozen task OR a theme key this answer listed. The UNIT each task belongs to
     // only decides how many evidence refs a relation needs — and when this payload is checked in
     // isolation (decode time, before the other shards are read) that set is empty, so the cross-unit

@@ -296,12 +296,39 @@ export interface EvidenceSpan {
   excerptHash: string | null;
 }
 
+/** HOW MUCH of the cited section the PRODUCER was shown (task
+ *  gap-domain-history-truncated-citation-must-declare-prefix).
+ *
+ *  The prompt prints a section as a PREFIX (`task-prompts.ts#TASK_SECTION_EXCERPT_CHARS`), while a
+ *  citation resolves to the WHOLE frozen span. So a reply can cite a section and assert something only
+ *  its prefix supports, and the citation then looks complete — measured three times (plantuml
+ *  `open:gap-compound-layout-proportion#0`, `open:gap-placement-strategy-encapsulation#0`, wesep
+ *  `dev:wesep-web-runtime`) on reports whose every validator was green.
+ *
+ *  This block is the DECLARATION that the reply read only a prefix. It is not decoration: the codec
+ *  REFUSES a citation of an over-window section that omits it
+ *  (`answer-truncated-citation-undeclared`), and the report PRINTS the qualifier beside the claim so a
+ *  reader sees the boundary. The numbers are the frozen ones taken at decode time — ⛔ never the reply's
+ *  own claim — so a report cannot print a softer boundary than the material has. */
+export interface PrefixReading {
+  /** The characters the prompt actually showed (the window), taken from the shipping constant. */
+  shownChars: number;
+  /** The frozen section's own length — `> shownChars` by construction of the refusal. */
+  sectionChars: number;
+}
+
 /** One evidence reference: a locator plus the spans read from it (at least one). */
 export interface EvidenceRef {
   evidenceId: string;
   locator: EvidenceLocator;
   spans: EvidenceSpan[];
   observedAt: TemporalReading;
+  /** Present ⇔ the reply DECLARED it read only the section's prefix, and the frozen section is longer
+   *  than the prompt's window. ⛔ Absent is not 「a complete read」 in general: it means either that the
+   *  section was at or under the window (the complete case), or that these bytes are a HISTORICAL
+   *  REPLAY, which is decoded to the same answer its earlier codec produced and is therefore not
+   *  annotated (`task-codec.ts#CitationContractMode`). */
+  readPrefix?: PrefixReading;
 }
 
 /** A subject reference. `localId` is the report-local identity (always present); `subjectId` is the
