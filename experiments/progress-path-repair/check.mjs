@@ -1534,9 +1534,83 @@ function verifyReplayPolicyBranch(c) {
   };
 }
 
-/** Whole-batch accounting, including discarded diagnostics; a runner report is not independent billing proof. */
-export function verifyReplayAccounting(records, { repoRoot = path.resolve(HERE, "..", ".."), carrierRoot = path.join(repoRoot, "experiments/progress-path-repair") } = {}) {
-  const file = path.join(carrierRoot, "replay-preflight.json");
+// ── 批次角色：哪些批次可以当研究证据 ────────────────────────────────────────────────────────────
+//
+// 一个批次跑完 ≠ 它是研究证据。R5（`batch-r5-20261231`）的真实历史是：16 条研究运行之外还有 6 次调用，
+// 那 6 次是**执行端自身缺陷**烧掉的（stdout 装饰行导致整段 JSON.parse 失败 ×4、受限执行器 smoke ×1、
+// 渲染器没渲染决策词表 ×1），没有任何运行记录落地。它们不是样本，是诊断材料。
+//
+// ⛔ 这一层是【冻结事实登记】，不是可覆盖的配置：一个被判定为 diagnostic 的批次，即便后来有人把账本
+// 改成「burned=0、total=16」，它也**不得**变成研究证据（换一个说法：洗账不改变批次角色）。因此
+// `batchRole` 的优先级是 —— 冻结登记 > 账本自报；账本自报只允许把自己**降**成 diagnostic，
+// ⛔ 不允许把自己升成 research。合法的新批次（登记表里没有的 id）默认 research，但它仍要过
+// 批准可核 + 账本自洽 + total ≤ call_limit 三道（见 verifyReplayAccounting 与 verifyBatchApproval）。
+export const BATCH_ROLE = Object.freeze({ RESEARCH: "research", DIAGNOSTIC: "diagnostic" });
+
+/** 历史批次的角色登记。⛔ 追加式：不改既有条目的 role，不删条目（那是抹账）。 */
+export const FROZEN_BATCH_ROLES = Object.freeze({
+  "batch-r5-20261231": Object.freeze({
+    role: BATCH_ROLE.DIAGNOSTIC,
+    reason: "22 次调用 > 16 上限，其中 6 次是执行端缺陷烧掉的且无运行记录 ⇒ 整批永久只作诊断材料",
+  }),
+});
+
+/**
+ * 判定一个批次的角色。返回 {role, source, reason}（⛔ 不返回布尔：来源必须可区分，「冻结登记」与
+ * 「账本自报」是两种不同的证据强度）。
+ */
+export function batchRole({ batchId = null, declared = null } = {}) {
+  const frozen = batchId && Object.prototype.hasOwnProperty.call(FROZEN_BATCH_ROLES, batchId)
+    ? FROZEN_BATCH_ROLES[batchId]
+    : null;
+  if (frozen && frozen.role === BATCH_ROLE.DIAGNOSTIC) {
+    return { role: BATCH_ROLE.DIAGNOSTIC, source: "frozen-batch-registry", reason: frozen.reason };
+  }
+  if (declared === BATCH_ROLE.DIAGNOSTIC) {
+    return { role: BATCH_ROLE.DIAGNOSTIC, source: "ledger-declared", reason: "批次账本自报 role=diagnostic" };
+  }
+  return { role: BATCH_ROLE.RESEARCH, source: "default", reason: null };
+}
+
+/**
+ * 批次批准是否**当场可核**：账本声明的 `sha256` 必须在 carrierRoot 里有一个文件能重算出同一个摘要。
+ *
+ * 这是「无授权」与「已授权」的唯一区别所在，⛔ 不是一句口头承诺：未签发的自声明新批次没有
+ * `approval_binding`（或它指向的批准文本不在/对不上）⇒ 具名 `BATCH-APPROVAL-NOT-VERIFIABLE`。
+ * 返回 null（可核）或 {code, detail}。
+ */
+export function verifyBatchApproval(ledger, { carrierRoot } = {}) {
+  const batch = isObj(ledger?.batch) ? ledger.batch : null;
+  const declaredRaw = batch ? batch.approval_binding : null;
+  const declaredHex = typeof declaredRaw === "string" ? declaredRaw.replace(/^sha256:/i, "").toLowerCase() : "";
+  if (!/^[0-9a-f]{64}$/.test(declaredHex)) {
+    return {
+      code: "BATCH-APPROVAL-NOT-VERIFIABLE",
+      detail: `批次 ${batch?.batch_id || "?"} 的账本没有可重算的 approval_binding 声明（缺值 = 未查，⛔ 不是「已批准」）`,
+    };
+  }
+  const carrierRel = isNonEmptyString(ledger?.approval?.carrier) ? String(ledger.approval.carrier) : "batch-approval.txt";
+  const abs = carrierIn(carrierRoot, carrierRel);
+  let bytes;
+  try { bytes = fs.readFileSync(abs);
+  } catch (e) {
+    return { code: "BATCH-APPROVAL-NOT-VERIFIABLE", detail: `${carrierRel} 读不到（${e.code || e.message}）⇒ 声明 ${declaredHex} 无从重算` };
+  }
+  const actual = sha256(bytes);
+  if (actual !== declaredHex) {
+    return { code: "BATCH-APPROVAL-NOT-VERIFIABLE", detail: `${carrierRel} 的摘要 ${actual} ≠ 账本声明 ${declaredHex} ⇒ 批准文本与它声称的批准脱钩` };
+  }
+  return null;
+}
+
+/**
+ * Whole-batch accounting, including discarded diagnostics; a runner report is not independent billing proof.
+ *
+ * `ledgerFile` 让调用方显式取址某个批次的账本（每批次一个载体目录时的 `<batch>/replay-preflight.json`）；
+ * 缺省仍是 `carrierRoot/replay-preflight.json`（历史批次的布局，行为逐字节不变）。
+ */
+export function verifyReplayAccounting(records, { repoRoot = path.resolve(HERE, "..", ".."), carrierRoot = path.join(repoRoot, "experiments/progress-path-repair"), ledgerFile = null } = {}) {
+  const file = ledgerFile ? path.resolve(ledgerFile) : path.join(carrierRoot, "replay-preflight.json");
   let ledger;
   try { ledger = JSON.parse(fs.readFileSync(file, "utf8")); }
   catch (e) {
@@ -1560,8 +1634,31 @@ export function verifyReplayAccounting(records, { repoRoot = path.resolve(HERE, 
     reasons.push({ code: "BATCH-ACCOUNTING-MISBOUND", detail: "accounting batch identity/limit differs from recorded runs" });
   }
   if (total > batch.call_limit) reasons.push({ code: "BATCH-TOTAL-BUDGET-EXCEEDED", detail: `${r.research_model_calls} research + ${r.burned_model_calls} discarded/diagnostic = ${total} > ${batch.call_limit}` });
+  // ① 批次角色：诊断批次即便 receipts 齐全也⛔不得判 PASS（洗账不改变角色，见 batchRole 的优先级）。
+  const role = batchRole({ batchId: batch.batch_id, declared: ledger?.role ?? null });
+  if (role.role === BATCH_ROLE.DIAGNOSTIC) {
+    reasons.push({
+      code: "BATCH-ROLE-DIAGNOSTIC-NOT-RESEARCH",
+      detail: `批次 ${batch.batch_id} 是诊断批次（${role.reason}）⇒ 它的输出只能作诊断材料，⛔ 不得作为研究证据判 PASS`,
+    });
+  }
+  // ② 批准可核性：账本声明的 sha256 必须能在载体根里当场重算出来（未签发 ⇒ 无授权，⛔ 不是「已批准」）。
+  const approval = verifyBatchApproval(ledger, { carrierRoot });
+  if (approval) reasons.push(approval);
   return { state: reasons.length ? STATE.RED : STATE.PASS, reasons,
-    readings: { research_model_calls: r.research_model_calls, burned_model_calls: r.burned_model_calls, total_model_calls: total, batch_call_limit: batch.call_limit, within_call_limit: total <= batch.call_limit, accounting_source: "persisted-runner-report-not-independent-billing-proof" } };
+    readings: {
+      research_model_calls: r.research_model_calls,
+      burned_model_calls: r.burned_model_calls,
+      total_model_calls: total,
+      batch_call_limit: batch.call_limit,
+      within_call_limit: total <= batch.call_limit,
+      // 读数里始终带出整批账（含诊断调用）——换批次/换判定都不得让历史超限读数消失。
+      batch_id: batch.batch_id,
+      batch_role: role.role,
+      batch_role_source: role.source,
+      batch_approval_verified: approval === null,
+      accounting_source: "persisted-runner-report-not-independent-billing-proof",
+    } };
 }
 
 function verifyReplay(c) {

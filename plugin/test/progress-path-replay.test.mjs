@@ -538,15 +538,208 @@ test("repair: checker counts whole-batch diagnostic calls and rejects inconsiste
   assert.equal(check().state, "NOT-EVALUATED");
   fs.writeFileSync(file, "{broken");
   assert.equal(check().state, "RED");
-  // Positive control: a consistent, within-limit fixture can be admissible to this budget check.
+  // Positive control: a consistent, within-limit fixture **of a research-role batch** is admissible to
+  // this budget check. ⛔ 它必须换成一个非诊断批次：把历史批次的账本改成 burned=0/total=16 不算正控，
+  // 那正是要拒绝的洗账（诊断角色优先于账本自报，见 check.mjs 的 batchRole 优先级）。
+  ledger.batch.batch_id = "batch-fixture-research";
   ledger.readings.burned_model_calls = 0;
   ledger.readings.total_model_calls = 16;
   ledger.readings.within_call_limit = true;
+  for (const rec of records) rec.batch.batch_id = "batch-fixture-research";
   fs.writeFileSync(file, JSON.stringify(ledger));
   assert.equal(check().state, "PASS");
   delete ledger.readings.within_call_limit;
   fs.writeFileSync(file, JSON.stringify(ledger));
   assert.equal(check().state, "NOT-EVALUATED");
+});
+
+// ── R5b（gap-progress-path-replay-compliant-batch-separation）─────────────────────────────────
+//
+// 三条机制：① 批次作用域（历史批次不可重启 ∧ 新批次不被连带关掉）；② 零模型离线预飞（渲染/解析
+// 缺陷在花第一分钱之前暴露）;③ 批次角色判定（超限批次永不得 PASS，其读数永不被抹掉）。
+// ⛔ 这一组同样**不发任何模型调用**：离线预飞的零调用读数就是被测对象之一。
+
+/** 一份冻结批次表的文本（`readFrozenBatch` 认的 `## Frozen Batch Authorization` 段）。 */
+function batchTableText({ batchId, callLimit = 48, toolCallLimit = 480, wallClock = 43200000, perCall = 900000, binding = null }) {
+  const rows = [
+    ["batch_id", `\`${batchId}\``],
+    ["approved_at", "待签发"],
+    ["model", "`v4.1flash`"],
+    ["call_limit", String(callLimit)],
+    ["tool_call_limit", String(toolCallLimit)],
+    ["wall_clock_limit_ms", String(wallClock)],
+    ["stop_rules", `单次调用超 ${perCall}ms 即停；任一臂连续失败 2 次即停`],
+    ["retry_rules", "每调用最多重试 2 次"],
+  ];
+  if (binding) rows.push(["approval_binding", binding]);
+  return ["# fixture batch", "", "## Frozen Batch Authorization", "", "| 字段 | 值 |", "|---|---|", ...rows.map(([k, v]) => `| ${k} | ${v} |`), ""].join("\n");
+}
+
+/** 批准文本必须与冻结表逐项对账（`crossCheckApprovalText` 认的机器可读形态）。 */
+function approvalTextFor({ callLimit = 48, toolCallLimit = 480, wallClock = 43200000 } = {}) {
+  return [
+    "2027-01-01 用户授权 R5b 的付费模型调用冻结批次（fixture）。",
+    `model=v4.1flash; call_limit=${callLimit}; tool_call_limit=${toolCallLimit}; wall_clock_limit_ms=${wallClock}.`,
+    "policy_versions: B0/B1/P0/P1。",
+    "",
+  ].join("\n");
+}
+
+/** 一个只装得下一个新批次的 fixture 仓库：批次表在自己的批次目录里，批准文本可有可无。 */
+function batchScopedRepo(t, { batchId = "batch-fixture-r5b", approval = false, withRecordedEvidence = false } = {}) {
+  const root = mkTmp(t);
+  const carrier = path.join(root, "experiments", "progress-path-repair");
+  fs.mkdirSync(carrier, { recursive: true });
+  fs.copyFileSync(path.join(CARRIER_ROOT, "policy-records.jsonl"), path.join(carrier, "policy-records.jsonl"));
+  const dir = path.join(carrier, "batches", batchId);
+  fs.mkdirSync(dir, { recursive: true });
+  const text = approval ? approvalTextFor() : null;
+  const binding = approval ? `sha256:${sha256(Buffer.from(text, "utf8"))}` : null;
+  fs.writeFileSync(path.join(dir, "batch.md"), batchTableText({ batchId, binding }), "utf8");
+  if (approval) fs.writeFileSync(path.join(dir, "batch-approval.txt"), text, "utf8");
+  if (withRecordedEvidence) fs.writeFileSync(path.join(dir, "replay-records.jsonl"), "", "utf8");
+  fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
+  return { root, dir, batchId };
+}
+
+test("AC1: 拒绝重启的边界收窄到【同一批次】—— 历史批次仍拒，全新 batch_id 不被连带关掉", async (t) => {
+  const run = await import("../../experiments/progress-path-repair/run-replay.mjs");
+
+  // ① 历史批次：载体在历史固定路径上 ⇒ 仍然拒重启（这条不是被放宽的那条）。
+  const legacy = evidenceCopy(t);
+  const preLegacy = run.preflightReplay({ repoRoot: legacy });
+  assert.equal(preLegacy.state, "NOT-EVALUATED");
+  assert.equal(preLegacy.authorization.authorization.model_calls_allowed, false);
+  assert.ok(preLegacy.reasons.some((r) => r.code === "BATCH-ALREADY-RECORDED"), JSON.stringify(preLegacy.reasons));
+  assert.equal(preLegacy.carriers.layout, "legacy");
+
+  // ② 全新 batch_id、没有批准文本（未签发）⇒ 具名 BATCH-APPROVAL-NOT-VERIFIABLE + 不允许调用。
+  //    关键：**不是** BATCH-ALREADY-RECORDED —— 证明历史那条闸没有连带把新批次也关掉。
+  const fresh = batchScopedRepo(t);
+  const preFresh = run.preflightReplay({ repoRoot: fresh.root, batchId: fresh.batchId });
+  assert.equal(preFresh.state, "NOT-EVALUATED");
+  assert.equal(preFresh.authorization.authorization.model_calls_allowed, false);
+  const codes = preFresh.reasons.map((r) => r.code);
+  assert.ok(codes.includes("BATCH-APPROVAL-NOT-VERIFIABLE"), `具名原因缺失: ${codes.join(",")}`);
+  assert.ok(!codes.includes("BATCH-ALREADY-RECORDED"), `新批次被历史证据连带挡住: ${codes.join(",")}`);
+  // 载体按 batch_id 取址：新批次不落在历史固定路径上（否则就是覆盖历史）。
+  assert.equal(preFresh.carriers.layout, "batch-dir");
+  assert.match(preFresh.carriers.records, new RegExp(`batches/${fresh.batchId}/`));
+  assert.notEqual(preFresh.carriers.records, run.REPLAY_RECORDS_REL);
+  assert.notEqual(preFresh.carriers.approval, run.APPROVAL_CARRIER_REL);
+
+  // ③ 这一批自己也有了可核批准 + 自己的空载体 ⇒ 预检真的 PASS（⛔ 否则 ① 的「关掉」无法与「全都关掉」区分）。
+  const signed = batchScopedRepo(t, { approval: true });
+  const preSigned = run.preflightReplay({ repoRoot: signed.root, batchId: signed.batchId });
+  assert.equal(preSigned.state, "PASS", JSON.stringify(preSigned.reasons));
+  assert.equal(preSigned.authorization.authorization.model_calls_allowed, true);
+  assert.equal(preSigned.readings.batch_id, signed.batchId);
+});
+
+test("AC1: 同一 batch_id 一旦有了自己的记录，重启照样被拒（作用域不是取消那道闸）", async (t) => {
+  const run = await import("../../experiments/progress-path-repair/run-replay.mjs");
+  const root = batchScopedRepo(t, { approval: true, withRecordedEvidence: true }).root;
+  const pre = run.preflightReplay({ repoRoot: root, batchId: "batch-fixture-r5b" });
+  assert.equal(pre.authorization.authorization.model_calls_allowed, false);
+  assert.ok(pre.reasons.some((r) => r.code === "BATCH-ALREADY-RECORDED"), JSON.stringify(pre.reasons));
+});
+
+test("AC2: 零模型离线预飞在真实仓库上 16/16 过 render+parse，0 调用 / 0 联网 / 0 spawn", async () => {
+  const { preflightOffline } = await import("../../experiments/progress-path-repair/run-replay.mjs");
+  const r = await preflightOffline({ repoRoot: REPO_ROOT });
+  assert.equal(r.state, "PASS", JSON.stringify(r.reasons));
+  // 三个读数：launcher 计数与联网是**实测**（唯一 spawn 点 / R4 的联网陷阱），model_calls 是二者的推论。
+  assert.equal(r.readings.launcher_spawned, 0);
+  assert.equal(r.readings.network_calls, 0);
+  assert.equal(r.readings.model_calls, 0);
+  // 计划来自真实载体（corpus dev 组 × 四臂），不是 fixture。
+  assert.equal(r.readings.plans, 16);
+  assert.equal(r.readings.render_vocab_checked, 16);
+  assert.equal(r.readings.render_vocab_ok, 16);
+  assert.equal(r.readings.parse_checked, 16);
+  assert.equal(r.readings.parse_ok, 16);
+  assert.deepEqual(r.readings.decision_vocabulary, ["continue", "wait", "stop", "escalate-to-human", "abstain"]);
+  // ⛔ 换批次不得让历史超限读数消失：离线预飞也必须把历史账本原样打出来。
+  assert.equal(r.readings.historical_batch.total_model_calls, 22);
+  assert.equal(r.readings.historical_batch.burned_model_calls, 6);
+  assert.equal(r.readings.historical_batch.within_call_limit, false);
+  assert.equal(r.readings.historical_batch.role, "diagnostic");
+});
+
+test("AC2 负控: 抽掉词表渲染 ⇒ RENDER-VOCAB-MISSING；无 result 字段的 stdout ⇒ PARSE-NO-RESULT，都在发调用之前", async () => {
+  const { preflightOffline } = await import("../../experiments/progress-path-repair/run-replay.mjs");
+  const { renderPrompt } = await import("../../experiments/progress-path-repair/policies.mjs");
+
+  // ① 复现 R5 真实烧掉 1 次调用的那个缺陷：渲染器只渲染字段名、不渲染已声明的决策词表。
+  const noVocab = await preflightOffline({
+    repoRoot: REPO_ROOT,
+    prompts: (item) => renderPrompt({ ...item.request, action_schema: { ...item.request.action_schema, decision_enum: [] } }),
+  });
+  assert.equal(noVocab.state, "RED");
+  assert.ok(noVocab.reasons.some((x) => x.code === "RENDER-VOCAB-MISSING"), JSON.stringify(noVocab.reasons));
+  assert.equal(noVocab.readings.render_vocab_ok, 0);
+  assert.equal(noVocab.readings.launcher_spawned, 0, "判红必须发生在发调用之前");
+  assert.equal(noVocab.readings.network_calls, 0);
+
+  // ② 复现另一次真实烧掉的缺陷：stdout 里没有 result 字段。
+  const noResult = await preflightOffline({
+    repoRoot: REPO_ROOT,
+    stdouts: () => `${JSON.stringify({ type: "result", output: "没有 result 字段" })}\n`,
+  });
+  assert.equal(noResult.state, "RED");
+  assert.ok(noResult.reasons.some((x) => x.code === "PARSE-NO-RESULT"), JSON.stringify(noResult.reasons));
+  assert.equal(noResult.readings.parse_ok, 0);
+  assert.equal(noResult.readings.launcher_spawned, 0, "判红必须发生在发调用之前");
+
+  // ③ 正控：默认路径不红（⛔ 否则上面两条可能是恒红）。
+  const ok = await preflightOffline({ repoRoot: REPO_ROOT });
+  assert.equal(ok.state, "PASS", JSON.stringify(ok.reasons));
+});
+
+test("AC3: checker 不得追认 —— 历史批次作研究证据仍 RED，洗账与自声明批次各自具名", async (t) => {
+  const { evaluateClaim, verifyReplayAccounting, batchRole, FROZEN_BATCH_ROLES } = await import("../../experiments/progress-path-repair/check.mjs");
+
+  // ① 历史批次的 16 条记录原样当研究批次（合成 carrier-root）⇒ 仍 RED 且含 BATCH-TOTAL-BUDGET-EXCEEDED。
+  const root = evidenceCopy(t);
+  const carrierRoot = path.join(root, "experiments", "progress-path-repair");
+  const asResearch = evaluateClaim("replay", { repoRoot: root, carrierRoot });
+  assert.equal(asResearch.state, "RED");
+  assert.ok(asResearch.reasons.some((r) => r.code === "BATCH-TOTAL-BUDGET-EXCEEDED"), JSON.stringify(asResearch.reasons));
+  // 角色是冻结登记，不是账本自报：诊断批次即便 receipts 齐全也不得 PASS。
+  assert.equal(FROZEN_BATCH_ROLES["batch-r5-20261231"].role, "diagnostic");
+  assert.equal(batchRole({ batchId: "batch-r5-20261231" }).role, "diagnostic");
+  assert.equal(batchRole({ batchId: "batch-r5-20261231", declared: "research" }).role, "diagnostic", "账本自报不得把诊断批次升成研究批次");
+  assert.ok(asResearch.reasons.some((r) => r.code === "BATCH-ROLE-DIAGNOSTIC-NOT-RESEARCH"), JSON.stringify(asResearch.reasons));
+
+  // 真实仓库的历史读数必须仍然可读（⛔ 换机制不得把 22/16 洗掉）。
+  const realLedger = JSON.parse(fs.readFileSync(path.join(CARRIER_ROOT, "replay-preflight.json"), "utf8"));
+  assert.equal(realLedger.readings.burned_model_calls, 6);
+  assert.equal(realLedger.readings.total_model_calls, 22);
+
+  // ② 把账本 within_call_limit 伪造成 true ⇒ BATCH-ACCOUNTING-INCONSISTENT。
+  const ledgerFile = path.join(carrierRoot, "replay-preflight.json");
+  const ledger = JSON.parse(fs.readFileSync(ledgerFile, "utf8"));
+  ledger.readings.within_call_limit = true;
+  fs.writeFileSync(ledgerFile, JSON.stringify(ledger));
+  assert.ok(
+    evaluateClaim("replay", { repoRoot: root, carrierRoot }).reasons.some((r) => r.code === "BATCH-ACCOUNTING-INCONSISTENT"),
+    "伪造 within_call_limit 必须具名拒绝",
+  );
+
+  // ③ 无 sha256 绑定批准文本的自声明新 batch_id ⇒ BATCH-APPROVAL-NOT-VERIFIABLE。
+  const root2 = evidenceCopy(t);
+  const cr2 = path.join(root2, "experiments", "progress-path-repair");
+  const f2 = path.join(cr2, "replay-preflight.json");
+  const l2 = JSON.parse(fs.readFileSync(f2, "utf8"));
+  l2.batch.batch_id = "batch-self-declared-without-approval";
+  l2.batch.approval_binding = null;
+  fs.writeFileSync(f2, JSON.stringify(l2));
+  const recs = fs.readFileSync(path.join(cr2, "replay-records.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+  for (const rec of recs) rec.batch.batch_id = "batch-self-declared-without-approval";
+  fs.writeFileSync(path.join(cr2, "replay-records.jsonl"), `${recs.map((x) => JSON.stringify(x)).join("\n")}\n`, "utf8");
+  const selfDeclared = verifyReplayAccounting(recs, { repoRoot: root2, carrierRoot: cr2 });
+  assert.ok(selfDeclared.reasons.some((r) => r.code === "BATCH-APPROVAL-NOT-VERIFIABLE"), JSON.stringify(selfDeclared.reasons));
+  assert.equal(selfDeclared.readings.batch_approval_verified, false);
 });
 
 test("repair: full research checker cannot bypass overspend by downgrading protocol", async (t) => {
