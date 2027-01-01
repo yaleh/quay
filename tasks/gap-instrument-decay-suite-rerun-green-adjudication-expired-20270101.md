@@ -50,16 +50,16 @@ DONE 不等于腐烂已消失：本次在 HEAD `592b70ad9` 重跑生产检测器
 
 ## AC
 
-- [ ] AC1（现状复现，机器面）主检出跑 `node --experimental-strip-types plugin/scripts/instrument-decay-check.ts --carrier fan-in-step-trace.jsonl --json`，断言：`decayedCount === 1`、`decayed[0].group === "suite-rerun-green"`、`decayed[0].kind === "rate-stopped"`、`decayed[0].count === 142`、`decayed[0].detail` 匹配 `/adjudication expired at 2027-01-01T00:00:00\.000Z/`；且 `adjudicated[]` 里其余 10 条的 `reviewAfter` 全部晚于判定时刻。贴 `decayed[]` 全文、`freshest`、`totalRecords`、`groupCount`。判据可假：若执行时本组恰好因别的成因变化（例如窗口内出现 rerun-green 而被写、或载体整段静默把它推进 `idleWindowExplained[]`），读数即不同 ⇒ 以实跑为准并在 Evidence 写明实际读到的是哪一态，⛔ 不得照抄立案读数充作执行时读数。
+- [x] AC1（现状复现，机器面）主检出跑 `node --experimental-strip-types plugin/scripts/instrument-decay-check.ts --carrier fan-in-step-trace.jsonl --json`，断言：`decayedCount === 1`、`decayed[0].group === "suite-rerun-green"`、`decayed[0].kind === "rate-stopped"`、`decayed[0].count === 142`、`decayed[0].detail` 匹配 `/adjudication expired at 2027-01-01T00:00:00\.000Z/`；且 `adjudicated[]` 里其余 10 条的 `reviewAfter` 全部晚于判定时刻。贴 `decayed[]` 全文、`freshest`、`totalRecords`、`groupCount`。判据可假：若执行时本组恰好因别的成因变化（例如窗口内出现 rerun-green 而被写、或载体整段静默把它推进 `idleWindowExplained[]`），读数即不同 ⇒ 以实跑为准并在 Evidence 写明实际读到的是哪一态，⛔ 不得照抄立案读数充作执行时读数。
 
-- [ ] AC2（载体活性直接量：写手没死）从 `.quay/fan-in-step-trace.jsonl` 统计（与检测器同口径排除 `kind === "goal-merge"`）：`step === "suite-rerun-green"` 的总条数 n、首条 / 末条时刻、最近 30 天条数、全部写入间隔的中位 / p90 / 最大 / `>24h` 的间隔数，以及静默时长。断言：末次写入晚于 `2026-12-20`、最近 30 天 ≥ 20 条、**静默 < 本组自身历史最大写入间隔**。贴末 5 条记录（`ts` / `task` / `files`）。判据可假：写手真死或降频时这些量会取到相反值（末次写入停在旧时刻、最近 30 天归零、静默超自身历史最大间隔）。
+- [x] AC2（载体活性直接量：写手没死）从 `.quay/fan-in-step-trace.jsonl` 统计（与检测器同口径排除 `kind === "goal-merge"`）：`step === "suite-rerun-green"` 的总条数 n、首条 / 末条时刻、最近 30 天条数、全部写入间隔的中位 / p90 / 最大 / `>24h` 的间隔数，以及静默时长。断言：末次写入晚于 `2026-12-20`、最近 30 天 ≥ 20 条、**静默 < 本组自身历史最大写入间隔**。贴末 5 条记录（`ts` / `task` / `files`）。判据可假：写手真死或降频时这些量会取到相反值（末次写入停在旧时刻、最近 30 天归零、静默超自身历史最大间隔）。
 
-- [ ] AC3（触发缺席而非写手腐烂：直接量，且必须与「触发从未发生」区分开）两段都做，⛔ 不许用「本组多久没写」代替：
+- [x] AC3（触发缺席而非写手腐烂：直接量，且必须与「触发从未发生」区分开）两段都做，⛔ 不许用「本组多久没写」代替：
   ① 从 `MANIFEST[0].adjudicated[]` 取出 `suite-rerun-green` 的 `conditionCmd` **逐字**（不改写、不重命名）在仓库根 `sh -c` 执行，断言 **exit 0**，并贴出完整命令与 exit 码。
   ② 同一窗口（末次本组写入之后）按谓词打印：窗口内记录数、`step:"rerun"` 条数与**每条记录的 `state`**、`suite-end ok:false` 条数。断言：`rerun` 条数 ≥ 1，且**每条 state 都是 `rerun-red` 或 `rerun-not-evaluated`（⛔ 不得出现 `rerun-green`，⛔ 不得有缺失/未知 state）**。这一条是本任务成立的核心理由：**输入跑了 N 次都没转绿**与「输入一次都没跑」在读数上不同形，前者证明绿分支不可达，后者才需要怀疑写手。
   判据可假：任一 `state === "rerun-green"` 而本组未写 ⇒ 声明的成因已消失（写手真腐烂）⇒ **止损：本任务改按写手修复收口，不得续期**，并在 Evidence 点名是哪一条记录。
 
-- [ ] AC4（机制落点）只改 `MANIFEST[0].adjudicated[]` 中 `suite-rerun-green` 这一条：
+- [x] AC4（机制落点）只改 `MANIFEST[0].adjudicated[]` 中 `suite-rerun-green` 这一条：
   ① `reviewAfter` 更新为落地日起 **14–16 天**的有限日期（不早于落地日、不晚于落地日 + 30 天，⛔ 非永久豁免、⛔ 非哨兵远期）。
   ② `reason` 按 AC2/AC3 的实读改写，且写成**落地时刻仍可重算**的形态：点名写手 `worker-fan-in.ts:行号`（按当前 HEAD 实读的新行号，旧文 `:5811` 已漂移）、给末次写入时刻、以「静默 vs 本组自身历史最大写入间隔」陈述判读。⛔ 不冻结任何会随载体增长的条数；若保留绝对条数，每个数必须带它自己的读取时刻。以下四句**已为假**，必须删除或改写（对照 2027-01-01 实读）：
      (a)「截至 2026-12-17T18:20Z 的实读……全历史 126 条、最近 30 天 25 条、末次写入 2026-12-16T17:37:45.401Z，与载体 freshest（2026-12-17T18:16:19.503Z）差 24.64h」——今为 142 条、最近 30 天 41 条、末次写入 2026-12-30T18:07:02.604Z；
@@ -68,11 +68,11 @@ DONE 不等于腐烂已消失：本次在 HEAD `592b70ad9` 重跑生产检测器
      (d)「2026-12-16T17:37:45Z 的 rerun-green 是本组最近一次写入本身，之后的窗口里没有新的 rerun-green 输入」——旧末次写入已成历史，此句不再描述任何窗口。
   ③ `kind`、`conditionCmd`、其余 10 条裁定、Shape B 判定逻辑、`skipKind:"goal-merge"` 一律不动；⛔ 不加永久豁免开关、⛔ 不新增机制。贴 `git diff` 与 `git diff --stat`，并逐项指明上述四项禁止项无 diff 行。
 
-- [ ] AC5（正/负控制）用**改动后**的检测器读同一份生产载体：
+- [x] AC5（正/负控制）用**改动后**的检测器读同一份生产载体：
   ① 正（墙钟，不带 `--now`）：`suite-rerun-green` **不再**带过期 detail 出现在 `decayed[]`；若此刻它仍被判 rate-stopped，必须出现在 `adjudicated[]` 且 `state === "explained-absent"`、`condition.exitCode === 0`，且 `count` / `lastWrite` 与 AC1 逐字相同（⛔ 不得从读数里消失）。
   ② 负（`--now <新 reviewAfter + 1 天>`）：同一份载体下本组回到 `decayed[]`，detail 点名**新**的过期时刻（证明续期不是白名单，只是把重看日期推后）。贴两次 `--json` 的相关字段。
 
-- [ ] AC6（回归）在落地 worktree 跑 `node --test --test-reporter=tap plugin/test/instrument-decay-check.test.mjs`，断言全绿（立案基线 2027-01-01：tests 109 / pass 109 / fail 0）。特别是：墙钟负控制用例必须仍绿；`没有任何用例的绿依赖「生产里恰有一条 reviewAfter 已过期」` 必须仍绿（它断言全部生产 `reviewAfter` 在夹具时刻 `2026-10-23` 未过期——续期只会让这条更成立）；`生产 MANIFEST — 8 个 rate-stopped 分组全部被裁定……` 里对 `suite-rerun-green` 条件命令「不含任何具体文件名」的两条断言必须仍绿。贴 `# tests` / `# pass` / `# fail` 行与这三个用例的 TAP 行。
+- [x] AC6（回归）在落地 worktree 跑 `node --test --test-reporter=tap plugin/test/instrument-decay-check.test.mjs`，断言全绿（立案基线 2027-01-01：tests 109 / pass 109 / fail 0）。特别是：墙钟负控制用例必须仍绿；`没有任何用例的绿依赖「生产里恰有一条 reviewAfter 已过期」` 必须仍绿（它断言全部生产 `reviewAfter` 在夹具时刻 `2026-10-23` 未过期——续期只会让这条更成立）；`生产 MANIFEST — 8 个 rate-stopped 分组全部被裁定……` 里对 `suite-rerun-green` 条件命令「不含任何具体文件名」的两条断言必须仍绿。贴 `# tests` / `# pass` / `# fail` 行与这三个用例的 TAP 行。
 
 ## DoD
 
@@ -87,6 +87,165 @@ DONE 不等于腐烂已消失：本次在 HEAD `592b70ad9` 重跑生产检测器
 - plugin/test/instrument-decay-check.test.mjs
 - tasks/gap-instrument-decay-suite-rerun-green-adjudication-expired-20270101.md
 
-## Dark Axis
+## Evidence
 
-- 该轴仍暗，理由：本轮只改一条裁定的日期与理由文本（外加按需的测试夹具），不新增依赖边或模块（`L_D` / `L_G` 无新读数），不新增行为方差臂（`L_S` 无新读数）；读数照记，不因「不是我的那一维」略去。
+**结论：立案的四条读法全部复现（无一条取反）⇒ 按新证据续期，不按写手修复收口。**
+落地分支 `task/gap-instrument-decay-suite-rerun-green-adjudication-expired-20270101`，实现提交 `61e501740`；载体快照 sha256 `a0bc1de279c666a898628d9f8536f2723c14d3a07e805ee0fdc102c9a4e286ad`（与主检出逐字节相同）。
+
+### AC1 — 现状复现（2027-01-01T01:53Z，主检出，无 `--now`）
+
+```
+$ cd /data/home/yale/work/quay && node --experimental-strip-types plugin/scripts/instrument-decay-check.ts --carrier fan-in-step-trace.jsonl --json
+exit=1   ok:false  evaluated:true
+decayedCount=1  adjudicatedCount=10  idleWindowExplainedCount=0  healthyCount=0  uncoveredCount=0
+carriers[0]: totalRecords=54336  freshest=2026-12-31T20:38:00.202Z  groupCount=36
+
+decayed[]（全文，1 条）:
+{"group":"suite-rerun-green","kind":"rate-stopped","count":142,"lastWrite":"2026-12-30T18:07:02.604Z",
+ "detail":"adjudication expired at 2027-01-01T00:00:00.000Z — re-review it (an adjudication is not a permanent exemption)"}
+
+adjudicated[]（其余 10 条）reviewAfter:
+  verification-round-record      2027-01-11T00:00:00.000Z
+  suite-incomplete               2027-01-11T00:00:00.000Z
+  suite-recovery                 2027-01-11T00:00:00.000Z
+  suite-recovery-blocked         2027-01-11T00:00:00.000Z
+  suite-recovery-certified       2027-01-11T00:00:00.000Z
+  suite-recovery-accepted        2027-01-11T00:00:00.000Z
+  suite-recovery-new-regression  2027-01-11T00:00:00.000Z
+  suite-recovery-baseline-exempt 2027-01-11T00:00:00.000Z
+  suite-recovery-exhausted       2027-01-11T00:00:00.000Z
+  suite-never-started            2027-01-02T00:00:00.000Z
+```
+
+六项断言逐条：`decayedCount===1` ✓；`group==="suite-rerun-green"` ✓；`kind==="rate-stopped"` ✓；`count===142` ✓；`detail` 匹配 `/adjudication expired at 2027-01-01T00:00:00\.000Z/` ✓；其余 10 条 `reviewAfter` 全部晚于判定时刻 `2027-01-01T00:00:00.000Z` ✓。**实际读到的是 `decayed[]` 那一态**（不是 `idleWindowExplained[]`，该数组为空）。
+
+### AC2 — 载体活性直接量（口径：排除 `kind==="goal-merge"`）
+
+```
+$ node ac2-liveness.mjs .quay/fan-in-step-trace.jsonl 2027-01-01T01:53:50.000Z
+rawLines=55181  goalMergeExcluded=845  unparseable=0   records(non-goal-merge)=54336
+step=suite-rerun-green n=142  first=2026-10-11T14:16:05.892Z  last=2026-12-30T18:07:02.604Z  last30d=41
+gaps=141  median=1.49h  p90=24.62h  max=737.62h  over24h=15
+silence=31.78h (114407396ms)  maxGap=2655448411ms  silence<maxGap=true
+末 5 条（ts / task / files）:
+  2026-12-26T10:27:12.791Z  gap-goal-supersede-mirror-and-gate-population                          ["packages/quay/test/ac289-criterion-address-derivation.test.mjs"]
+  2026-12-27T19:39:03.759Z  gap-routine-semantic-dedup-scan-tail-truncation-pair                 ["plugin/test/driver-runtime-s10.test.mjs"]
+  2026-12-29T11:53:50.050Z  gap-codebuddy-package-assemble-fails-verify-divergent-mcp           ["plugin/test/driver-reading-script-stale.test.mjs"]
+  2026-12-30T12:31:04.477Z  gap-routine-semantic-dedup-scan-provider-client-get-write-wrappers  ["plugin/test/driver-runtime-control-plane.test.mjs"]
+  2026-12-30T18:07:02.604Z  gap-meta-semantic-round-terminal-invariant                          ["plugin/test/refresh-worktree-quay.test.mjs"]
+A1 末次写入晚于 2026-12-20: true    A2 最近 30 天 ≥ 20: true    A3 静默 < 自身历史最大间隔: true
+```
+
+三条断言全过 ⇒ 写手活着，静默是它自己的节奏尾部（31.78h ≪ 737.62h）。与立案读数逐字相同（n=142 / 41 / 1.49h / 24.62h / 737.62h / 15）。
+
+### AC3① — `conditionCmd` 逐字执行，exit 0
+
+从 `MANIFEST[0].adjudicated[]` 取出（不改写、不重命名），在仓库根 `sh -c` 执行：
+
+```
+node -e 'const fs=require("fs");const R=[];for(const l of fs.readFileSync(".quay/fan-in-step-trace.jsonl","utf8").split("\n")){if(!l.trim())continue;let r;try{r=JSON.parse(l)}catch{continue}if(r.kind==="goal-merge")continue;R.push(r)}let last=null;for(const r of R)if(r.step==="suite-rerun-green"&&r.ts&&(!last||r.ts>last))last=r.ts;if(!last)process.exit(1);const after=R.filter(r=>r.ts&&r.ts>last);const rerun=after.filter(r=>r.step==="rerun");if(rerun.length===0){for(const r of after)if(r.step==="suite-end"&&r.ok===false){if(!after.some(c=>c.step==="suite-incomplete"&&c.task===r.task&&c.ts&&c.ts>r.ts))process.exit(1)}}else{for(const r of rerun)if(r.state!=="rerun-red"&&r.state!=="rerun-not-evaluated")process.exit(1)}process.exit(0)'
+
+exit=0     （cmd-bytes=740，运行前校验非空：`[ "$CMD" = "" ] && exit 9`）
+```
+
+### AC3② — 同一窗口的触发输入：跑了 8 次，全未转绿
+
+```
+窗口 = 末次 suite-rerun-green 写入之后：last=2026-12-30T18:07:02.604Z
+windowRecords=1334
+window step:"rerun" count=8
+  rerun ts=2026-12-30T19:45:56.961Z task=gap-goal-criterion-carrier-provision-at-judging-root                state="rerun-red"
+  rerun ts=2026-12-30T23:19:48.892Z task=gap-ac1116-bound-kill-arm-unparsable-and-cause-inverted           state="rerun-red"
+  rerun ts=2026-12-31T01:45:29.468Z task=gap-meta-shellcannotparse                                          state="rerun-red"
+  rerun ts=2026-12-31T07:58:34.266Z task=gap-meta-declaresrecordtimeoutms                                   state="rerun-red"
+  rerun ts=2026-12-31T13:00:42.217Z task=gap-routine-semantic-dedup-scan-parsecli-nine-divergent            state="rerun-red"
+  rerun ts=2026-12-31T13:34:31.373Z task=gap-domain-history-compact-protocol-unreachable-on-run-path        state="rerun-red"
+  rerun ts=2026-12-31T16:39:41.809Z task=gap-domain-history-synthesis-catalog-must-cover-unit-citations   state="rerun-red"
+  rerun ts=2026-12-31T17:25:14.354Z task=gap-domain-history-synthesis-catalog-must-cover-unit-citations   state="rerun-red"
+window suite-end=43   suite-end ok:false=9
+distinct rerun states=["rerun-red"]
+B1 rerun 条数 ≥ 1: true    B2 无 rerun-green: true    B3 无缺失/未知 state: true
+```
+
+**核心理由成立**：8 条 rerun 全是 `rerun-red`、0 条 `rerun-green`、0 条缺失/未知 ⇒ 触发在窗口内确实跑了 8 次都没转绿，绿分支没有可达入口；这是「输入跑了 N 次都没转绿」，不是「输入一次都没跑」。**止损条件未触发**（没有一条 `state === "rerun-green"`）。
+
+### AC4 — 机制落点（只改一条裁定）
+
+```
+$ git diff --stat
+ plugin/scripts/instrument-decay-check.ts    | 44 ++++++++++++++++++-----------
+ plugin/test/instrument-decay-check.test.mjs |  8 +++++-
+ 2 files changed, 34 insertions(+), 18 deletions(-)
+```
+
+`reviewAfter`：`"2027-01-01T00:00:00.000Z"` → `"2027-01-16T00:00:00.000Z"`（落地日 2027-01-01 +15 天，落在 14–16 天窗口内；有限日期，⛔ 非永久豁免、⛔ 非哨兵远期）。
+
+`reason` 按 AC2/AC3 实读重写：点名 `worker-fan-in.ts:5934`（旧文 `:5811` 已漂移）、末次写入 `2026-12-30T18:07:02.604Z`、以「静默 31.78h < 本组自身历史最大写入间隔 737.62h」陈述判读、带「最近 30 天 41 条」节奏读数；**每个绝对条数都带自己的读取时刻 `2027-01-01T01:53Z` 并写明复核当日须重取**。旧文四句 (a)(b)(c)(d) 已按 AC4② 全部删除，并在 reason 里保留一句对照说明，便于下次复核确认改写成立。
+
+**AC4③ 逐项禁止项——按解析后字段比对（不是按关键词扫文本，硬规则 2）**：
+
+```
+$ node ac4-structural-compare.mjs    # HEAD 快照 vs 工作树，解析 MANIFEST 后逐字段 diff
+HEAD groups=22  WT groups=22  sameSet=true
+  suite-rerun-green: changed fields = [reason, reviewAfter]      ← 22 条中唯一有变化的，且只有这两个字段
+  MANIFEST[0].file:      SAME
+  MANIFEST[0].groupBy:   SAME
+  MANIFEST[0].expected:  SAME
+  MANIFEST[0].shapeB:    SAME
+  MANIFEST[0].skipKind:  SAME
+  suite-rerun-green: kind=conditional-on-input  reviewAfter=2027-01-16T00:00:00.000Z  conditionCmdSameAsHead=true
+```
+
+⇒ `kind` 无 diff ✓、`conditionCmd` 与 HEAD 逐字相同（`conditionCmdSameAsHead=true`）✓、其余 21 条裁定无任何字段 diff（`sameSet=true` 且逐组 changed fields 为空）✓、Shape B 判定逻辑无 diff（文件内只有 3 个 hunk，全部落在本裁定条目内：`@@ -704,14 +704,23 @@` / `@@ -728,2 +737,3 @@` / `@@ -731 +741 @@`）✓、`skipKind:"goal-merge"` 无 diff ✓；⛔ 无永久豁免开关、⛔ 无新增机制 ✓。
+
+**测试夹具的一处必要修改（`plugin/test/instrument-decay-check.test.mjs`，AC6 范围内）**：`AC7③` 的「已过新日期」臂原先把判定时刻**钉死在字面量 `2027-01-05T00:00:00.000Z`**。续期到该日之后，这条**未失效**的臂会把「续期」判红（= 把续期读成白名单，正是该用例自己要防的反面）。改为从这四条的 `reviewAfter` 现推 `max(...) + 86400000`，与具体日期解耦：本臂此后只问「跨过之后还回不回到 `decayed[]`」，任何续期都不再需要改测试。判定强度不变（仍是「全部四条都回到 decayed[]，且 detail 点名各自的新过期时刻」）。
+
+### AC5 — 正/负控制（改动后的检测器，同一份生产载体）
+
+运行方式（`--root` 显式指向生产主检出，因为检测器缺省 `--root` 会从**自身脚本目录**上溯仓库根，指向 worktree 时会读不到 `.quay/verification-round.jsonl` 而让另一组 `suite-incomplete` 假红）：
+
+```
+$ node --experimental-strip-types <worktree>/plugin/scripts/instrument-decay-check.ts \
+      --root /data/home/yale/work/quay --carrier fan-in-step-trace.jsonl --json        # ① 墙钟，无 --now
+exit=0   decayedCount=0
+
+$ ... --now 2027-01-17T00:00:00.000Z --json                                            # ② 新 reviewAfter + 1 天
+exit=1
+```
+
+```
+AC5① decayed[] 含 suite-rerun-green : NO (good)          ← 不再带过期 detail 出现在 decayed[]
+AC5① adjudicated[] state            : "explained-absent"
+AC5① condition.exitCode             : 0
+AC5① count                          : 142                 ← 与 AC1 逐字相同
+AC5① lastWrite                      : "2026-12-30T18:07:02.604Z"   ← 与 AC1 逐字相同
+AC5② 回到 decayed[]                 : YES
+AC5② detail 点名新过期时刻          : "adjudication expired at 2027-01-16T00:00:00.000Z — re-review it (an adjudication is not a permanent exemption)"
+```
+
+⇒ ① 本组仍在读数里（`adjudicated[]`，`explained-absent`，`count`/`lastWrite` 不消失）；② 把判定时刻推过新日期，它**回到 `decayed[]`** 且 detail 点名的是**新**的 `2027-01-16` ⇒ 续期不是白名单，只是把重看日期推后 15 天。
+
+### AC6 — 回归
+
+```
+$ node --test --test-reporter=tap plugin/test/instrument-decay-check.test.mjs
+# tests 109
+# pass 109
+# fail 0
+# skipped 0
+# todo 0
+（exit=0）
+```
+
+三条指名用例的 TAP 行：
+
+```
+ok 30 - 生产 MANIFEST — 8 个 rate-stopped 分组全部被裁定（3 rare-by-design + 5 explained-absent），0 腐烂
+         └ 内含对 suite-rerun-green 条件命令的两条「不含具体文件名」断言：
+           assert.doesNotMatch(…condition.cmd, /\.test\.mjs/)
+           assert.doesNotMatch(…condition.cmd, /task-granularity-advice\.test\.mjs/)          ✅ 仍绿
+ok 76 - CLI 负控制 — 不给 --now：墙钟走过 reviewAfter ⇒ 裁定回到 decayed[]、exit 1（夹具钉死不等于关掉过期）   ✅ 仍绿
+ok 94 - 没有任何用例的绿依赖「生产里恰有一条 reviewAfter 已过期」                                              ✅ 仍绿
+```
+
+`ok 94` 的自给自足性在本次续期后**更成立**（它断言全部生产 `reviewAfter` 在夹具时刻 `2026-10-23T00:00:00.000Z` 未过期；把一条日期往后推不会让任何一条变成过期）。
