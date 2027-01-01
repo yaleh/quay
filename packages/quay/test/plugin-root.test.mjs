@@ -18,7 +18,7 @@ import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 
-import { resolvePluginRoot, resolvePluginRootFrom, resolvePluginRootReading, resolvePluginScript, resolvePluginScriptExec, isPluginSourceCheckout, mainCheckoutRoot } from "../src/core/plugin-root.ts";
+import { resolvePluginRoot, resolvePluginRootFrom, resolvePluginRootReading, resolvePluginScript, resolvePluginScriptExec, resolvePluginScriptRunArgv, isPluginSourceCheckout, mainCheckoutRoot } from "../src/core/plugin-root.ts";
 
 const KERNEL = path.join("scripts", "driver-runtime.ts");
 
@@ -153,6 +153,50 @@ test("resolvePluginScriptExec() resolves a .sh with stripTypes:false and NO dist
   assert.ok(r, "must resolve the raw .sh");
   assert.equal(r.stripTypes, false, ".sh runs via bash, never --experimental-strip-types");
   assert.ok(r.path.endsWith(path.join("scripts", "resource-gate.sh")), `sh path: ${r.path}`);
+});
+
+// ── the RUNNABLE argv half of the resolver (`resolvePluginScriptRunArgv` / `pluginScriptArgv`) ──────
+// routine finding `plugin-runner-argv-triplet` (semantic-dedup-scan run
+// `semantic-dedup-scan-1798803948836`): three modules spelled the SAME argv array out byte-for-byte
+// in three `{ argv, path, reason }` builders. The array now has ONE definition, so these tests
+// assert the shape HERE — a change to the launch form (a dropped `--no-warnings`, the flag added for
+// a `.js`) is a red in this file instead of a silent divergence between three copies.
+test("resolvePluginScriptRunArgv() — raw .ts ⇒ node --no-warnings --experimental-strip-types <path>", () => {
+  const r = resolvePluginScriptRunArgv(path.join("scripts", "task-status-drift-check.ts"));
+  assert.equal(r.reason, null, "a resolvable script carries no reason");
+  assert.ok(r.path, "the resolved path is handed back alongside the argv");
+  assert.deepEqual(r.argv, [process.execPath, "--no-warnings", "--experimental-strip-types", r.path], "the dev form's flag IS present");
+});
+
+test("resolvePluginScriptRunArgv() — shipped dist .js ⇒ the strip-types flag is ABSENT (not merely false)", () => {
+  // The negative control for the flag: a bundled `.js` runs WITHOUT `--experimental-strip-types`.
+  // If the shape regressed to an unconditional flag, this deepEqual goes red.
+  const fakeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "quay-plugroot-argv-dist-"));
+  const distDir = path.join(fakeRoot, "scripts", "dist");
+  fs.mkdirSync(distDir, { recursive: true });
+  fs.writeFileSync(path.join(distDir, "task-status-drift-check.js"), "// bundled\n");
+  try {
+    const r = withPluginRoot(fakeRoot, () => resolvePluginScriptRunArgv("scripts/task-status-drift-check.ts"));
+    const bundled = path.join(fakeRoot, "scripts", "dist", "task-status-drift-check.js");
+    assert.deepEqual(r.argv, [process.execPath, "--no-warnings", bundled], "bundled form: NO --experimental-strip-types");
+    assert.equal(r.path, bundled);
+  } finally {
+    fs.rmSync(fakeRoot, { recursive: true, force: true });
+  }
+});
+
+test("resolvePluginScriptRunArgv() — an absent script is a NAMED failure, never an argv (硬规则 3b)", () => {
+  const fakeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "quay-plugroot-argv-empty-"));
+  try {
+    const r = withPluginRoot(fakeRoot, () => resolvePluginScriptRunArgv("scripts/no-such-tool.ts"));
+    assert.equal(r.argv, null, "no argv ⇒ the caller cannot spawn something else by accident");
+    assert.equal(r.path, null);
+    // The three callers render this reason to the operator; it must name WHICH script was missing.
+    assert.match(r.reason, /scripts\/no-such-tool\.ts/, "the reason names the script");
+    assert.match(r.reason, /was not found/, "the reason says it was not found");
+  } finally {
+    fs.rmSync(fakeRoot, { recursive: true, force: true });
+  }
 });
 
 // ── shipped layout: raw .ts + dist/*.js COEXIST, and raw is NOT runnable there ───────────────────────
