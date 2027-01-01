@@ -97,3 +97,11 @@ evaluation  state: RED   reasons: DEPENDENCY-RED (replay: BATCH-TOTAL-BUDGET-EXC
 
 - L_D import-graph-check（本任务 worktree 的 scoped gate 实跑）: valueSccs=0 typeSccs=0 reverseEdges=0
 - L_G 该轴仍暗,理由:本次只新增一个离线脚本（仅 import node: 内建与两个同目录模块，被一个测试 import）与一个测试，未改变包分层或跨包依赖，archguard 的 god-package/重复抽象读数对这一片改动没有判别力
+
+## Blocker
+
+**2027-01-01T03:27:51.216Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 4/5，剩余未勾 1）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：e98fab64-5c3b-4758-9861-249f91ecd07b
