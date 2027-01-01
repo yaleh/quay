@@ -514,3 +514,14 @@ test("8 ARM EMPTY-REFS-NAMED: an empty `refs` list is refused by NAME, and the r
   const familyTotal = decodeUnit({ counts: [{ family: "task", value: w.corpus.tasks.length }] });
   assert.equal(familyTotal.ok, true, `omitting refs no longer states a family total: ${JSON.stringify(familyTotal).slice(0, 300)}`);
 });
+
+test("9 ARM SHAPE-PRINTS-A-NUMBER: the printed shape shows a BARE number for a count, never a quoted placeholder", () => {
+  // THE MEASURED DEFECT (rep-20270101T123252Z-f6f62e, 105,298 tokens / 2 calls): the answer shape used
+  // to print `value: "<the integer you counted>"` — a QUOTED placeholder — so a reply copying the
+  // example wrote "42" and the judge refused it (`must be a non-negative INTEGER (got "42")`). The
+  // example and the judge must say the same thing, or obeying the example is what gets refused.
+  const w = witness();
+  const prompt = w.compactPrompt;
+  assert.equal(/"?value"?\s*:\s*"/.test(prompt), false, `the shape still prints a QUOTED count placeholder: ${prompt.match(/counts: \[\{[^\n]*/)?.[0]}`);
+  assert.match(prompt, /"?value"?\s*:\s*42/, "the shape does not print a bare number for a count");
+});

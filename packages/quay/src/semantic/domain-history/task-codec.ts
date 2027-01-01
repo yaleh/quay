@@ -1048,7 +1048,7 @@ function coverageClaimProblem(payload: Record<string, unknown>, corpus: TaskCorp
 
 function countNumber(value: unknown, at: string): AnalyzerOk<number> | AnalyzerRefusal {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
-    return refuseAnalyzer("answer-shape-invalid", at, `a count value must be a non-negative INTEGER (got ${JSON.stringify(value)}) — ⛔ a fractional count is not a reading of records`);
+    return refuseAnalyzer("answer-shape-invalid", at, `a count value must be a JSON NUMBER that is a non-negative integer (got ${JSON.stringify(value)}) — ⛔ neither a fraction nor a QUOTED STRING is a reading of records: write 42, ⛔ never "42"`);
   }
   return { ok: true, value };
 }

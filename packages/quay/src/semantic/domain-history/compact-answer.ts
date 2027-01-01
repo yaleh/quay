@@ -216,7 +216,7 @@ import { verifyFactEntry } from "./fact-evidence.ts";
  *  would be the drift this axis exists to prevent. `COMPACT_CODEC_VERSION` stays `compact/v3` for the
  *  same reason it did before: every field `counts`/`scope` introduces is OPTIONAL, so no payload that
  *  was accepted under v3 reads differently — the codec only REFUSES more. */
-export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v13";
+export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v14";
 
 /** The answer schemas a v5 reply declares. Distinct from the v4 schema strings on purpose: a reply
  *  that declares v4 in a v5 slot is `answer-contract-mismatch`, not a shape error to be patched.
@@ -448,8 +448,8 @@ export function compactUnitPrompt(input: CompactUnitPromptInput): string {
     // recordCount printed in FACT FAMILIES), name refs to assert the count OF THOSE records. In both
     // readings the number is checked against frozen material, so a wrong one is refused by name.
     // ⛔ Omit both arrays entirely when you assert neither — an empty array says 「I counted zero」.
-    counts: [{ family: "<a fact family printed in FACT FAMILIES, or `task`>", value: "<the integer you counted>", refs: ["f<tag>-<nn>"] }],
-    scope: [{ subject: "t<tag>-<nn>", inUnit: "<true if it is one of this unit's tasks, else false>" }],
+    counts: [{ family: "<a fact family printed in FACT FAMILIES, or `task`>", value: 42, refs: ["f<tag>-<nn>"] }],
+    scope: [{ subject: "t<tag>-<nn>", inUnit: true }],
   };
   return [
     JSON.stringify(header, null, 2),
@@ -705,8 +705,8 @@ export function compactSynthesisPromptResult(input: CompactSynthesisPromptInput)
     // or a membership stated in a `summary` is prose nothing can check (task
     // gap-domain-history-structured-quantitative-claims); in `counts`/`scope` it is refused by name
     // when it disagrees with the frozen material.
-    counts: [{ family: "<a fact family printed in FACT FAMILIES, or `task`>", value: "<the integer you counted>", refs: ["f<tag>-<nn>"] }],
-    scope: [{ subject: "t<tag>-<nn>", inUnit: "<true if it sits in one of the units listed above, else false>" }],
+    counts: [{ family: "<a fact family printed in FACT FAMILIES, or `task`>", value: 42, refs: ["f<tag>-<nn>"] }],
+    scope: [{ subject: "t<tag>-<nn>", inUnit: true }],
   };
   const prompt = [
     JSON.stringify(header, null, 2),
