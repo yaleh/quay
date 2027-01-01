@@ -14,6 +14,27 @@ extra:
   acceptance: bash scripts/test.sh
     plugin/test/domain-history-evaluation-checker.test.mjs && node
     scripts/analysis/domain-history-real-evaluation.mjs --check
+  report_repair_links:
+    - schema: quay-report-repair-link/v1
+      runId: rep-20270101T135653Z-cab602
+      shardId: task:units:u000-df80677fd887
+      attempt: 1
+      execution: 2
+      obligation:
+        taskId: gap-domain-history-real-project-evaluation
+        ac: AC-1108
+      owner:
+        kind: branch-commit
+        id: task/gap-domain-history-counts-drop-refs
+        revision: c23ca3a9d6d15f5d1387d978ea756ae320e584e8
+      repair:
+        codecVersion: quay-domain-history-task-codec/compact/v5
+        revision: c23ca3a9d6d15f5d1387d978ea756ae320e584e8
+      rawHash: 65c31b60a341df241a34f0b67df67a2dd224ac96fb827daee756690fec6bc08f
+      note: "The reply was RIGHT: a unit answer counts its own unit's 4 tasks, and v4
+        judged every task count against the WHOLE corpus (10). The repair moves
+        the count's SCOPE, not its fields, so the SAME bytes are re-judged under
+        the same frozen corpus."
 depends_on:
   - gap-domain-history-public-query-evidence
   - gap-domain-history-q8-offline-readiness
