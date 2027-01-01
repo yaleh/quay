@@ -1,7 +1,7 @@
 ---
 id: gap-meta-handlerdependencyblock
 title: handler 判定把「依赖未满足的在办载体」读成 worker/healthy，使两条偏离被静默
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
