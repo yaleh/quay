@@ -222,6 +222,27 @@ test("repair-not-ready is NEVER promoted by a verdict from a codec that is not t
   assert.equal(acceptedByTheRightCodec.state, "rejudge-passed");
 });
 
+test("a count-scope refusal is CARRIED, and a re-judged pass still needs the repair's own codec", () => {
+  // The wrong-count / wrong-scope refusals are the codec's own readings; the HANDOFF's job is to carry
+  // them faithfully and never to launder one into a pass. Three arms, three different outcomes:
+  //  ① a count refusal under the repair's codec  ⇒ `rejudge-refused`, code carried verbatim
+  //  ② the same refusal under any OTHER codec    ⇒ `repair-not-ready` (not attributable)
+  //  ③ an acceptance under the repair's codec    ⇒ `rejudge-passed`
+  const countRefusal = rejudge({ outcome: "refused", code: "answer-count-contradicts-frozen", reason: "counts[0]: 5 vs 10" });
+  const a = stateOf({ rejudge: countRefusal });
+  assert.equal(a.state, "rejudge-refused");
+  assert.equal(a.segments.rejudge.code, "answer-count-contradicts-frozen", "the code must be carried, not paraphrased");
+  assert.match(a.reason, /5 vs 10/);
+
+  const b = stateOf({ shippedCodecVersion: "quay-domain-history-task-codec/compact/v3", rejudge: { ...countRefusal, attributable: false } });
+  assert.equal(b.state, "repair-not-ready");
+
+  const c = stateOf({ rejudge: rejudge({ outcome: "accepted", code: null }) });
+  assert.equal(c.state, "rejudge-passed");
+  // ⛔ and the pass says what it is NOT
+  assert.match(c.reason, /re-judged is not/);
+});
+
 test("a port that CLAIMS attribution under a different codec is refused, not believed", () => {
   // The tree ships the repair's codec, but the re-judgment names another one while flagging itself
   // attributable. Trusting the flag would produce `rejudge-passed` from a verdict the repair did not
