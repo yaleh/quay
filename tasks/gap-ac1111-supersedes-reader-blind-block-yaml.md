@@ -237,3 +237,11 @@ target.
 - tasks/gap-ac1111-supersedes-reader-blind-block-yaml.md（自身）
 
 注：本任务不改任何 `packages/` / `plugin/` 产品代码路径（判据是记录里的自包含命令），因此没有产品测试文件可列；验收载体就是判据本身加 scratch store 三臂，见 ## Plan 第 4 步。
+
+## Blocker
+
+**2027-01-01T13:24:52.122Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: needs-human 载体必须显式声明 goal_ac（⛔ 靠创建时标题派生） [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-927 baseline red set: added=plugin/test/meta-driver-human-call-dedup.test.mjs,plugin/test/meta-driver-human-call-dedup.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：b4acb0d2-3cc7-4c55-bae7-799404d3485d
