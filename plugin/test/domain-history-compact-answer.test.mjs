@@ -1701,7 +1701,7 @@ test("16 MULTI-LABEL-BASIS: a cluster no single label expresses decodes under th
 // this contract's answer — and the pilot's run/preflight identity comparison keeps rejecting an
 // older preflight. ⛔ Zero model calls: the identity is read from the shipping constants and the
 // shard cache is exercised through its own writer/reader.
-test("17 IDENTITY-MOVE: the ask moved to v15 and the reading to compact/v5, so every earlier reply is not servable", () => {
+test("17 IDENTITY-MOVE: the ask moved to v16 and the reading to compact/v6, so every earlier reply is not servable", () => {
   const paid = FIXTURE.paidReplay;
   const replay = FIXTURE.paidBasisReplay;
 
@@ -1746,7 +1746,7 @@ test("17 IDENTITY-MOVE: the ask moved to v15 and the reading to compact/v5, so e
   // beside a token now binds that task, because two paid runs were refused `answer-unknown-ref` for
   // copying an id their own prompt had printed (`scope[0].subject` / `scope[4].subject`). Authoritative
   // per-version rationale lives in `compact-answer.ts`; this arm only pins the shipped identity.
-  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v15");
+  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v16");
   assert.equal(CA.COMPACT_CODEC_VERSION, "quay-domain-history-task-codec/compact/v6");
   assert.equal(TA.TASK_DOMAIN_PROMPT_VERSION_COMPACT, CA.COMPACT_PROMPT_VERSION, "the adapter reports another prompt version than the contract");
   assert.equal(TA.TASK_DOMAIN_CODEC_VERSION_COMPACT, CA.COMPACT_CODEC_VERSION, "the adapter reports another codec version than the contract");

@@ -132,7 +132,7 @@ test("1 ARM SHAPE-AGREES: the GLOBAL prompt teaches neither refusable spelling, 
     "the relations[].note placeholder does not say the note is copied");
   assert.match(prompt, /"members": \[[\s\S]*?"labels": \[\s*"<a SUBSET of that task's frozen labels/,
     "the members[].labels placeholder does not say SUBSET");
-  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v15",
+  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v16",
     "the prompt BYTES changed, so the version axis must have moved with them (硬规则 3b)");
 });
 

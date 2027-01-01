@@ -55,6 +55,7 @@ import {
 } from "./task-codec.ts";
 import {
   QUANTITATIVE_CLAIMS_RULE,
+  TASK_SECTION_EXCERPT_CHARS,
   TASK_SYNTHESIS_SHARD_ID,
   TASK_UNIT_ANSWER_SCHEMA,
   TASK_SYNTHESIS_ANSWER_SCHEMA,
@@ -235,8 +236,19 @@ import { verifyFactEntry } from "./fact-evidence.ts";
  *  same drift this axis exists to prevent. `COMPACT_CODEC_VERSION` did ⛔ NOT move for THIS change: a
  *  payload that omits `refs` reads exactly as it did, and one that writes it is refused BY NAME
  *  (`answer-count-refs-not-in-contract`) instead of being read as a second spelling. (The codec's own
- *  `compact/v5` move answers a DIFFERENT defect — the count judge's SCOPE, not its fields; below.) */
-export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v15";
+ *  `compact/v5` move answers a DIFFERENT defect — the count judge's SCOPE, not its fields; below.)
+ *
+ *  ── WHY THIS LABEL MOVES AGAIN, TO v16 (task gap-domain-history-counts-drop-refs) ──────────────
+ *  ⛔ A RULE ABOUT A FLAG THE PROMPT DID NOT PRINT. The shared rule and the declaration repair note
+ *  both say 「a section printed with `excerptTruncated: true` must be cited with `readPrefix: true`,
+ *  and one that fits the window must not」 — but the GLOBAL pass's `sections` block printed neither the
+ *  flag nor the length, so a reduce reply had to GUESS. Both guesses are refused, by different codes:
+ *  undeclared is `answer-truncated-citation-undeclared` (85,257 tokens) and declared-on-a-365-char
+ *  section is `answer-prefix-declaration-unfounded` (80,599) — both measured in ONE paid run,
+ *  `rep-20270101T153814Z-d430fb`. The reduce's header now prints `chars` and `excerptTruncated` per
+ *  section token, exactly as the unit prompt always has. A v15 shard answered a header that could not
+ *  decide the question, so its citations were a coin flip. */
+export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v16";
 
 /** The answer schemas a v5 reply declares. Distinct from the v4 schema strings on purpose: a reply
  *  that declares v4 in a v5 slot is `answer-contract-mismatch`, not a shape error to be patched.
@@ -715,9 +727,25 @@ export function compactSynthesisPromptResult(input: CompactSynthesisPromptInput)
       goalAc: task.goalAc,
       shape: task.shape,
       recordHash: task.recordHash,
+      // ── THE WINDOW IS PRINTED, SO THE DECLARATION RULE IS DECIDABLE HERE ──────────────────────
+      // (task gap-domain-history-counts-drop-refs). The shared rule and the repair note both say
+      // 「a section printed with `excerptTruncated: true` must be cited with `readPrefix: true`」 —
+      // and THIS header used to print neither the flag nor the length, so in the reduce the reply had
+      // to GUESS. Both guesses are refused: undeclared is `answer-truncated-citation-undeclared`,
+      // declared-on-a-short-section is `answer-prefix-declaration-unfounded` — measured twice in one
+      // paid run (`rep-20270101T153814Z-d430fb`: 85,257 tokens, then 80,599). The unit prompt has
+      // always printed the flag (`CompactSectionMaterial`); the reduce now prints it too.
       sections: catalog.sections
         .filter((entry) => entry.taskId === task.taskId)
-        .map((entry) => ({ ref: entry.ref, heading: entry.heading, state: entry.state })),
+        .map((entry) => ({
+          ref: entry.ref,
+          heading: entry.heading,
+          state: entry.state,
+          // ⛔ The FROZEN length and the SHIPPING window — the same two numbers the codec compares
+          // when it refuses, ⛔ never a number the reply supplies.
+          chars: entry.excerpt.length,
+          excerptTruncated: entry.excerpt.length > TASK_SECTION_EXCERPT_CHARS,
+        })),
     })),
     ...(facts ? { facts } : {}),
   };
