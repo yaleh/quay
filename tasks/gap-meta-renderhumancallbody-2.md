@@ -2,7 +2,7 @@
 id: gap-meta-renderhumancallbody-2
 title: "The meta-driver's own needs-human escalations are invisible to the
   parking-expiry judge: renderHumanCallBody writes no registered 阻碍原因 record"
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
