@@ -2,7 +2,7 @@
 id: gap-meta-criterioncwdfor
 title: Make .quay/ carriers resolvable at the goal-criterion judging root, so an
   achieved AC of an active goal is not un-evaluable where the sweep judges it
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
