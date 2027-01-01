@@ -2,7 +2,7 @@
 id: gap-ac1120-evaluation-criterion-unanchored-posthoc-rubric
 title: AC-1120 判据缺省读诊断批次恒红、r5b 评价自报 rubric 事后撰写「只作诊断」却判 PASS：重锚判据到 r5b
   并交付由事先封存规则导出的独立评价
-status: todo
+status: ready
 labels:
   - gap
   - defect
