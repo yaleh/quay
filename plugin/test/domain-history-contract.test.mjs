@@ -1160,3 +1160,39 @@ test("anti-rollback: the legacy claims kind, schema, snapshot and latest pointer
   // A validated capability document is a reading of the SHAPE, never of generator availability.
   assert.equal(C.validateCapabilitiesDocument(document.document).ok, true);
 });
+
+// ══ 19. THE DECLARED PREFIX SURVIVES ASSEMBLY ═════════════════════════════════════════════════
+// MEASURED END TO END on `rep-20270101T151821Z-f5f459`: the run's three unit shards and the repaired
+// synthesis all decoded, and then ASSEMBLY refused the document —
+// `artifact-invalid: unknown-field@themes.items[0].evidence[2].readPrefix`. The interface above
+// (`EvidenceRef.readPrefix`) declared the field and the CLOSED key list did not, so the half of the
+// contract that runs LAST won, and the prefix-declaration feature could not reach a published report.
+// The numbers are the codec's own (a 600-char window of a 1106-char section), never the reply's claim.
+test("19 PREFIX-READING-IS-IN-THE-CLOSED-SET: a declared boundary assembles, and one that describes no truncation is refused by name", () => {
+  const base = evaluatedReport();
+  // ⛔ A RELATION's evidence, not a theme's: `themeRecord()` carries no citation at all, and an arm
+  // that silently asserted nothing would pass on any contract (硬规则 3b).
+  const cited = (report) => report.relations.items[0].evidence[0];
+  assert.ok(cited(base), "the evaluated base report cites no relation evidence — the arm would assert nothing");
+  // ⛔ MUTATE FIRST, RESEAL SECOND: resealing a copy and writing the field afterwards leaves a stale
+  // `reportHash`, and the arm would then assert the HASH defect instead of the field it means to test.
+  const withPrefix = (value) => {
+    const document = clone(base);
+    cited(document).readPrefix = value;
+    return resealed(document);
+  };
+
+  // ── the POSITIVE arm: the field the codec writes is a field the contract accepts.
+  const declared = withPrefix({ shownChars: 600, sectionChars: 1106 });
+  const accepted = C.validateDomainReport(declared);
+  assert.equal(accepted.ok, true, `a declared prefix was refused at assembly: ${JSON.stringify(accepted.issues).slice(0, 300)}`);
+
+  // ── it is not a free pass: a boundary that describes NO truncation would print a qualifier the
+  //    material does not support, so it is refused BY NAME rather than rendered.
+  assertRefused(withPrefix({ shownChars: 1106, sectionChars: 1106 }), "prefix-declaration-unfounded", "a boundary claiming a complete read as truncated");
+
+  // ── …and the closed set stays closed INSIDE the new field.
+  assertRefused(withPrefix({ shownChars: 600, sectionChars: 1106, why: "because" }), "unknown-field", "an unlisted key inside readPrefix");
+  assertRefused(withPrefix("600 of 1106"), "wrong-type", "a string boundary");
+  assertRefused(withPrefix({ shownChars: -1, sectionChars: 1106 }), "wrong-type", "a negative character count");
+});

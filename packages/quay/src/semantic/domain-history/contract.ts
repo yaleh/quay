@@ -810,7 +810,13 @@ function validateTemporal(value: unknown, path: string, issues: ValidationIssue[
 
 const LOCATOR_KEYS = ["workspaceScope", "source", "ref", "selector"] as const;
 const SPAN_KEYS = ["start", "end", "rawHash", "excerpt", "excerptHash"] as const;
-const EVIDENCE_KEYS = ["evidenceId", "locator", "spans", "observedAt"] as const;
+/** ⛔ `readPrefix` IS part of the closed set (task gap-domain-history-counts-drop-refs). The interface
+ *  above declared it and this list did not, so the CLOSED-field validator refused every assembled
+ *  document carrying a declared prefix — measured end to end on `rep-20270101T151821Z-f5f459`:
+ *  `artifact-invalid: … unknown-field@themes.items[0].evidence[2].readPrefix`. The two halves of one
+ *  contract disagreed, and the half that runs LAST (assembly) won. */
+const EVIDENCE_KEYS = ["evidenceId", "locator", "spans", "observedAt", "readPrefix"] as const;
+const PREFIX_READING_KEYS = ["shownChars", "sectionChars"] as const;
 
 /** Locator refs are workspace-relative handles. This refuses every escape shape BY NAME. */
 export function locatorRefProblem(ref: string): string | null {
@@ -898,7 +904,30 @@ function validateEvidence(
     value.spans.forEach((span, i) => validateSpan(span, `${path}.spans[${i}]`, issues));
   }
   validateTemporal(value.observedAt, `${path}.observedAt`, issues);
+  if (value.readPrefix !== undefined) validatePrefixReading(value.readPrefix, `${path}.readPrefix`, issues);
   return value as unknown as EvidenceRef;
+}
+
+/** The declared boundary: `shownChars` is what the prompt printed, `sectionChars` is the frozen
+ *  section's own length. The DECLARATION is only meaningful when the section really is longer, so a
+ *  boundary that claims a shorter section is refused BY NAME rather than printed — a report may not
+ *  state a softer boundary than the material has (the numbers come from the codec, ⛔ never from the
+ *  reply's own claim). */
+function validatePrefixReading(value: unknown, path: string, issues: ValidationIssue[]): void {
+  if (!isRecord(value)) {
+    issue(issues, "wrong-type", path, "readPrefix must be an object {shownChars, sectionChars}");
+    return;
+  }
+  checkClosedKeys(value, PREFIX_READING_KEYS, path, issues);
+  for (const key of PREFIX_READING_KEYS) {
+    const number = value[key];
+    if (typeof number !== "number" || !Number.isInteger(number) || number < 0) {
+      issue(issues, "wrong-type", `${path}.${key}`, `${key} must be a non-negative integer character count`);
+    }
+  }
+  if (typeof value.shownChars === "number" && typeof value.sectionChars === "number" && !(value.sectionChars > value.shownChars)) {
+    issue(issues, "prefix-declaration-unfounded", path, `the declared boundary (${value.shownChars} shown of ${value.sectionChars}) describes no truncation — a complete read carries no qualifier and a truncated one shows strictly fewer characters than the section holds`);
+  }
 }
 
 function validateEvidenceList(
