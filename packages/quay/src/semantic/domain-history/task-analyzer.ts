@@ -140,6 +140,7 @@ import {
   compactUnitPrompt,
   decodeCompactSynthesisAnswer,
   decodeCompactUnitAnswer,
+  renderQuantitativeClaims,
   synthesisCatalogOf,
   unitCatalogOf,
 } from "./compact-answer.ts";
@@ -725,6 +726,19 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
       for (const relation of factItems.relations) relations.push(relation);
       for (const item of factItems.openItems) openItems.push(item);
 
+      // ── WHAT THIS REPORT COUNTED, RENDERED FROM THE STRUCTURED CLAIMS ONLY (task
+      //    gap-domain-history-structured-quantitative-claims, Plan 3) ────────────────────────────
+      // ⛔ `renderQuantitativeClaims` reads `counts`/`scope` and nothing else, so a number or a
+      // membership the reply wrote into a sentence NEVER reaches this field: that is the whole point
+      // of moving the assertion into a field (the published report's 「五个文件」-then-six,
+      // 「两次 attempt」-for-one and 「两个任务在本 unit 之外」-for-zero were all prose). Union of the
+      // map passes and the reduce, deduplicated because the same claim seen twice is one claim, and
+      // OMITTED entirely when empty — a report that stated no count is not a report that counted 0.
+      const quantitativeClaims = [...new Set([
+        ...unitAnswers.flatMap((answer) => renderQuantitativeClaims(answer)),
+        ...renderQuantitativeClaims(synthesis),
+      ])].sort();
+
       const body: Record<string, unknown> = {
         schema: DOMAIN_HISTORY_SCHEMA,
         contractVersion: DOMAIN_HISTORY_CONTRACT_VERSION,
@@ -736,6 +750,7 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
         relations: collectionOfCapped(relations, factItems.relationTotal),
         developments: collectionOf(developments),
         openItems: collectionOfCapped(openItems, factItems.openItemTotal),
+        ...(quantitativeClaims.length > 0 ? { quantitativeClaims } : {}),
         comparison,
       };
       return { ok: true, value: body };

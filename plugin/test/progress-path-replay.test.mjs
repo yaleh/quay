@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -821,4 +822,145 @@ test("repair: handoff integrity is independent of later grading and is not resea
   const absent = verifyHandoff({ repoRoot: missing });
   assert.notEqual(absent.handoff_integrity, "PASS");
   assert.ok(absent.reasons.some((r) => r.code === "HANDOFF-CARRIER-UNAVAILABLE"), JSON.stringify(absent.reasons));
+});
+
+// ── R5b 批次作用域的第二半（gap-progress-path-batch-scoped-claim-reads）─────────────────────────
+//
+// 缺陷形状：`run-replay --batch` 取到了**新批次**的运行记录，但账本与 claim 读取仍指向历史批次的
+// 路径 ⇒ 一份 16/32、零烧损、零封存查询的干净批次被历史批次的 22>16 判成违规
+// （`BATCH-ACCOUNTING-MISBOUND` + `BATCH-TOTAL-BUDGET-EXCEEDED` + `BATCH-ROLE-DIAGNOSTIC-NOT-RESEARCH`）。
+// 「机制报了 MISBOUND」这一点原先是对的 —— 所以修复必须是**读对账本**，⛔ 不是删掉比对。
+//
+// 这一组同时钉住三条负控，缺一条修复就退化成「把红的都调绿」：
+//   ① 历史批次的违规读数原样保留（不得因修复而消失）；
+//   ② 混淆检测仍会报（换账本不换检测）；
+//   ③ 不带 --batch 时输出逐字不变（历史批次仍读顶层）。
+
+const CLEAN_BATCH = "batch-r5b-20270101";
+const LEGACY_BATCH = "batch-r5-20261231";
+const CHECK_MJS = path.join(REPO_ROOT, "experiments", "progress-path-repair", "check.mjs");
+const RUN_REPLAY_MJS = path.join(REPO_ROOT, "experiments", "progress-path-repair", "run-replay.mjs");
+
+/** 跑 check.mjs / run-replay.mjs 的 CLI（与 AC 里那条命令同一入口，含退出码）。 */
+function cli(script, args) {
+  const res = spawnSync(process.execPath, [script, ...args], { encoding: "utf8", timeout: 180000, cwd: REPO_ROOT });
+  return { code: res.status, stdout: res.stdout || "", stderr: res.stderr || "", json: (() => { try { return JSON.parse(res.stdout); } catch { return null; } })() };
+}
+
+/** 一份【离线】的载体副本：批次作用域的四个载体与共享冻结依赖都在，可随意篡改（不碰真载体）。 */
+function offlineBatchRepo(t, batchId = CLEAN_BATCH) {
+  const root = evidenceCopy(t);
+  return { root, carrierRoot: path.join(root, "experiments", "progress-path-repair"), batchId, batchDir: path.join(root, "experiments", "progress-path-repair", "batches", batchId) };
+}
+
+test("批次作用域 AC1: --batch 用新批次【自己的】账本 —— claim 判「未评估」，⛔ 不是判「违规」", (t) => {
+  const fx = offlineBatchRepo(t);
+  assert.ok(fs.existsSync(path.join(fx.batchDir, "replay-preflight.json")), "前置：批次目录里有它自己的账本");
+
+  const res = cli(CHECK_MJS, ["--claim", "replay", "--batch", CLEAN_BATCH, "--json", "--carrier-root", fx.carrierRoot]);
+  assert.equal(res.code, 3, `NOT-EVALUATED 的码必须是 3（读它的两个消费者都只认 3）: ${res.stderr}`);
+  assert.equal(res.json.state, "NOT-EVALUATED");
+  assert.equal(res.json.exit, 3);
+
+  // 读数：16 条运行、批次研究角色、在限额内 —— 而且**共享冻结依赖仍从父根读到**。
+  assert.equal(res.json.readings.runs, 16);
+  assert.equal(res.json.readings.batch_id, CLEAN_BATCH);
+  assert.equal(res.json.readings.batch_role, "research");
+  assert.equal(res.json.readings.within_call_limit, true);
+  assert.equal(res.json.dependencies.corpus, "PASS", "corpus 是共享依赖：批次作用域下仍从父根读");
+
+  // 判绿的形态必须干净：不得再出现「事件不在冻结语料里」（那是把 corpus 也搬进批次目录的后果）。
+  assert.ok(!JSON.stringify(res.json).includes("EVENT-NOT-IN-FROZEN-CORPUS"), JSON.stringify(res.json.reasons));
+  assert.deepEqual(res.json.reasons, [], "新批次不得被判违规");
+
+  // 剩下的缺口只许是「独立评分未交付」这一类 —— 判「未评估」是**因为还没评分**，不是因为载体读错了。
+  assert.equal(res.json.missing.length, 1, JSON.stringify(res.json.missing));
+  assert.match(res.json.missing[0], /独立 judge 输出未交付/);
+
+  // 作用域被写进输出（读数可核：读者能看出这四个载体取自哪个根）。
+  assert.equal(res.json.batch_scope.layout, "batch-dir");
+  assert.equal(res.json.batch_scope.batch_id, CLEAN_BATCH);
+});
+
+test("批次作用域 负控一: 历史批次的违规读数原样保留，且 --batch <历史批次> 与缺省逐字相同", (t) => {
+  const fx = offlineBatchRepo(t);
+  const plain = cli(CHECK_MJS, ["--claim", "replay", "--json", "--carrier-root", fx.carrierRoot]);
+  assert.equal(plain.code, 1);
+  assert.equal(plain.json.state, "RED");
+  const codes = plain.json.reasons.map((r) => r.code);
+  assert.ok(codes.includes("BATCH-TOTAL-BUDGET-EXCEEDED"), JSON.stringify(codes));
+  assert.ok(codes.includes("BATCH-ROLE-DIAGNOSTIC-NOT-RESEARCH"), JSON.stringify(codes));
+  assert.equal(plain.json.readings.within_call_limit, false, "22 > 16 的读数不得因修复而消失");
+
+  // 历史批次的四个载体就落在父根 ⇒ 显式点名它必须与缺省**逐字**相同（⛔ 不是「差不多」）。
+  const named = cli(CHECK_MJS, ["--claim", "replay", "--batch", LEGACY_BATCH, "--json", "--carrier-root", fx.carrierRoot]);
+  assert.equal(named.code, plain.code);
+  assert.deepEqual(named.json.readings, plain.json.readings);
+  assert.deepEqual(named.json.reasons, plain.json.reasons);
+  assert.deepEqual(named.json.missing, plain.json.missing);
+  assert.equal(named.json.batch_scope.layout, "legacy");
+});
+
+test("批次作用域 负控二: 换账本不换检测 —— 账本身份对不上仍报 BATCH-ACCOUNTING-MISBOUND", async (t) => {
+  const fx = offlineBatchRepo(t);
+  const { verifyHandoff, batchCarrierRels } = await import("../../experiments/progress-path-repair/run-replay.mjs");
+  const carriers = batchCarrierRels(CLEAN_BATCH);
+  assert.equal(carriers.layout, "batch-dir", "前置：这个批次是批次目录布局");
+
+  // ① 正控：离线副本本身是干净的（⛔ 否则下面的红可能是恒红）。
+  const clean = verifyHandoff({ repoRoot: fx.root, carriers });
+  assert.equal(clean.research_admissibility, "not-evaluated");
+  assert.deepEqual((clean.research_admission_reasons || []).map((r) => r.code), []);
+
+  // ② 篡改【副本】的账本 batch_id（真载体不动）⇒ 混淆检测必须照样报。
+  const ledgerFile = path.join(fx.batchDir, "replay-preflight.json");
+  const ledger = JSON.parse(fs.readFileSync(ledgerFile, "utf8"));
+  ledger.batch.batch_id = "batch-looks-like-another-one";
+  fs.writeFileSync(ledgerFile, JSON.stringify(ledger));
+  const misbound = verifyHandoff({ repoRoot: fx.root, carriers });
+  assert.ok((misbound.research_admission_reasons || []).some((r) => r.code === "BATCH-ACCOUNTING-MISBOUND"), JSON.stringify(misbound.research_admission_reasons));
+  assert.equal(misbound.research_admissibility, "rejected");
+
+  // ③ 缺账本同理：缺值 ⇒ 具名缺失（⛔ 不得与「合格」同形）。
+  fs.rmSync(ledgerFile);
+  const absent = verifyHandoff({ repoRoot: fx.root, carriers });
+  assert.ok((absent.research_admission_reasons || []).some((r) => r.code === "BATCH-ACCOUNTING-MISSING"), JSON.stringify(absent.research_admission_reasons));
+  assert.equal(absent.handoff_integrity, "RED", "账本缺失必须让完整性判红，⛔ 不是「没东西可查所以放行」");
+  assert.equal(absent.research_admissibility, "not-evaluated", "读不到账本就不能说批次合格（准入是「未评估」，不是「通过」）");
+});
+
+test("批次作用域: --batch 认不出的 id 是 USAGE(2)，⛔ 不静默退回顶层", (t) => {
+  const fx = offlineBatchRepo(t);
+  const res = cli(CHECK_MJS, ["--claim", "replay", "--batch", "batch-does-not-exist", "--json", "--carrier-root", fx.carrierRoot]);
+  assert.equal(res.code, 2, "解析不出作用域 ⇒ 调用错误，不是一个判定");
+  assert.match(res.stderr, /batch-does-not-exist/);
+  assert.equal(res.json, null, "USAGE 不得打印判定载荷");
+});
+
+test("批次作用域 AC2: --verify-handoff 对新批次读它自己的账本；缺省/历史批次仍判 rejected", (t) => {
+  const fx = offlineBatchRepo(t);
+  const clean = cli(RUN_REPLAY_MJS, ["--verify-handoff", "--batch", CLEAN_BATCH, "--json"]);
+  assert.equal(clean.code, 0, clean.stderr);
+  assert.equal(clean.json.handoff_integrity, "PASS");
+  assert.notEqual(clean.json.research_admissibility, "rejected");
+  const cleanCodes = (clean.json.research_admission_reasons || []).map((r) => r.code);
+  assert.deepEqual(cleanCodes, [], JSON.stringify(cleanCodes));
+  assert.equal(clean.json.readings.batch_id, CLEAN_BATCH);
+  assert.equal(clean.json.readings.burned_model_calls, 0);
+  assert.equal(clean.json.readings.within_call_limit, true);
+  assert.equal(clean.json.readings.runs, 16);
+  // 准入不是 PASS：工程切换完整性 ≠ 研究可采纳（独立评分仍未交付）。
+  assert.equal(clean.json.research_admissibility, "not-evaluated");
+  assert.equal(clean.json.independent_evaluation, "required-from-R7-not-certified-here");
+
+  // 负控一：历史批次仍须报两条具名违规，且 within_call_limit=false 可复现。
+  for (const args of [["--verify-handoff", "--json"], ["--verify-handoff", "--batch", LEGACY_BATCH, "--json"]]) {
+    const legacy = cli(RUN_REPLAY_MJS, args);
+    const codes = (legacy.json.research_admission_reasons || []).map((r) => r.code);
+    assert.ok(codes.includes("BATCH-TOTAL-BUDGET-EXCEEDED"), `${args.join(" ")}: ${JSON.stringify(codes)}`);
+    assert.ok(codes.includes("BATCH-ROLE-DIAGNOSTIC-NOT-RESEARCH"), `${args.join(" ")}: ${JSON.stringify(codes)}`);
+    assert.equal(legacy.json.research_admissibility, "rejected");
+    assert.equal(legacy.json.readings.within_call_limit, false);
+    assert.equal(legacy.json.readings.total_model_calls, 22);
+  }
 });

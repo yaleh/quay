@@ -231,6 +231,73 @@ export function loadProtocol(file = PROTOCOL_FILE) {
   return result;
 }
 
+// ── 批次作用域（`--batch <id>`）──────────────────────────────────────────────────────────────
+//
+// WHY：载体不全是同一层的。**批次自己的**载体每个批次一份、互不取址（新批次在
+// `batches/<id>/`，历史批次原地留在父根）；而 corpus / protocol / reference / policy-schema /
+// policy-records / runner-protocol / evaluations 是**共享且冻结**的依赖，⛔ 不随批次迁移。
+//
+// 修之前只有一半：`--batch` 认了运行记录，判定端却把父根写死，于是用**历史批次的账本**去核
+// **新批次的记录** ⇒ `BATCH-ACCOUNTING-MISBOUND`（机制报了「对不上」，这点是对的），但它把一份
+// 16/32、零烧损的干净批次判成了脏批次。**缺的不是更多的比对，而是载体按作用域取址。**
+
+export const BATCH_DIR_NAME = "batches";
+
+/**
+ * 批次作用域的载体名（裸文件名 / 目录名）。
+ * ⛔ 这里是**唯一的分类正本**：加一个批次级载体必须同时更新它，否则它会静默留在共享根
+ * ——那正是「读错账本」这个缺陷的形状。
+ */
+export const BATCH_SCOPED_CARRIERS = Object.freeze(["replay-records.jsonl", "replay-preflight.json", "judge-inputs.jsonl", "replay-raw"]);
+
+/** 一个载体名是否属于批次作用域（按裸名比较：声明里可能带目录）。 */
+export function isBatchScopedCarrier(carrierName) {
+  const base = path.basename(String(carrierName || "").replace(/[\\/]+$/, ""));
+  return BATCH_SCOPED_CARRIERS.includes(base);
+}
+
+/**
+ * 解析 `--batch <id>` 的作用域：这个批次的四个载体到底在哪。
+ *
+ *   批次目录存在            → {layout:"batch-dir", batchRoot: batches/<id>}
+ *   批次目录不存在、但共享根账本自报这个 batch_id → {layout:"legacy", batchRoot:null}（历史批次的载体就地不动）
+ *   两者都不是              → {error}（⛔ **不**静默退回顶层）
+ *
+ * ⛔ 最后那条是本任务的要害：静默退回顶层就是「用历史账本核新批次」本身。宁可 USAGE 报错，
+ * 也不给一份「读错了载体却出结论」的判定。
+ */
+export function resolveBatchScope({ sharedRoot = HERE, batchId = null } = {}) {
+  if (!isNonEmptyString(batchId)) return { layout: "shared", batchRoot: null, batchId: null };
+  const dir = path.join(sharedRoot, BATCH_DIR_NAME, batchId);
+  let st = null;
+  try {
+    st = fs.statSync(dir);
+  } catch {
+    st = null;
+  }
+  if (st && st.isDirectory()) return { layout: "batch-dir", batchRoot: dir, batchId };
+  const ledgerFile = path.join(sharedRoot, "replay-preflight.json");
+  let ledger = null;
+  try {
+    ledger = JSON.parse(fs.readFileSync(ledgerFile, "utf8"));
+  } catch (e) {
+    return { error: `--batch ${batchId}: 批次目录 ${dir} 不存在，共享根账本 ${ledgerFile} 也读不出（${(e && e.code) || e}）` };
+  }
+  const declared = ledger?.batch?.batch_id;
+  if (declared === batchId) return { layout: "legacy", batchRoot: null, batchId };
+  return { error: `--batch ${batchId}: 批次目录 ${dir} 不存在，共享根账本自报的 batch_id=${JSON.stringify(declared ?? null)} ≠ ${JSON.stringify(batchId)}` };
+}
+
+/**
+ * 某个载体该从哪个根读：批次作用域的四个走批次根，其余（含一切共享冻结依赖）走共享根。
+ * 老的 `ctx = {carrierRoot}`（无 batchRoot/sharedRoot）⇒ 原样返回 carrierRoot，行为逐字节不变。
+ */
+export function carrierRootFor(ctx, carrierName) {
+  const shared = ctx?.sharedRoot || ctx?.carrierRoot || HERE;
+  if (!ctx?.batchRoot) return shared;
+  return isBatchScopedCarrier(carrierName) ? ctx.batchRoot : shared;
+}
+
 // ── 载体读取（missing / unreadable / empty / ok 四态，⛔ 不与「合格」同形）──────────────────────
 
 export function carrierPathFor(root, def) {
@@ -708,7 +775,9 @@ function verifyReferenceBranch(c) {
   if (!isObj(rb)) return { reasons, missing, readings: { reference_branch: "not-declared" } };
 
   const iso = protocol.referenceIsolation || {};
-  const root = ctx.carrierRoot;
+  // 参考分支的载体（reference / sealed-reference / access-proof / 候选输入）都是**共享且冻结**的依赖：
+  // 批次作用域下仍读父根，⛔ 不随批次取址（否则每个批次都要复制一份参考，隔离性就无从谈起了）。
+  const root = ctx.sharedRoot || ctx.carrierRoot;
   const refName = rb.carrier || iso.carrier || "reference.jsonl";
   const sealedName = rb.sealedCarrier || iso.sealedCarrier || "sealed-reference.jsonl";
   const proofName = rb.accessProofCarrier || iso.accessProofCarrier || "reference-access-proof.json";
@@ -1256,7 +1325,7 @@ function verifyReplayPolicyBranch(c) {
   }
   const schemaRel = String(branch.schemaCarrier || "policy-schema.json");
   const recordsRel = String(branch.recordsCarrier || "policy-records.jsonl");
-  const schemaDoc = readJsonDoc(ctx.carrierRoot, schemaRel);
+  const schemaDoc = readJsonDoc(carrierRootFor(ctx, schemaRel), schemaRel);
   if (schemaDoc.state === "missing") {
     // 仪器自检的合成夹具不带策略载体：如实报「本分支未执行」，⛔ 不假装它验过，也⛔ 不把夹具判成红。
     if (ctx.instrumentOnly) {
@@ -1299,7 +1368,7 @@ function verifyReplayPolicyBranch(c) {
     }
   }
 
-  const recordsRead = readCarrier(ctx.carrierRoot, { carrier: recordsRel, format: "jsonl" });
+  const recordsRead = readCarrier(carrierRootFor(ctx, recordsRel), { carrier: recordsRel, format: "jsonl" });
   if (recordsRead.state === "missing") {
     missing.push(`${recordsRead.path} (${recordsRel} — 实际策略记录未交付)`);
   } else if (recordsRead.state === "unreadable") {
@@ -1880,7 +1949,8 @@ export function verifyReplayRunnerBranch({ def, protocol, ctx }) {
     return { reasons, missing, readings };
   }
   const carrierName = rb.protocolCarrier || "runner-protocol.json";
-  const load = loadRunnerProtocol(ctx.carrierRoot);
+  // runner 数据路径契约是**共享且冻结**的依赖：批次作用域下仍读父根。
+  const load = loadRunnerProtocol(carrierRootFor(ctx, carrierName));
   if (load.state === "missing") {
     missing.push(`${load.path} (${carrierName} — runner 数据路径契约未交付：边界与运行收据无从判定)`);
     readings.run_receipt_branch = "carrier-missing";
@@ -1929,7 +1999,7 @@ export function verifyRunReceipts(records, { def, protocol, ctx } = {}) {
   if (Number(protocol?.schemaVersion || 0) < 4) return { reasons, readings, skipped: true };
   const rb = isObj(def?.runReceiptBranch) ? def.runReceiptBranch : null;
   if (!rb) return { reasons, readings, skipped: true };
-  const load = loadRunnerProtocol(ctx.carrierRoot);
+  const load = loadRunnerProtocol(carrierRootFor(ctx, rb.protocolCarrier || "runner-protocol.json"));
   const lateKeys = load.state === "ok" ? load.protocol.inputBoundary.lateArrivingKeys : [];
   const markerKeys = load.state === "ok" ? load.protocol.inputBoundary.referenceMarkerKeys : [];
   const required = Array.isArray(rb.requiredRunReceiptFields) ? rb.requiredRunReceiptFields : [];
@@ -2115,8 +2185,10 @@ export function verifyReplayJudgeBranch({ def, protocol, ctx, replayRecords = []
   const forbiddenKeys = Array.isArray(jb.forbiddenJudgeInputKeys) ? jb.forbiddenJudgeInputKeys : [];
   const repoRoot = ctx.repoRoot;
 
-  const inputRead = readJsonlFile(path.join(ctx.carrierRoot, inputRel));
-  const outputRead = readJsonlFile(path.join(ctx.carrierRoot, outputRel));
+  // judge 输入是**批次自己的**载体（一次运行 → 一份盲评价输入，随批次走）；独立评分输出是共享的。
+  // 两者按名取址，⛔ 不共用同一个写死的根。
+  const inputRead = readJsonlFile(path.join(carrierRootFor(ctx, inputRel), inputRel));
+  const outputRead = readJsonlFile(path.join(carrierRootFor(ctx, outputRel), outputRel));
   readings.judge_branch = "declared";
   readings.judge_input_carrier = inputRel;
   readings.judge_output_carrier = outputRel;
@@ -2628,15 +2700,32 @@ const SUB_BRANCHES = {
 // ── claim 判定（含依赖组合与三态）──────────────────────────────────────────────────────────
 
 function makeCtx(opts) {
-  const carrierRoot = path.resolve(opts.carrierRoot || HERE);
-  return {
-    carrierRoot,
+  // sharedRoot = 共享且冻结的父载体根（corpus / protocol / reference / policy-schema / …）；
+  // batchRoot  = `--batch <id>` 的批次作用域根（只有批次自己的四个载体在这里）。
+  // carrierRoot = **本 claim 的 records/账本/批准**所在的那个根（批次作用域时 = batchRoot）——
+  // verifyReplayAccounting 直接吃 ctx，因此进位的是它，而不是父根。
+  const sharedRoot = path.resolve(opts.sharedRoot || opts.carrierRoot || HERE);
+  const batchRoot = opts.batchRoot ? path.resolve(opts.batchRoot) : null;
+  const ctx = {
+    carrierRoot: batchRoot || sharedRoot,
+    sharedRoot,
+    batchRoot,
+    batchId: opts.batchId || null,
     repoRoot: path.resolve(opts.repoRoot || path.resolve(HERE, "..", "..")),
     instrumentOnly: opts.instrumentOnly === true,
-    carrierOrigin: carrierRoot === path.resolve(HERE) ? "default" : "explicit",
+    carrierOrigin: batchRoot ? "batch" : sharedRoot === path.resolve(HERE) ? "default" : "explicit",
     protocolFile: opts.protocolFile || PROTOCOL_FILE,
     memo: opts.memo || new Map(),
   };
+  if (opts.batchId) {
+    ctx.batchScope = {
+      batch_id: opts.batchId,
+      layout: batchRoot ? "batch-dir" : "legacy",
+      carrier_root: ctx.carrierRoot,
+      shared_root: sharedRoot,
+    };
+  }
+  return ctx;
 }
 
 /**
@@ -2693,7 +2782,9 @@ export function evaluateClaim(claim, opts = {}) {
   const depStates = {};
   const depRecords = {};
   for (const dep of def.dependsOn || []) {
-    const d = evaluateClaim(dep, { ...opts, memo, carrierRoot: ctx.carrierRoot, repoRoot: ctx.repoRoot, instrumentOnly: ctx.instrumentOnly, protocolFile: ctx.protocolFile });
+    // 依赖也在**同一个作用域**下判：carrierRoot 一律进【共享根】（依赖的载体是共享冻结的），
+    // batchRoot 另传给依赖自己按名取址（例如 replay 依赖 corpus：corpus 在共享根）。
+    const d = evaluateClaim(dep, { ...opts, memo, sharedRoot: ctx.sharedRoot, carrierRoot: ctx.sharedRoot, batchRoot: ctx.batchRoot, batchId: ctx.batchId, repoRoot: ctx.repoRoot, instrumentOnly: ctx.instrumentOnly, protocolFile: ctx.protocolFile });
     // 依赖组合用【未改名】的基础态：仪器自检的 PASS-INSTRUMENT-ONLY 仍然是「判据成立」，
     // 否则 conclusion 会把仪器自检的绿误判成「前置未完成」。
     depStates[dep] = d.baseState || d.state;
@@ -2708,9 +2799,10 @@ export function evaluateClaim(claim, opts = {}) {
   }
   result.dependencies = depStates;
 
-  // 载体本体。
-  const carrier = readCarrier(ctx.carrierRoot, def);
+  // 载体本体：按【名】取址——批次自己的载体在 batchRoot，共享冻结依赖在 sharedRoot。
+  const carrier = readCarrier(carrierRootFor(ctx, def.carrier), def);
   result.carrier = { path: carrier.path, origin: ctx.carrierOrigin, state: carrier.state, error: carrier.error };
+  if (ctx.batchScope) result.batchScope = ctx.batchScope;
   let records = [];
   if (carrier.state === "missing") {
     missing.push(`${carrier.path} (${def.carrier} — ${def.criterion || claim} 的真实证据未交付)`);
@@ -2801,7 +2893,18 @@ export function exitCodeFor(state) {
 export function formatResult(result) {
   const lines = [];
   lines.push(`progress-path-repair — claim ${result.claim} (${result.criterion || "no criterion"})`);
-  lines.push(`carrier-root: ${result.carrier.origin === "default" ? "frozen research carrier" : "EXPLICIT --carrier-root（不是冻结研究载体）"}`);
+  // origin 是三态而不是布尔：default（冻结研究载体）/ batch（批次作用域）/ explicit（显式指到别处）。
+  const ORIGIN_TEXT = {
+    default: "frozen research carrier",
+    batch: "batch-scoped（records / 账本 / 批准取自该批次目录，共享依赖仍取父根）",
+    explicit: "EXPLICIT --carrier-root（不是冻结研究载体）",
+  };
+  lines.push(`carrier-root: ${ORIGIN_TEXT[result.carrier.origin] || result.carrier.origin}`);
+  if (result.batchScope) {
+    lines.push(`batch-scope: ${result.batchScope.layout} batch_id=${result.batchScope.batch_id}`);
+    lines.push(`  batch carriers: ${result.batchScope.carrier_root}`);
+    lines.push(`  shared carriers: ${result.batchScope.shared_root}`);
+  }
   lines.push(`carrier: ${result.carrier.path} [${result.carrier.state}]`);
   if (Object.keys(result.dependencies).length) {
     lines.push(`dependencies: ${Object.entries(result.dependencies).map(([k, v]) => `${k}=${v}`).join(", ")}`);
@@ -2842,9 +2945,14 @@ export function formatResult(result) {
 
 // ── CLI ────────────────────────────────────────────────────────────────────────────────────
 
-const USAGE_TEXT = `usage: node experiments/progress-path-repair/check.mjs --claim <${CLAIM_ORDER.join("|")}> [--json] [--repo-root <dir>] [--carrier-root <dir>]
-       node experiments/progress-path-repair/check.mjs --all [--json]
+const USAGE_TEXT = `usage: node experiments/progress-path-repair/check.mjs --claim <${CLAIM_ORDER.join("|")}> [--json] [--repo-root <dir>] [--carrier-root <dir>] [--batch <id>]
+       node experiments/progress-path-repair/check.mjs --all [--json] [--batch <id>]
        node experiments/progress-path-repair/check.mjs --claim <c> --instrument-selftest --carrier-root <synthetic-dir>
+
+--batch <id> : 批次作用域。批次自己的四个载体（${BATCH_SCOPED_CARRIERS.join(" / ")}）取自
+               <carrier-root or 本目录>/${BATCH_DIR_NAME}/<id>/（历史批次就地留在父根）；
+               共享且冻结的依赖（corpus / protocol / reference / policy-schema / policy-records /
+               runner-protocol / evaluations）仍取自父根。缺省 = 父根，行为与无批次时逐字相同。
 
 states / exit codes: PASS=0  RED=1  NOT-EVALUATED=3  USAGE=2
   NOT-EVALUATED=3 is this repo's shared third state (goal gate + harness read ONLY 3);
@@ -2853,7 +2961,7 @@ states / exit codes: PASS=0  RED=1  NOT-EVALUATED=3  USAGE=2
   --instrument-selftest only accepts an explicit synthetic carrier root and can never print PASS.`;
 
 function parseArgs(argv) {
-  const opts = { claim: null, all: false, json: false, carrierRoot: null, repoRoot: null, instrumentOnly: false, help: false };
+  const opts = { claim: null, all: false, json: false, carrierRoot: null, repoRoot: null, batchId: null, instrumentOnly: false, help: false };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === "--claim") opts.claim = argv[++i];
@@ -2861,6 +2969,8 @@ function parseArgs(argv) {
     else if (a === "--json") opts.json = true;
     else if (a === "--carrier-root") opts.carrierRoot = argv[++i];
     else if (a === "--repo-root") opts.repoRoot = argv[++i];
+    // 批次作用域：只改载体【取址】，不改任何判据（⛔ 不是一条放宽）。
+    else if (a === "--batch") opts.batchId = argv[++i];
     else if (a === "--instrument-selftest") opts.instrumentOnly = true;
     else if (a === "--help" || a === "-h") opts.help = true;
     else return { error: `unknown argument ${a}` };
@@ -2889,6 +2999,7 @@ export function main(argv = process.argv.slice(2)) {
     if (path.resolve(opts.carrierRoot) === path.resolve(HERE)) {
       return usageError("--instrument-selftest refuses the frozen research carrier; it is for synthetic carriers only");
     }
+    if (opts.batchId) return usageError("--instrument-selftest and --batch are mutually exclusive (自检用的是合成载体，没有批次)");
   }
   if (opts.repoRoot) {
     let st;
@@ -2900,9 +3011,16 @@ export function main(argv = process.argv.slice(2)) {
     if (!st.isDirectory()) return usageError(`--repo-root ${opts.repoRoot} is not a directory`);
   }
 
+  // 批次作用域：把「这个批次的四个载体在哪」解析成明确的根，⛔ 解析不出就 USAGE 报错——
+  // 静默退回父根正是要修的缺陷（拿历史账本核新批次的记录）。
+  const sharedRoot = path.resolve(opts.carrierRoot || HERE);
+  const scope = resolveBatchScope({ sharedRoot, batchId: opts.batchId });
+  if (scope.error) return usageError(scope.error);
+  const scopeOpts = { carrierRoot: sharedRoot, sharedRoot, batchRoot: scope.batchRoot, batchId: scope.batchId || null, repoRoot: opts.repoRoot, instrumentOnly: opts.instrumentOnly };
+
   const results = opts.all
-    ? evaluateAll({ carrierRoot: opts.carrierRoot, repoRoot: opts.repoRoot, instrumentOnly: opts.instrumentOnly })
-    : [evaluateClaim(opts.claim, { carrierRoot: opts.carrierRoot, repoRoot: opts.repoRoot, instrumentOnly: opts.instrumentOnly })];
+    ? evaluateAll(scopeOpts)
+    : [evaluateClaim(opts.claim, scopeOpts)];
 
   if (opts.json) {
     const payload = results.map((r) => ({
@@ -2917,6 +3035,8 @@ export function main(argv = process.argv.slice(2)) {
       readings: r.readings,
       controls: r.controls,
       instrument_only: r.instrumentOnly,
+      // 批次作用域只在 --batch 时出现：缺省输出的每一个字节都必须与修复前相同。
+      ...(r.batchScope ? { batch_scope: r.batchScope } : {}),
     }));
     process.stdout.write(`${JSON.stringify(opts.all ? { claims: payload } : payload[0], null, 2)}\n`);
   } else {
