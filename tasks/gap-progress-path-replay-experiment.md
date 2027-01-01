@@ -243,13 +243,3 @@ policy_versions: B0/B1/P0/P1 (R3 gap-progress-path-policy-adapters)。
 边界: 一次批准 = 一个冻结批次，不是逐样本请示；不得在看过 sealed 留出集结果后调参重跑。
 ```
 ````
-
-## Blocker
-
-**2026-12-31T19:49:55.616Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 4/5，剩余未勾 1）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-- session_id：c5e30232-3465-422f-846a-1fdcbf078ffd
-
-历史 Blocker 原文完整保留。当前工程安全修复/完整性交接职责已取代「续做只需验证并勾选 AC」建议；新 AC5/AC6 必须取得实际运行和零真实模型安全测试证据，不得由旧 4/5 勾选数推定完成。
