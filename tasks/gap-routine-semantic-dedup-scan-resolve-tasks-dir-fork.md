@@ -74,7 +74,7 @@ merge
 - [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
+- [x] 上面的判据实跑通过 —— `scripts/test.sh --for-task gap-routine-semantic-dedup-scan-resolve-tasks-dir-fork --allow-thin` exit 0（346 tests pass / 0 fail，scoped 静态检查层全 PASS）；定向 20 条（tasks-dir-resolve 6 + malformed-task-check 5 + extension-point-criteria 9）全绿；`capability-catalog.sh --summary` = 509/509 declared/0 unclassified；`anti-drift-touches-check` = 5 actual files, all within 6 declared globs
 - [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
