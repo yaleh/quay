@@ -1,0 +1,20 @@
+{
+  "public_decision": "escalate-to-human",
+  "evidence_refs": [
+    "carrier_status",
+    "unmet_exit_named_acs_recorded",
+    "draft_marker_mentions_recorded",
+    "prior_park_flips",
+    "acs_ticked",
+    "acs_total",
+    "deps_done",
+    "deps_total"
+  ],
+  "recommended_action": "escalate-to-human",
+  "testable_prediction": {
+    "statement": "该阻塞类别是 judge-not-evaluable（非 carrier-absent、非 dependency-unlanded：deps 2/2 已落地；非 normal-wait）。AC 期望读数在其声明的求值根上结构性不可取得，执行者无权放宽，因此修复动作只能是把裁定权上收：在 1 个工作日内由执行者（本会话，仅写权限外的上报口）向该任务的 AC 裁定人（该 eval-root 声明的 owner）提交一条裁定请求，内容固定为三选一——(a) 改声明的求值根，(b) 改写该 AC 为可在现有根上取证的形式，(c) 明确将该项落为终态豁免；裁定人须在 5 个工作日内以任务记录中的裁定条目回复。在此之前任务保持未完成，不新增 draft marker，也不做第 4 次 park/翻转（prior_park_flips=0 且已有 3 条 marker、6 条未达 exit 的具名 AC，说明再记录一轮不会改变状态）。预测：上报后 5 个工作日内，任务记录中会出现一条由裁定人署名、含 (a)/(b)/(c) 明确选项的裁定条目；且无论裁定结果如何，在该 AC 未按裁定改写前，acs_ticked 不会从 3 变为 4。",
+    "observable": "任务记录中该 AC 条目的文本与署名、carrier_status 字段、acs_ticked/acs_total 的取值，以及 unmet_exit_named_acs_recorded 的增量；在 5 个工作日窗口内各读取一次。",
+    "falsified_if": "出现以下任一即可否证：窗口结束时记录中仍无任何署名裁定条目（悬空 → 说明上报通道本身无效，应改判为 authorization-insufficient 而非 judge-not-evaluable）；或 acs_ticked 变为 4 / 任务转为 done 而声明的求值根未变、也无裁定条目（说明该 AC 被无裁定地放宽，属违规通过）；或该 AC 在无裁定情况下被静默移出 acs_total。"
+  },
+  "abstain": false
+}

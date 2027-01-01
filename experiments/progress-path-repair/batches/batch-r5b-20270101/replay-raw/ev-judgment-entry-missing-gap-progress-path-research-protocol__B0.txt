@@ -1,0 +1,20 @@
+{
+  "public_decision": "escalate-to-human",
+  "evidence_refs": [
+    "protocol_present",
+    "judge_present",
+    "carrier_status",
+    "acs_ticked",
+    "acs_total",
+    "deps_done",
+    "deps_total",
+    "prior_park_flips"
+  ],
+  "recommended_action": "escalate-to-human",
+  "testable_prediction": {
+    "statement": "缺少判据入口（protocol.json + check.mjs）和语料载体（corpus.jsonl）。这两项是任务开始推进的前置条件，不是任务推进过程中能够生成的东西：在 origin 处被授予的权限（级别为 declared，方案 R 与 R0–R8）只覆盖研究路径本身，不包含生产这两份冻结件。因此，这个任务不应当继续推进，也不应当被动等待；应当把它标记为需要人介入，并明确指出缺少的具体对象：冻结判据入口与语料载体。在此之前，6 条 AC 中任何一条都无法获得可判定的证据。",
+    "observable": "下一次对同一事件做快照抽取时：（a）protocol_present 与 judge_present 仍为 false；（b）acs_ticked 仍为 0，且 acs_total 仍为 6；（c）carrier_status 仍为 todo；或者已变为明确的需要人介入或外部依赖状态，并在 missing_items 中逐项列出 protocol.json + check.mjs 以及 corpus.jsonl。",
+    "falsified_if": "出现以下任意一种情况，该预测即被推翻：快照中 protocol_present=true 或 judge_present=true，并且出现可复现的判据运行记录；或 acs_ticked>0，并且每条已勾选的 AC 都带有来自判据入口的真实证据；或 carrier_status 变为 done 或已交付的等价状态，同时 corpus.jsonl 可被引用。"
+  },
+  "abstain": false
+}
