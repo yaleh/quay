@@ -1173,13 +1173,22 @@ export function writeCarrier(repoRoot, rel, records) {
   return { path: abs, sha256: sha256(fs.readFileSync(abs)) };
 }
 
-/** Read-only engineering handoff. Integrity PASS explicitly does not certify the research. */
+/**
+ * Read-only engineering handoff. Integrity PASS explicitly does not certify the research.
+ *
+ * 载体取址（批次作用域）：`carriers` 决定**运行记录 / judge 输入**在哪；账本与批准文本必须跟着
+ * **同一个批次**走 —— 否则会出现「记录取自新批次、账本取自历史批次」的错位，机制报
+ * `BATCH-ACCOUNTING-MISBOUND`（报得对），但一份干净的新批次会被历史批次的 22>16 判成脏批次。
+ * 因此账本/批准的根由 `rels.preflight` 推导，而**共享且冻结**的依赖（protocol / corpus）仍读父根。
+ */
 export function verifyHandoff({ repoRoot = REPO_ROOT, carriers = null } = {}) {
   const rels = carriers || batchCarrierRels(null);
-  const carrierRoot = path.join(repoRoot, "experiments/progress-path-repair");
+  const sharedRoot = path.join(repoRoot, "experiments/progress-path-repair");
+  // 批次作用域根：历史批次的账本就落在 sharedRoot 上 ⇒ 与修复前逐字节相同。
+  const carrierRoot = path.dirname(path.join(repoRoot, rels.preflight));
   const runRead = readJsonlFile(path.join(repoRoot, rels.records));
   const judgeRead = readJsonlFile(path.join(repoRoot, rels.judge));
-  const protocolRead = loadProtocol(path.join(carrierRoot, "protocol.json"));
+  const protocolRead = loadProtocol(path.join(sharedRoot, "protocol.json"));
   if (runRead.state !== "ok" || judgeRead.state !== "ok" || protocolRead.state !== "ok") {
     const invalid = [runRead.state, judgeRead.state, protocolRead.state].some((s) => s === "unreadable" || s === "empty" || s === "invalid");
     return { handoff_integrity: invalid ? STATE.RED : STATE.NOT_EVALUATED, research_admissibility: "not-evaluated", reasons: [{ code: "HANDOFF-CARRIER-UNAVAILABLE", detail: `${runRead.state}/${judgeRead.state}/${protocolRead.state}` }], readings: {} };
@@ -1187,7 +1196,7 @@ export function verifyHandoff({ repoRoot = REPO_ROOT, carriers = null } = {}) {
   const records = runRead.records;
   const protocol = protocolRead.protocol;
   const reasons = [];
-  const ctx = { repoRoot, carrierRoot, instrumentOnly: false };
+  const ctx = { repoRoot, carrierRoot, sharedRoot, batchRoot: carrierRoot === sharedRoot ? null : carrierRoot, instrumentOnly: false };
   const expected = buildJudgeInputs({ repoRoot, records });
   reasons.push(...expected.reasons);
   const byId = new Map(judgeRead.records.map((x) => [x?.judge_input_id, x]));
@@ -1197,7 +1206,7 @@ export function verifyHandoff({ repoRoot = REPO_ROOT, carriers = null } = {}) {
     if (JSON.stringify(byId.get(input.judge_input_id)) !== JSON.stringify(input)) reasons.push({ code: "HANDOFF-INPUT-DRIFT", detail: input.judge_input_id });
     else bound += 1;
   }
-  const corpus = readJsonlFile(path.join(carrierRoot, "corpus.jsonl"));
+  const corpus = readJsonlFile(path.join(sharedRoot, "corpus.jsonl"));
   const dev = corpus.records.filter((x) => x.split === "dev");
   const ids = new Set();
   const slots = new Set();
