@@ -36,7 +36,7 @@ compact 回答契约在真实付费 run 上暴露的每一条都是「**一个�
 ## DoD
 
 - [ ] 落进 develop 后，上面每一条 AC 的读数**从 develop 重新取**（⛔ 不引用分支读数），并写进 `## Evidence`。—— 落地后的复取义务，本轮无 develop 侧读数可取（原因同上）。
-- [ ] `quay task check` 返回 `ok:true`；未落地前本任务不得为 done（merge ≠ done 的反向同样成立：done 需要 develop 上的读数）。—— 当前读数 `ok:false, acChecked 5/6, dodChecked 1/3`（本轮经 ABI 取）；它只在前两条落地读数成立后才可能转 true。
+- [ ] `quay task check` 返回 `ok:true`；未落地前本任务不得为 done（merge ≠ done 的反向同样成立：done 需要 develop 上的读数）。—— 退出前读数 `ok:false, acChecked 5/6, dodChecked 1/3`（经 ABI 取）；它只在前两条落地读数成立后才可能转 true。
 - [x] 本任务体记录 9 次 run 的逐条 run id 与 tokens（已在 Proposal 中）。**读数**：Proposal 列 9 条 run（`d2948b` / `f6f62e` / `a00f89` / `cab602` / `2fe2d7` / `356203` / `f5f459` / `d430fb` / `640c67`），其中 6 条带实测 tokens。
 
 ## Evidence
@@ -59,10 +59,10 @@ compact 回答契约在真实付费 run 上暴露的每一条都是「**一个�
 
 **落地前机械态（本轮实测，静止树）**
 
-- 分支尖 `a42c41c691` 之上共 12 个 `domain-history:` 提交（含 AC6 点名的 6 个 sha）＋ develop 合并提交；`git merge develop` 三次均**零冲突**。
+- 分支上 13 个 `domain-history:` 提交（含 AC6 点名的 6 个 sha）＋ 若干 develop 合并提交；`git merge develop` 多次均**零冲突**。
 - `registry-bare-filename-scan.ts --check --root <WT>` ⇒ exit 0（`PASS … none in dead set (after=15)`）。
-- scoped 门 `bash scripts/test.sh --for-task gap-domain-history-counts-drop-refs --allow-thin` ⇒ **exit 0**（`tests 160 / pass 160 / fail 0`）。
-- `anti-drift-touches-check.ts --merge-target develop` ⇒ 修好前报 7 处 out-of-declared（分析器/提示词/绑定脚本族）+ 本轮新增 2 个路径；已**经 ABI 补进 `## Touches`**（共 21 条，全部由本分支提交真实改动），补后 **OK**。
+- scoped 门 `bash scripts/test.sh --for-task gap-domain-history-counts-drop-refs --allow-thin` ⇒ **exit 0**。条数随 develop 推进而变，退出前最后一次读数 `tests 182 / pass 182 / fail 0`（更早一次为 160/160）；两次都无 `PREBUILT_DIST_*`。
+- `anti-drift-touches-check.ts --merge-target develop` ⇒ 修好前报 7 处 out-of-declared（分析器/提示词/绑定脚本族）+ 本轮新增 2 个路径；已**经 ABI 补进 `## Touches`**（共 21 条，全部由本分支提交真实改动），补后 **OK**（退出前读数：`ANTI-DRIFT OK … 20 actual file(s), all within declared Touches (21 glob(s))`）。
 
 **为什么 AC6 / DoD1 / DoD2 未勾（不是遗漏，是取不到）**
 
