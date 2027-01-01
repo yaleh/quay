@@ -601,4 +601,21 @@ test("repair: handoff integrity is independent of later grading and is not resea
   const raw = Object.keys(before).find((f) => f.startsWith("replay-raw/"));
   fs.appendFileSync(path.join(root, "experiments/progress-path-repair", raw), "tampered");
   assert.equal(verifyHandoff({ repoRoot: root }).handoff_integrity, "RED");
+
+  // 脱绑：judge 输入与运行记录对不上 ⇒ 具名非通过（⛔ 不是「字段都在所以算绑上了」）。
+  const unbound = evidenceCopy(t);
+  const judgeFile = path.join(unbound, "experiments/progress-path-repair/judge-inputs.jsonl");
+  const lines = fs.readFileSync(judgeFile, "utf8").trim().split("\n");
+  lines[0] = JSON.stringify({ ...JSON.parse(lines[0]), run_id: "run:not-a-record" });
+  fs.writeFileSync(judgeFile, `${lines.join("\n")}\n`, "utf8");
+  const drift = verifyHandoff({ repoRoot: unbound });
+  assert.notEqual(drift.handoff_integrity, "PASS");
+  assert.ok(drift.reasons.some((r) => /^HANDOFF-INPUT-|^HANDOFF-RUN-/.test(r.code)), JSON.stringify(drift.reasons));
+
+  // 缺失：运行记录载体不在了 ⇒ 具名非通过（⛔ 不是「没东西可查所以放行」）。
+  const missing = evidenceCopy(t);
+  fs.rmSync(path.join(missing, "experiments/progress-path-repair/replay-records.jsonl"));
+  const absent = verifyHandoff({ repoRoot: missing });
+  assert.notEqual(absent.handoff_integrity, "PASS");
+  assert.ok(absent.reasons.some((r) => r.code === "HANDOFF-CARRIER-UNAVAILABLE"), JSON.stringify(absent.reasons));
 });
