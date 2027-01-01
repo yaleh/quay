@@ -31,7 +31,10 @@ import {
   assertNoLabelLeak,
   blindProjection,
   buildEvaluations,
+  buildReport,
+  carrierPaths,
   compareArms,
+  resolveBatchScope,
   scanBlindLeak,
   scoreDimensions,
   sequentialFeedbackEffect,
@@ -44,6 +47,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..", "..");
 const CARRIER_ROOT = path.join(REPO_ROOT, "experiments", "progress-path-repair");
 const CHECK = path.join(CARRIER_ROOT, "check.mjs");
+const EVALUATE = path.join(CARRIER_ROOT, "evaluate.mjs");
 
 // ── 工具 ────────────────────────────────────────────────────────────────────────────────────
 
@@ -486,7 +490,9 @@ test("AC1: 冻结 evaluation claim 在真实载体上重算得出读数；补齐
   assert.equal(re.readings.judge_inputs_bound, 16);
   assert.equal(re.readings.receipts_complete, 16);
   assert.equal(re.state, "RED", "补齐独立评分**不得**把超限批次变成 PASS");
-  assert.deepEqual(re.reasons.map((r) => r.code), ["BATCH-TOTAL-BUDGET-EXCEEDED"], JSON.stringify(re.reasons));
+  // 两条码都必须出现、且只出现这两条：预算超限 + 批次角色是 diagnostic（`FROZEN_BATCH_ROLES`）。
+  // ⛔ 第二条不是噪声：洗账（把 within_call_limit 改成 true）也不得把这个批次升成研究证据。
+  assert.deepEqual(re.reasons.map((r) => r.code), ["BATCH-TOTAL-BUDGET-EXCEEDED", "BATCH-ROLE-DIAGNOSTIC-NOT-RESEARCH"], JSON.stringify(re.reasons));
   assert.equal(re.readings.total_model_calls, 22);
   assert.equal(re.readings.batch_call_limit, 16);
   assert.equal(re.readings.within_call_limit, false);
@@ -562,5 +568,134 @@ test("AC1 侧: evaluations.jsonl 与 evaluate.mjs 产物同源（载体不是手
   assert.equal(typeof blindProjection, "function");
   assert.equal(typeof sequentialFeedbackEffect, "function");
   assert.equal(typeof RUBRIC, "object");
+  void t;
+});
+
+// ══ AC5：批次作用域 —— 评价对象是【干净批次】，评价载体跟着批次走 ═══════════════════════════
+
+/** 干净批次（用户 2027-01-01 签发的冻结批次）与它的 run_id 形状。 */
+const CLEAN_BATCH = "batch-r5b-20270101";
+const DIAGNOSTIC_BATCH = "batch-r5-20261231";
+const batchRunIds = (records) => records.map((r) => r.run_id);
+
+test("AC5: --batch 把三个批次级载体指到该批次目录，reference/corpus 仍是共享冻结依赖", async (t) => {
+  const scope = resolveBatchScope({ batchId: CLEAN_BATCH });
+  assert.equal(scope.layout, "batch-dir");
+  const paths = carrierPaths({ scope });
+  assert.equal(paths.runDirRel, `experiments/progress-path-repair/batches/${CLEAN_BATCH}`);
+  assert.equal(paths.replayRecords.rel, `experiments/progress-path-repair/batches/${CLEAN_BATCH}/replay-records.jsonl`);
+  assert.equal(paths.evaluations.rel, `experiments/progress-path-repair/batches/${CLEAN_BATCH}/evaluations.jsonl`);
+  // 共享冻结依赖**不**跟着批次走（跟着走就等于把参考集复制成 N 份、各批可被单独改）。
+  assert.equal(paths.reference.rel, "experiments/progress-path-repair/reference.jsonl");
+  assert.equal(paths.corpus.rel, "experiments/progress-path-repair/corpus.jsonl");
+  assert.equal(paths.protocol.rel, "experiments/progress-path-repair/protocol.json");
+  // 缺省作用域仍指共享根（历史批次就地不动）。
+  assert.equal(resolveBatchScope({}).layout, "shared");
+  void t;
+});
+
+test("AC5: 干净批次的 16 条评价来自该批次的 run 记录，且不回写共享载体", async (t) => {
+  const sharedBefore = sha256(fs.readFileSync(path.join(REPO_ROOT, EVALUATIONS_REL)));
+  const built = buildEvaluations({ batchId: CLEAN_BATCH });
+  assert.equal(built.state, "PASS", JSON.stringify(built.missing));
+  assert.equal(built.records.length, 16, "4 个 dev 事件 × 4 臂");
+  for (const r of built.records) {
+    assert.ok(r.run_id.endsWith(`::${CLEAN_BATCH}`), `评价必须绑定干净批次的 run：${r.run_id}`);
+    // 回绑形状：replay claim 的 judge 分支只认这一种（按裸名 + run_id）。
+    const backref = r.source_refs.find((b) => b.kind === "carrier-record");
+    assert.equal(backref.carrier, "replay-records.jsonl");
+    assert.equal(backref.id, r.run_id);
+    // 批次级的 path-sha256 依据必须指向批次目录（指向共享根就等于评的是历史批次）。
+    const replayBinding = r.source_refs.find((b) => b.kind === "path-sha256" && b.path.endsWith("replay-records.jsonl"));
+    assert.equal(replayBinding.path, `experiments/progress-path-repair/batches/${CLEAN_BATCH}/replay-records.jsonl`);
+    assert.notEqual(r.evaluator.id, r.generator_id, `${r.evaluation_id}: 评价者必须是独立身份`);
+  }
+  // 缺省（共享根）那 16 条仍是历史批次的：两批互不覆盖。
+  const shared = buildEvaluations();
+  assert.equal(shared.records.length, 16);
+  for (const r of shared.records) assert.ok(r.run_id.endsWith(`::${DIAGNOSTIC_BATCH}`), r.run_id);
+  assert.deepEqual(
+    new Set(batchRunIds(built.records)).size,
+    16,
+    "两批的 run_id 集合不相交（batch_id 是 run_id 的一部分）",
+  );
+  assert.equal(new Set([...batchRunIds(built.records), ...batchRunIds(shared.records)]).size, 32);
+  // 读共享载体**不能**改变它。
+  assert.equal(sha256(fs.readFileSync(path.join(REPO_ROOT, EVALUATIONS_REL))), sharedBefore);
+  void t;
+});
+
+test("AC5 负控: 批次 id 指错 ⇒ 具名 USAGE，⛔ 不静默退回共享根", () => {
+  const missingId = "batch-does-not-exist-20270101";
+  const scope = resolveBatchScope({ batchId: missingId });
+  assert.equal(scope.layout, "error");
+  assert.match(scope.error, /不存在/);
+  // 机制层：buildEvaluations 不得产出记录（退回共享根会产出 16 条历史批次的评价）。
+  const built = buildEvaluations({ batchId: missingId });
+  assert.equal(built.state, "NOT-EVALUATED");
+  assert.equal(built.records.length, 0, "⛔ 指错批次时不得拿共享根的运行记录顶上");
+  assert.ok(built.missing.some((m) => m.includes(missingId)), JSON.stringify(built.missing));
+  // CLI 层：exit 2（USAGE = 调用错误），且 stderr 具名 —— 不是 3（未评估）、更不是 0。
+  const r = spawnSync(process.execPath, [EVALUATE, "--verify", "--batch", missingId, "--json"], { encoding: "utf8" });
+  assert.equal(r.status, 2, `expected USAGE, got ${r.status}: ${r.stderr}`);
+  assert.match(r.stderr, new RegExp(missingId));
+});
+
+test("AC5 负控: 把历史批次的评价放进批次目录 ⇒ 具名 RED（跨批次污染不可能静默通过）", async (t) => {
+  const { root, carrier } = evidenceCopy(t);
+  const batchDir = path.join(carrier, "batches", CLEAN_BATCH);
+  assert.ok(fs.existsSync(batchDir), "副本里必须带着干净批次目录");
+  // 污染：把**共享根**那份（历史批次的 16 条）冒充成干净批次的评价。
+  fs.copyFileSync(path.join(carrier, "evaluations.jsonl"), path.join(batchDir, "evaluations.jsonl"));
+  const verdict = verifyEvaluations({ repoRoot: root, carrierRoot: carrier, batchId: CLEAN_BATCH });
+  assert.equal(verdict.state, "RED", JSON.stringify(verdict.readings));
+  assert.ok(
+    verdict.reasons.some((r) => r.code === "EVALUATION-WITHOUT-RUN"),
+    `历史批次的评价不得冒充干净批次：${JSON.stringify(verdict.reasons.filter((r) => /WITHOUT-RUN|MISBOUND|RECOMPUTE/.test(r.code)))}`,
+  );
+  // 反向：干净批次的评价放进共享根 ⇒ 缺省作用域同样判红（两边都不互相顶替）。
+  const swapped = evidenceCopy(t);
+  fs.copyFileSync(
+    path.join(swapped.carrier, "batches", CLEAN_BATCH, "evaluations.jsonl"),
+    path.join(swapped.carrier, "evaluations.jsonl"),
+  );
+  const sharedVerdict = verifyEvaluations({ repoRoot: swapped.root, carrierRoot: swapped.carrier });
+  assert.equal(sharedVerdict.state, "RED");
+  assert.ok(sharedVerdict.reasons.some((r) => r.code === "EVALUATION-WITHOUT-RUN"));
+});
+
+test("AC5: 干净批次的账本/批准按批次取址（预算读数不再是历史批次的 22 > 16）", async (t) => {
+  const built = buildEvaluations({ batchId: CLEAN_BATCH });
+  const report = buildReport(built, { batchId: CLEAN_BATCH });
+  const budget = report.budget_and_authorization;
+  assert.equal(budget.batch_call_limit, 32, "账本必须取该批次的 replay-preflight.json");
+  assert.equal(budget.total_model_calls, 16);
+  assert.equal(budget.within_call_limit, true);
+  assert.equal(budget.research_acceptance, "not-evaluated", "预算在限内 ≠ 合规通过：授权可核性另判");
+  // 缺省作用域仍读历史批次的账本（读数可复现，⛔ 不洗白）。
+  const sharedReport = buildReport(buildEvaluations());
+  assert.equal(sharedReport.budget_and_authorization.batch_call_limit, 16);
+  assert.equal(sharedReport.budget_and_authorization.within_call_limit, false);
+  assert.equal(sharedReport.budget_and_authorization.research_acceptance, "NOT-PASS");
+  void t;
+});
+
+test("AC5: 落盘的批次评价与 evaluate.mjs 产物同源（确定性，连跑两次 sha256 不变）", async (t) => {
+  const file = path.join(REPO_ROOT, "experiments/progress-path-repair/batches", CLEAN_BATCH, "evaluations.jsonl");
+  assert.ok(fs.existsSync(file), `批次评价载体必须已交付：${file}`);
+  const onDisk = readJsonl(file);
+  assert.equal(onDisk.length, 16);
+  const built = buildEvaluations({ batchId: CLEAN_BATCH });
+  assert.equal(
+    sha256(Buffer.from(`${built.records.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf8")),
+    sha256(fs.readFileSync(file)),
+    "载体必须与 evaluate.mjs 的产出逐字节相同（⛔ 不手改载体）",
+  );
+  const verdict = verifyEvaluations({ batchId: CLEAN_BATCH });
+  assert.equal(verdict.state, "PASS", JSON.stringify(verdict.reasons.slice(0, 4)));
+  assert.equal(verdict.readings.evaluations, 16);
+  assert.equal(verdict.readings.matched, 16);
+  assert.equal(verdict.readings.blind_leaks, 0);
+  assert.equal(verdict.readings.self_evaluations, 0);
   void t;
 });

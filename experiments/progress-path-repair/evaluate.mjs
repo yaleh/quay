@@ -59,6 +59,76 @@ export const REFERENCE_REL = `${CARRIER_REL_DIR}/reference.jsonl`;
 export const COUNTERFACTUAL_RECORDS_REL = `${CARRIER_REL_DIR}/counterfactual-records.jsonl`;
 export const PROTOCOL_REL = `${CARRIER_REL_DIR}/protocol.json`;
 
+// ── 批次作用域（`--batch <id>`）──────────────────────────────────────────────────────────────
+//
+// WHY：run 的 `run_id` 本身就是批次作用域的（`<event>::<arm>::<batch_id>`），所以**每批次自己的**
+// 三个载体必须按批次取址：`replay-records.jsonl` / `judge-inputs.jsonl` / 本批次产出的
+// `evaluations.jsonl`。而 reference / corpus / protocol / counterfactual 是共享冻结依赖，不随批次迁移。
+//
+// ⛔ 缺省的（不带 --batch）行为必须逐字节不变：历史批次的载体就地留在共享根，那是冻结证据。
+// ⛔ 批次目录不存在时**不静默退回共享根** —— 那会把历史批次的运行当成新批次来评分，产出一份
+//   「看起来完整、评的却是另一批」的载体（硬规则 3b：读不懂输入时不得返回与合格同形的值）。
+export const BATCH_DIR_NAME = "batches";
+
+/** 某个批次 id 的载体目录（repo 相对）。 */
+export function batchCarrierRelDir(batchId) {
+  return `${CARRIER_REL_DIR}/${BATCH_DIR_NAME}/${batchId}`;
+}
+
+/**
+ * 解析 `--batch <id>` 的作用域。三态（⛔ 不是布尔）：
+ *   {layout:"shared"}     无批次 id ⇒ 共享根（缺省行为）
+ *   {layout:"batch-dir"}  批次目录存在 ⇒ 该目录
+ *   {layout:"error"}      批次目录不存在 / id 非法 ⇒ 调用方必须报 USAGE，不得降级
+ */
+export function resolveBatchScope({ repoRoot = REPO_ROOT, batchId = null } = {}) {
+  if (batchId === null || batchId === undefined || batchId === "") {
+    return { layout: "shared", batchId: null, batchRoot: null, relDir: CARRIER_REL_DIR };
+  }
+  const id = String(batchId);
+  const relDir = batchCarrierRelDir(id);
+  if (!/^[A-Za-z0-9._-]+$/.test(id) || id === "." || id === "..") {
+    return { layout: "error", batchId: id, error: `--batch ${JSON.stringify(id)}: 批次 id 只允许 [A-Za-z0-9._-]` };
+  }
+  const batchRoot = path.join(repoRoot, relDir);
+  let st = null;
+  try {
+    st = fs.statSync(batchRoot);
+  } catch {
+    st = null;
+  }
+  if (!st || !st.isDirectory()) {
+    return { layout: "error", batchId: id, error: `--batch ${id}: 批次目录 ${relDir} 不存在（⛔ 不静默退回共享根：那会用历史批次的运行记录当本批次来评分）` };
+  }
+  return { layout: "batch-dir", batchId: id, batchRoot, relDir };
+}
+
+/**
+ * 每个载体的 {abs, rel}。**唯一的取址点**：任何读/写载体都必须经这里，否则批次作用域会漏掉一个
+ * 载体而静默读错批次（「读错了载体却出结论」正是这个缺陷的形状）。
+ */
+export function carrierPaths({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_ROOT, scope = resolveBatchScope({ repoRoot }) } = {}) {
+  if (scope?.layout === "error") return null;
+  const runDirAbs = scope?.batchRoot || path.join(repoRoot, CARRIER_REL_DIR);
+  const runDirRel = scope?.relDir || CARRIER_REL_DIR;
+  const sharedAbs = path.join(repoRoot, CARRIER_REL_DIR);
+  return {
+    runDirAbs,
+    runDirRel,
+    // 批次作用域：三个批次自己的载体
+    replayRecords: { abs: path.join(runDirAbs, "replay-records.jsonl"), rel: `${runDirRel}/replay-records.jsonl` },
+    judgeInputs: { abs: path.join(runDirAbs, "judge-inputs.jsonl"), rel: `${runDirRel}/judge-inputs.jsonl` },
+    evaluations: { abs: path.join(runDirAbs, "evaluations.jsonl"), rel: `${runDirRel}/evaluations.jsonl` },
+    preflight: { abs: path.join(runDirAbs, "replay-preflight.json"), rel: `${runDirRel}/replay-preflight.json` },
+    // 共享冻结依赖：reference/corpus/protocol 由 carrierRoot 决定（测试可指到合成根），
+    // counterfactual 恒在共享根。
+    reference: { abs: path.join(carrierRoot, "reference.jsonl"), rel: REFERENCE_REL },
+    corpus: { abs: path.join(carrierRoot, "corpus.jsonl"), rel: CORPUS_REL },
+    protocol: { abs: path.join(carrierRoot, "protocol.json"), rel: PROTOCOL_REL },
+    counterfactual: { abs: path.join(sharedAbs, "counterfactual-records.jsonl"), rel: COUNTERFACTUAL_RECORDS_REL },
+  };
+}
+
 /** 生成者身份：与 replay 记录里的 generator_id 相同 ⇒ 对账点（评价者必须**不是**它）。 */
 export const RUN_GENERATOR_ID = "worker:gap-progress-path-replay-experiment";
 /** 评价者身份。⛔ 这不是「第二个模型」：它是另一个任务 worker 的离线评分器。
@@ -579,45 +649,53 @@ export function sequentialFeedbackEffect(runRecords = [], evaluationRecords = []
 
 // ── ⑤ 装配：从真实载体产出 16 条评价记录 ────────────────────────────────────────────────────
 
-export function loadInputs({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_ROOT } = {}) {
-  const replay = readJsonl(path.join(repoRoot, REPLAY_RECORDS_REL));
-  const judge = readJsonl(path.join(repoRoot, JUDGE_INPUTS_REL));
-  const reference = readJsonl(path.join(carrierRoot, "reference.jsonl"));
-  const corpus = readCorpus(path.join(carrierRoot, "corpus.jsonl"));
-  const counterfactual = readJsonl(path.join(repoRoot, COUNTERFACTUAL_RECORDS_REL));
-  const protocol = readJson(path.join(carrierRoot, "protocol.json"));
+export function loadInputs({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_ROOT, batchId = null } = {}) {
+  const scope = resolveBatchScope({ repoRoot, batchId });
   const missing = [];
   const unreadable = [];
+  // 批次 id 指错（目录不存在）⇒ 具名未评估，⛔ 绝不退回共享根拿历史批次的运行来评分。
+  if (scope.layout === "error") {
+    missing.push(`--batch (${scope.error})`);
+    return { state: STATE.NOT_EVALUATED, scope, paths: null, replay: null, judge: null, reference: null, corpus: null, counterfactual: null, protocol: null, missing, unreadable };
+  }
+  const paths = carrierPaths({ repoRoot, carrierRoot, scope });
+  const replay = readJsonl(paths.replayRecords.abs);
+  const judge = readJsonl(paths.judgeInputs.abs);
+  const reference = readJsonl(paths.reference.abs);
+  const corpus = readCorpus(paths.corpus.abs);
+  const counterfactual = readJsonl(paths.counterfactual.abs);
+  const protocol = readJson(paths.protocol.abs);
   const note = (name, r) => {
     if (r.state === "missing") missing.push(`${name} (${r.reason || "missing"})`);
     else if (r.state !== "ok") unreadable.push(`${name} (${r.state}: ${r.reason || ""})`.trim());
   };
-  note(REPLAY_RECORDS_REL, replay);
-  note(JUDGE_INPUTS_REL, judge);
-  note(REFERENCE_REL, reference);
-  note(CORPUS_REL, corpus);
-  note(PROTOCOL_REL, protocol);
-  return { replay, judge, reference, corpus, counterfactual, protocol, missing, unreadable };
+  note(paths.replayRecords.rel, replay);
+  note(paths.judgeInputs.rel, judge);
+  note(paths.reference.rel, reference);
+  note(paths.corpus.rel, corpus);
+  note(paths.protocol.rel, protocol);
+  return { state: missing.length || unreadable.length ? STATE.NOT_EVALUATED : STATE.PASS, scope, paths, replay, judge, reference, corpus, counterfactual, protocol, missing, unreadable };
 }
 
 /**
  * 产出全部评价记录。⛔ 只吃真实载体：缺一条 run / 缺独立参考 / 缺 judge 输入 ⇒ 该条**不生成**，
  * 由 `--verify` 具名报缺，而不是「少评一条也没关系」。
  */
-export function buildEvaluations({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_ROOT } = {}) {
-  const inputs = loadInputs({ repoRoot, carrierRoot });
+export function buildEvaluations({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_ROOT, batchId = null } = {}) {
+  const inputs = loadInputs({ repoRoot, carrierRoot, batchId });
   if (inputs.missing.length || inputs.unreadable.length) {
-    return { state: STATE.NOT_EVALUATED, records: [], report: null, missing: inputs.missing, unreadable: inputs.unreadable };
+    return { state: STATE.NOT_EVALUATED, records: [], report: null, missing: inputs.missing, unreadable: inputs.unreadable, scope: inputs.scope || null, skipped: [] };
   }
+  const paths = inputs.paths;
   const replayRecords = inputs.replay.records.filter(isObj).filter((r) => r.executed === true);
   const judgeByRun = new Map(inputs.judge.records.filter(isObj).map((j) => [j.run_id, j]));
   const eventById = new Map(inputs.corpus.records.filter(isObj).map((c) => [c.event_id, c]));
   const referenceById = new Map(inputs.reference.records.filter(isObj).filter((r) => Array.isArray(r.legal_actions)).map((r) => [r.event_id, r]));
   const carriers = {
-    replayRecords: { kind: "path-sha256", path: REPLAY_RECORDS_REL, sha256: inputs.replay.sha256 },
-    corpus: { kind: "path-sha256", path: CORPUS_REL, sha256: inputs.corpus.sha256 ?? sha256(Buffer.from(inputs.corpus.text, "utf8")) },
-    reference: { kind: "path-sha256", path: REFERENCE_REL, sha256: inputs.reference.sha256 },
-    judgeInputs: { kind: "path-sha256", path: JUDGE_INPUTS_REL, sha256: inputs.judge.sha256 },
+    replayRecords: { kind: "path-sha256", path: paths.replayRecords.rel, sha256: inputs.replay.sha256 },
+    corpus: { kind: "path-sha256", path: paths.corpus.rel, sha256: inputs.corpus.sha256 ?? sha256(Buffer.from(inputs.corpus.text, "utf8")) },
+    reference: { kind: "path-sha256", path: paths.reference.rel, sha256: inputs.reference.sha256 },
+    judgeInputs: { kind: "path-sha256", path: paths.judgeInputs.rel, sha256: inputs.judge.sha256 },
   };
 
   const records = [];
@@ -702,7 +780,7 @@ export function buildEvaluations({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_R
   }
 
   attachDissent(records, { inputs, eventById, referenceById });
-  return { state: records.length ? STATE.PASS : STATE.NOT_EVALUATED, records, skipped, inputs, carriers };
+  return { state: records.length ? STATE.PASS : STATE.NOT_EVALUATED, records, skipped, inputs, carriers, scope: inputs.scope, paths };
 }
 
 /**
@@ -768,8 +846,32 @@ function attachDissent(records, { inputs, eventById, referenceById }) {
  * `verifyReplayAccounting()`（它会拿 run records 的 usage 去对账本，并对 batch 身份/上限逐字段比对）。
  * 自己再解析一遍就是造第二套口径（硬规则：用机件，不手搓）。
  */
-export function budgetContext({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_ROOT, runRecords = [] } = {}) {
-  const accounting = verifyReplayAccounting(runRecords, { repoRoot, carrierRoot });
+export function budgetContext({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_ROOT, runRecords = [], batchId = null } = {}) {
+  // 批次作用域：账本/批准原像跟着批次走（`batches/<id>/replay-preflight.json` + `batch-approval.txt`），
+  // 否则会拿**历史批次的账本**去核**本批次的记录**——那正是 BATCH-ACCOUNTING-MISBOUND 的形状。
+  const scope = resolveBatchScope({ repoRoot, batchId });
+  if (scope.layout === "error") {
+    return {
+      accounting_state: STATE.NOT_EVALUATED,
+      accounting_error: scope.error,
+      accounting_source: null,
+      accounting_reasons: [],
+      research_model_calls: null,
+      burned_model_calls: null,
+      total_model_calls: null,
+      batch_call_limit: null,
+      over_limit_by: null,
+      within_call_limit: null,
+      research_acceptance: "not-evaluated",
+      research_acceptance_reason: scope.error,
+      independent_grading_does_not_cure: true,
+      independent_grading_note:
+        "补齐独立评分只增加**诊断**材料；它不修复授权/预算违规，也不把本批转成合规 PASS。" +
+        "⛔ 不得据此调高预算、编造授权，或用「交接/评分已完整」代替研究通过。",
+    };
+  }
+  const accountingRoot = scope.batchRoot || carrierRoot;
+  const accounting = verifyReplayAccounting(runRecords, { repoRoot, carrierRoot: accountingRoot });
   const readings = accounting.readings || {};
   const num = (v) => (isNonNegNumber(v) ? v : null);
   const research = num(readings.research_model_calls);
@@ -803,7 +905,7 @@ export function budgetContext({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_ROOT
   };
 }
 
-export function buildReport(built, { repoRoot = REPO_ROOT, carrierRoot = CARRIER_ROOT } = {}) {
+export function buildReport(built, { repoRoot = REPO_ROOT, carrierRoot = CARRIER_ROOT, batchId = null } = {}) {
   const evaluations = built.records || [];
   const arms = compareArms(evaluations);
   const runRecords = built.inputs?.replay?.records || [];
@@ -813,6 +915,8 @@ export function buildReport(built, { repoRoot = REPO_ROOT, carrierRoot = CARRIER
   return {
     task: TASK_ID,
     criterion: "AC-1120",
+    // 批次作用域只在 --batch 时出现：缺省输出逐字节不变（历史批次就地留在共享根）。
+    ...(batchId ? { batch_scope: { batch_id: batchId, layout: built.scope?.layout || null, carrier_dir: built.paths?.runDirRel || null, shared_dir: CARRIER_REL_DIR, run_records: built.paths?.replayRecords?.rel || null } } : {}),
     rubric_id: RUBRIC.id,
     rubric_authored_after_outputs: RUBRIC.authored_after_outputs,
     aggregation: RUBRIC.aggregation,
@@ -868,7 +972,7 @@ export function buildReport(built, { repoRoot = REPO_ROOT, carrierRoot = CARRIER
     },
     dissent_total: evaluations.reduce((n, e) => n + (e.dissent?.length || 0), 0),
     not_evaluated_total: evaluations.reduce((n, e) => n + (e.not_evaluated?.length || 0), 0),
-    budget_and_authorization: budgetContext({ repoRoot, carrierRoot, runRecords }),
+    budget_and_authorization: budgetContext({ repoRoot, carrierRoot, runRecords, batchId }),
   };
 }
 
@@ -879,20 +983,23 @@ export function buildReport(built, { repoRoot = REPO_ROOT, carrierRoot = CARRIER
  * 三条路径都是具名的：载体缺失 ⇒ 3（未评估），重算不一致/脱绑/盲化泄漏/自评 ⇒ 1（确证失败）。
  * ⛔ 本函数不读载体里任何自报判定（记录里根本没有这类字段，出现了由冻结 checker 拒绝）。
  */
-export function verifyEvaluations({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_ROOT } = {}) {
+export function verifyEvaluations({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_ROOT, batchId = null } = {}) {
   const reasons = [];
   const missing = [];
-  const built = buildEvaluations({ repoRoot, carrierRoot });
+  const built = buildEvaluations({ repoRoot, carrierRoot, batchId });
   if (built.state !== STATE.PASS) {
     return { state: STATE.NOT_EVALUATED, reasons, missing: [...(built.missing || []), ...(built.unreadable || [])], readings: { evaluations: 0 }, skipped: built.skipped || [] };
   }
-  const carrier = readJsonl(path.join(repoRoot, EVALUATIONS_REL));
+  // 载体按作用域取址：批次模式下 evaluations.jsonl 就在该批次目录里，
+  // ⛔ 读到共享根的那一份就等于「用另一批的评价」冒充本批（跨批次污染）。
+  const evalPath = built.paths.evaluations;
+  const carrier = readJsonl(evalPath.abs);
   if (carrier.state !== "ok") {
-    missing.push(`${EVALUATIONS_REL} (${carrier.state}: ${carrier.reason || ""})`.trim());
+    missing.push(`${evalPath.rel} (${carrier.state}: ${carrier.reason || ""})`.trim());
     return { state: STATE.NOT_EVALUATED, reasons, missing, readings: { evaluations: 0 }, recomputed: built.records.length, skipped: built.skipped };
   }
   const byId = new Map(carrier.records.filter(isObj).map((r) => [r.evaluation_id, r]));
-  if (byId.size !== carrier.records.length) reasons.push({ code: "EVALUATION-ID-DUPLICATED", detail: EVALUATIONS_REL });
+  if (byId.size !== carrier.records.length) reasons.push({ code: "EVALUATION-ID-DUPLICATED", detail: evalPath.rel });
 
   // 重算阶段被跳过的 run（原始输出不可读 / 摘要与记录不符 / 缺 judge 输入 …）要**具名**说清是哪一条、
   // 为什么——否则它会被写成笼统的「这条评价没有对应 run」，把「现场被改过」误诊成「本来就没 run」。
@@ -992,34 +1099,44 @@ export function verifyEvaluations({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_
 
 // ── ⑧ 写盘 ─────────────────────────────────────────────────────────────────────────────────
 
-export function writeEvaluations({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_ROOT } = {}) {
-  const built = buildEvaluations({ repoRoot, carrierRoot });
+export function writeEvaluations({ repoRoot = REPO_ROOT, carrierRoot = CARRIER_ROOT, batchId = null } = {}) {
+  const built = buildEvaluations({ repoRoot, carrierRoot, batchId });
   if (built.state !== STATE.PASS) {
     return { state: STATE.NOT_EVALUATED, missing: built.missing, unreadable: built.unreadable, records: 0 };
   }
-  const abs = path.join(repoRoot, EVALUATIONS_REL);
+  // ⛔ 批次模式的评价写进**该批次目录**，不写到共享根：写共享根会让历史批次的作用域读到本批的
+  // 评价（跨批次污染），也会让历史批次的冻结评价被覆盖。
+  const target = built.paths.evaluations;
+  const abs = target.abs;
   const body = `${built.records.map((r) => JSON.stringify(r)).join("\n")}\n`;
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   fs.writeFileSync(abs, body, "utf8");
-  return { state: STATE.PASS, path: abs, records: built.records.length, sha256: sha256(Buffer.from(body, "utf8")), skipped: built.skipped };
+  return { state: STATE.PASS, path: abs, rel: target.rel, batch_id: batchId || null, records: built.records.length, sha256: sha256(Buffer.from(body, "utf8")), skipped: built.skipped };
 }
 
 // ── ⑨ CLI ──────────────────────────────────────────────────────────────────────────────────
 
-const USAGE = `usage: node experiments/progress-path-repair/evaluate.mjs --write [--json]
-       node experiments/progress-path-repair/evaluate.mjs --verify [--json]
-       node experiments/progress-path-repair/evaluate.mjs --report [--json]
+const USAGE = `usage: node experiments/progress-path-repair/evaluate.mjs --write [--json] [--batch <id>]
+       node experiments/progress-path-repair/evaluate.mjs --verify [--json] [--batch <id>]
+       node experiments/progress-path-repair/evaluate.mjs --report [--json] [--batch <id>]
        node experiments/progress-path-repair/evaluate.mjs --rubric [--json]
+--batch <id> : 批次作用域。该批次的 replay-records.jsonl / judge-inputs.jsonl / evaluations.jsonl
+               取自 ${CARRIER_REL_DIR}/${BATCH_DIR_NAME}/<id>/；reference / corpus / protocol 仍是共享冻结依赖。
+               ⛔ 不带 --batch 时读共享根（历史批次的就地布局），两者输出互不覆盖。
 ⛔ 本命令不发起任何模型调用；封存留出集一条不查；不写 tasks/*.md。`;
 
 function parseArgs(argv) {
-  const opts = { mode: null, json: false, repoRoot: REPO_ROOT, carrierRoot: CARRIER_ROOT };
+  const opts = { mode: null, json: false, repoRoot: REPO_ROOT, carrierRoot: CARRIER_ROOT, batchId: null };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === "--json") opts.json = true;
     else if (a === "--repo-root") opts.repoRoot = path.resolve(argv[++i]);
     else if (a === "--carrier-root") opts.carrierRoot = path.resolve(argv[++i]);
-    else if (a === "--write" || a === "--verify" || a === "--report" || a === "--rubric") opts.mode = a.slice(2);
+    else if (a === "--batch") {
+      const v = argv[++i];
+      if (!isNonEmptyString(v)) return { error: "--batch 需要一个批次 id" };
+      opts.batchId = v;
+    } else if (a === "--write" || a === "--verify" || a === "--report" || a === "--rubric") opts.mode = a.slice(2);
     else if (a === "--help" || a === "-h") opts.mode = "help";
     else return { error: `unknown argument: ${a}` };
   }
@@ -1041,11 +1158,17 @@ export async function main(argv = process.argv.slice(2)) {
     process.stdout.write(opts.json ? `${JSON.stringify(RUBRIC, null, 2)}\n` : `${RUBRIC.id}\n${JSON.stringify(RUBRIC.dimensions, null, 2)}\n`);
     return EXIT.PASS;
   }
+  // 批次 id 指错 ⇒ USAGE（不是「未评估」，也不是静默退回共享根）。--rubric 与批次无关，故在其后校验。
+  const scope = resolveBatchScope({ repoRoot: opts.repoRoot, batchId: opts.batchId });
+  if (scope.layout === "error") {
+    process.stderr.write(`${scope.error}\n${USAGE}\n`);
+    return EXIT.USAGE;
+  }
   if (opts.mode === "verify") {
-    const result = verifyEvaluations({ repoRoot: opts.repoRoot, carrierRoot: opts.carrierRoot });
+    const result = verifyEvaluations({ repoRoot: opts.repoRoot, carrierRoot: opts.carrierRoot, batchId: opts.batchId });
     if (opts.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     else {
-      process.stdout.write(`evaluate.mjs --verify\nstate: ${result.state}\n`);
+      process.stdout.write(`evaluate.mjs --verify${opts.batchId ? ` --batch ${opts.batchId}` : ""}\nstate: ${result.state}\n`);
       if (result.missing?.length) process.stdout.write(`missing:\n${result.missing.map((m) => `  - ${m}`).join("\n")}\n`);
       if (result.reasons?.length) process.stdout.write(`reasons:\n${result.reasons.map((r) => `  - ${r.code}: ${r.detail}`).join("\n")}\n`);
       process.stdout.write(`readings:\n${Object.entries(result.readings || {}).map(([k, v]) => `  ${k}: ${JSON.stringify(v)}`).join("\n")}\n`);
@@ -1053,28 +1176,28 @@ export async function main(argv = process.argv.slice(2)) {
     return result.state === STATE.PASS ? EXIT.PASS : result.state === STATE.RED ? EXIT.RED : EXIT.NOT_EVALUATED;
   }
   if (opts.mode === "write") {
-    const written = writeEvaluations({ repoRoot: opts.repoRoot, carrierRoot: opts.carrierRoot });
+    const written = writeEvaluations({ repoRoot: opts.repoRoot, carrierRoot: opts.carrierRoot, batchId: opts.batchId });
     if (written.state !== STATE.PASS) {
       process.stderr.write(`evaluate.mjs --write: NOT-EVALUATED — 真实载体不全，⛔ 不用夹具顶替\n`);
       for (const m of [...(written.missing || []), ...(written.unreadable || [])]) process.stderr.write(`  - ${m}\n`);
       return EXIT.NOT_EVALUATED;
     }
-    const built = buildEvaluations({ repoRoot: opts.repoRoot, carrierRoot: opts.carrierRoot });
-    const report = buildReport(built, { repoRoot: opts.repoRoot, carrierRoot: opts.carrierRoot });
+    const built = buildEvaluations({ repoRoot: opts.repoRoot, carrierRoot: opts.carrierRoot, batchId: opts.batchId });
+    const report = buildReport(built, { repoRoot: opts.repoRoot, carrierRoot: opts.carrierRoot, batchId: opts.batchId });
     if (opts.json) process.stdout.write(`${JSON.stringify({ written, report }, null, 2)}\n`);
     else {
-      process.stdout.write(`wrote ${written.records} evaluations -> ${EVALUATIONS_REL}\n${formatReport(report)}`);
+      process.stdout.write(`wrote ${written.records} evaluations -> ${written.rel || EVALUATIONS_REL}${opts.batchId ? ` (batch ${opts.batchId})` : ""}\n${formatReport(report)}`);
       if (written.skipped?.length) process.stdout.write(`skipped:\n${written.skipped.map((s) => `  - ${s.run_id}: ${s.reason}`).join("\n")}\n`);
     }
     return EXIT.PASS;
   }
   // --report
-  const built = buildEvaluations({ repoRoot: opts.repoRoot, carrierRoot: opts.carrierRoot });
+  const built = buildEvaluations({ repoRoot: opts.repoRoot, carrierRoot: opts.carrierRoot, batchId: opts.batchId });
   if (built.state !== STATE.PASS) {
     process.stderr.write(`evaluate.mjs --report: NOT-EVALUATED — ${[...(built.missing || []), ...(built.unreadable || [])].join("; ")}\n`);
     return EXIT.NOT_EVALUATED;
   }
-  const report = buildReport(built, { repoRoot: opts.repoRoot, carrierRoot: opts.carrierRoot });
+  const report = buildReport(built, { repoRoot: opts.repoRoot, carrierRoot: opts.carrierRoot, batchId: opts.batchId });
   process.stdout.write(opts.json ? `${JSON.stringify(report, null, 2)}\n` : formatReport(report));
   return EXIT.PASS;
 }
