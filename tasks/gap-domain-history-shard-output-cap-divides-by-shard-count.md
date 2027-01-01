@@ -1,0 +1,66 @@
+---
+id: gap-domain-history-shard-output-cap-divides-by-shard-count
+title: "domain-history: 每个 shard 的输出上限被「总 reserve ÷ shard 数」压到 2k，答案被截断两次且重问同样字节"
+status: needs-human
+labels:
+  - gap
+  - defect
+parent: null
+children: []
+extra:
+  schema: execution
+---
+## Finding
+
+**现象（实测，不是推断）**：`rep-20270101T161808Z-4a8448`（wesep-js，16 shards）unit `u008-afbebac2ca1d` 两次 `answer-truncated`，**两次都是 40,366 tokens、同一份拒绝**：
+
+```
+answer-truncated: task-reply: the reply ends before its JSON closes; a cut-off answer is a TRUNCATED reading, never an empty one
+```
+
+**根因**：`plannedShards` 里
+
+```
+const reservation = taskShardOutputReservation(budget.outputReserveTokens, shardIds.length);   // 32_000 / 16 = 2_000
+```
+
+`AnalyzerPlannerBudget.outputReserveTokens` 是**每次调用**为「这次调用的答案」留的额度（`plannerCapacityTokens` 也是把 `input + output` 与 `contextTokens` 直接比，说明 reserve 在窗口之内）。除以 shard 数后，一个 unit 只有 2,000 输出 token，而它的答案是若干任务的 development/relations/openItems/散文 —— 写不完就被截断。
+
+**为什么代价翻倍**：`answer-truncated` 在 `BLIND_RETRY_REFUSAL_CODES` 里（表单类缺陷，重问值得），但重问**用的是同一个上限**，所以产出同样的截断字节：40,366 × 2，一条信息也没多。同一次 run 里另外三个 unit 的修复是有效的（`answer-truncated-citation-undeclared` → 9981 tokens 通过；`answer-prefix-declaration-unfounded` → 通过；`answer-truncated-citation-undeclared` → 通过），所以不是「模型不行」。
+
+**已经试过并撤回的方案（下一次不要再走一遍）**：把 `taskShardOutputReservation(plannedOutputTokens)` 改成「每 shard 给满 reserve」。方向对但要连带改三处判据面，且它们当前的数学是建立在「reserve 被除过」之上的：
+
+1. `plugin/test/domain-history-execution-binding.test.mjs` 臂 2a 用 `outputReserveTokens = maxReplyEstimate * replyEstimates.length`、`contextTokens = outputReserveTokens` 构造反例边界 —— 即整个夹具假定 reserve 是「池子」。按 per-call 语义重算后，正面控制（只抬高 `contextTokens` 到实测需要）仍然不够，因为重规划时 reserve 会随窗口一起变大。
+2. `scripts/analysis/domain-history-execution-binding.mjs` 的 `ENVELOPE-LOW` / `ENVELOPE-HIGH` 两臂有同一份假定，且 `actualNeed = actualInput + actualReservation` 的正面控制会在重规划后再次越界。
+3. `plannedShards` 的 `estimatedOutputTokens` 参与 `estimatedInputTokens + estimatedOutputTokens > capacity` 的 `plan-unbuildable` 判据，per-shard 给满会在小上下文预算下直接把计划判死（实测：context 11,436 时某 shard 需要 15,277）。
+
+**必须同时决定的一件事**：per-call reserve 与「late-bound 请求会长大」是矛盾的 —— 计划期 reduce 用的是 `answer: null` 模板（实测 5,593），运行期真实 prompt 是 9,348。所以正确形态很可能是「per-shard reserve = `min(acceptedReserve, context − 该 shard 自己的 prompt 估计)`，并且运行期上限按实际输入重算」；⛔ 但 `requestEnvelopeProblem` 的注释明确写着「⛔ never truncate … shrinking the output reservation would ask the caller for less than the answer needs」，所以运行期重算这条路要先与那条纪律对齐，⛔ 不得在未对齐前自行放宽那一条。
+
+## AC
+
+- [ ] `grep -n 'taskShardOutputReservation' packages/quay/src/semantic/domain-history/task-analyzer.ts` 的调用点不再出现 `shardIds.length`，且新语义在任务体的 `## 实施记录` 里写明（含被拒绝的备选与理由）
+- [ ] `bash scripts/test.sh --test-concurrency=1 plugin/test/domain-history-*.test.mjs` 退出码 0
+- [ ] `node --test packages/quay/test/domain-history-layering.test.mjs` 退出码 0
+- [ ] `node scripts/analysis/domain-history-execution-binding.mjs --check` 退出码 0，`ENVELOPE-LOW` 与 `ENVELOPE-HIGH` 两臂仍 PASS（⛔ 不许把这两臂删掉或放宽成恒真）
+- [ ] 一条新见证臂：同一份输入下，一个 shard 的输出上限**不随 shard 数变化**；并给出该臂的负控制（把上限改回除以 shard 数 ⇒ 该臂红）
+- [ ] 修好后在 wesep-js 上重跑一次真实评估，`u008` 一类 unit 不再出现 `answer-truncated` 的同一字节重问；读数（run id、tokens、是否发布）记进 `## Evidence`（待外部：需要一次付费 run 与人的授权）（待外部）
+
+## DoD
+
+- [ ] 上面每条 AC 的读数都从 develop 取（落地后重取，⛔ 不引用分支读数）
+- [ ] 本任务体记录 `rep-20270101T161808Z-4a8448` 的逐字拒绝、40,366×2 的读数，以及三个判据面的名字
+- [ ] 若决定改运行期上限语义，则 `requestEnvelopeProblem` 的「never truncate」纪律必须被显式修订并记录理由，⛔ 不得在注释不变的情况下改行为
+
+## Touches
+
+- packages/quay/src/semantic/domain-history/task-analyzer.ts
+- packages/quay/src/semantic/domain-history/refusal-repair.ts
+- plugin/test/domain-history-mechanical-claim-checks.test.mjs
+- plugin/test/domain-history-execution-binding.test.mjs
+- scripts/analysis/domain-history-execution-binding.mjs
+- tasks/gap-domain-history-shard-output-cap-divides-by-shard-count.md
+## Needs-Human
+
+**执行 2027-01-01T17:09:11.218Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[上面每条 AC 的读数都从 develop 取（落地后重取，⛔ 不引用分支读数）]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）

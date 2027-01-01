@@ -500,6 +500,178 @@ export interface RunManifest {
  *  a fourth value, never folded into `skipped` (硬规则 3b). */
 export type GoalCarrierInstallState = "installed" | "skipped" | "failed";
 
+// ── THE FAILED-RUN REPAIR-HANDOFF VOCABULARY (task gap-report-failed-run-obligation-repair-handoff)
+//
+// A run that reached `phase: "failed"` is a TERMINAL fact about an evaluation, not about the OBLIGATION
+// the evaluation was serving. The handoff vocabulary below is what lets a later reader — a fresh
+// process, the meta driver, an auditor — answer four SEPARATE questions about one failed run without
+// re-reading prose and without spending a model call:
+//
+//   ① WHICH failed event       (`runId` + `shardId` + attempt + the raw reply's hash)
+//   ② WHICH obligation it left unpaid (a real task/AC pair)
+//   ③ WHICH repair owns it, and at what revision
+//   ④ WHAT the SAME raw bytes read as under that repair (zero model) and what happens next
+//
+// ⛔ THE STATES ARE INDEPENDENT (硬规则 3b). 「no link was ever declared」, 「the link is malformed」,
+// 「the run carrier is gone」, 「the carrier is there but unparseable」, 「nobody owns the repair」,
+// 「the repair has not landed in this tree」, 「the reply was re-judged and refused」, 「re-judged and
+// accepted」 and 「a human must rule」 are NINE different facts. Folding any two of them into one value
+// would let 「I could not check」 wear the same word as 「it checked out」 — the exact defect this
+// family of states exists to refuse.
+export const REPORT_REPAIR_LINK_SCHEMA = "quay-report-repair-link/v1";
+
+export const REPORT_REPAIR_STATES = [
+  "link-missing",
+  "link-invalid",
+  "source-carrier-missing",
+  "source-carrier-unreadable",
+  "owner-unresolved",
+  "repair-not-ready",
+  "rejudge-refused",
+  "rejudge-passed",
+  "awaiting-human",
+] as const;
+export type ReportRepairState = (typeof REPORT_REPAIR_STATES)[number];
+
+/** WHAT A HUMAN/DRIVER SHOULD DO NEXT. A closed vocabulary for the same reason the states are one:
+ *  「the repair revision must land」 and 「the reply must be re-judged」 are different instructions,
+ *  and a free-text `nextAction` would let two different situations share one sentence. */
+export const REPORT_REPAIR_NEXT_ACTIONS = [
+  "declare-link",
+  "repair-link",
+  "read-source-carrier",
+  "resolve-owner",
+  "land-repair-revision",
+  "await-human",
+  "rejudge-failed-reply",
+  "obligation-rejudged",
+] as const;
+export type ReportRepairNextAction = (typeof REPORT_REPAIR_NEXT_ACTIONS)[number];
+
+/** WHO OWNS THE REPAIR. Two shapes, both EVIDENCE-BEARING, and ⛔ neither is a guess:
+ *  · `abi-task`      — a task in the store, checked to exist at read time;
+ *  · `branch-commit` — an executor identity that left a commit touching the repaired codec (the
+ *    store may never have carried a task file for it, and ⛔ this reads 「no ABI task」 honestly
+ *    instead of inventing one).
+ *  `revision` is the commit sha the repair was made at; it is the axis the readiness of the repair is
+ *  judged on. */
+export const REPORT_REPAIR_OWNER_KINDS = ["abi-task", "branch-commit"] as const;
+export type ReportRepairOwnerKind = (typeof REPORT_REPAIR_OWNER_KINDS)[number];
+
+export interface ReportRepairOwner {
+  kind: ReportRepairOwnerKind;
+  /** A task id (`gap-…`) or a branch name (`task/…`) — ⛔ never a display title. */
+  id: string;
+  /** The commit the repair was made at. */
+  revision: string;
+}
+
+/**
+ * THE DECLARATION. It lives in ONE place — the obligation carrier task's `extra.report_repair_links` —
+ * and it is the ONLY thing that ties a failed run to a repair. ⛔ It is a claim, not a reading: every
+ * field below is RE-CHECKED against the carriers when the reading is computed, and a claim that does
+ * not hold reads `link-invalid` with the failing field named.
+ */
+export interface ReportRepairLink {
+  schema: typeof REPORT_REPAIR_LINK_SCHEMA;
+  /** The failed run this link is about. */
+  runId: string;
+  /** The shard whose reply was refused (`task:units:u000-…`). */
+  shardId: string;
+  /** 1-based; `null` ⇒ 「the first recorded attempt of this shard」 (a reader must not guess 1). */
+  attempt: number | null;
+  /** 1-based run execution; `null` ⇒ 「the first execution」. */
+  execution: number | null;
+  /** THE OBLIGATION the failed evaluation was serving — a real task and a real AC id. */
+  obligation: { taskId: string; ac: string };
+  /** WHO owns the repair, and where. */
+  owner: ReportRepairOwner;
+  /** WHAT the repair promises: the codec version the reply must be re-judged UNDER, and the commit
+   *  that moved it. The two are separate on purpose — a commit can land the code without this tree
+   *  shipping it, and that is exactly `repair-not-ready`. */
+  repair: { codecVersion: string; revision: string };
+  /** The raw reply's sha256 — the identity the re-judgment consumes. Re-judging DIFFERENT bytes is
+   *  not a re-judgment of this obligation, so the reading re-derives this from the attempt carrier. */
+  rawHash: string;
+  /** Why this link exists, in one line (prose is allowed ONLY here — ⛔ never as a state). */
+  note: string | null;
+}
+
+/** The zero-model re-judgment's own reading. `not-run` is a REAL third value: a reply that was not
+ *  judged must never share a word with one that was judged and refused (硬规则 3b). */
+export interface ReportRepairRejudgement {
+  /** `accepted` / `refused` / `not-run`. */
+  outcome: "accepted" | "refused" | "not-run";
+  /** The codec's named refusal code when `outcome === "refused"`; `null` otherwise. */
+  code: string | null;
+  reason: string | null;
+  /** The codec version that actually judged (`null` ⇔ nothing judged). */
+  codecVersion: string | null;
+  /** true ⇔ `codecVersion` IS the version the repair revision declares — i.e. the verdict is
+   *  attributable to the repair. ⛔ `false` never means 「the repair failed」: it means 「this tree
+   *  cannot answer that question yet」, and the state says `repair-not-ready`. */
+  attributable: boolean;
+  /** The frozen input hash the judgment was made against (the attempt's own `inputHash`). */
+  inputHash: string | null;
+  /** The unit's own task count vs the corpus's — the SCOPE the verdict was made at. Both numbers
+   *  are counted from the frozen snapshot; a verdict judged at corpus scope is not a verdict about
+   *  the unit (that was the rejected run's own defect). */
+  unitTaskCount: number | null;
+  corpusTaskCount: number | null;
+}
+
+/** What a link's owner resolution found. `detail` names the failed check when it did not resolve. */
+export interface ReportRepairOwnerResolution {
+  state: "ok" | "unresolved";
+  /** The kind actually verified (`null` ⇔ unresolved). */
+  kind: ReportRepairOwnerKind | null;
+  id: string | null;
+  revision: string | null;
+  /** The evidence the resolution rests on (a task's status, a commit subject), or the reason it
+   *  failed. */
+  detail: string | null;
+}
+
+/** THE FOUR SEGMENTS a handoff binds, each independently readable (硬规则 3). A segment that could
+ *  not be read is `null` + the state names why — ⛔ never a filled-in plausible value. */
+export interface ReportRepairSegments {
+  /** ① The terminal event: the run's phase, its error name, and the shard/attempt it died on. */
+  event: {
+    runId: string;
+    phase: string;
+    errorCode: string | null;
+    shardId: string;
+    attempt: number;
+    execution: number;
+    inputHash: string | null;
+    rawHash: string;
+    rawChars: number | null;
+  } | null;
+  /** ② The unpaid obligation. */
+  obligation: { taskId: string; ac: string; status: string | null } | null;
+  /** ③ The owner + the revision. */
+  owner: ReportRepairOwnerResolution | null;
+  /** ④ The re-judgment of the SAME bytes. */
+  rejudge: ReportRepairRejudgement | null;
+}
+
+/** THE PROJECTION a consumer reads. Never a second source of truth: `state` is DERIVED from the
+ *  segments on every read, and nothing here is ever written back onto the run, the attempt, the
+ *  task or the pointer. */
+export interface ReportRepairReading {
+  schema: "quay-report-repair-reading/v1";
+  state: ReportRepairState;
+  reason: string;
+  nextAction: { kind: ReportRepairNextAction; detail: string };
+  segments: ReportRepairSegments;
+  /** The codec version this TREE ships — the other half of the readiness comparison. */
+  shippedCodecVersion: string | null;
+  /** The commit of the code that produced this reading (the producer's own identity). ⛔ `null` ⇔
+   *  the producer could not resolve it, which a reader must treat as 「not recorded」. */
+  implementationRevision: string | null;
+  readingAt: string;
+}
+
 export type CarrierState = "ok" | "absent" | "unreadable";
 
 export interface RunRead {

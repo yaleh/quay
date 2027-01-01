@@ -1534,6 +1534,10 @@ export interface CompactSynthesisDecodeInput {
   catalog: ReferenceCatalog | null | undefined;
   units: ReadonlyArray<SynthesisUnitInput>;
   text: string | null | undefined;
+  /** `historical` ⇔ these bytes were produced under an EARLIER contract and are being REPLAYED (see
+   *  `task-codec.ts#CitationContractMode`): the prefix declaration is still MEASURED and recorded, but
+   *  not demanded of a reply that was never asked for it. ⛔ Default `live`. */
+  citationMode?: CitationContractMode;
 }
 
 export function decodeCompactSynthesisAnswer(input: CompactSynthesisDecodeInput): AnalyzerOk<DecodedSynthesisAnswer> | AnalyzerRefusal {

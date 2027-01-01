@@ -45,7 +45,7 @@ import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 // `.quay/config.yml` 的读取复用既有依赖（同 goal-store.ts / goal-driver.ts 的 `yaml`，⛔ 不手搓 parser）。
 import { parse as YAML } from "yaml";
-import { launchArgv, runAsync, isRunAsyncAborted, ts, aliveness, carrierStats, KNOWN_KINDS, resolveQuayCodeRoot, resolveKernelPluginRoot, goalDriverChildTimeoutMs, GOAL_STORE_SIGTERM_GRACE_MS, STOPPED_MID_ROUND, type Fact, type RoutineSpec, type RoutineRunContext } from "./driver-runtime.ts";
+import { launchArgv, runAsync, isRunAsyncAborted, ts, aliveness, carrierStats, KNOWN_KINDS, resolveQuayCodeRoot, resolveKernelPluginRoot, goalDriverChildTimeoutMs, GOAL_STORE_SIGTERM_GRACE_MS, STOPPED_MID_ROUND, readReportRepairReading, type Fact, type RoutineSpec, type RoutineRunContext, type ReportRepairMetaReading } from "./driver-runtime.ts";
 // 轮终态读数（gap-meta-lastroundoutcome）：分类谓词 + 尾部窗口读取的唯一实现在 Layer 0 载体读数里，
 // ⛔ 不在这里再写一份「什么是失败轮」（硬规则 5b）。直接 import 该模块（它只依赖 driver-kinds 数据表，
 // 不 import driver-runtime ⇒ 不构成环）。
@@ -449,6 +449,19 @@ export interface MetaRoundReadings {
    *  三态：`evaluated:false` ⇒ `cause` 具名（载体读不懂 / 没有轮记录 / 生产者自己 not-evaluated /
    *  取值不在闭集），⛔ 不与「查过且无需动作」同形（硬规则 3b）。 */
   goalOutcomeDisposition: GoalOutcomeDispositionMetaReading;
+  /** 【失败 run 的修复交接读数】(task gap-report-failed-run-obligation-repair-handoff)。
+   *
+   *  WHY：一个 report run 终止在 `phase:"failed"` 之后，它留下的**义务**、修它的**归属**、以及
+   *  「同一份原回复在修好的编解码器下读出什么」此前只活在交互会话里 —— 生产载体上没有任何一条
+   *  记录能把它们接起来，于是「没人接过这件事」与「这件事不需要人接」在读数上同形（硬规则 3b）。
+   *  本字段把 `scripts/analysis/report-failed-run-repair-handoff.mjs` 产出的**投影**读进本轮：
+   *  ⛔ 本层不复算判据、不重解回复、不发模型调用（消费者，不是并列生产者；生产者是那个脚本，
+   *  它是唯一能 import Core 编解码器的地方）。
+   *  三态：`evaluated:false` ⇒ `cause` 具名（载体缺失 / 读不懂 / 不是本实现的投影 / 状态不在闭集），
+   *  ⛔ 不与「读到了、且无需动作」同形。
+   *  ⚠️ digest 只取 (state, nextAction, runId, rejudgeOutcome) 四项：`readingAt` 每轮都变，进摘要会让
+   *  变化检测闸恒不相等（硬规则 4 推论一）；而这四项正是「结论变了没有」的取值面。 */
+  reportRepair: ReportRepairMetaReading;
 }
 
 // ── 机械半 ────────────────────────────────────────────────────────────────────────────────────────
@@ -2202,6 +2215,10 @@ export async function collectReadings(
     // 目标级处置（gap-meta-readgoaloutcomedisposition）：goal driver 的 ⑤c 写下的处置 → 本层每轮消费。
     // 与 `timeSeries` 共用同一次 goal-round 载体读（见上）。
     goalOutcomeDisposition,
+    // 失败 run 的修复交接（gap-report-failed-run-obligation-repair-handoff）：生产者脚本落盘的投影
+    // → 本层每轮消费。⛔ 不复算判据（本层 import 不到 Core 的编解码器，也不该 import：那会把
+    // plugin/scripts 绑死在源码树上）。
+    reportRepair: collectReportRepairReading(root),
   };
 }
 
@@ -2609,8 +2626,50 @@ export function readingsDigest(readings: MetaRoundReadings): string {
     // 出现/消失/被处置（`disposed-since`）都是结论变更；不进摘要 ⇒ 摘要不变 ⇒ 语义半不被唤醒 ⇒
     // 那条升级仍然到不了人（本任务要消灭的正是这个形态）。只取动作与被点名的 goal id，见该函数注释。
     ...readingsDigestPartsForGoalOutcomeDisposition(readings.goalOutcomeDisposition),
+    // 失败 run 的修复交接（gap-report-failed-run-obligation-repair-handoff）：**必须进**——「交接
+    // 状态变了」（owner 解析了 / 修复落地了 / 重判从 not-run 变成 accepted）正是结论变更；不进摘要
+    // ⇒ 摘要不变 ⇒ 语义半不被唤醒 ⇒ 那条交接仍然到不了能处置它的层（同 parking/disposition 的教训）。
+    // 只取四项取值面，⛔ 不取 `readingAt`（它每轮都变，见该字段注释）。
+    ...readingsDigestPartsForReportRepair(readings.reportRepair),
   ];
   return createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 16);
+}
+
+/** THE COLLECTOR this layer calls. It is deliberately a THIN read (the fs work lives in
+ *  `driver-runtime.ts#readReportRepairReading`, the shared driver import surface): ⛔ meta must not
+ *  re-run the codec, re-parse the raw reply or re-derive the scope — the producer
+ *  (`scripts/analysis/report-failed-run-repair-handoff.mjs`) owns that judgement, and this layer owns
+ *  「did anybody read it」. The name exists so the ONE call site is greppable and the contract
+ *  (consumer, never a second producer) is stated where somebody would change it. */
+export function collectReportRepairReading(root: string): ReportRepairMetaReading {
+  return readReportRepairReading(root);
+}
+
+/** The digest contribution of the failed-run repair handoff.
+ *
+ *  ⛔ ONLY the four fields that answer 「has the conclusion changed?」: `evaluated`, `state`,
+ *  `nextAction` and `rejudgeOutcome`. `readingAt` moves on EVERY producer run, so putting it in the
+ *  digest would make the change-detection gate permanently unequal — the same trap
+ *  `readingsDigestPartsForDraftGoals` names for `ageDays` (硬规则 4 推论一).
+ *  ⚠️ `evaluated:false` contributes its OWN token (with the cause), ⛔ never an empty string: an
+ *  unread carrier and 「read: nothing to do」 must not digest identically. */
+export function readingsDigestPartsForReportRepair(reading: ReportRepairMetaReading | null | undefined): string[] {
+  // ⛔ NOTHING is contributed while the reading could not be taken. The digest is the CHANGE-DETECTION
+  // gate, and 「the producer has not written a projection」 is not a conclusion change — it is the
+  // steady state of every workspace that never wired one. Contributing a token for it would wake the
+  // semantic half on a workspace that has nothing to say, and (worse) would make the token set depend
+  // on whether the carrier happens to exist rather than on what it says.
+  // ⚠️ Absence is STILL falsifiable where it matters: the projection can only become readable by the
+  // producer running, which adds these tokens ⇒ the first real reading always changes the digest. And
+  // a reading that STOPS being readable after having been readable removes its tokens, which also
+  // changes it. The full reading (including `cause`) is in the round record either way.
+  if (!reading || reading.evaluated !== true) return [];
+  return [
+    `reportRepair:evaluated:${reading.state}`,
+    `reportRepair:next:${reading.nextAction ?? "none"}`,
+    `reportRepair:rejudge:${reading.rejudgeOutcome ?? "none"}`,
+    `reportRepair:run:${reading.runId ?? "none"}`,
+  ];
 }
 
 export interface MetaState { digest: string | null; lastJudgedAt: string | null }
@@ -5404,6 +5463,11 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
     // 落记录，「本层到底有没有读到那条升级」在生产载体上就不可见（同 metaRecords / parking 的教训）。
     // 全字段进记录（它很小），digest 只取动作与 goal id（见 readingsDigestPartsForGoalOutcomeDisposition）。
     goalOutcomeDisposition: readings.goalOutcomeDisposition,
+    // 失败 run 的修复交接也进轮记录（gap-report-failed-run-obligation-repair-handoff）：⛔ 只在
+    // collectReadings 里返回而不落记录，「这个读数到底有没有被消费」在生产载体上就不可见（同
+    // metaRecords / parking / goalOutcomeDisposition 那三条实测教训）。全字段进记录（它很小），
+    // digest 只取四项结论面（见 readingsDigestPartsForReportRepair）。
+    reportRepair: readings.reportRepair,
     // 结算处置进读数：evidenceKept 非空 = 本轮真有 verdict 变化（有信息，待提交）；
     // 全 restored = 本轮只是刷新了时间戳（无信息）。这让「观测的副作用」自身可观测。
     evidenceRestored: settlement.restored.length,
@@ -5936,6 +6000,11 @@ const HELP = [
   "                    只跑第七类读数的【语料扫描】并落缓存载体，不跑整轮（运维/定时刷新入口）。",
   "                    ⚠️ 实测 ≥15 分钟（quay 语料 5513 文件 / 3.93 GB）；这是唯一会真扫语料的入口，",
   "                    轮内自动扫描由 .quay/config.yml 的 action_record_failures.scan_ttl 决定。",
+  "  --report-repair-round",
+  "                    只消费【失败 run 的修复交接】读数并落一条轮记录，不跑整轮（有界、零模型）。",
+  "                    读的是 scripts/analysis/report-failed-run-repair-handoff.mjs 落盘的投影；",
+  "                    ⛔ 本层不复算判据。轮记录的事实带 value.scope=\"report-repair-only\"，",
+  "                    ⛔ 不得被读成一轮完整读数（硬规则 3b）。",
   "",
   "常驻（例程型，复用通用循环）:",
   "  --resident            常驻跑（**已是缺省**，保留仅为显式表达；一次性用 --once）",
@@ -5967,6 +6036,7 @@ export async function main(argv: string[]): Promise<number> {
   let incrementalFindings = false;
   let replayFindings: string | null = null;
   let outPath: string | null = null;
+  let reportRepairRound = false;
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -5988,6 +6058,7 @@ export async function main(argv: string[]): Promise<number> {
     else if (a === "--incremental-findings") { incrementalFindings = true; }
     else if (a === "--replay-findings") { replayFindings = args[++i] ?? null; }
     else if (a === "--out") { outPath = args[++i] ?? null; }
+    else if (a === "--report-repair-round") { reportRepairRound = true; }
     else if (a === "--help" || a === "-h") { process.stdout.write(HELP + "\n"); return 0; }
     else { process.stderr.write(`meta-driver: unknown argument: ${a}\n${HELP}\n`); return 2; }
   }
@@ -6072,6 +6143,36 @@ export async function main(argv: string[]): Promise<number> {
   // ⊢ 这是 SPEC §7「半登记」损害的第三例（quality 补接线、suite 半登记、本次 meta）。
   // ⊢ 修法是【跟随兄弟实现】而非给 driverArgvForKind 再加一个 per-kind 旗标——后者正是 §7 在说的那种成本。
   // 手工一次性检视仍可用 `--once`；`--json`/`--dry-run` 隐含一次性（一次性的输出形态，⛔ 不该进无限循环）。
+  // ── 有界的 reportRepair 轮（gap-report-failed-run-obligation-repair-handoff）─────────────────
+  //
+  // WHY a separate, narrow entry rather than 「just run a full round」: a full meta round serially gates
+  // every active goal's criterion (production reading: ~97 subprocesses, tens of minutes). To prove
+  // that THIS reading is actually consumed by THIS layer, a bounded, zero-model consumption is what
+  // the task needs — not another 97-gate round. ⛔ It is NOT a second driver: it runs ONE collector
+  // (`collectReportRepairReading`), packs the SAME `computeRoundRecord` envelope, and appends to the
+  // SAME round carrier, so a reader sees one schema on one file.
+  //
+  // ⛔ `value.scope` is what keeps a bounded round from being read as a full one (硬规则 3b): a
+  // partial round that looked like a full round would report 「0 divergences」 for work it never did.
+  if (reportRepairRound) {
+    const reading = collectReportRepairReading(root);
+    const fact: Fact<Record<string, unknown>> = {
+      name: "meta-driver",
+      state: reading.evaluated ? "verified" : "not-evaluated",
+      reason: reading.evaluated
+        ? `reportRepair: ${String(reading.state)} → ${String(reading.nextAction)} (run ${String(reading.runId)})`
+        : `reportRepair NOT-EVALUATED: ${String(reading.cause)}`,
+      value: { scope: "report-repair-only", reportRepair: reading },
+    };
+    const record = computeRoundRecord({ round: 0, runId, pid: process.pid, at: new Date().toISOString(), facts: [fact] });
+    appendRoundSafe(root, record);
+    if (json) process.stdout.write(JSON.stringify(record, null, 2) + "\n");
+    else process.stdout.write(`meta-driver [${fact.state}] ${fact.reason}\n`);
+    // exit 0 for BOTH readings: `not-evaluated` is an honest reading of a missing carrier, not a
+    // failed round. ⛔ It must not be exit 0 AND silent — the fact above carries the named cause.
+    return 0;
+  }
+
   const oneShot = once || json || dryRun;
   if (!oneShot) {
     // 常驻：复用通用例程型循环，配自己的控制面与载体（⛔ 不与 quality 共用控制面）。

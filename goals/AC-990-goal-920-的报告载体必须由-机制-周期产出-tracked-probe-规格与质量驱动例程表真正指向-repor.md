@@ -56,4 +56,15 @@ fidelity:
   verdict: not-evaluated
   reason: no judge configured
   at: 2026-12-18T00:32:21.248Z
+# The bound this criterion runs under. It runs a WHOLE test file
+# (`node --test plugin/test/report-refresh-routine.test.mjs`, 33 tests), so the 60000ms default was
+# the wrong bound for it: on 2026-12-31 it was terminated at that default and the gate could only
+# record `not-evaluated (spawn) … signal SIGTERM`, which the store-wide calibration invariant
+# (AC-1087) reads as an UNOWNED field — the violation survived every round because the one thing
+# missing was a declaration on this record.
+# Declared 120000ms from the measured cost, not from taste: `.quay/goal-ac-cost-calibration.json`
+# holds `maxDurationMs=27025.468854` over `durationSamples=1019` production runs of THIS criterion,
+# so 120000ms leaves 77.5% headroom (the arm needs >=40%) and is 2x the 60000ms bound that actually
+# failed. Raise it only against a fresh reading of that carrier, never to make a red arm green.
+timeoutMs: 120000
 ---

@@ -593,7 +593,11 @@ export interface HistoryQuery {
   includeUnknown?: boolean;
 }
 
-export interface NormalizedQuery {
+/** ⛔ The `Graph` prefix names the OWNER: `domain-history/query.ts` declares a same-named
+ *  `NormalizedQuery` over the domain-history query spec (different fields), so an unprefixed name
+ *  would bind to whichever sibling the reader happened to open
+ *  (`plugin/scripts/semantic-cross-package-name-collision-check.ts` keeps that at 0). */
+export interface GraphHistoryQuery {
   asOf: string | null;
   from: string | null;
   to: string | null;
@@ -671,7 +675,7 @@ export interface HistoryQueryResult {
   code: HistoryRefusalCode | null;
   reason: string | null;
   schemaVersion: string;
-  query: NormalizedQuery;
+  query: GraphHistoryQuery;
   graphVersion: GraphVersion | null;
   snapshot: { snapshotId: string; at: string; ordinal: number; entryCount: number } | null;
   bodyBasis: typeof HISTORY_BODY_BASIS;
@@ -745,7 +749,7 @@ function refusedResult(query: HistoryQuery, code: HistoryRefusalCode, reason: st
   };
 }
 
-type Normalized = { ok: true; query: NormalizedQuery } | { ok: false; code: HistoryRefusalCode; reason: string };
+type Normalized = { ok: true; query: GraphHistoryQuery } | { ok: false; code: HistoryRefusalCode; reason: string };
 
 function normalizeQuery(query: HistoryQuery): Normalized {
   if (query === null || typeof query !== "object" || Array.isArray(query)) {

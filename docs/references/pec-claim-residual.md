@@ -23,7 +23,7 @@
 | `evidence` | `evidence:<locator>` | `evidenceId` `summary` | 证据节点：**可被引用**的实体，自身带 `evidenceRefs` 指回可重读载体 |
 | `residual` | `residual:<openItemId>` | `description` （+`status`） | 未闭合的差异：一个**仍未解决**的问题 |
 
-**`evidence` 节点不是 `EvidenceRef`**：ref 是指针（`task:PEC-002#Acceptance Criteria@L40-L44`），节点是
+**`evidence` 节点不是 `GraphEvidenceRef`**：ref 是指针（`task:PEC-002#Acceptance Criteria@L40-L44`），节点是
 主张图里的实体（可被多条边引用、可被计数）。把两者合并会让「X 的证据」与「X 的文本在哪」变成同一个值，
 而 PEC-007 必须分开数它们。
 

@@ -52,6 +52,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDirectEntry, flagValue } from "./gate-script-base.ts";
+import { notEvaluatedReport, type EmptiedCountsPolicy } from "./not-evaluated-report.ts";
 import { parseRules, isExcluded, type ShippedSetRule } from "./shipped-set-rules.ts";
 import { walkFiles } from "./fs-walk.ts";
 
@@ -146,6 +147,8 @@ export interface ReachabilityReading {
   /** false ⇒ NOT a "nothing ships" reading (硬规则 3b). */
   evaluated: boolean;
   reason: string | null;
+  /** Declared null-vs-zero policy (not-evaluated-report.ts); present exactly when `evaluated:false`. */
+  countsPolicy?: EmptiedCountsPolicy;
   /** artifact-relative `.sh` paths a root executes (directly or transitively), sorted. */
   reachable: string[];
   /** candidate `.sh` paths NO root reaches — these must not be in the artifact. */
@@ -165,9 +168,9 @@ export interface ReachabilityReading {
 }
 
 function notEvaluated(reason: string): ReachabilityReading {
-  return {
-    evaluated: false,
-    reason,
+  // "zero" policy, DECLARED: no root was read, so no path was reached — 0 here means "the closure
+  // never ran", which only `evaluated:false` + `reason` distinguish from "nothing ships".
+  return notEvaluatedReport(reason, "zero", {
     reachable: [],
     unreachable: [],
     unreachableReasons: {},
@@ -175,7 +178,7 @@ function notEvaluated(reason: string): ReachabilityReading {
     reachableReasons: {},
     rootFiles: 0,
     rulesInForce: 0,
-  };
+  });
 }
 
 function readText(abs: string): string {

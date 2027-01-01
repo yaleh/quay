@@ -179,7 +179,7 @@ export interface ContextNode {
   /** Only the allow-listed, human-useful attrs (never the whole `attrs` blob: a pack that mirrors
    *  the store is a second store). Carrier values are strings or string arrays. */
   attributes: Record<string, string | string[]>;
-  evidenceRefs: G.EvidenceRef[];
+  evidenceRefs: G.GraphEvidenceRef[];
   temporal: ContextTemporal;
 }
 
@@ -214,7 +214,7 @@ export interface ContextResidual {
   /** The residual's own closure word; `unknown` when its `attrs.status` is not in the vocabulary. */
   state: C.ResidualState | "unknown";
   closure: "open" | "closed" | "unknown";
-  evidenceRefs: G.EvidenceRef[];
+  evidenceRefs: G.GraphEvidenceRef[];
 }
 
 export interface ContextTheme {
@@ -224,7 +224,7 @@ export interface ContextTheme {
   taskIds: string[];
   state: (typeof CONTEXT_THEME_STATES)[number];
   sectionKeys: string[];
-  evidenceRefs: G.EvidenceRef[];
+  evidenceRefs: G.GraphEvidenceRef[];
 }
 
 export interface ContextUnknownItem {
@@ -370,7 +370,7 @@ function readTaskLines(root: string, taskId: string): { text: string } | null {
  * address, a missing .git, a report that is not here — is `not-evaluated` with the reason named,
  * because "we could not look" must never share an output with "it is not there" (硬规则 3b).
  */
-export function verifyEvidenceRef(ref: G.EvidenceRef, options: VerifyEvidenceOptions): ContextEvidenceCheck {
+export function verifyEvidenceRef(ref: G.GraphEvidenceRef, options: VerifyEvidenceOptions): ContextEvidenceCheck {
   const root = options.root;
   const base = {
     kind: (isPlainRecord(ref) && typeof ref.kind === "string" ? ref.kind : "file") as G.EvidenceKind,
@@ -559,7 +559,7 @@ function strongestEvidenceType(types: readonly G.EvidenceType[]): G.EvidenceType
 
 /** The closed reason for a claim basis — one derivation, used by the builder AND the validator, so a
  *  pack cannot carry a basis the refs do not support. */
-export function deriveClaimBasis(refs: readonly G.EvidenceRef[], checks: readonly ContextEvidenceCheck[]): ContextClaimBasis {
+export function deriveClaimBasis(refs: readonly G.GraphEvidenceRef[], checks: readonly ContextEvidenceCheck[]): ContextClaimBasis {
   if (refs.length === 0) return "proposed";
   const reachable = reachableLocators(checks);
   return refs.some((ref) => reachable.has(ref.locator)) ? "evidenced" : "unverified";
@@ -742,7 +742,7 @@ export function buildAgentContext(input: BuildAgentContextInput): AgentContextPa
     (edge) => (C.CLAIM_EDGE_KINDS as readonly string[]).includes(edge.kind) && (claimNodes.some((node) => node.id === edge.from) || claimNodes.some((node) => node.id === edge.to)),
   );
   // An evidence NODE contributes its own carrier refs to the claims it is attached to.
-  const evidenceNodeRefsByEdge = new Map<string, G.EvidenceRef[]>();
+  const evidenceNodeRefsByEdge = new Map<string, G.GraphEvidenceRef[]>();
   for (const edge of claimEdges) {
     const other = claimNodes.some((node) => node.id === edge.from) ? edge.to : edge.from;
     const otherNode = store.nodes[other];
@@ -753,9 +753,9 @@ export function buildAgentContext(input: BuildAgentContextInput): AgentContextPa
 
   const rawClaims = claimNodes.map((node) => {
     const incident = claimEdges.filter((edge) => edge.from === node.id || edge.to === node.id).sort((left, right) => left.id.localeCompare(right.id));
-    const refs: G.EvidenceRef[] = [];
+    const refs: G.GraphEvidenceRef[] = [];
     const seen = new Set<string>();
-    const addRefs = (list: readonly G.EvidenceRef[]): void => {
+    const addRefs = (list: readonly G.GraphEvidenceRef[]): void => {
       for (const ref of list) {
         if (ref.kind === "file" && !nonEmpty(ref.locator)) continue;
         const key = ref.locator;
@@ -784,7 +784,7 @@ export function buildAgentContext(input: BuildAgentContextInput): AgentContextPa
   const residualReadings = C.residualReadings(store).filter((residual) => scope.kind === "project" || nodeIdSet.has(residual.residualId));
 
   // ── evidence checks: every ref the pack shows, deduped by locator, sorted ──
-  const allRefs: G.EvidenceRef[] = [];
+  const allRefs: G.GraphEvidenceRef[] = [];
   for (const node of inScopeNodes) allRefs.push(...(Array.isArray(node.evidenceRefs) ? node.evidenceRefs : []));
   for (const edge of inScopeEdges) allRefs.push(...(Array.isArray(edge.evidenceRefs) ? edge.evidenceRefs : []));
   for (const claim of rawClaims) allRefs.push(...claim.evidenceRefs);
@@ -1106,7 +1106,7 @@ export function validateAgentContext(value: unknown): AgentContextValidation {
     if (!nonEmpty(raw.note)) fail("CONTEXT_CLAIM_INCOMPLETE", `${at}.note`, "every claim states why it reads the way it does");
 
     const declared = String(raw.basis);
-    const derived = deriveClaimBasis(refs as G.EvidenceRef[], [...evidenceByLocator.values()]);
+    const derived = deriveClaimBasis(refs as G.GraphEvidenceRef[], [...evidenceByLocator.values()]);
     if ((CONTEXT_CLAIM_BASES as readonly string[]).includes(declared) && declared !== derived) {
       fail(
         "CONTEXT_CLAIM_BASIS_MISDECLARED",
