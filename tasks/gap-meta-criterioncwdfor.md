@@ -101,4 +101,5 @@ AC5b 的六态里 `source-absent` / `failed`（`.quay/../escape.jsonl` 这类非
 - `packages/quay/src/goal-preview.ts`
 - `plugin/scripts/goal-driver.ts`
 - `plugin/scripts/driver-runtime.ts`
+- `packages/quay/test/goal-preview.test.mjs`
 - `tasks/gap-meta-criterioncwdfor.md`
