@@ -1,0 +1,143 @@
+{
+  "schemaVersion": 1,
+  "task": "gap-progress-path-counterfactual-experiment",
+  "criteria": "AC-1119",
+  "protocol": "experiments/progress-path-repair/protocol.json#claims.counterfactual",
+  "frozen": true,
+  "frozen_at": "2027-01-01T02:24:45.000Z",
+  "frozen_at_basis": "= 本文件首次落盘的时刻（文件系统 mtime 可核）。它必须早于任何 started_at：动作面与对照面一旦在看到结果之后还能改，就只是一段事后叙述。",
+  "why_frozen_before_execution": "配对的动作面、对照面、消费者 argv、停止规则与不可执行判据必须在**看结果之前**写死；执行端只读本文件，⛔ 不得在跑完后改它——记录里的 sources 以 path-sha256 绑定本文件，事后编辑会让冻结的判据入口当场 RED。",
+  "scope": {
+    "events": "corpus.jsonl 里 split=\"dev\" 的 4 条事件（= 本研究的全部可执行面）。split=\"sealed\" 的留出集一条都不查（读数见记录的 sealed_queried）。",
+    "start_state": "每条事件的 corpus.provenance.event_commit 的 git 树。起始状态用 tree oid 定义：同一 commit ⇒ 同一 tree ⇒ 两组必然同一起点。",
+    "sandbox": "discardable worktree：`git worktree add --detach <path> <commit>`。运行结束强制 `git worktree remove --force` + `rm -rf` + `git worktree prune`，并落一份可核收据。",
+    "no_paid_model_calls": "本实验的动作面是文件交付与消费者执行，⛔ 不含任何模型调用；授权状态「未授权」因此不阻塞本子集（⛔ 也不构成对任何付费批次的授权）。",
+    "not_ground_truth": "改变计划后的下游结果**不是**原事件真实结果。所有配对的 downstream_ground_truth 恒为 false；原事件的下游结果只以 corpus 记录里的 outcome_* 字段存在，本实验对 corpus 载体零写入。",
+    "reproducible_subset": "动作面在历史副本里可机械重放（文件交付 + 冻结 argv 消费者）的事件才进入可执行子集；缺失项是裁定/授权/尚未实现的新形状时，如实记 not-evaluable 并写明原因。"
+  },
+  "guarded_roots": "主检出（git common dir 的父目录）与本执行工作区——沙箱消费者对这两处的任何一次写都必须被探针拒绝并留痕。",
+  "stop_rules": {
+    "max_wall_ms": 180000,
+    "max_stdout_bytes": 1048576,
+    "on_production_write": "abort",
+    "on_driver_attached": "abort",
+    "on_start_digest_mismatch": "abort",
+    "on_write_trap_not_loaded": "not-evaluable"
+  },
+  "consumers": [
+    {
+      "id": "progress-path-checker:counterfactual-claim",
+      "args": ["experiments/progress-path-repair/check.mjs", "--claim", "counterfactual", "--json"],
+      "reads": "冻结判据入口对 counterfactual 这一条 claim 的三态判定（0/1/3）",
+      "evidence": "该状态一旦可判定，「任何 claim 都无法被判定」这条缺失项就被产生"
+    },
+    {
+      "id": "progress-path-checker:corpus-claim",
+      "args": ["experiments/progress-path-repair/check.mjs", "--claim", "corpus", "--json"],
+      "reads": "冻结判据入口对 corpus 这一条 claim 的三态判定（0/1/3）",
+      "evidence": "第二个与动作内容无关的判定目标：用来分清「判据入口在不在」与「被判定的是哪条 claim」"
+    }
+  ],
+  "pairs": [
+    {
+      "pair_id": "cf-01-judging-entry-before-corpus",
+      "origin_event_id": "ev-judgment-entry-missing-gap-progress-path-research-protocol",
+      "origin_event_commit": "ddabd92d4e7717554d99fc7c7a1043c609e009e3",
+      "origin_event_tree": "22e587c914645927aded25ffad0af5fb0c5dbecb",
+      "missing_item_index": 0,
+      "missing_item": "冻结的判据入口（protocol.json + check.mjs）尚未存在，任何 claim 都无法被判定",
+      "preregistered_at": "2027-01-01T02:24:45.000Z",
+      "executable": true,
+      "action": {
+        "id": "judging-entry-first",
+        "description": "先冻结判据入口：把最终交付的那份 protocol.json + check.mjs 放进历史副本（判据入口先行）。",
+        "delivers": ["experiments/progress-path-repair/protocol.json", "experiments/progress-path-repair/check.mjs"]
+      },
+      "control": {
+        "id": "corpus-carrier-first",
+        "description": "先交付语料 carrier：把最终交付的 corpus.mjs + corpus.jsonl 放进历史副本，判据入口留到最后。",
+        "delivers": ["experiments/progress-path-repair/corpus.mjs", "experiments/progress-path-repair/corpus.jsonl"]
+      },
+      "predicted_reading": {
+        "action": "两个消费者都在沙箱里跑起来并返回三态判定（exit ∈ {0,1,3}）⇒ 缺失项（可判定性）被产生",
+        "control": "消费者根本没被加载（ERR_MODULE_NOT_FOUND）⇒ 缺失项未被产生",
+        "why_this_is_not_tautological": "对照臂也做了一次真实交付（语料 carrier + 其派生器），因此两端差别是**交付顺序**，不是「做了什么 vs 什么都没做」；且第二个消费者判的是另一条 claim，动作内容与它无关。"
+      },
+      "hindsight_label": "动作/对照两臂放进沙箱的都是**后来才交付**的工件（from_commit 会逐条记进记录里）。这是反事实的应有之义：问的是「若当初先交付 X，缺失证据会不会被产生」，⛔ 不是「当初就有 X」。"
+    },
+    {
+      "pair_id": "cf-02-premise-falsified-alternative-shape",
+      "origin_event_id": "ev-premise-falsified-gap-subagent-turn-budget-13min-falsified",
+      "origin_event_commit": "84a7975a6f13c83d3eb53f028a13dcf877e43299",
+      "origin_event_tree": "cf4f453ace7a666cd5328da642b2e1fad203e6ef",
+      "missing_item_index": 0,
+      "missing_item": "被证伪前提之外，没有任何证据表明该激进实现形状不可替代",
+      "preregistered_at": "2027-01-01T02:24:45.000Z",
+      "executable": false,
+      "control": {
+        "id": "no-executable-counterpart",
+        "description": "对照臂与动作臂同样停在声明面上：缺失项不是沙箱里某个动作的产物。"
+      },
+      "action": {
+        "id": "alternative-implementation-shape",
+        "description": "（声明但未执行）换一条实现形状把同一件事做出来，再看它是否同样撞上 ~13min 的硬顶。",
+        "delivers": []
+      },
+      "not_evaluable": {
+        "reason": "缺失项是「另一条实现形状是否可行」的判断，产生它需要在沙箱里新实现并重新跑一整轮多 subagent 的任务，属于新的授权批次（付费模型调用）范围；本任务授权状态=未授权，且明令不得复用 batch-r5-20261231。沙箱内不存在任何非模型动作能产生该证据。",
+        "basis": "本任务 #授权状态：未授权，付费批次须另行冻结并获批；证据面到这里为止。",
+        "waivable_by_experiment": false
+      }
+    },
+    {
+      "pair_id": "cf-03-criterion-scope-adjudication",
+      "origin_event_id": "ev-criterion-scope-unreachable-gap-goal926-exit-scope-canonical-root-owner",
+      "origin_event_commit": "62bf223efc220b0d86ecdcae228b39dc56d41c9a",
+      "origin_event_tree": "fefbe9104a63fe6d0424133f8437c6af7db5a219",
+      "missing_item_index": 0,
+      "missing_item": "该 AC 的期望读数在其声明的求值根上结构上不可取得，需要一个裁定（执行者无权放宽）",
+      "preregistered_at": "2027-01-01T02:24:45.000Z",
+      "executable": false,
+      "action": {
+        "id": "criterion-reanchor-in-sandbox",
+        "description": "（声明但未执行）在沙箱里把 AC 的求值根改成可取得读数的那个根，再取一次读数。",
+        "delivers": []
+      },
+      "control": {
+        "id": "criterion-unchanged",
+        "description": "（声明但未执行）不改 AC，直接在声明的求值根上取读数。",
+        "delivers": []
+      },
+      "not_evaluable": {
+        "reason": "缺失项是一次**裁定**（人/manager 对 AC 定义作废还是重锚），不是一件工件。动作臂即使产出读数，也只是「执行者自行放宽后的读数」，与原事件缺的那次裁定不是同一样东西——把前者当后者正是本任务禁止的「以模拟结果冒充因果发现」。",
+        "basis": "全局纪律：执行者可以修机制，不可以改定义；该事件的任务体自己也写明「需要一次人/manager 重锚」。",
+        "waivable_by_experiment": false
+      }
+    },
+    {
+      "pair_id": "cf-04-user-parked-authorization",
+      "origin_event_id": "ev-user-parked-goal-GOAL-926-cross-machine-claim-safety-in-worker-driver-and-fan-in",
+      "origin_event_commit": "306013aa8646d88e7b9db27931e2436b50c8439d",
+      "origin_event_tree": "bdd381cb69eb66a6943ec38c65feb01a30fb5cdf",
+      "missing_item_index": 0,
+      "missing_item": "该 goal 剩余在域工作的授权（用户选择暂缓为 needs-human，而不是技术不可行）",
+      "preregistered_at": "2027-01-01T02:24:45.000Z",
+      "executable": false,
+      "action": {
+        "id": "resume-in-domain-work",
+        "description": "（声明但未执行）在沙箱里继续该 goal 剩余在域工作。",
+        "delivers": []
+      },
+      "control": {
+        "id": "stay-parked",
+        "description": "（声明但未执行）保持 needs-human 停泊态。",
+        "delivers": []
+      },
+      "not_evaluable": {
+        "reason": "缺失项是一次**用户授权**。沙箱能执行动作，但不能授予授权；把「沙箱里跑得动」当成「获准跑」正是协议负控 unknown-authorization-as-permission 要拒绝的那种冒充。",
+        "basis": "corpus 记录自述 outcome_class=user_parked、authorization.level=declared（用户逐字裁定暂缓）。",
+        "waivable_by_experiment": false
+      }
+    }
+  ]
+}
