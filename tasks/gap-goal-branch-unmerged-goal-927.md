@@ -2,7 +2,7 @@
 id: gap-goal-branch-unmerged-goal-927
 title: "goal-branch-unmerged GOAL-927: merge into develop went red — fix the
   goal branch so it auto-retries"
-status: todo
+status: ready
 labels:
   - gap
   - goal-branch-unmerged
