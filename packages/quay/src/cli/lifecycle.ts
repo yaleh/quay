@@ -107,12 +107,43 @@ export const handleAdjudicate = withLifecycleHandler("adjudicate", async ({ clie
   await runAdjudicate({ client, id, logPath });
 });
 
+/**
+ * `--expected-status <status>` — WHICH forward edge the caller means to walk (see `PromoteArgs`,
+ * gap-lifecycle-promote-silently-walks-next-edge-after-concurrent-advance). Omitted ⇒ the verb keeps
+ * its historical read-then-walk behaviour, so every existing invocation is unchanged.
+ *
+ * Both spellings are accepted (`--expected-status` is the CLI convention; `--expectedStatus` matches
+ * the MCP argument name). Accepting only one would be the same defect this flag fixes in miniature:
+ * `parseFlags` is a permissive bag parser, so an unrecognised `--flag` is silently dropped and the
+ * caller's intent would vanish without a word. A present-but-valueless flag
+ * (`--expected-status` with no status, or a repeated flag forming an array) is a USAGE ERROR — it
+ * must not read as "no intent declared".
+ */
+function expectStatusFlag(vf: CliFlags): string | undefined {
+  const raw = vf["expected-status"] ?? vf.expectedStatus;
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string" || raw.trim() === "") {
+    throw new Error(
+      "quay promote: --expected-status requires a status value (todo|ready|done|needs-human|superseded)"
+    );
+  }
+  return raw.trim();
+}
+
 export const handlePromote = withLifecycleHandler(
   "promote",
   async ({ client, cfg, id, vf, logPath }) => {
     // M56-gate-cli-error-ux (AC1): missing-task / illegal-transition are
     // guarded errors — assertTransition() throws `illegal transition: ...`.
-    await runPromote({ client, id, logPath, workspaceRoot: cfg.workspaceRoot, ...cliProvenance(vf) });
+    const expectStatus = expectStatusFlag(vf);
+    await runPromote({
+      client,
+      id,
+      logPath,
+      workspaceRoot: cfg.workspaceRoot,
+      ...(expectStatus !== undefined ? { expectStatus } : {}),
+      ...cliProvenance(vf),
+    });
   },
   { pinEnv: true },
 );
