@@ -68,3 +68,11 @@ gate actually covered — develop has since moved, so fan-in re-runs rather than
 ## Touches
 - `goals/AC-990-goal-920-的报告载体必须由-机制-周期产出-tracked-probe-规格与质量驱动例程表真正指向-repor.md`
 - `tasks/gap-meta-goal-ac-cost-calibration-check.md`
+**`task_check` could not evaluate this task's draft headings (recorded, not worked around).** The worker protocol
+says `task_check` to confirm; on the main checkout it answered `acTotal:0`, `dodTotal:0`, `ok:false` —
+`"0/0 AC checkboxes checked"` — while the sections are present and all three boxes ARE checked. The two judges read
+the SAME body differently: the native store's `check()` reads AC/DoD via `sectionAfterHeading(body, ["AC",
+"Acceptance Criteria"])`, an EXACT-heading match that does not know the `（draft）` variant, whereas the fan-in's own
+gate (`fan-in-ac-completion-gate.ts` → `countCompletionCheckboxes`, shape-aware) reads it as `pass total:3 checked:3`.
+So `0/0` is the un-evaluable shape 硬规则 3b forbids, ⛔ not an empty checklist — and the flip-path reading is the
+second one. ⛔ Outside this task's Touches: reported here, not fixed here.
