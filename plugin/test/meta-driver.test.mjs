@@ -3477,6 +3477,97 @@ test('collectGoalAcTasks/handler: body **PARKED** 的在办载体不再派生 wo
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+// ── 依赖未满足的在办载体不得读成 worker/healthy（gap-meta-handlerdependencyblock）──────────────────
+// 缺陷原样：`handlerKindFor` 的 `live` 谓词只看 status（todo/ready）与 body-**PARKED**，不看该载体
+// **自己声明的依赖**是否满足。于是被 `blockingDeps` 挡在待派池外的载体（准入判官与派发池的同一份
+// 三值判定）仍产出 `worker/healthy`，而 probe 规格把 healthy 当「瞬态窗口 ⇒ 沉默」⇒ 这条永不推进的
+// 偏离每轮被压掉。本轮实证：AC-1113 的载体 `gap-goal932-exit-closure-meter-for-range-blind-criterion`
+// （status `todo`，depends_on 里有 needs-human 的 `gap-domain-history-real-project-evaluation`）与
+// AC-1121 的载体 `gap-progress-path-research-conclusion`（同样卡在 needs-human 前置上）都读出
+// `worker/healthy`，而它们今天既不在待派池里、也没有任何机制会把前置替它们落地。
+// 两臂必须同时钉死（缺一臂就验不到）：阻塞臂必须掉出 healthy 并**具名卡因**；未阻塞臂必须仍是
+// worker/healthy（防「一律不认 goal_ac 链接」的过度修复）。
+test('handler(依赖未满足载体): blockingDeps 非空 ⇒ parked + 具名 carrier；未阻塞载体照旧 worker/healthy', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-deps-blocked-handler-'));
+  fs.mkdirSync(path.join(root, 'tasks'));
+  const write = (name, text) => fs.writeFileSync(path.join(root, 'tasks', name), text, 'utf8');
+  // 三个载体：依赖未满足（todo）/ 依赖已 done（ready）/ 依赖是一条 needs-human 任务（todo）。
+  write('t-blocked.md', '---\nid: t-blocked\nstatus: todo\ngoal_ac: AC-BLOCKED\ndepends_on:\n  - t-dep-open\n---\n## body\nordinary\n');
+  write('t-free.md', '---\nid: t-free\nstatus: ready\ngoal_ac: AC-FREE\ndepends_on:\n  - t-dep-done\n---\n## body\nordinary\n');
+  write('t-blocked-human.md', '---\nid: t-blocked-human\nstatus: todo\ngoal_ac: AC-BLOCKED-HUMAN\ndepends_on:\n  - t-dep-human\n---\n## body\nordinary\n');
+  // 同时带 body-**PARKED** 与未满足依赖：既有停放判定不变（本任务不改变它）。
+  write('t-blocked-parked.md', '---\nid: t-blocked-parked\nstatus: todo\ngoal_ac: AC-BLOCKED-PARKED\ndepends_on:\n  - t-dep-open\n---\n**PARKED** (fixture) waiting on a human ruling\n');
+  write('t-dep-open.md', '---\nid: t-dep-open\nstatus: todo\n---\n## body\n');
+  write('t-dep-done.md', '---\nid: t-dep-done\nstatus: done\n---\n## body\n');
+  write('t-dep-human.md', '---\nid: t-dep-human\nstatus: needs-human\n---\n## body\n');
+  try {
+    const reading = collectGoalAcTasks(root);
+    assert.equal(reading.evaluated, true, '任务目录可读 ⇒ evaluated:true');
+    const byId = new Map(reading.links.map((l) => [l.taskId, l]));
+    // 读数臂：blockingDeps 必须真的非空/为空（否则下面的 handler 臂验的不是这个字段）。
+    assert.deepEqual(byId.get('t-blocked').blockingDeps, ['t-dep-open']);
+    assert.deepEqual(byId.get('t-free').blockingDeps, []);
+
+    const af = (id) => computeDivergences([
+      { id, title: null, goal: 'GOAL-D', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+    ]);
+    const drv = [{ kind: 'worker', running: true, staleSecs: 5 }];
+    const handlerOf = (ac) => attachDivergenceHandlers(af(ac), drv, reading.links)[0].handler;
+
+    // ① 正臂：依赖未满足 ⇒ parked + 具名 carrier（对象 = 载体，卡因 = 未满足的前置），
+    //    ⛔ 不是 worker/healthy（那会被 probe 规格当瞬态窗口沉默），⛔ 也不是 none/absent（「没人管」）。
+    assert.deepEqual(handlerOf('AC-BLOCKED'), {
+      kind: 'none',
+      state: 'parked',
+      carrier: { taskId: 't-blocked', status: 'todo', blockingDeps: ['t-dep-open'] },
+    }, 'blockingDeps 非空的载体不得读成 worker/healthy：必须报 parked 并点名载体与未满足的前置');
+    // ② 卡因是 needs-human 时才真的「等人裁定」——但读数仍靠 blockingDeps 具名，⛔ 不靠猜。
+    assert.deepEqual(handlerOf('AC-BLOCKED-HUMAN'), {
+      kind: 'none',
+      state: 'parked',
+      carrier: { taskId: 't-blocked-human', status: 'todo', blockingDeps: ['t-dep-human'] },
+    }, '前置是 needs-human 任务时同样具名：probe 能直接说等哪一条，⛔ 不必写「无法判断为何没被选中」');
+    // ③ 负控制（同一谓词、只换依赖状态）：依赖已 done ⇒ 仍是 worker/healthy 并点名 taskId。
+    assert.deepEqual(handlerOf('AC-FREE'), { kind: 'worker', state: 'healthy', taskId: 't-free' },
+      '依赖已满足的载体仍是正常在办任务（⛔ 不得一律报 parked）');
+    // ④ body-**PARKED** 与未满足依赖同时成立 ⇒ 既有停放判定照旧（两条臂都不在办，取值不变）。
+    assert.deepEqual(handlerOf('AC-BLOCKED-PARKED'), { kind: 'none', state: 'absent' },
+      '停放标记的裁定不得被这次扩展改写');
+
+    // ⑤ 旧调用方手工构造链接（未提供 blockingDeps 该维）⇒ 行为逐字不变（⛔ 不得把「未提供」读成「阻塞」）。
+    const legacy = (status) => attachDivergenceHandlers(af('AC-L'), drv, [{ ac: 'AC-L', taskId: 't-legacy', status }])[0].handler;
+    assert.deepEqual(legacy('ready'), { kind: 'worker', state: 'healthy', taskId: 't-legacy' });
+    // ⑥ 空数组同理（显式「查过、没有阻塞」）。
+    assert.deepEqual(
+      attachDivergenceHandlers(af('AC-L'), drv, [{ ac: 'AC-L', taskId: 't-empty', status: 'ready', blockingDeps: [] }])[0].handler,
+      { kind: 'worker', state: 'healthy', taskId: 't-empty' },
+    );
+
+    // ⑦ 同一份 `live` 谓词的另外两个消费方也必须跟着改（硬规则 5b：修一处 ≠ 只那一处）：
+    //    pass-but-unflipped 的闸值同样是 not-done ⇒ goal-driver 结构上不会翻它；静态 none 的 kind
+    //    同样不得把「今天不派发」说成在办。
+    const pbu = computeDivergences([
+      { id: 'AC-BLOCKED', title: null, goal: 'GOAL-D', status: 'active', criterion: 'true', verdict: 'pass', reason: 'exit 0' },
+    ]);
+    assert.deepEqual(attachDivergenceHandlers(pbu, [{ kind: 'goal', running: true, staleSecs: 5 }], reading.links)[0].handler, {
+      kind: 'none', state: 'parked', carrier: { taskId: 't-blocked', status: 'todo', blockingDeps: ['t-dep-open'] },
+    }, 'pass-but-unflipped：依赖未满足的载体同样结构上不会 done ⇒ 不得报 goal/healthy');
+    const staticNone = [{ id: 'AC-BLOCKED', kind: 'achieved-but-failing', status: 'achieved', verdict: 'fail', reason: 'r' }];
+    assert.deepEqual(attachDivergenceHandlers(staticNone, drv, reading.links)[0].handler, {
+      kind: 'none', state: 'parked', carrier: { taskId: 't-blocked', status: 'todo', blockingDeps: ['t-dep-open'] },
+    }, '静态 none 的 kind：依赖未满足的在办载体也不得报 worker（那是「今天就会落地」的假象）');
+
+    // ⑧ 摘要必须随取值变（healthy ↔ parked 是结论变更；不进摘要 ⇒ 语义半不被唤醒 ⇒ 偏离继续被沉默）。
+    const base = mkReadings('pass', 'n1');
+    const withState = (handler) => ({ ...base, divergences: [{ ...base.divergences[0], handler }] });
+    assert.notEqual(
+      readingsDigest(withState({ kind: 'worker', state: 'healthy', taskId: 't-blocked' })),
+      readingsDigest(withState(handlerOf('AC-BLOCKED'))),
+      'worker/healthy → parked 必须改变摘要（否则本轮结论变化不会被唤醒）',
+    );
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 // AC3（成本护栏）：handler 三态进摘要；仅 staleSecs 数值变化（三态不变）⇒ 摘要不变。
 test('readingsDigest: handler 三态进摘要；仅 staleSecs 变而三态不变 ⇒ 摘要不变（两个方向都断言）', () => {
   const base = mkReadings('pass', 'n1');
