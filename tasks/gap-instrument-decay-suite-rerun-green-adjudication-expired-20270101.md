@@ -90,7 +90,7 @@ DONE 不等于腐烂已消失：本次在 HEAD `592b70ad9` 重跑生产检测器
 ## Evidence
 
 **结论：立案的四条读法全部复现（无一条取反）⇒ 按新证据续期，不按写手修复收口。**
-落地分支 `task/gap-instrument-decay-suite-rerun-green-adjudication-expired-20270101`，实现提交 `61e501740`；载体快照 sha256 `a0bc1de279c666a898628d9f8536f2723c14d3a07e805ee0fdc102c9a4e286ad`（与主检出逐字节相同）。
+落地分支 `task/gap-instrument-decay-suite-rerun-green-adjudication-expired-20270101`，实现提交 `61e501740`，merge develop 提交 `5371c178b`；载体快照 sha256 `a0bc1de279c666a898628d9f8536f2723c14d3a07e805ee0fdc102c9a4e286ad`（与主检出逐字节相同）。
 
 ### AC1 — 现状复现（2027-01-01T01:53Z，主检出，无 `--now`）
 
@@ -249,3 +249,20 @@ ok 94 - 没有任何用例的绿依赖「生产里恰有一条 reviewAfter 已�
 ```
 
 `ok 94` 的自给自足性在本次续期后**更成立**（它断言全部生产 `reviewAfter` 在夹具时刻 `2026-10-23T00:00:00.000Z` 未过期；把一条日期往后推不会让任何一条变成过期）。
+
+### 落地前的机械闸（驱动侧，供 fan-in 复核）
+
+```
+git merge --no-edit develop                  ⇒ Merge made by the 'ort' strategy（无冲突，提交 5371c178b）
+registry-bare-filename-scan --check          ⇒ exit 0  PASS: … none in dead set (after=15)
+ensurePrebuiltDist（= fan-in 自己的入口）      ⇒ {"ok":true,"source":"fresh-build"}（worktree 无预构建 dist）
+scripts/test.sh --for-task <id> --allow-thin ⇒ SCOPED-GATE-EXIT=0（其 instrument-decay 段：tests 109 / pass 109 / fail 0）
+anti-drift-touches-check --merge-target develop ⇒ ANTI-DRIFT OK — 2 actual file(s), all within declared Touches
+scoped-gate cache                            ⇒ ok:true @ developSha 99d9bcba89be1344cfaa61effd69dff494d818c5
+```
+
+⚠️ 记录一处过程实情（硬规则 4c 的撰写侧纪律）：`--for-task` 首次运行返回 **exit 3 = `PREBUILT_DIST_MISSING`**（新建 worktree 里 `packages/*/dist` 不存在），而我一开始把后台任务整体的 `exit code 0`（那是**末尾 `echo` 的**退出码）误读成闸绿，并据此写过一次 cache。发现后补跑 `ensurePrebuiltDist` 并**重跑**该闸，真绿（`SCOPED-GATE-EXIT=0`）之后**重写** cache（同一 key，`ts` 更新为 02:04:52Z）。⇒ 教训：**后台命令的退出码不是其中某一条命令的退出码**，闸的判据必须单独打印。
+
+## Dark Axis
+
+- 该轴仍暗，理由：本轮只改一条裁定的日期与理由文本（外加按需的测试夹具），不新增依赖边或模块（`L_D` / `L_G` 无新读数），不新增行为方差臂（`L_S` 无新读数）；读数照记，不因「不是我的那一维」略去。
