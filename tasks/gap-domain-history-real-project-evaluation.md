@@ -427,7 +427,7 @@ No campaign has been launched by this handoff; the driver remains blocked on the
 ### 已修并验证的部分
 
 - v10 规则（禁止从有界视角断言不存在 / 禁止数样本）⇒ 重审确认**变体 2 消失、计数全对**。
-- 内部一致性注记（`answer-theme-basis-mismatch` 可修复）⇒ 重审确认**主题 labels/lembers 矛盾消失**。
+- 内部一致性注记（`answer-theme-basis-mismatch` 可修复）⇒ 重审确认**主题 labels/members 矛盾消失**。
 - 完整修复链（拒绝分类、v8 形状、compact 可达、v9 units token、catalog 覆盖+零成本覆盖判据、形式类注记）均已带见证提交，串行等待 fan-in。
 
 ### 仍然不通过的原因（本轮未解决）
