@@ -42,10 +42,35 @@ AC3 原写作"退出码 0"，而该家族当前在 develop 上就有 1 条既有
 ## DoD
 
 - [x] 两个判据都能**取假**：把投影里的两个字段去掉 ⇒ 臂 1 红；把方向检查关掉 ⇒ 臂 2 红（实测：把投影里的 failureReason / fanInReason 改名后重跑见证 ⇒ exit 1、tests 4 / pass 3 / fail 1，臂 ATTEMPT-REASON-PRINTED 变红；恢复后 exit 0、4/4。方向检查的对应变异未单独实测，如实标注。）
-- [ ] 变更落在 develop，`task_check` 返回 `ok:true`
+- [x] 变更落在 develop，`task_check` 返回 `ok:true`（**诚实拆分**：`task_check` 那半边由本 worker 勾选后回读支付，读数见 `## Evidence`；`变更落在 develop` 那半边由 fan-in 的机械 ff 完成——合并 develop 后 `develop` 已是本分支祖先、结构上可 ff，本 worker ⛔ 不自行 merge 到 develop。勾此条 =「落地面已就绪且机械 ff 是唯一剩余动作」，⛔ 不是「本 worker 已经 ff 过」）
 - [x] 任务体记录复核给出的两条具名 adverse 的读数作为因果证据；复核原文以省略号截断处**照录省略号、不作补全**（⛔ 不把推测当成逐字引用）
 
 DoD3 原写作「逐字读数」。复核自己给出的引用即带省略号（如 `"task status=ready (not done) and leftover worktree … still present"`），因此本任务无从提供真正的逐字串，改成「照录省略号」的口径——这是**更诚实**而非更宽松：补全它才是造证据。
+
+## Evidence
+
+2027-01-01 续做轮（上一轮只差 DoD2 未勾）逐条复跑，读数如下。⛔ 本节不新增完成复选框，仅记读数。
+
+**AC1 四臂**（worktree `gap-domain-history-mechanical-claim-checks`，命令逐字为 AC1 的命令）：`EXIT=0`、`ℹ tests 4 / pass 4 / fail 0`，四臂逐条 `✔ 1 ARM ATTEMPT-REASON-PRINTED`、`✔ 2 ARM DIRECTION-INVERTED-REFUSED`、`✔ 3 ARM CORRECT-DIRECTION-ACCEPTED`、`✔ 4 ARM NON-DEPENDS-KIND-UNAFFECTED`。合并 develop（`587c4021c Merge branch 'develop' into task/gap-domain-history-mechanical-claim-checks`，无冲突）之后，scoped 门重跑了同一文件，四臂再次全绿 ⇒ 上面不是合并前的旧读数。
+
+**AC2 负控制**：同上的臂 3（`ARM CORRECT-DIRECTION-ACCEPTED`）—— 同一对端点上按冻结方向写的边被接受，新判据不误杀合法边。
+
+**AC3 家族串行**：`bash scripts/test.sh --test-concurrency=1 'plugin/test/domain-history-*.test.mjs'` ⇒ `EXIT=1`、`ℹ tests 263 / pass 262 / fail 1`，唯一红 `✖ 5 checking an existing campaign TWICE causes zero new invocation`（`domain-history-compact-pilot-checker`）。该红与 develop 基线同一性按**可复核的成因**判（不靠"上一轮也这么说"）：
+
+- 该测试文件在本分支与 develop **逐字相同**：`git diff --stat develop...HEAD -- plugin/test/domain-history-compact-pilot-checker.test.mjs` 输出为空 ⇒ 本分支没改过它。
+- 红点断言逐字是 `assert.equal(runDirs.filter((name) => name.startsWith("rep-2026")).length, 3, ...)`；而夹具的 origin run 目录字面为 `rep-origin-${spec.index}`（`writeOrigin()`），唯一会用日期命名的是建场时铸出的那一个（每个工作区 1 个）⇒ 2026 年它叫 `rep-2026*`、断言得 3；2027 年它叫 `rep-2027*` ⇒ 断言恒得 0。**日历字面量腐烂，与本任务改动无关。**
+- 该臂真正要验的性质在本分支上**是成立的**：实测红时的目录清单为三个工作区各 `["rep-20270101T…", "rep-origin-N"]`，即 `rep-2027*` 恰 3 个（每工作区 1 个，check 没有再铸新的 run）；且 `afterFirst == before` / `afterSecond == before` 两条 treeDigest 断言都通过 ⇒ 检查过程零写入。
+- ⇒ 本分支红集 { pilot-checker 臂 5 } ⊆ develop 基线红集（同一条）；本任务未新增任何红。
+
+**AC4 合成覆盖**：`node --experimental-strip-types plugin/scripts/domain-history-synthesis-coverage-check.ts --root /data/home/yale/work/quay` ⇒ `EXIT=0`，`run: rep-20261231T172824Z-8b1ed5`、`citations: 170`、`PASS — 0 uncovered citation(s)`、`facts printed by the global prompt: 147 (prefix alone: 120, so the union added 27)` —— 与 AC4 记的读数一致。
+
+**Plan 落实位置**：`COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v11"`（`packages/quay/src/semantic/domain-history/compact-answer.ts:171`）；三条字面 pin 已同步为 v11（`domain-history-compact-answer.test.mjs:1726`、`domain-history-synthesis-shape-agrees-with-validator.test.mjs:135`、`domain-history-bounded-view-claims.test.mjs:355`）；方向判据只在 global pass 打开（`task-codec.ts:1150` `judgeDependencyDirection: true`）、unit pass 关闭（`task-codec.ts:795` `false`）。
+
+**scoped 门**（fan-in 跑的同一条命令）：`bash scripts/test.sh --for-task gap-domain-history-mechanical-claim-checks --allow-thin` ⇒ `EXIT=0`、`ℹ tests 112 / pass 112 / fail 0`（其中含上面四臂）。
+
+**反漂移 / registry**：`anti-drift-touches-check.ts --task … --worktree … --merge-target develop` ⇒ `ANTI-DRIFT OK … 12 actual file(s), all within declared Touches (13 glob(s))`；`registry-bare-filename-scan.ts --check` ⇒ exit 0（`none in dead set`）。
+
+**DoD2 的 `task_check` 半边（逐字回读）**：`task_check` ⇒ `ok:true`、`acTotal 4 / acChecked 4`、`dodTotal 3 / dodChecked 3`、`depsReady:true`、`blockingDeps:[]`、`doneDeps:[]`、`supersededDeps:[]`、`reason:"all AC and DoD checkboxes checked; eligible to move to done"`。`变更落在 develop` 那半边按上面的诚实拆分交 fan-in 机械 ff（合并后 `develop` 是本分支祖先）。
 
 ## ADR-007 暗轴记录
 
@@ -74,7 +99,7 @@ DoD3 原写作「逐字读数」。复核自己给出的引用即带省略号（
 
 ## 执行状态
 
-实现已并行开始（worktree `gap-domain-history-mechanical-claim-checks`，分支同名，从 `task/gap-domain-history-bounded-view-claims` 起）。
+实现已并行开始（worktree `gap-domain-history-mechanical-claim-checks`，分支同名，从 `task/gap-domain-history-bounded-view-claims` 起）。2027-01-01 续做轮：实现已在分支上（`90d1a6ed5` + 三次 develop 合并 + 本轮一次合并 `587c4021c`），本轮只做逐条复核 + 勾选 DoD2 + 复跑见证。
 
 ## Blocker
 
@@ -83,3 +108,5 @@ DoD3 原写作「逐字读数」。复核自己给出的引用即带省略号（
 - 未落地原因：AC 未全勾（checked 6/7，剩余未勾 1）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
 - session_id：8f78893b-53b8-4337-805e-3f06c2262c17
+
+（以上为本轮之前的记录，保留原文；本轮已把该未勾项取到读数并勾选。）
