@@ -1081,6 +1081,21 @@ function quantitativeCountProblem(payload: Record<string, unknown>, corpus: Task
         return refuseAnalyzer("answer-shape-invalid", `${at}.refs`, "refs must be an array of non-empty strings");
       }
       refs = entry.refs as string[];
+      // AN EMPTY ARRAY IS A TRAP, NOT A SHORTHAND (task
+      // gap-domain-history-count-claim-empty-refs-trap). `refs` present means 「count THESE records」,
+      // so `refs: []` makes the count-of zero and any non-zero value contradicts it by construction.
+      // Measured: the v13 first run wrote `{family:"goal", value:513, refs:[]}` — it meant the FAMILY
+      // total (500+) but an empty list turned it into 「these zero」 and the run was refused
+      // (`answer-count-contradicts-frozen`, rep-20270101T121437Z-d2948b). The refusal was correct and
+      // cheap, but its message could not tell the reply how to say what it meant — this one does, and
+      // names the two spellings, so ⛔ an empty array is never silently read as 「no refs given」.
+      if (refs.length === 0) {
+        return refuseAnalyzer(
+          "answer-count-empty-refs",
+          `${at}.refs`,
+          `the count names an EMPTY refs list: 「refs」 means the count is of THOSE records, so an empty one counts nothing and ${JSON.stringify(value.value)} cannot agree with it. TWO SPELLINGS: to state a FAMILY total omit \`refs\` entirely (the number is then checked against the frozen family's recordCount); to state a count of SPECIFIC records list at least one, and the number is checked against how many you listed.`,
+        );
+      }
       for (const ref of refs) {
         const frozen = family === "task"
           ? corpus.byId.has(ref)

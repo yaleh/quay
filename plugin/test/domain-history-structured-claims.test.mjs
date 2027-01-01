@@ -496,3 +496,21 @@ test("7 ARM COMPACT-CARRIES-THE-CLAIM: the compact (v11/v12) path hands both fam
   assert.equal(refused.ok, false, "a wrong count on the compact path decoded as a reading");
   assert.equal(refused.code, "answer-count-contradicts-frozen", `the compact path refused a wrong count as ${refused.code}`);
 });
+
+test("8 ARM EMPTY-REFS-NAMED: an empty `refs` list is refused by NAME, and the reason states BOTH legal spellings", () => {
+  const w = witness();
+  // THE MEASURED SHAPE (rep-20270101T121437Z-d2948b): the reply meant the FAMILY total but wrote
+  // `refs: []`, which turns 「how many in this family」 into 「these zero」. A silent 「no refs given」
+  // reading would have let a wrong number through; the refusal must also TELL the reply how to say it.
+  const refused = decodeUnit({ counts: [{ family: "task", value: w.corpus.tasks.length, refs: [] }] });
+  assert.equal(refused.ok, false, `an empty refs list decoded as a reading: ${JSON.stringify(refused).slice(0, 400)}`);
+  assert.equal(refused.code, "answer-count-empty-refs", `the empty list was refused as ${refused.code}`);
+  assert.equal(refused.subject, "counts[0].refs", `the refusal points at ${refused.subject}`);
+  // ⛔ not just "it went red": the reason has to name both spellings, or the reply cannot repair it.
+  assert.match(refused.reason, /FAMILY total/, `the reason does not name the family-total spelling: ${refused.reason}`);
+  assert.match(refused.reason, /omit/, `the reason does not say to OMIT refs for a family total: ${refused.reason}`);
+  assert.match(refused.reason, /SPECIFIC records/, `the reason does not name the these-records spelling: ${refused.reason}`);
+  // The two legal spellings still work (so the new refusal did not swallow them).
+  const familyTotal = decodeUnit({ counts: [{ family: "task", value: w.corpus.tasks.length }] });
+  assert.equal(familyTotal.ok, true, `omitting refs no longer states a family total: ${JSON.stringify(familyTotal).slice(0, 300)}`);
+});

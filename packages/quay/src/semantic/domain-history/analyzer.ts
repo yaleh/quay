@@ -210,6 +210,9 @@ export type AnalyzerRefusalCode =
   //   `answer-count-unverifiable`      the family was not collected, or a named ref is not in the
   //                                    frozen corpus — ⛔ never treated as a pass.
   | "answer-count-contradicts-frozen"
+  //   `answer-count-empty-refs`        the reply wrote an EMPTY `refs` list: `refs` means 「these
+  //   records」, so an empty one counts nothing — the two legal spellings are named in the reason.
+  | "answer-count-empty-refs"
   | "answer-count-unverifiable"
   // Same split for MEMBERSHIP: 「that task is not the one you think it is」 vs 「is this subject even
   // in the corpus」. Measured (quay-cohort `rep-20270101T061738Z-852dd9`): of 32 re-reviewed claims, 4
