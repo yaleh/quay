@@ -549,3 +549,33 @@ test("5 ARM OMITTED-IS-THE-FACT-DERIVED-LOSS: the count subtracts what was PUBLI
   assert.equal(empty.state, "evaluated-zero", "an empty universe is evaluated-zero, not truncated");
   assert.equal(empty.omitted, null);
 });
+
+// ══ 6. THE OUTPUT CAP IS PER CALL, NOT A POOL DIVIDED BY SHARDS ══════════════════════════════
+// MEASURED on `rep-20270101T161808Z-4a8448` (wesep, 16 shards): a unit answer was cut off mid-JSON
+// and refused `answer-truncated` TWICE at the same size (40,366 tokens each). The cap had been
+// `outputReserveTokens / shardCount` = 32,000 / 16 = 2,000, so a unit carrying several tasks, their
+// relations and their open items could never fit — and because `answer-truncated` is a FORM defect it
+// was re-asked byte-identically at the SAME cap, which cannot produce different bytes.
+test("6 ARM OUTPUT-CAP-IS-PER-CALL: a shard's cap is the ACCEPTED per-call reserve (bounded by its own window), never a share of it", () => {
+  const reserve = 32_000;
+  const context = 500_000;
+  const prompt = 40_000;
+
+  // ── (a) THE MEASURED SHAPE: 16 shards, a 40k-token prompt, and the cap is still the reserve.
+  assert.equal(TA.taskShardOutputReservation(reserve, prompt, context), reserve,
+    "the per-shard cap is not the accepted per-call reserve — a corpus with many shards caps each answer at a fraction of it");
+  // ⛔ THE NEGATIVE CONTROL, in arithmetic: if anyone reintroduces the division, this arm goes red.
+  const divided = Math.max(1_024, Math.ceil(reserve / 16));
+  assert.notEqual(TA.taskShardOutputReservation(reserve, prompt, context), divided,
+    "the per-shard cap equals reserve/shardCount — the division that truncated wesep's unit is back");
+
+  // ── (b) A LARGE PROMPT CANNOT BORROW MORE THAN ITS WINDOW LEAVES: input + output must fit the context.
+  const tight = TA.taskShardOutputReservation(reserve, context - 5_000, context);
+  assert.equal(tight, 5_000, `a shard whose prompt fills the window was still reserved ${tight} output tokens — its plan could never fit`);
+  assert.ok(context - 5_000 + tight <= context, "the reservation does not fit inside the shard's own window");
+
+  // ── (c) the floor still applies to a degenerate reserve, ⛔ never 0 (a 0 cap asks for no answer at all).
+  assert.equal(TA.taskShardOutputReservation(0, prompt, context), 1_024, "a zero reserve did not fall back to the floor");
+  assert.equal(TA.taskShardOutputReservation(Number.NaN, prompt, context), 1_024, "a non-numeric reserve did not fall back to the floor");
+  assert.equal(TA.taskShardOutputReservation(4_096, 0, context), 4_096, "a small-but-legal reserve was not honoured");
+});

@@ -218,9 +218,12 @@ export function describeTaskOnlyScope(
 /** The smallest output reservation a shard is planned for (and may ask its caller for). */
 const TASK_SHARD_OUTPUT_FLOOR = 1_024;
 
-function taskShardOutputReservation(plannedOutputTokens: number, shardCount: number): number {
-  const perShard = Math.ceil((Number.isFinite(plannedOutputTokens) ? plannedOutputTokens : 0) / Math.max(1, shardCount));
-  return Math.max(TASK_SHARD_OUTPUT_FLOOR, perShard);
+export function taskShardOutputReservation(plannedOutputTokens: number, promptTokens: number, contextTokens: number): number {
+  const perCall = Number.isFinite(plannedOutputTokens) && plannedOutputTokens > 0 ? plannedOutputTokens : 0;
+  const context = Number.isFinite(contextTokens) && contextTokens > 0 ? contextTokens : 0;
+  const input = Number.isFinite(promptTokens) && promptTokens > 0 ? promptTokens : 0;
+  const room = context > 0 ? Math.max(0, context - input) : perCall;
+  return Math.max(TASK_SHARD_OUTPUT_FLOOR, Math.min(perCall, room));
 }
 
 /** Recorded replies, keyed by `<inputHash>:<shardId>`. A `string` value is the COMPLETE raw reply
@@ -403,18 +406,18 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
   const plannedShards = (inputHash: string, budget: AnalyzerPlannerBudget): AnalyzerShard[] => {
     const ids = units.map((unit) => unit.shardId);
     const shardIds = [...ids, TASK_SYNTHESIS_SHARD_ID];
-    const reservation = taskShardOutputReservation(budget.outputReserveTokens, shardIds.length);
     return shardIds.map((shardId, index) => {
       const prompt = promptForShard(shardId, inputHash);
       const isUnit = index < ids.length;
+      const estimatedInputTokens = estimatePromptTokens(prompt);
       return {
         shardId,
         kind: isUnit ? "map" : "reduce",
         level: isUnit ? 0 : 1,
         inputHash,
         promptHash: sha256Hex(prompt),
-        estimatedInputTokens: estimatePromptTokens(prompt),
-        estimatedOutputTokens: reservation,
+        estimatedInputTokens,
+        estimatedOutputTokens: taskShardOutputReservation(budget.outputReserveTokens, estimatedInputTokens, budget.contextTokens),
       };
     });
   };

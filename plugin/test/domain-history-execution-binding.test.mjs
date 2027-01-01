@@ -484,7 +484,9 @@ test("2a the counterexample boundary: the expanded request refuses by name, its 
   // THE POSITIVE CONTROL: only the accepted context moves, to the measured need.
   const highWs = tempRoot("envelope-high", {});
   const highSnapshot = freezeBound(highWs);
-  const high = acceptedPlan(highSnapshot, { ...lowBudget, contextTokens: Math.max(lowBudget.contextTokens, input + reservation) });
+  // ⛔ By the ACCEPTED RESERVE, not by the refused plan's own reservation: that reservation is
+  // `min(reserve, window − prompt)` and therefore GROWS with the window it is being sized against.
+  const high = acceptedPlan(highSnapshot, { ...lowBudget, contextTokens: Math.max(lowBudget.contextTokens, input + outputReserveTokens) });
   const highRun = runCli(highWs, writeHandoff(highWs, highSnapshot, high.plan));
   assert.equal(highRun.exit, 0, highRun.manifest?.error ?? highRun.stderr.slice(-400));
   assert.equal(highRun.manifest.phase, "succeeded");

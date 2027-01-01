@@ -684,7 +684,12 @@ const envelopeArm = () => {
   if (problems.length > 0) return fail("ENVELOPE-LOW", "PREFLIGHT", problems.join("; "), { problems, error: error.slice(0, 400) });
 
   // ── THE POSITIVE CONTROL: only `contextTokens` moves, to the measured actual need ─────────
-  const actualNeed = named === null ? null : actualInput + actualReservation;
+  // ⛔ The positive control grows the window by the ACCEPTED RESERVE, ⛔ not by the reservation the
+  // refused plan happened to use: the per-shard reservation is `min(reserve, window − that shard's
+  // prompt)`, so it GROWS when the window grows — sizing the new window from the OLD reservation
+  // would make the reservation chase it and never fit (measured: 7,681 → 11,436 against a window
+  // raised to 17,029, so the control refused at 20,784).
+  const actualNeed = named === null ? null : actualInput + outputReserveTokens;
   const highWs = buildWorkspace("envelope-high", { model: "offline-fixture" });
   const highSnapshot = freezeBound(highWs);
   const highPlan = acceptedPlan(highSnapshot, { ...lowBudget, contextTokens: Math.max(lowBudget.contextTokens, actualNeed) });
