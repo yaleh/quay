@@ -18,8 +18,11 @@
 //   2 ABSENT          a missing evidence file is NOT-EVALUATED (exit 3, ⛔ never a pass)
 //   3 UNREADABLE      unparseable evidence is a NAMED failure (exit 1, ⛔ not 「no input」)
 //   4 NOT-PUBLISHED   a campaign that did not publish fails REQUIRED-ARMS by name (exit 1)
-//   5 ZERO-SPEND      checking an EXISTING campaign twice causes ZERO new invocation: the workspace
-//                     tree (run dirs, attempts, shard cache) is byte-identical afterwards
+//   5 ZERO-SPEND      checking an EXISTING campaign twice causes ZERO new invocation: the ENUMERATED
+//                     checker-writable surface (run store, campaign bundles, the other kind's
+//                     pointer, the task store) is byte-identical afterwards, and the run inventory
+//                     is unchanged — the runs present afterwards are exactly the ones the campaign
+//                     minted. ⛔ Never a count pinned to a calendar literal (see arm 5).
 //   6..13 FORGE-*     the eight named forgings (replay-only / preimplementation / wrong-producer /
 //                     swapped-ids / missing-raw / forged-review / budget-drift / hidden-retry) each
 //                     turn ONE named detector red — driven through `--forge <case>`, which runs the
@@ -613,27 +616,81 @@ test("4 a campaign that did not publish fails REQUIRED-ARMS by name", () => {
 });
 
 // ══ 5 ZERO-SPEND ════════════════════════════════════════════════════════════════════════════
-test("5 checking an existing campaign TWICE causes zero new invocation", () => {
-  const treeDigest = () => {
-    const rows = [];
-    for (const root of PRIVATE.workspaceRoots) {
-      const walk = (dir) => {
-        for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-          const absolute = path.join(dir, entry.name);
-          if (entry.isDirectory()) {
-            rows.push(`${path.relative(root, absolute)}/`);
-            walk(absolute);
-          } else {
-            rows.push(`${path.relative(root, absolute)}\u0000${sha256(fs.readFileSync(absolute))}`);
-          }
-        }
-      };
-      const reports = path.join(root, ".quay");
-      if (fs.existsSync(reports)) walk(reports);
+// The claim: checking an ALREADY-EXISTING campaign spends nothing and writes nothing. Two readings
+// are taken over the campaign workspaces, both DERIVED from the evidence this file just built:
+//
+//   a) CONTENT   — every file in the CHECKER-WRITABLE SURFACE is byte-identical after each check.
+//                  The surface is an ENUMERATED list of subdirectories, ⛔ not a recursive walk of
+//                  the whole `.quay` tree: a walk of a metadata directory judges whatever else
+//                  lives in it rather than this checker, so an unrelated writer would be reported
+//                  as this judge's spend.
+//   b) INVENTORY — the run directories present before and after are the SAME SET, and that set is
+//                  exactly the runs this campaign minted (`origin.runId` + `run.runId`). That is
+//                  stronger than counting: an addition OR a removal of any run is caught, and it
+//                  is not limited to one year's ids.
+//
+// ⛔ The inventory is COMPARED, never counted against a literal. The previous form asserted
+//    `runDirs.filter((name) => name.startsWith("rep-2026")).length === 3`, which pinned the arm to
+//    the CALENDAR: run ids are `rep-<UTC timestamp>` (`rep-20270101T023637Z-56c57d`), so the arm
+//    went red at the first UTC year rollover while every campaign was correct — a judgement pinned
+//    to a moving quantity measures the pin, not the quantity (硬规则 4c 恒假).
+const RUN_STORE = ["reports", "runs"];
+const CAMPAIGN_STORE = ["domain-history-compact-pilot"];
+
+/** The only places a checker run could write: the enumerated surface, per campaign workspace. */
+function checkerSurface(root) {
+  return [
+    path.join(root, ".quay", ...RUN_STORE),
+    path.join(root, ".quay", ...CAMPAIGN_STORE),
+    path.join(root, ".quay", "reports", "latest.json"),
+    path.join(root, "tasks"),
+  ];
+}
+
+/** name+content digest of the enumerated surface of every campaign workspace. */
+function treeDigest() {
+  const rows = [];
+  const walk = (root, absolute) => {
+    const stat = fs.statSync(absolute, { throwIfNoEntry: false });
+    if (stat === undefined) return;
+    const rel = path.relative(root, absolute);
+    if (!stat.isDirectory()) {
+      rows.push(`${rel}\u0000${sha256(fs.readFileSync(absolute))}`);
+      return;
     }
-    return sha256(rows.join("\n"));
+    rows.push(`${rel}/`);
+    for (const entry of fs.readdirSync(absolute, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) walk(root, path.join(absolute, entry.name));
   };
+  for (const root of PRIVATE.workspaceRoots) for (const target of checkerSurface(root)) walk(root, target);
+  return sha256(rows.join("\n"));
+}
+
+/** The run directories each campaign workspace holds right now, sorted by name. */
+function runInventory() {
+  return PRIVATE.evidence.campaigns.map((campaign) => {
+    const dir = path.join(campaign.root, ".quay", ...RUN_STORE);
+    return { root: campaign.root, runs: fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [] };
+  });
+}
+
+/** The run directories each campaign SHOULD hold: the origin carrier it declared + its own run. */
+function mintedRuns() {
+  return PRIVATE.evidence.campaigns.map((campaign) => ({ root: campaign.root, runs: [campaign.origin.runId, campaign.run.runId].sort() }));
+}
+
+test("5 checking an existing campaign TWICE causes zero new invocation", () => {
   const before = treeDigest();
+  const inventoryBefore = runInventory();
+  // 硬规则 4: an equality asserted on a digest that cannot see the tree passes whether or not the
+  // tree was written. Write ONE file into the digested surface and require the digest to MOVE —
+  // then remove it and require the surface to come back byte for byte (no residue).
+  const probe = path.join(PRIVATE.evidence.campaigns[0].bundleDir, "negative-control-probe.json");
+  fs.writeFileSync(probe, `${JSON.stringify({ probe: "a write the digest must see" })}\n`, "utf8");
+  const duringProbe = treeDigest();
+  fs.rmSync(probe);
+  assert.notEqual(duringProbe, before, "the digest did not see a file written into the campaign bundle — the equality below could not have failed");
+  assert.equal(treeDigest(), before, "the negative-control probe left residue in the digested surface");
+
   const first = check(["--check", "--evidence", EVIDENCE_FILE]);
   const afterFirst = treeDigest();
   const second = check(["--check", "--evidence", EVIDENCE_FILE]);
@@ -642,11 +699,10 @@ test("5 checking an existing campaign TWICE causes zero new invocation", () => {
   assert.equal(second.exit, 0);
   assert.equal(afterFirst, before, "the first check WROTE into the campaign's workspace");
   assert.equal(afterSecond, before, "the second check WROTE into the campaign's workspace");
-  const runDirs = PRIVATE.workspaceRoots.flatMap((root) => {
-    const dir = path.join(root, ".quay", "reports", "runs");
-    return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
-  });
-  assert.equal(runDirs.filter((name) => name.startsWith("rep-2026")).length, 3, `a new run was minted by checking: ${JSON.stringify(runDirs)}`);
+  // ⛔ No vacuity: an inventory that is empty on both sides would make its own invariance a
+  //    tautology, so the BEFORE reading must already be the runs the campaign minted.
+  assert.deepEqual(inventoryBefore, mintedRuns(), `the campaigns' run store does not hold exactly the runs they minted before checking: ${JSON.stringify(inventoryBefore)}`);
+  assert.deepEqual(runInventory(), inventoryBefore, `a new run was minted by checking: ${JSON.stringify(runInventory())} (was ${JSON.stringify(inventoryBefore)})`);
 });
 
 // ══ 6..13 FORGE-* ═══════════════════════════════════════════════════════════════════════════
