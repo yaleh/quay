@@ -699,7 +699,31 @@ test("5 the refusal families are ONE table: thirteen repairable codes, each with
     assert.equal(RR.repairNoteKind(code), "fidelity", `${code} must take the fidelity note`);
   }
   assert.equal(RR.repairNoteKind("answer-theme-basis-mismatch"), "internal", "a self-inconsistency must take the INTERNAL note");
-  for (const code of expected.filter((entry) => !["answer-relation-drift", "answer-omitted-relation", "answer-theme-basis-mismatch"].includes(entry))) {
+  // ⛔ THE TRUNCATION CODES TAKE THEIR OWN BODY, and the reason is a measured contradiction rather
+  // than taste: `referenceNoteBody` closes with 「replace every citation with exactly one of the tokens
+  // above」, which is the BARE-TOKEN spelling the truncation rule refuses. rep-20270101T143424Z-2fe2d7
+  // spent its one repair on `answer-unknown-ref`; the reply came back citing a truncated section as a
+  // bare token, having been told by that very note to do so.
+  for (const code of ["answer-truncated-citation-undeclared", "answer-prefix-declaration-unfounded"]) {
+    assert.equal(RR.repairNoteKind(code), "declaration", `${code} must take the DECLARATION note`);
+  }
+  // ⛔ A SYNTHETIC catalog is enough HERE and is the right instrument: this arm judges the note's
+  // BYTES (which spellings it teaches), not the catalog build — arm 6 derives a real one.
+  const CATALOG = Object.freeze({
+    tag: "abcdef",
+    tasks: [{ ref: "tabcdef-01" }, { ref: "tabcdef-02" }],
+    sections: [{ ref: "sabcdef-01" }],
+    facts: [{ ref: "fabcdef-01" }],
+  });
+  const declarationNote = RR.repairNoteFor(
+    { code: "answer-truncated-citation-undeclared", subject: "synthesis.themes[0].evidence[0].readPrefix", reason: "a frozen section of 1106 chars, but the prompt printed only its first 600" },
+    CATALOG,
+  );
+  assert.match(declarationNote, /"readPrefix": true/, "the note must print the declaration spelling verbatim");
+  assert.match(declarationNote, /excerptTruncated: false/, "the note must state the OTHER spelling too, or it trades one trap for another");
+  assert.doesNotMatch(declarationNote, /every citation replaced by exactly one of the tokens/, "the reference body's closing instruction would re-teach the refused spelling");
+  assert.match(declarationNote, /⛔ A fact token never takes the declaration/);
+  for (const code of expected.filter((entry) => !["answer-relation-drift", "answer-omitted-relation", "answer-theme-basis-mismatch", "answer-truncated-citation-undeclared", "answer-prefix-declaration-unfounded"].includes(entry))) {
     assert.equal(RR.repairNoteKind(code), "reference", `${code} must take the reference note`);
   }
   // THE SECOND, INDEPENDENT DECISION: a blind re-ask is worth its cost only for a FORM defect.

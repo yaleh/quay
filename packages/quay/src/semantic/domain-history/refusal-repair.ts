@@ -175,11 +175,14 @@ export function isRepairableRefusal(code: string | null | undefined): boolean {
   return refusalFamily(code) === "repairable";
 }
 
-/** WHICH CORRECTION a repairable refusal's note states. A closed vocabulary, because the two families
- *  need different WORDS: a `reference` note may only help the reply find an object it was shown, and
- *  a `fidelity` note may only tell the reply to copy its OWN prior reading. One shared body would
- *  have to describe both, and a note that describes both endorses neither. */
-export type RepairNoteKind = "reference" | "fidelity" | "internal";
+/** WHICH CORRECTION a repairable refusal's note states. A closed vocabulary, because each correction
+ *  needs different WORDS: a `reference` note may only help the reply find an object it was shown, a
+ *  `fidelity` note may only tell the reply to copy its OWN prior reading, an `internal` note may only
+ *  tell it to agree with itself, and a `declaration` note may only name the SPELLING of one citation
+ *  (a bare token versus `{ref, readPrefix}`). One shared body would have to describe several, and a
+ *  note that describes two endorses neither — the `declaration` kind exists because the `reference`
+ *  body's closing instruction is the bare-token spelling the truncation rule refuses. */
+export type RepairNoteKind = "reference" | "fidelity" | "internal" | "declaration";
 
 /** One entry per REPAIRABLE code — ⛔ never a default. `plugin/test/domain-history-corrective-retry`
  *  pins that this map's key set is EXACTLY {@link REPAIRABLE_REFUSAL_CODES}, so a code promoted into
@@ -197,8 +200,8 @@ export const REPAIR_NOTE_KIND: Readonly<Record<string, RepairNoteKind>> = Object
   "answer-relation-drift": "fidelity",
   "answer-omitted-relation": "fidelity",
   "answer-theme-basis-mismatch": "internal",
-  "answer-truncated-citation-undeclared": "reference",
-  "answer-prefix-declaration-unfounded": "reference",
+  "answer-truncated-citation-undeclared": "declaration",
+  "answer-prefix-declaration-unfounded": "declaration",
 });
 
 /** The note kind for a code, or `null` when the code is not repairable at all. ⛔ `null` (not
@@ -307,7 +310,11 @@ export function repairNoteFor(refusal: RefusalReading, catalog: ReferenceCatalog
   const code = typeof refusal.code === "string" && refusal.code !== "" ? refusal.code : "(no code recorded)";
   const opening = [REPAIR_NOTE_MARKER, `REFUSAL: ${code} at ${subject}: ${capped}`];
   const kind = repairNoteKind(code);
-  const body = kind === "fidelity" ? fidelityNoteBody() : kind === "internal" ? internalNoteBody() : referenceNoteBody(catalog);
+  const body =
+    kind === "fidelity" ? fidelityNoteBody()
+    : kind === "internal" ? internalNoteBody()
+    : kind === "declaration" ? declarationNoteBody(catalog)
+    : referenceNoteBody(catalog);
   return [...opening, ...body].join("\n");
 }
 
@@ -338,6 +345,27 @@ function internalNoteBody(): string[] {
     "A theme's `labels` must each be carried by at least ONE of its own `members`, and a `basis` that names a label must be carried by EVERY member. The label sets that make both true are the ones your own members already list.",
     "⛔ Do not invent a label to satisfy the theme, and ⛔ do not delete a member to satisfy the labels: make the two parts of the SAME answer agree, using only labels your frozen rows were shown to carry.",
     "Return ONE complete answer object for the SAME shard — no prose, no commentary — with every theme internally consistent in that sense.",
+  ];
+}
+
+/** The DECLARATION body (task gap-domain-history-counts-drop-refs). ⛔ Its whole point is that the
+ *  `reference` body is WRONG for this refusal: that body ends 「replace every citation with exactly one
+ *  of the tokens above」, which is the bare-token spelling the truncation rule refuses. Measured:
+ *  `rep-20270101T143424Z-2fe2d7` spent a repair on `answer-unknown-ref`, the reply came back citing a
+ *  truncated section as a bare token, and the note it was given had told it to do exactly that. This
+ *  body states the two spellings and which one applies, and ⛔ discloses nothing about the corpus —
+ *  `excerptTruncated` is a property of the WINDOW the prompt printed, not a reading of the content. */
+function declarationNoteBody(catalog: ReferenceCatalog): string[] {
+  const ranges = printedTokenRanges(catalog);
+  return [
+    "This refusal is about HOW ONE citation is SPELLED — ⛔ not about what the corpus says, and nothing in the material above changed.",
+    "A section the material printed with `excerptTruncated: true` was shown to you only as its first characters, so a citation of it must SAY SO: write it as the object {\"ref\": \"s…\", \"readPrefix\": true} instead of the bare token. A section printed with `excerptTruncated: false` fits the window: cite it as the bare token and ⛔ never attach `readPrefix` to it.",
+    "Only the tokens printed by THIS prompt exist. The complete ranges it printed are:",
+    rangeLine("task tokens (t…)", ranges.tasks),
+    rangeLine("section tokens (s…)", ranges.sections),
+    rangeLine("fact tokens (f…)", ranges.facts),
+    `A token outside those ranges was never printed here (the catalog tag for this shard is ${JSON.stringify(ranges.tag)}). ⛔ A fact token never takes the declaration: the window belongs to sections.`,
+    "Return ONE complete answer object for the SAME shard — no prose, no commentary, no second document — with every citation spelled by the rule above.",
   ];
 }
 
