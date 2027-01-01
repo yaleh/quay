@@ -1,7 +1,7 @@
 ---
 id: gap-report-failed-run-obligation-repair-handoff
 title: 失败 report run 的恢复交接：Q8 义务、既有修复归属与原回复重判由 meta 实际消费
-status: todo
+status: ready
 labels:
   - gap
   - defect
