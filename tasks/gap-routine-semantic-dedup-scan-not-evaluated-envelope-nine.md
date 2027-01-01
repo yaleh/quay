@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-not-evaluated-envelope-nine
 title: "semantic-dedup-scan: the {evaluated:false, reason, …emptied counts}
   envelope is hand-built over nine report skeletons and has drifted on bone key
   name (reason vs cause) and on the "
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
