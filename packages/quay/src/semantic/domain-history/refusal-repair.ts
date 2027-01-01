@@ -178,11 +178,14 @@ export function isRepairableRefusal(code: string | null | undefined): boolean {
 /** WHICH CORRECTION a repairable refusal's note states. A closed vocabulary, because each correction
  *  needs different WORDS: a `reference` note may only help the reply find an object it was shown, a
  *  `fidelity` note may only tell the reply to copy its OWN prior reading, an `internal` note may only
- *  tell it to agree with itself, and a `declaration` note may only name the SPELLING of one citation
- *  (a bare token versus `{ref, readPrefix}`). One shared body would have to describe several, and a
- *  note that describes two endorses neither — the `declaration` kind exists because the `reference`
- *  body's closing instruction is the bare-token spelling the truncation rule refuses. */
-export type RepairNoteKind = "reference" | "fidelity" | "internal" | "declaration";
+ *  tell it to agree with itself, a `declaration` note may only name the SPELLING of one citation
+ *  (a bare token versus `{ref, readPrefix}`), and an `association` note may only name which TASK a
+ *  fact declares. One shared body would have to describe several, and a note that describes two
+ *  endorses neither — the `declaration` kind exists because the `reference` body's closing instruction
+ *  is the bare-token spelling the truncation rule refuses, and the `association` kind exists because
+ *  the `reference` body only says 「cite a token in range」, which is exactly what a reply already did
+ *  when it was refused for citing a fact that does not declare the task in question. */
+export type RepairNoteKind = "reference" | "fidelity" | "internal" | "declaration" | "association";
 
 /** One entry per REPAIRABLE code — ⛔ never a default. `plugin/test/domain-history-corrective-retry`
  *  pins that this map's key set is EXACTLY {@link REPAIRABLE_REFUSAL_CODES}, so a code promoted into
@@ -192,7 +195,7 @@ export const REPAIR_NOTE_KIND: Readonly<Record<string, RepairNoteKind>> = Object
   "answer-unknown-ref": "reference",
   "answer-foreign-ref": "reference",
   "answer-ref-kind-mismatch": "reference",
-  "answer-fact-unbound-task": "reference",
+  "answer-fact-unbound-task": "association",
   "answer-prose-ref-unresolved": "reference",
   "answer-malformed-json": "reference",
   "answer-not-an-object": "reference",
@@ -314,8 +317,26 @@ export function repairNoteFor(refusal: RefusalReading, catalog: ReferenceCatalog
     kind === "fidelity" ? fidelityNoteBody()
     : kind === "internal" ? internalNoteBody()
     : kind === "declaration" ? declarationNoteBody(catalog)
+    : kind === "association" ? associationNoteBody()
     : referenceNoteBody(catalog);
   return [...opening, ...body].join("\n");
+}
+
+/** The ASSOCIATION body (task gap-domain-history-counts-drop-refs). ⛔ The `reference` body is wrong
+ *  for this refusal in a specific way: it says 「cite a token this prompt printed」, and a reply that
+ *  was refused here DID cite a printed token — the defect is that the FACT's own declared `taskIds`
+ *  do not name the task the claim is about. Measured: `rep-20270101T161729Z-8d0558` (unit
+ *  `u006-…`, 38,152 tokens on the first attempt, 6,315 on the repair that then died here).
+ *  It names no token range and no fact: every fact row this prompt printed states its OWN `taskIds`,
+ *  so the correction is decidable from the material ALREADY ABOVE — the note only has to say where to
+ *  look and what to do. */
+function associationNoteBody(): string[] {
+  return [
+    "This refusal is about WHICH TASK a fact declares — ⛔ not about what the corpus says, and nothing in the material above changed.",
+    "Every fact row printed above states its own `taskIds`: those are the tasks that record is associated with, and a citation of a fact may support a claim about ONLY those tasks. A token being printed in this prompt is ⛔ not an association.",
+    "Do ONE of two things for that evidence entry: cite a fact whose own `taskIds` include the task the claim is about (its row is printed above if such a fact exists), or move the claim to the task the fact does declare. ⛔ Do not cite a fact whose `taskIds` omit the task and call it support, and do not invent a task association the row does not carry.",
+    "Return ONE complete answer object for the SAME shard — no prose, no commentary, no second document — with each citation's subject covered by the cited fact's own `taskIds`.",
+  ];
 }
 
 /** The REFERENCE/FORM body — byte-identical to the note this module emitted before the fidelity

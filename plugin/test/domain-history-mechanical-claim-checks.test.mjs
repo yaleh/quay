@@ -62,6 +62,9 @@ const SNAP = await import(mod("packages/quay/src/semantic/domain-history/snapsho
 const TP = await import(mod("packages/quay/src/semantic/domain-history/task-prompts.ts"));
 const TC = await import(mod("packages/quay/src/semantic/domain-history/task-codec.ts"));
 const CA = await import(mod("packages/quay/src/semantic/domain-history/compact-answer.ts"));
+// the report ASSEMBLY's own arithmetic (the capped collection's `omitted`), imported as the pure
+// helper it is — arm 5 judges the number, ⛔ not a rendered report, so it cannot pass by accident.
+const TA = await import(mod("packages/quay/src/semantic/domain-history/task-analyzer.ts"));
 const { workspaceScopeFor } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
 
 const CLOCK = () => new Date("2026-12-31T12:00:00.000Z");
@@ -508,4 +511,41 @@ test("4 ARM NON-DEPENDS-KIND-UNAFFECTED: a precedes relation over the same inver
   assert.equal(accepted.value.relations[0].kind, "precedes");
   assert.equal(accepted.value.relations[0].fromRef, "mech-alpha");
   assert.equal(accepted.value.relations[0].toRef, "mech-beta");
+});
+
+// ══ 5. THE OMITTED COUNT IS THE FACT-DERIVED LOSS, NOT THE LIST LENGTH ═══════════════════════
+// MEASURED by the independent review of the published report `rep-20270101T160821Z-640c67`: the
+// report claimed 「20 fact-derived item(s) … omitted」 where 30 had been dropped, and 「33」 where 49
+// had. The declaration `truncated` was honest both times — the NUMBER was computed as
+// `available − mergedList.length`, and the merged list also carries items that are NOT fact-derived
+// (a `depends_on` edge read from the corpus, a status-derived development, a proposed open item), so
+// every such item silently shrank the stated loss.
+test("5 ARM OMITTED-IS-THE-FACT-DERIVED-LOSS: the count subtracts what was PUBLISHED FACT-DERIVED, not the whole merged list", () => {
+  const cap = TA.MECHANICAL_FACT_CAP;
+  const factDerived = (n) => Array.from({ length: n }, (_, i) => ({ id: `fact-${i}` }));
+  const other = (n) => Array.from({ length: n }, (_, i) => ({ id: `other-${i}` }));
+
+  // ── the measured shape: 90 in the fact-derived universe, 60 kept (the cap), PLUS 10 items the
+  //    report carries from elsewhere. The old arithmetic said 90 − 70 = 20; the loss is 30.
+  const merged = [...factDerived(cap), ...other(10)];
+  const capped = TA.collectionOfCapped(merged, 90, cap);
+  assert.equal(capped.state, "truncated", "a capped collection must not read as a complete one");
+  assert.equal(capped.omitted, 30, `the stated loss is ${capped.omitted}, not 30 — the merged list's non-fact items were subtracted from a fact-only universe`);
+  assert.equal(capped.items.length, merged.length, "the arm must be reading the list it was given, not a copy");
+  assert.match(capped.reason, /30 fact-derived item\(s\)/, "the reason must state the same number the field does");
+  assert.match(capped.reason, /60 of 90 kept/, "the reason must state both quantities, or a reader cannot re-derive the loss");
+  assert.match(capped.reason, /NOT fact-derived/, "the reason must say the list also carries items outside this count");
+
+  // ── the negative control: nothing was dropped ⇒ an ORDINARY collection, ⛔ not 「omitted: 0」.
+  const whole = TA.collectionOfCapped([...factDerived(cap), ...other(4)], cap, cap);
+  assert.equal(whole.state, "evaluated-nonzero", "a complete collection was labelled truncated");
+  assert.equal(whole.omitted, null, "a complete collection carries an omitted COUNT — 「0 omitted」 and 「nothing to omit」 are different readings");
+  assert.equal(whole.reason, null);
+
+  // ── and the boundary: the loss is the same whichever way the merged list is composed.
+  const noExtras = TA.collectionOfCapped(factDerived(cap), 90, cap);
+  assert.equal(noExtras.omitted, 30, "with no extra items the two arithmetics agree — the arm would not distinguish them");
+  const empty = TA.collectionOfCapped([], 0, 0);
+  assert.equal(empty.state, "evaluated-zero", "an empty universe is evaluated-zero, not truncated");
+  assert.equal(empty.omitted, null);
 });

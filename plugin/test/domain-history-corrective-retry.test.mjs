@@ -723,7 +723,22 @@ test("5 the refusal families are ONE table: thirteen repairable codes, each with
   assert.match(declarationNote, /excerptTruncated: false/, "the note must state the OTHER spelling too, or it trades one trap for another");
   assert.doesNotMatch(declarationNote, /every citation replaced by exactly one of the tokens/, "the reference body's closing instruction would re-teach the refused spelling");
   assert.match(declarationNote, /⛔ A fact token never takes the declaration/);
-  for (const code of expected.filter((entry) => !["answer-relation-drift", "answer-omitted-relation", "answer-theme-basis-mismatch", "answer-truncated-citation-undeclared", "answer-prefix-declaration-unfounded"].includes(entry))) {
+  // ⛔ AND THE ASSOCIATION CODE TAKES ITS OWN BODY, for the same measured reason: `reference` answers
+  // 「cite a token this prompt printed」, but a reply refused here ALREADY cited a printed token — the
+  // defect is that the fact's own `taskIds` do not name the task the claim is about.
+  // rep-20270101T161729Z-8d0558 (unit u006) spent 38,152 tokens on the first attempt and 6,315 on a
+  // repair that died here.
+  assert.equal(RR.repairNoteKind("answer-fact-unbound-task"), "association", "a wrong-task fact citation must take the ASSOCIATION note");
+  const associationNote = RR.repairNoteFor(
+    { code: "answer-fact-unbound-task", subject: "unit.tasks[0].development.evidence[5]", reason: "the reference cites event:lifecycle-07b6…, whose OWN declared task association is [\"gap-layout-multiscale-samples\"] — it does not name \"gap-layout-module-grouping-hubs\"" },
+    CATALOG,
+  );
+  assert.match(associationNote, /taskIds/, "the note must point at the field the fact rows print");
+  assert.match(associationNote, /⛔ not an association/, "the note must refuse 「printed here ⇒ supports this task」");
+  assert.match(associationNote, /Do ONE of two things/, "the note must name BOTH corrections, or the reply can only guess which one is wanted");
+  assert.doesNotMatch(associationNote, /every citation replaced by exactly one of the tokens/, "the reference body's instruction is what a wrong-task citation already obeyed");
+  assert.doesNotMatch(associationNote, /[tsf][0-9a-f]{6}-[0-9]{2}/, "an association note must name no catalog token — the correction is a task binding, not a lookup");
+  for (const code of expected.filter((entry) => !["answer-relation-drift", "answer-omitted-relation", "answer-theme-basis-mismatch", "answer-truncated-citation-undeclared", "answer-prefix-declaration-unfounded", "answer-fact-unbound-task"].includes(entry))) {
     assert.equal(RR.repairNoteKind(code), "reference", `${code} must take the reference note`);
   }
   // THE SECOND, INDEPENDENT DECISION: a blind re-ask is worth its cost only for a FORM defect.

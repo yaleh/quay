@@ -747,9 +747,9 @@ export function createTaskDomainAnalyzer(options: TaskDomainAnalyzerOptions): An
         coverage: taskOnlyCoverage(approved.manifest.sources, corpus),
         taskSemantics: collectionOf(semanticsItems),
         themes: collectionOf(themes),
-        relations: collectionOfCapped(relations, factItems.relationTotal),
+        relations: collectionOfCapped(relations, factItems.relationTotal, factItems.relations.length),
         developments: collectionOf(developments),
-        openItems: collectionOfCapped(openItems, factItems.openItemTotal),
+        openItems: collectionOfCapped(openItems, factItems.openItemTotal, factItems.openItems.length),
         ...(quantitativeClaims.length > 0 ? { quantitativeClaims } : {}),
         comparison,
       };
@@ -812,14 +812,24 @@ function collectionOf<T>(items: T[]): DomainCollection<T> {
 
 /** The fact-derived items are CAPPED, and the cap is STATED: a collection that had to drop items
  *  reads `truncated` with `omitted > 0` (the contract's own partial state), ⛔ never an
- *  `evaluated-nonzero` whose item list quietly became the whole reading. */
-function collectionOfCapped<T>(items: T[], available: number): DomainCollection<T> {
-  if (available <= items.length) return collectionOf(items);
+ *  `evaluated-nonzero` whose item list quietly became the whole reading.
+ *
+ *  ⛔ `omitted` IS `available − publishedFactDerived`, ⛔ NEVER `available − items.length`
+ *  (task gap-domain-history-counts-drop-refs, found by the independent review of
+ *  `rep-20270101T160821Z-640c67`). The published list also carries items that are NOT fact-derived
+ *  (a `depends_on` edge read from the corpus, a status-derived development, a proposed open item),
+ *  so subtracting the whole merged list understates the loss by exactly those items: the review
+ *  measured a report claiming 「20 omitted」 where 30 fact-derived rows had been dropped, and
+ *  「33 omitted」 where 49 had. The declaration `truncated` stayed honest in both cases — the NUMBER
+ *  beside it was the lie, and a number rendered from a structure is what this contract exists for. */
+export function collectionOfCapped<T>(items: T[], available: number, publishedFactDerived: number): DomainCollection<T> {
+  if (available <= publishedFactDerived) return collectionOf(items);
+  const omitted = available - publishedFactDerived;
   return {
     state: "truncated",
-    reason: `${available - items.length} fact-derived item(s) beyond the cap of ${MECHANICAL_FACT_CAP} are counted as omitted — a capped list is not a complete reading`,
+    reason: `${omitted} fact-derived item(s) beyond the cap of ${MECHANICAL_FACT_CAP} are counted as omitted (${publishedFactDerived} of ${available} kept) — a capped list is not a complete reading; the list also carries item(s) that are NOT fact-derived and are not part of this count`,
     items,
-    omitted: available - items.length,
+    omitted,
   };
 }
 
