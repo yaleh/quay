@@ -70,7 +70,7 @@ DoD3 原写作「逐字读数」。复核自己给出的引用即带省略号（
 
 **反漂移 / registry**：`anti-drift-touches-check.ts --task … --worktree … --merge-target develop` ⇒ `ANTI-DRIFT OK … 12 actual file(s), all within declared Touches (13 glob(s))`；`registry-bare-filename-scan.ts --check` ⇒ exit 0（`none in dead set`）。
 
-**DoD2 的 `task_check` 半边**：勾选后回读见下一条记录，`变更落在 develop` 半边按上面的诚实拆分交 fan-in 机械 ff。
+**DoD2 的 `task_check` 半边（逐字回读）**：`task_check` ⇒ `ok:true`、`acTotal 4 / acChecked 4`、`dodTotal 3 / dodChecked 3`、`depsReady:true`、`blockingDeps:[]`、`doneDeps:[]`、`supersededDeps:[]`、`reason:"all AC and DoD checkboxes checked; eligible to move to done"`。`变更落在 develop` 那半边按上面的诚实拆分交 fan-in 机械 ff（合并后 `develop` 是本分支祖先）。
 
 ## ADR-007 暗轴记录
 
@@ -99,7 +99,7 @@ DoD3 原写作「逐字读数」。复核自己给出的引用即带省略号（
 
 ## 执行状态
 
-实现已并行开始（worktree `gap-domain-history-mechanical-claim-checks`，分支同名，从 `task/gap-domain-history-bounded-view-claims` 起）。2027-01-01 续做轮：实现已在分支上（`90d1a6ed5` + 三次 develop 合并），本轮只做逐条复核 + 勾选 DoD2 + 复跑见证。
+实现已并行开始（worktree `gap-domain-history-mechanical-claim-checks`，分支同名，从 `task/gap-domain-history-bounded-view-claims` 起）。2027-01-01 续做轮：实现已在分支上（`90d1a6ed5` + 三次 develop 合并 + 本轮一次合并 `587c4021c`），本轮只做逐条复核 + 勾选 DoD2 + 复跑见证。
 
 ## Blocker
 
