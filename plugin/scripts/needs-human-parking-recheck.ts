@@ -31,6 +31,16 @@
 //   `not-evaluated` while none of them was actually unreadable. ⇒ PARKING_RECORD_SOURCES is the
 //   registry of record SHAPES, and `readParkingRecord` takes the LAST record across ALL of them.
 //   ⛔ Adding a producer without adding its shape here re-creates the same defect, silently.
+//   THE FIFTH PRODUCER (tasks/gap-meta-renderhumancallbody-2): `meta-driver.renderHumanCallBody` files
+//   this layer's OWN human escalations (`gap-meta-call-*`) and stamped only a line-start `**PARKED**`
+//   marker — a MARKER, never a record — so every escalation the meta-driver itself filed read
+//   `not-evaluated` (measured 2027-01-01T08:20:54Z: `not-evaluated: 8`, 4 of them `gap-meta-call-*`)
+//   and 「这次人工裁定是否已过期」 was unmeasured for exactly this layer's output. TWO halves, one defect:
+//   the WRITER now emits an explicit `## Needs-Human` / `阻碍原因：` record (the registered shape this
+//   file already reads), and the reader registers the producer's LEGACY marker body (see
+//   MECHANICAL_HUMAN_CALL_PARK_RE) so the already-filed population — which can never be re-rendered —
+//   leaves `not-evaluated` too. ⛔ A marker is not a record: the marker answers 「要不要派发」, the record
+//   answers 「为什么停在这里、该由谁重判」.
 //
 // ⛔ A SHAPE IS A LABEL A HUMAN ACTUALLY WRITES, not only the literal the driver emits
 //   (tasks/gap-meta-needs-human-parking-recheck-4). The `## Needs-Human` block is authored by hand as often
@@ -356,6 +366,36 @@ const NEEDS_HUMAN_WHY_RE = /^\s*(?:\*\*)?\s*为什么是\s*needs-?human\s*(?:\*\
  *  START counts, so a body QUOTING someone else's pause line is not itself parked. */
 const MANUAL_PAUSE_RE = /^\s*(?:\*\*)?\d{4}-\d{2}-\d{2}\s*人工暂停/;
 
+/** A MECHANICALLY-FILED HUMAN-CALL PARK, announced by its own marker — the FIFTH registered shape
+ *  (tasks/gap-meta-renderhumancallbody-2).
+ *
+ *  ⛔ THE DEFECT THIS PINS: `meta-driver.renderHumanCallBody` files every human escalation as a
+ *  `status: needs-human` task and stamps the line-start `**PARKED**` marker — but until this entry the
+ *  marker was the ONLY thing it wrote, and a MARKER IS NOT A RECORD (the marker answers 「要不要派发」;
+ *  the record answers 「为什么停在这里、该由谁重判」). No registered shape matched, so EVERY escalation
+ *  this layer filed read `not-evaluated` — measured 2027-01-01T08:20:54Z (`parking.needsHuman.counts`):
+ *  `not-evaluated: 8`, of which 4 were `gap-meta-call-*`. 「这次人工裁定是否已过期」 was therefore an
+ *  UNMEASURED quantity for exactly the escalations this layer produces.
+ *
+ *  ⛔ WHY THE MARKER'S OWN WORDS ARE PART OF THE SHAPE (and not a bare line-start MARKER test): the
+ *  marker alone is the DISPATCH-POOL signal (`ready-pool-check.PARKED_MARKER_RE`), written by other
+ *  producers too, with reasons that live ELSEWHERE (a `## Blocker` record, a hand-written pause line).
+ *  Folding every marker into 「a parking record with a reason」 would give a needs-human task that
+ *  carries ONLY a generic marker the definite verdict `no-registered-judge` instead of the honest
+ *  `not-evaluated` (硬规则 3b: 「有标记但没写理由」 must not read like 「写了理由」). What makes THIS
+ *  marker a record is what it says: the park was **机械立案** and is **等人工裁定 / 等人工处置** — a
+ *  human-call park, whose honest reading is `no-registered-judge` (a human decision has no mechanical
+ *  judge to re-run). Two producers stamp that sentence (`meta-driver.renderHumanCallBody` for
+ *  `gap-meta-call-*` escalations, `goal-driver` for the dead-end ladder's `ask-human` rung), which is
+ *  why the shape keys on the ANNOUNCEMENT and not on a producer name.
+ *
+ *  ⛔ It stays registered even after the WRITER emits an explicit `## Needs-Human` record (the same
+ *  task): bodies filed BEFORE that change can never be re-rendered, and 「legacy population stays
+ *  permanently unreadable」 is the exact defect this registry exists to prevent. The explicit record
+ *  wins for fresh bodies by position (it sits below the marker, and `readParkingRecord` takes the LAST
+ *  record) — provenance stays visible in `source`. */
+const MECHANICAL_HUMAN_CALL_PARK_RE = /^\*\*PARKED\*\*[（(][^）)]*机械立案[；;]\s*等人工(?:裁定|处置)/;
+
 /** One line, fence-masked: a `## Blocker` / `人工暂停` inside a fenced block is a CITATION, not a record. */
 function fenceMaskLines(lines: readonly string[]): boolean[] {
   const masked: boolean[] = [];
@@ -430,6 +470,28 @@ export const PARKING_RECORD_SOURCES: readonly ParkingRecordSource[] = Object.fre
         if (!MANUAL_PAUSE_RE.test(lines[i])) continue;
         const text = lines[i].replace(/^\s*(?:\*\*)?/, "").trim();
         hit = { index: i, reason: text === "" ? null : text };
+      }
+      return hit;
+    },
+  }),
+  Object.freeze({
+    // A mechanically-filed HUMAN-CALL park, announced by its own marker (see
+    // MECHANICAL_HUMAN_CALL_PARK_RE): meta-driver.renderHumanCallBody's `gap-meta-call-*` escalations
+    // and goal-driver's dead-end `ask-human` carriers, in the shape they stamped BEFORE the writer
+    // emitted an explicit record. Its reason is the marker's own text: verbatim from the body, ⛔ never
+    // synthesised here. It names no mechanical judge — which is the HONEST reading for a human decision
+    // (`no-registered-judge`, the same bucket as every human park), ⛔ not a failure to read.
+    name: "producer(**PARKED** 机械立案；等人工裁定·处置)",
+    locate: (body: string) => {
+      const lines = String(body ?? "").split(/\r?\n/);
+      const masked = fenceMask(body);
+      let hit: { index: number; reason: string | null } | null = null;
+      for (let i = 0; i < lines.length; i++) {
+        if (masked[i]) continue;
+        const text = lines[i].trim();
+        if (!MECHANICAL_HUMAN_CALL_PARK_RE.test(text)) continue;
+        const reason = text.replace(/^\*\*PARKED\*\*\s*/, "").trim();
+        hit = { index: i, reason: reason === "" ? null : reason };
       }
       return hit;
     },

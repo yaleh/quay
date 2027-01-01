@@ -3565,7 +3565,24 @@ export function carrierGate(root: string, item: DecisionItem): { ok: boolean; ca
  *  只给标记是「停放的隐形半边」：`needs-human-parking-recheck` 的 ARM 2 每轮复跑任务体里声明的
  *  unpark 检查，所以本函数同时给出**可跑**的只读检查，形状对准 `readUnparkDeclaration` 的读取面
  *  （行首标签 + 块内第一个行内代码段 = 命令 + `输出 \`X\`` = 期望 token）：人在本任务体的
- *  `## 人的裁定` 段写下选择，命令即输出 `ruled`——一条能取假、也能翻绿的读数。 */
+ *  `## 人的裁定` 段写下选择，命令即输出 `ruled`——一条能取假、也能翻绿的读数。
+ *
+ *  ── 线首标记**不是**停放记录（gap-meta-renderhumancallbody-2，2027-01-01）───────────────────
+ *  标记回答「要不要派发」，记录回答「为什么停在这里、该由谁重判」——**前者不是后者的证据**。此前本函数
+ *  只写标记、不写任何注册的 `阻碍原因` 记录，于是 `needs-human-parking-recheck.readParkingRecord`
+ *  在它的注册形状里一条都找不到 ⇒ **本层自己立的每一条人工裁定**都读成 `not-evaluated`
+ *  （实测 2027-01-01T08:20:54Z，`parking.needsHuman.counts`: `not-evaluated: 8`，其中 4 条
+ *  `gap-meta-call-*`），「这次裁定是否已过期」对**恰恰是本层产出**的那批是未被测量的量。
+ *  ⇒ 这里补一段 `## Needs-Human` + `阻碍原因：`，用的是读取器**已注册**的形状（`PARKING_RECORD_SOURCES`
+ *  的第一条），⛔ 不新建词汇、⛔ 不改读取器的 `## Needs-Human` 判据。
+ *
+ *  ⛔ 理由文本**不得包含任何已注册判据的 token**（`AC 未全勾` / `unsatisfiableUnannotatedAc=[`）：
+ *  含了就会被 `recheckOne` 当成「记录下来的判据」去复跑当前任务体，而一次人工裁定**没有可复跑的机械
+ *  判据**——那会把每一条人工裁定都报成「停放理由已过期」。正确读数是 `no-registered-judge`
+ *  （该读取器自己的注释：「includes every HUMAN park: a human decision has no mechanical judge to
+ *  re-run, which is a reading, not a failure to read」）。 */
+export const HUMAN_CALL_PARK_REASON =
+  "等人工裁定——本任务由 meta-driver 机械立案，裁定权在人，没有可重跑的机械判据（要裁的是什么、有哪些选项见 ## Finding）";
 export function renderHumanCallBody(item: DecisionItem, evidence: unknown, at: string, taskId?: string): string {
   // 标记里只留到「天」：`at` 是 ISO 时刻，秒级时间对读它的人没有增益。
   const day = String(at ?? "").slice(0, 10);
@@ -3577,6 +3594,10 @@ export function renderHumanCallBody(item: DecisionItem, evidence: unknown, at: s
       + "：行首标记是机械停放信号——ready-pool-check.isParked 据此把本任务排除出待派池。"
       + "本任务的 AC 只能由人勾（worker 结构上做不到），放进派发池只会每轮空烧一个 worker 会话。"
       + "⛔ 本标记不表示任何人已作出裁定。",
+    "",
+    // 停放 RECORD（不是标记）：`## Needs-Human` + `阻碍原因：` 是读取器已注册的读取面。
+    "## Needs-Human",
+    `- 阻碍原因：${HUMAN_CALL_PARK_REASON}`,
     "",
     "## Unpark",
     selfFile

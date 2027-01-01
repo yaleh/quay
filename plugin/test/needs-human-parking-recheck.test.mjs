@@ -46,8 +46,11 @@ import { buildBlockerSection, blockerRecordInBody, UNREADABLE_BLOCKER_REASON } f
 // The REGISTRY itself + the flip gate's verdict function: JUDGE2 asserts against the real objects, so a
 // token/judge that is renamed or dropped from the registry fails HERE rather than silently re-bucketing
 // the whole population into `no-registered-judge` (the defect this file's JUDGE2 block exists to pin).
-import { PARKING_JUDGES, checkParkedOne, stripParkedMarkerLines } from "../scripts/needs-human-parking-recheck.ts";
+import { PARKING_JUDGES, checkParkedOne, readParkingRecord, recheckOne, stripParkedMarkerLines } from "../scripts/needs-human-parking-recheck.ts";
 import { flipAcGateVerdict } from "../scripts/fan-in-ac-completion-gate.ts";
+// The PRODUCER of the human-call park ITSELF (tasks/gap-meta-renderhumancallbody-2): the AC1(j) fixture
+// is rendered by the real writer and read by the real judge, so a drift between the two fails HERE.
+import { renderHumanCallBody } from "../scripts/meta-driver.ts";
 
 /** The registered judge whose token the recorded reason carries — the SAME lookup `recheckOne` does
  *  (`reason.includes(judge.token)`), so an arm built on it exercises the production selection rule. */
@@ -418,6 +421,121 @@ test("AC1(i)(e) — the LATEST of the driver's line and a later human label wins
     writeTask(root, id, { acItems: ["- [ ] AC1 人评审门：只能由人裁定（待外部）"], needsHumanReason: RECORDED_UNSAT_REASON });
     const t2 = readReading(root).tasks.find((x) => x.id === id);
     assert.equal(t2.state, "parking-reason-stale", `without the later label the mechanical judge is re-run: ${JSON.stringify(t2)}`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// AC1(j) — the MECHANICALLY-FILED HUMAN-CALL park is read (tasks/gap-meta-renderhumancallbody-2)
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// THE DEFECT THIS PINS: the meta-driver files this layer's own human escalations (`gap-meta-call-*`)
+// as `status: needs-human` and stamped a line-start `**PARKED**` marker — a MARKER, never a RECORD. The
+// registry knew no such shape, so EVERY escalation this layer produced read `not-evaluated` (measured
+// 2027-01-01T08:20:54Z, `parking.needsHuman.counts`: `not-evaluated: 8`, of which 4 were
+// `gap-meta-call-*`) and 「这次人工裁定是否已过期」 was unmeasured for exactly this layer's output.
+//
+//   (a) the REAL renderer's body is READ by the REAL judge, as `no-registered-judge` — the honest
+//       reading for a human decision (⛔ never `parking-reason-stale`, which would report a false alarm
+//       on every single human call)
+//   (b) a LEGACY body (filed before the writer emitted a record) is read through its marker — the
+//       population that can never be re-rendered must not stay permanently unreadable
+//   (c) 位置判定 / 硬规则 3b negative controls: a marker that does NOT announce a human call, a marker
+//       quoted inside a fence, and a marker with its announcement stripped all stay `not-evaluated` —
+//       「有标记但没写理由」 must never read like 「写了理由」
+
+/** The meta-driver's marker as it was stamped BEFORE the writer emitted a record (the live legacy shape,
+ *  copied from tasks/gap-meta-call-goal-933-r5b-ac-1118.md — the population this entry exists for). */
+const LEGACY_META_CALL_MARKER =
+  "**PARKED**（2027-01-01，meta-driver 机械立案；等人工裁定，见 ## Finding）：行首标记是机械停放信号——ready-pool-check.isParked 据此把本任务排除出派待池。⛔ 本标记不表示任何人已作出裁定。";
+/** goal-driver's dead-end carrier — the SAME announcement from a different producer (等人工处置). */
+const LEGACY_DEADEND_MARKER =
+  "**PARKED**（2026-12-30，goal-driver 机械立案；等人工处置，见 ## Finding）：行首标记是机械停放信号。⛔ 本标记不表示任何人已作出处置。";
+
+/** A structurally complete human-call decision (carrierGate's needs-human branch requires ≥2 verbatim
+ *  conflict sources, an irreversibility note and a touches surface — this test drives the WRITER, not
+ *  the gate, so the fields are filled to the shape `renderHumanCallBody` consumes). */
+function humanCallDecision() {
+  return {
+    title: "meta-driver 自己立的人工裁定，其停放是否可被判过期",
+    question: "meta-driver 机械立案的人工裁定任务，其停放理由该由哪条机械判据复跑？",
+    options: "(a) 让 renderHumanCallBody 写一条注册的阻碍原因记录；(b) 让读取器认标记，代价=标记与记录同形",
+    evidenceKey: "parking.needsHuman.counts",
+    origin: "正确答案取决于该层是否承认「人工裁定没有可复跑的机械判据」这一读数，机器无法自证偏好",
+    carrier: "needs-human-task",
+    scope: "",
+  };
+}
+
+test("AC1(j)(a) — the REAL human-call renderer's body is READ (no-registered-judge, never a stale alarm)", () => {
+  // Composed from the two REAL halves (the producer and the reader) — ⛔ not a hand-copied paragraph, so
+  // a drift between what the renderer writes and what the judge reads fails HERE.
+  const body = renderHumanCallBody(
+    {
+      ...humanCallDecision(),
+      irreversible: "改写后另一条路径的历史依据被抹掉",
+      touches: "plugin/scripts/meta-driver.ts",
+    },
+    { "parking.needsHuman.counts": { "not-evaluated": 8 } },
+    "2027-01-01T00:00:00.000Z",
+    "gap-meta-call-probe",
+  );
+  const record = readParkingRecord(body);
+  assert.equal(record.found, true, `the rendered body must carry a parking RECORD, not only a marker: ${record}`);
+  assert.ok(
+    String(record.reason).length > 0,
+    `the record must carry a readable reason (null = 读不懂, 硬规则 3b): ${JSON.stringify(record)}`,
+  );
+  const r = recheckOne("gap-meta-call-probe", body);
+  assert.equal(r.state, "no-registered-judge", `a human decision has no re-runnable judge: ${JSON.stringify(r)}`);
+  assert.notEqual(r.state, "parking-reason-stale", "⛔ a false alarm on every human call is the failure mode this pins");
+  // The record is a RECORD, not a second dispatch marker: it must not name a registered judge's token.
+  for (const judge of PARKING_JUDGES) {
+    assert.ok(!String(record.reason).includes(judge.token), `the reason must not name judge ${judge.name}: ${record.reason}`);
+  }
+});
+
+test("AC1(j)(b) — a LEGACY marker-only human-call park is READ (both producers of the announcement)", () => {
+  const root = makeRoot("meta-call-legacy");
+  try {
+    const ids = { "gap-meta-call-legacy": LEGACY_META_CALL_MARKER, "gap-meta-call-deadend": LEGACY_DEADEND_MARKER };
+    for (const [id, marker] of Object.entries(ids)) {
+      writeTask(root, id, { acItems: ["- [ ] AC1 人裁定"], tail: `\n${marker}\n` });
+    }
+    const out = readReading(root);
+    for (const id of Object.keys(ids)) {
+      const t = out.tasks.find((x) => x.id === id);
+      assert.notEqual(t.state, "not-evaluated", `a marker that announces a human call IS the record: ${JSON.stringify(t)}`);
+      assert.equal(t.state, "no-registered-judge", `never a stale alarm: ${JSON.stringify(t)}`);
+      assert.ok(String(t.recordedReason).includes("机械立案"), `the marker's own words are carried: ${JSON.stringify(t)}`);
+    }
+    assert.equal(out.counts["not-evaluated"], 0, `the legacy population must leave not-evaluated: ${JSON.stringify(out.counts)}`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC1(j)(c) — a marker that does NOT announce a human call stays not-evaluated (硬规则 3b)", () => {
+  const root = makeRoot("meta-call-negative");
+  try {
+    const cases = {
+      // (1) the body-PARKED fixtures' own marker: a park with NO reason at all — the honest reading is
+      //     「读不出理由」, ⛔ never a definite 「no registered judge」 (that would launder a missing
+      //     reason into a verdict).
+      "gap-fixture-generic-marker": "**PARKED**（fixture, 2026-11-06 — execution suspended pending the check below）",
+      // (2) a marker QUOTED inside a fence is a citation, not this task's park (位置判定).
+      "gap-fixture-quoted-marker": ["```markdown", LEGACY_META_CALL_MARKER, "```"].join("\n"),
+      // (3) the announcement is what makes it a record — strip 「等人工裁定」 and it reads unreadable.
+      "gap-fixture-announcement-stripped": "**PARKED**（2027-01-01，meta-driver 机械立案；⛔ 本标记不表示任何人已作出裁定。",
+    };
+    for (const [id, tail] of Object.entries(cases)) writeTask(root, id, { acItems: ["- [ ] AC1 人裁定"], tail: `\n${tail}\n` });
+    const out = readReading(root);
+    for (const id of Object.keys(cases)) {
+      const t = out.tasks.find((x) => x.id === id);
+      assert.equal(t.state, "not-evaluated", `${id} must stay unreadable, ⛔ not mint a verdict: ${JSON.stringify(t)}`);
+      assert.equal(t.recordedReason, null);
+    }
+    assert.equal(out.counts["not-evaluated"], 3, `no fixture may be laundered into a friendly bucket: ${JSON.stringify(out.counts)}`);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
