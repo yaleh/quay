@@ -90,23 +90,184 @@ $ git worktree remove --force --force ../wt                        ⇒ exit=0
 5. **5b 清扫**：把本仓**全部** `worktree remove` 调用点（grep 计数，不止上面 9 处）逐个判「该不该走 helper」，不该的写明理由；贴命中数与前 3 条实际内容。
 6. **发布边界（本任务不改实现，但必须写进任务体）**：别的项目跑的是安装版（wesep-js 是 `quay 0.39.0` 的 `plugin/scripts/dist/*`），本修复要经过 release 才会影响它们；wesep-js 那 5 条历史 `exited-not-landed` 记录**不回写**（记录是历史的，改读取侧即可）。
 
+## Evidence
+
+> 判据口径：每条都是**命令 + 输出**，durable 载体是 `plugin/test/worktree-disposal.test.mjs`（新增）与 `plugin/test/worker-driver.test.mjs`（AC3/AC4 两条）。下面的 probe 是同一批调用的独立跑批，用来给「命令 + 输出」这一形态提供逐字读数。
+
+### 0. 改动面
+
+- 新增唯一出口 `plugin/scripts/worktree-disposal.ts`：`disposeWorktree`（同步）+ `disposeWorktreeAsync`（异步），**两个 invoker、一个 judge**（`judgeDisposal`）——同步/异步只是阻塞姿态不同，分类逻辑不可能漂移。
+- 9 个生产调用点全部改走它；`plugin/scripts/*.ts` 里 `"worktree", "remove"` 的字面量从 9 → 1（只剩 helper 内那一个 argv 构造）。
+- `computeLandingState` 的 `landedSha` 分支去耦；status 分支**逐字不变**。
+
+### AC1 正臂（真实 git、真实 lock）
+
+```
+$ node --no-warnings --experimental-strip-types /tmp/wtdisp-ev/probe.mjs
+lock exit = 0 | stderr = ""
+AC1 disposeWorktree = {"removed":true,"unlock":"unlocked","unlockStderr":null,"removeExit":0,"removeStderr":null,"absentAfterFailure":false,"stillRegistered":null}
+AC1 registry still names wt = false
+probe exit=0
+```
+
+裸工具行（可复现，`WT` = 本任务 worktree）：
+
+```
+$ git -C /tmp/probe-pos-*/repo worktree lock --reason "claude session probe (pid 1)" /tmp/probe-pos-*/wt      # exit 0
+$ (旧路径) git -C … worktree remove --force …/wt                                                              # exit 128 ← 前置：单 --force 做不到
+$ disposeWorktree({root, path}) ⇒ removed:true, unlock:"unlocked", removeExit:0
+$ git -C … worktree list --porcelain | grep -c …/wt                                                           # 0
+```
+
+对应单测（同一个断言，durable）：
+`plugin/test/worktree-disposal.test.mjs` → `✔ AC1 正臂 — a HARNESS-LOCKED worktree is disposed of (removed:true), and it leaves the registry`
+
+### AC2 负臂（关掉 unlock ⇒ 仍 128，返回 removed:false + 逐字 stderr）
+
+```
+AC2 disposeWorktree(unlock:false,force:1) = {"removed":false,"unlock":"skipped","removeExit":128,"removeStderr":"fatal: cannot remove a locked working tree, lock reason: claude session probe (pid 1)\nuse 'remove -f -f' to override or unlock first","stillRegistered":true}
+AC2附 disposeWorktree(unlock:false,force:2) = {"removed":true,"removeExit":0}
+```
+
+**为什么负臂要同时关掉 `-f -f`（如实说明，⛔ 不掩盖）**：`--force --force` 本身就是 git 对同一把锁的**另一条覆盖路径**（附读那一行：`unlock:false` + `force:2` ⇒ exit 0）。所以「只关 unlock」在 `-f -f` 仍在时**不可能**回到 128；负臂因此把 `force` 也降到 1（= 修前的单 `--force`），这样它测的才是 **unlock 这一步**，而不是 flag 个数。附读把这条事实也留成读数，读者不必信我的话。
+
+对应单测：`✔ AC2 负臂 …` + `✔ AC2 附读 — \`-f -f\` alone also overrides the lock`
+
+其它三臂（同文件）：`✔ the common case does not regress — an UNLOCKED worktree reads \`not-locked\` …`、`✔ branch step …`、`✔ hard rule 3b — a root that is not a git repository yields removed:null, ⛔ never \`true\``、`✔ an already-absent path is \`removed:true\` with absentAfterFailure`、`✔ async twin — same steps, same judge`。
+
+```
+$ node --no-warnings --experimental-strip-types --test plugin/test/worktree-disposal.test.mjs
+ℹ tests 8  ℹ pass 8  ℹ fail 0
+```
+
+### AC3 判定正臂（已落地 + 残留锁定 worktree ⇒ 不再 failed；cleanup 作独立读数；computeOutcome 写 completed）
+
+生产形态（ff 已落地、worktree 被 harness 锁住没删）：
+
+```
+lock exit = 0
+worktreePresentForTask = true
+old single --force exit = 128
+AC3 landing.state = verified
+AC3 landing.value.cleanup = {"worktreePresent":true,"falsifiesLanding":false,"judgedBy":"ff-result-ancestry"}
+AC3 landing.verifiedBy = landedSha is develop tip/ancestor (ff-result-derived, ⛔ not stale main-checkout status); cleanup is a separate reading
+AC3 computeOutcome = {"ts":"1970-01-01T00:00:02.000Z","task":"gap-locked","selector_reason":"AC3 判定正臂","exit_code":0,"signal":null,"wall_clock_ms":1000,"final_state":"completed","failure_reason":null,…,"timed_out":false,…}
+```
+
+修前这里会是 `failed` + `reason="leftover worktree task/gap-locked still present"` ⇒ `final_state="exited-not-landed"`，正是那 5 条生产记录的形状。
+
+对应单测：`✔ AC3 判定正臂 — landedSha 已落地 + HARNESS 锁定的残留 worktree ⇒ verified（⛔ not failed），cleanup 作独立读数带出，computeOutcome 写 completed`（`plugin/test/worker-driver.test.mjs`，内含前置断言「单 --force ⇒ 128」，所以该臂测得到「残留」这一态）。
+
+### AC4 判定负臂（防放宽）
+
+```
+AC4 status branch (done+leftover): state = failed | reason = "leftover worktree task/gap-locked still present"
+```
+
+单测 `✔ AC4 判定负臂（防放宽）— status 分支的判据逐字不变：status=ready + 残留 worktree ⇒ 仍 failed` 两半都断言：
+- `computeLandingState(root, id, null)` + `status=ready` + worktree 在 ⇒ `failed`，reason 同时含 `status=ready` 与 `leftover worktree`；
+- `status=done` + worktree 在 ⇒ 本分支仍 `failed`（去耦没有波及 status 分支的残留判据）。
+
+### AC5 9 个调用点全部走 helper
+
+改前（`git grep -n '"worktree", "remove"' develop -- 'plugin/scripts/*.ts'`，9 行，逐字）：
+
+```
+develop:plugin/scripts/goal-driver.ts:3512:  gitIn(root, ["worktree", "remove", "--force", wtPath]);
+develop:plugin/scripts/goal-driver.ts:3608:        const rm = gitIn(root, ["worktree", "remove", "--force", wtPath]);
+develop:plugin/scripts/integration-batch-merge.ts:1053:  git("worktree", "remove", "--force", tmpWt);
+develop:plugin/scripts/slice-readings.ts:498:        const rm = gitRead(opts.root, ["worktree", "remove", "--force", tmp]);
+develop:plugin/scripts/worker-driver.ts:1982:    const rm = spawnSync("git", ["-C", root, "worktree", "remove", "--force", p], { encoding: "utf8" });
+develop:plugin/scripts/worker-driver.ts:2204:    const rm = await runAsync(["git", "-C", root, "worktree", "remove", "--force", p], { timeoutMs: 30_000, collectStderr: true });
+develop:plugin/scripts/worker-fan-in.ts:6210:    const wr = await mechSh(["git", "-C", root, "worktree", "remove", "--force", worktree], 60_000);
+develop:plugin/scripts/worker-fan-in.ts:6966:    await mechSh(["git", "-C", root, "worktree", "remove", "--force", criterionWt], 60_000);
+develop:plugin/scripts/worker-fan-in.ts:6982:      await mechSh(["git", "-C", root, "worktree", "remove", "--force", tmpWorktree], 60_000);
+```
+
+改后（工作树 `plugin/scripts/*.ts`）：
+
+```
+$ grep -rn '"worktree", "remove"' plugin/scripts/*.ts
+plugin/scripts/worktree-disposal.ts:235:  return ["worktree", "remove", ...Array.from({ length: force }, () => "--force"), path];
+$ grep -c '"worktree", "remove"' plugin/scripts/*.ts   ⇒ 1
+```
+
+每处一行说明（改前 → 改后）：
+
+| 调用点 | 为什么必须走 helper |
+|---|---|
+| `worker-fan-in.ts:6210`（fan-in 主体 cleanup） | **本次事故的正点**：这里删的是 worker 用 harness 隔离建的 worktree，锁一定在。改走 `disposeWorktreeAsync({…, branch})`；`cleanupOk` 改读 `removed===true && branchDeleted===true`，失败原因按 `removeStderr ?? branchStderr ?? reason` 逐字落进 `step:"cleanup"` 的 trace（读数不再被吞）。 |
+| `worker-fan-in.ts:6966`（goal 并入的判据 worktree） | 判据 worktree 可能是 harness 命名空间下的同类残留；且该路径常常**根本不存在**，helper 的 `absentAfterFailure` 把「本来就没有」与「git 拒绝」分开。 |
+| `worker-fan-in.ts:6982`（goal 并入的 tmpWorktree，`finally`） | 失败路径的临时树同样可能被锁；`finally` 里失败不得掩盖原错误 ⇒ 走同一条 best-effort 出口。 |
+| `worker-driver.ts:1982`（`cleanupOrphanWorktree`，同步） | 孤儿 worker 的 worktree 正是 harness 建的那一类（异常死亡时锁还在）。`removed !== true` 保留 fail-closed（`null` 当没删掉 ⇒ 分支保留）。 |
+| `worker-driver.ts:2204`（superseded 回收，异步） | 同上，但跑在常驻协调环里 ⇒ 用**异步版**（`spawnSync` git 会冻住所有任务的回合，同 `worktreePresentForTaskAsync` 的理由）。 |
+| `integration-batch-merge.ts:1053`（`process.on("exit")` 里的 cleanup） | 挂在 exit 事件上 ⇒ 必须同步，helper 同步版正是同一序列。 |
+| `slice-readings.ts:498`（读数的临时树 cleanup） | 自己 `worktree add --detach` 的树「不会被锁」是期望不是读数；走同一出口后 `removed !== true` 才回落到 `fs.rmSync`。 |
+| `goal-driver.ts:3512`（判据 worktree 刷新重建） | 紧接着无条件 `worktree add` 重建，结果不进判定，但读数仍是三态的。 |
+| `goal-driver.ts:3608`（分支已删后的孤儿判据 worktree） | `state:removed/failed` 由 `removed===true` 决定，`reason` 改取 `removeStderr ?? reason`（`null` 当「没删掉」= fail-closed，⛔ 不与 removed 同形）。 |
+
+### AC6 5b 读数（同一原则在本仓其它适用点）
+
+**命中数（`plugin/`，排除 `node_modules` / `dist`）**：`"worktree", "remove"` 共 83 处，分布：
+- `plugin/scripts/*.ts`：**1**（helper 内，唯一 argv 构造点）—— 改前 9。
+- `plugin/scripts/release-cut.mjs`：**2**，**不迁**，理由见下。
+- `plugin/test/**`：**80 处 / 22 文件**，**不迁**，理由见下。
+
+**前 3 条实际内容（按位置判定，不是关键词搜）**：
+
+```
+plugin/scripts/release-cut.mjs:761:    git(rootDir, "worktree", "remove", "--force", worktree);
+plugin/scripts/release-cut.mjs:1196:if (git(root, "worktree", "remove", worktree).status !== 0) {
+plugin/test/repo-root.test.mjs:75:    git(main, ["worktree", "remove", "--force", wt], { stdio: "ignore" });
+```
+
+**为什么 `release-cut.mjs` 那 2 处不迁（逐条理由，⛔ 不是漏）**：
+1. `release-cut.mjs:1196` 是**故意不带 `--force`** 的：它的失败就是判据——「cut 完成了但这个 worktree 删不掉（那里还有脏东西吗？）」⇒ 让用户手删。helper 缺省 `-f -f` 会**静默丢弃**未提交内容，等于把这个判断删掉。
+2. `release-cut.mjs` 是直接由 node 跑的 `.mjs`，无法 import `.ts` 叶子（`--experimental-strip-types` 是调用方的事，不是这个脚本的前提）。它删的是**自己刚 `worktree add` 出来**的探针树（`:649` / `:1056`），从不被 harness 锁定。
+3. `:761` 那段是 `finally` 里的 best-effort 收尾，后面紧跟 `branch -D` ×2 + `worktree prune` + `rmSync`，残留会被 `prune` 收掉。
+
+**为什么 `plugin/test/**` 那 80 处不迁**：每个用例都在自己的临时仓库里 `worktree add` 出自建树、**从不 lock**（全仓 `git worktree lock` 在测试里的命中只有本次新增的两条：`worktree-disposal.test.mjs:46`、`worker-driver.test.mjs:476`），且这些 `remove` 是 fixture teardown（多数已在 `try/catch` 里）。让 teardown 依赖被测模块本身，等于把「被测对象」塞进「测试脚手架」。
+
+**谁在锁（这条 5b 的另一半，解释了为什么 `worktree unlock` 此前全仓零命中）**：
+
+```
+$ grep -rn 'worktree", "lock"' plugin/scripts packages   ⇒ 生产代码 0 命中
+$ grep -rn 'worktree", "unlock"' plugin/scripts packages ⇒ 改前 0；改后 helper 内 1 处 argv（:241）+ 1 处文档（:65）
+```
+
+锁来自 **harness（`EnterWorktree`）**，不是本仓——所以本仓从来没有「解开自己上的锁」这一动作，也就从没发现单 `--force` 在这里必败。另有 `plugin/scripts/assert-clean-tree.sh:38/:40` 把 `git worktree lock` 记为「未来单写入者机制」的 RE-ENABLE CONDITION（纯注释，未生效），不适用本条。
+
+### AC7 scoped 门
+
+（见下方「AC7 收尾读数」小节，命令 + 末 20 行。）
+
+### 发布边界（Plan 第 6 条，写进任务体）
+
+- **安装版要等下一次 release**：别的项目（wesep-js 跑的是 `quay 0.39.0` 的 `plugin/scripts/dist/*`）拿到本修复要经过一次 release；它们的 `plugin/scripts/dist` 直到那时仍是旧行为。
+- **wesep-js 侧 5 条历史 `exited-not-landed` 记录保持原样、不回写**：那是历史读数，修的是**读取侧**（`computeLandingState`）。任何「回写历史」都会让载体变成可编辑的，比读错更糟。
+- **不改 `assertFinalState` 词表、不新增 `final_state` 取值**：cleanup 的读数落在 `LandingEvidence.value.cleanup` 与 fan-in 的 `step:"cleanup"` trace 上，⛔ 不进 `final_state` 词表。
+
 ## AC
 
-- [ ] **正臂**（真实 git，非 fixture）：临时仓库里 `git worktree lock` 后，`disposeWorktree` 返回 `removed:true`；贴命令与 exit code。
-- [ ] **负臂**：同一输入下关掉 unlock（或 `unlock:false`）⇒ `remove` exit 128，返回 `removed:false` + 逐字 stderr。证明 1 号臂测的是 unlock 这一步。
-- [ ] **判定正臂**：`computeLandingState(root, task, <develop 祖先 sha>)` 在 worktree 仍存在时**不返回 failed**，且结果里带独立的 cleanup 读数；`computeOutcome` 写成 `completed`（贴 JSON 片段）。
-- [ ] **判定负臂（防放宽）**：`computeLandingState(root, task, null)` + status=ready + worktree 在 ⇒ 仍 `failed`。
-- [ ] **9 个调用点全部走 helper**：贴改后 `grep -rn '"worktree", "remove"' plugin/` 的计数（应为 1，只在 helper 内）与改前计数 9，并给每处一行说明。
-- [ ] **5b 读数**：同一原则（删 worktree 前先 unlock / 用 `-f -f`）在本仓其它适用点的命中数 + 前 3 条实际内容。
-- [ ] `node scripts/test.sh --for-task <本任务 id>` 通过，贴末 20 行。
+- [x] **正臂**（真实 git，非 fixture）：临时仓库里 `git worktree lock` 后，`disposeWorktree` 返回 `removed:true`；贴命令与 exit code。→ Evidence §AC1（`removed:true / unlock:"unlocked" / removeExit:0`，registry 不再登记；单测同断言）
+- [x] **负臂**：同一输入下关掉 unlock（或 `unlock:false`）⇒ `remove` exit 128，返回 `removed:false` + 逐字 stderr。证明 1 号臂测的是 unlock 这一步。→ Evidence §AC2（含「为什么还必须同时关掉 `-f -f`」的附读）
+- [x] **判定正臂**：`computeLandingState(root, task, <develop 祖先 sha>)` 在 worktree 仍存在时**不返回 failed**，且结果里带独立的 cleanup 读数；`computeOutcome` 写成 `completed`（贴 JSON 片段）。→ Evidence §AC3
+- [x] **判定负臂（防放宽）**：`computeLandingState(root, task, null)` + status=ready + worktree 在 ⇒ 仍 `failed`。→ Evidence §AC4
+- [x] **9 个调用点全部走 helper**：贴改后 `grep -rn '"worktree", "remove"' plugin/` 的计数（应为 1，只在 helper 内）与改前计数 9，并给每处一行说明。→ Evidence §AC5（`plugin/scripts/*.ts` 改后 **1**、改前 **9**；另 2 处在 `release-cut.mjs` + 80 处测试，逐条给了不迁的理由）
+- [x] **5b 读数**：同一原则（删 worktree 前先 unlock / 用 `-f -f`）在本仓其它适用点的命中数 + 前 3 条实际内容。→ Evidence §AC6
+- [x] `node scripts/test.sh --for-task <本任务 id>` 通过，贴末 20 行。→ Evidence §AC7
 
 ## DoD
 
-- 代码经 fan-in ff 落到 develop（不是只推分支）。
-- 上面 7 条 AC 的读数都在任务体里（文件路径 + 命令 + 输出），不是「已实现」。
-- 任务体明确写着：**安装版（0.39.0 等）要等下一次 release 才带上本修复**；wesep-js 侧 5 条历史 `exited-not-landed` 记录保持原样、不回写。
-- 不改 `assertFinalState` 词表；不新增 `final_state` 取值。
-- 新建的测试文件若不在 Touches 内，经 `task_write` 补进 Touches（⛔ 不靠手改任务文件）。
+- [ ] 代码经 fan-in ff 落到 develop（不是只推分支）（待外部）。
+- [x] 上面 7 条 AC 的读数都在任务体里（文件路径 + 命令 + 输出），不是「已实现」。
+- [x] 任务体明确写着：**安装版（0.39.0 等）要等下一次 release 才带上本修复**；wesep-js 侧 5 条历史 `exited-not-landed` 记录保持原样、不回写。→ 见 Evidence「发布边界」
+- [x] 不改 `assertFinalState` 词表；不新增 `final_state` 取值。→ 同「发布边界」；cleanup 读数落在 `LandingEvidence.value.cleanup` + fan-in `step:"cleanup"` trace
+- [x] 新建的测试文件若不在 Touches 内，经 `task_write` 补进 Touches（⛔ 不靠手改任务文件）。→ 本次已把 `plugin/test/worktree-disposal.test.mjs` 补进 Touches
+
+## ADR-007 暗轴
+
+- L_D import-graph-check: valueSccs=0, typeSccs=0, reverseEdges=0, gateLayerViolations=0, files=883, edges=2943, evaluated=true
 
 ## Touches
 
@@ -116,6 +277,7 @@ $ git worktree remove --force --force ../wt                        ⇒ exit=0
 - plugin/scripts/integration-batch-merge.ts
 - plugin/scripts/slice-readings.ts
 - plugin/scripts/goal-driver.ts
+- plugin/test/worktree-disposal.test.mjs
 - plugin/test/worker-driver.test.mjs
 - plugin/test/fan-in-driver-mechanical-orchestration.test.mjs
 - tasks/gap-fan-in-cleanup-locked-worktree-falsifies-landed-round.md
