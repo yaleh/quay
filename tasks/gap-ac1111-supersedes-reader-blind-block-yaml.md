@@ -240,8 +240,11 @@ target.
 
 ## Blocker
 
-**2027-01-01T13:24:52.122Z — worker 未落地（exited-not-landed）**
+**2027-01-01T14:02:07.122Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: needs-human 载体必须显式声明 goal_ac（⛔ 靠创建时标题派生） [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-927 baseline red set: added=plugin/test/meta-driver-human-call-dedup.test.mjs,plugin/test/meta-driver-human-call-dedup.test.mjs changed=-]
+- 未落地原因：step=catch-up-develop: Auto-merging plugin/scripts/capability-catalog-declarations.json
+Auto-merging tasks/gap-ac1111-supersedes-reader-blind-block-yaml.md
+CONFLICT (content): Merge conflict in tasks/gap-ac1111-supersedes-reader-blind-block-yaml.md
+Automatic merge failed; fix conflicts and then commit the result.
 - run_id：wk-prod-anchor
-- session_id：b4acb0d2-3cc7-4c55-bae7-799404d3485d
+- session_id：8e970f8f-44b9-4f71-8c6e-78abc6d6d663
