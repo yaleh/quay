@@ -24,3 +24,7 @@ Fix `goal/GOAL-927` so the merge succeeds (resolve the conflict or make the veri
 
 ## DoD（draft）
 - [ ] The deadlock class is removed: the merge lands without a human hand-running the fan-in, and no further gap task for this goal is filed.
+
+## Touches
+
+- tasks/gap-goal-branch-unmerged-goal-927.md
