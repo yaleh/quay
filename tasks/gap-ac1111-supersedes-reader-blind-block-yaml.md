@@ -2,7 +2,7 @@
 id: gap-ac1111-supersedes-reader-blind-block-yaml
 title: AC-1111 的判据看不见块式 supersedes 声明（443 条 AC 记录里 21 条块式声明、判据命中 0 条）⇒ 永远 exit
   3，且「读不到」与「无主体」同形；重锚判据读取层并让两态可分
-status: todo
+status: ready
 labels:
   - gap
   - defect
