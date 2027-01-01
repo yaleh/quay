@@ -2,7 +2,7 @@
 id: gap-meta-capfallback
 title: anchor refresh deferral must honour a routine round's own declared bound
   instead of releasing on the shortest sibling
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
