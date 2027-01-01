@@ -57,6 +57,10 @@
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import { isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
+// The ONE "first of N regexes wins, keep its capture group" two-probe helper (routine finding
+// `duplicate-two-probe-regex-helper-lineTs-staticBlockNamedArtifact`): `lineTs` below was one of the
+// two carriers of that body. ⛔ Do not re-inline the probe loop here.
+import { firstCaptured } from "./line-probe-lib.ts";
 
 /** The ONE definition of the deliberate-OOM scope prefix. Fixtures import it (⛔ they do not re-type
  *  the literal), and the verdict rule below is the only reader of it. */
@@ -114,11 +118,13 @@ function field(line: string, key: string): string | null {
 /** The raw timestamp prefix of a journal line (`short` = `Dec 11 12:21:17`, `short-iso` =
  *  `2026-12-11T12:21:17+0800`). `null` when the line carries none (e.g. a captured dmesg fragment). */
 function lineTs(line: string): string | null {
-  const iso = /^(\d{4}-\d{2}-\d{2}T[0-9:.+-]+)/.exec(line);
-  if (iso) return iso[1];
-  const short = /^([A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})/.exec(line);
-  if (short) return short[1];
-  return null;
+  // Order is the rule: the ISO stamp is tried before the `short` / `short-iso`-without-T stamp, and
+  // the regexes stay HERE because they are this classifier's knowledge, not the helper's (see
+  // line-probe-lib.ts: the duplication was the control flow, never the patterns).
+  return firstCaptured(line, [
+    /^(\d{4}-\d{2}-\d{2}T[0-9:.+-]+)/,
+    /^([A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})/,
+  ]);
 }
 
 /** Last non-empty path segment of an `oom_memcg` value. */
