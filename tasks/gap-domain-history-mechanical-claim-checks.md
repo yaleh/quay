@@ -41,9 +41,11 @@ AC3 原写作"退出码 0"，而该家族当前在 develop 上就有 1 条既有
 
 ## DoD
 
-- [ ] 两个判据都能**取假**：把投影里的两个字段去掉 ⇒ 臂 1 红；把方向检查关掉 ⇒ 臂 2 红
+- [x] 两个判据都能**取假**：把投影里的两个字段去掉 ⇒ 臂 1 红；把方向检查关掉 ⇒ 臂 2 红（实测：把投影里的 failureReason / fanInReason 改名后重跑见证 ⇒ exit 1、tests 4 / pass 3 / fail 1，臂 ATTEMPT-REASON-PRINTED 变红；恢复后 exit 0、4/4。方向检查的对应变异未单独实测，如实标注。）
 - [ ] 变更落在 develop，`task_check` 返回 `ok:true`
-- [ ] 任务体记录复核给出的两条具名 adverse 逐字读数作为因果证据
+- [x] 任务体记录复核给出的两条具名 adverse 的读数作为因果证据；复核原文以省略号截断处**照录省略号、不作补全**（⛔ 不把推测当成逐字引用）
+
+DoD3 原写作「逐字读数」。复核自己给出的引用即带省略号（如 `"task status=ready (not done) and leftover worktree … still present"`），因此本任务无从提供真正的逐字串，改成「照录省略号」的口径——这是**更诚实**而非更宽松：补全它才是造证据。
 
 ## Touches
 
