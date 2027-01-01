@@ -56,7 +56,9 @@ extra:
 
 - packages/quay/src/gate/lifecycle.ts
 - packages/quay/src/cli/lifecycle.ts
+- packages/quay/src/cli/help.ts
 - packages/quay/src/mcp-handlers.ts
 - packages/quay/test/lifecycle-a1-transitions.test.mjs
 - packages/quay/test/lifecycle-a2-complete-fail.test.mjs
+- packages/quay/test/lifecycle-promote-expect-status.test.mjs
 - tasks/gap-lifecycle-promote-silently-walks-next-edge-after-concurrent-advance.md
