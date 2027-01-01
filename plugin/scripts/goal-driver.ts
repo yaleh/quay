@@ -46,6 +46,9 @@ import { createHash } from "node:crypto";
 import { spawnSync, spawn } from "node:child_process";
 import { isDirectEntry } from "./gate-script-base.ts";
 import { git as runGit } from "./git-runner.ts";
+// worktree 销毁的唯一出口（unlock → remove -f -f，三态可区分）：harness 锁定的 worktree 上单 `--force`
+// 必 exit 128（gap-fan-in-cleanup-locked-worktree-falsifies-landed-round）。⛔ 不再手拼 worktree remove。
+import { disposeWorktree } from "./worktree-disposal.ts";
 // Layer 0（driver-runtime 单一实现）：DRIVER_KINDS（controlFile/carriers 单源）、runAsync（非阻塞
 // spawn）、launchArgv（LLM 调用配置单一构造点）、splitArgs（测试缝覆盖命令切分）、Fact / RoutineSpec
 // （Layer 1b 例程契约）、parseBinaryVerdict（GOAL-032 判定器 stdout → 三态 verdict 的解析算法，
@@ -3509,7 +3512,9 @@ function ensureGoalCriterionWorktree(root: string, goalId: string): CriterionWor
   // 刷新失败（例如未跟踪文件挡路）⇒ 拆掉重建，⛔ 不把失败留在原地当「已刷新」。
   // ⛔ 删之前先停 serve（§4.10）：否则留下一个 cwd 已被删除的孤儿进程。
   const previewStop = stopPreviewServe(wtPath);
-  gitIn(root, ["worktree", "remove", "--force", wtPath]);
+  // 共享叶子（unlock → remove -f -f）：本函数随后无条件 `worktree add` 重建，所以这里的失败不需要判定，
+  // 但读数仍是三态的（gap-fan-in-cleanup-locked-worktree-falsifies-landed-round）。
+  disposeWorktree({ root, path: wtPath });
   const readd = gitIn(root, ["worktree", "add", "--detach", wtPath, tip]);
   if (readd.ok) return { ...base, state: "created", headSha: tip, quaySnapshot: snapshotQuayDirInto(root, wtPath), previewStop, nodeModules: ensureWorktreeNodeModules(root, wtPath) };
   return { ...base, state: "failed", reason: `refresh failed (${co.stderr.slice(0, 120)}) and re-add failed (${readd.stderr.slice(0, 120)})`, previewStop };
@@ -3605,9 +3610,12 @@ export function syncGoalCriterionWorktrees(
         // §4.10 裁定㉒：**先停 serve 再删 worktree**——否则留下一个 cwd 已被删除的孤儿进程。
         // 读的是【该 root 自己】的 .quay/server.json（⛔ 不是主检出的登记），停不掉时读数照实带出。
         const previewStop = stopPreviewServe(wtPath);
-        const rm = gitIn(root, ["worktree", "remove", "--force", wtPath]);
-        if (rm.ok) { gitIn(root, ["worktree", "prune"]); out.push({ goal: gid, branch: goalBranchName(gid), path: wtPath, state: "removed", headSha: null, reason: null, quaySnapshot: null, previewStop, nodeModules: null }); }
-        else out.push({ goal: gid, branch: goalBranchName(gid), path: wtPath, state: "failed", headSha: null, reason: `worktree remove failed: ${rm.stderr.slice(0, 200)}`, quaySnapshot: null, previewStop, nodeModules: null });
+        // 共享叶子（unlock → remove -f -f）：harness 锁定的 worktree 上单 `--force` 必 exit 128
+        // （gap-fan-in-cleanup-locked-worktree-falsifies-landed-round）。`removed !== true` 保持
+        // fail-closed 方向：null（读不懂）当「没删掉」报 failed，⛔ 不与 removed 同形。
+        const disposal = disposeWorktree({ root, path: wtPath });
+        if (disposal.removed === true) { gitIn(root, ["worktree", "prune"]); out.push({ goal: gid, branch: goalBranchName(gid), path: wtPath, state: "removed", headSha: null, reason: null, quaySnapshot: null, previewStop, nodeModules: null }); }
+        else out.push({ goal: gid, branch: goalBranchName(gid), path: wtPath, state: "failed", headSha: null, reason: `worktree remove failed: ${(disposal.removeStderr ?? disposal.reason ?? "unknown").slice(0, 200)}`, quaySnapshot: null, previewStop, nodeModules: null });
       } else {
         out.push({ goal: gid, branch: goalBranchName(gid), path: wtPath, state: "no-branch", headSha: null, reason: null, quaySnapshot: null, previewStop: null, nodeModules: null });
       }

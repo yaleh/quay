@@ -225,6 +225,9 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { repoRoot as moduleRepoRoot } from "./repo-root.ts";
 import { git as runGit } from "./git-runner.ts";
+// worktree 销毁的唯一出口（unlock → remove -f -f，三态可区分）
+// — gap-fan-in-cleanup-locked-worktree-falsifies-landed-round.
+import { disposeWorktree } from "./worktree-disposal.ts";
 
 // ── output helpers ──────────────────────────────────────────────────────────────────────────────
 // `echo "x"` / `echo "x" >&2`: one line, plus a newline. Kept as named helpers so the stdout/stderr
@@ -1050,7 +1053,10 @@ function cleanupTmpWt(): void {
   // gap-suite-leaks-live-claude-sessions: 注销 worktree 前先停其会话 — a teardown that only removes
   // the dir leaks live claude sessions launched inside the worktree. Stop them first.
   stopSessionsUnderWorktree(tmpWt);
-  git("worktree", "remove", "--force", tmpWt);
+  // ⛔ 不手拼 `worktree remove --force`：本进程的 cleanup 挂在 `process.on("exit")` 上，必须是同步的，
+  // 而共享叶子的同步版正是同一序列（unlock → remove -f -f），且带三态读数
+  // （gap-fan-in-cleanup-locked-worktree-falsifies-landed-round）。
+  disposeWorktree({ root: repoRoot, path: tmpWt });
   try {
     fs.rmSync(tmpWt, { recursive: true, force: true });
   } catch {
