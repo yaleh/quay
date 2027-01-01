@@ -701,20 +701,29 @@ export const MANIFEST: CarrierSpec[] = [
         group: "suite-rerun-green",
         kind: "conditional-on-input",
         reason:
-          "写手 worker-fan-in.ts:5811（2026-12-17 HEAD 实读），只在 in-round rerun 判 rerun-green 时与 rerun 同" +
-          "时刻写。**这是节奏型写手，不是结构上不可达**（截至 2026-12-17T18:20Z 的实读，可重算：取同一载体上 " +
-          "adjudicated[].count / lastWrite 现读）：全历史 126 条、最近 30 天 25 条、末次写入 " +
-          "2026-12-16T17:37:45.401Z，与载体 freshest（2026-12-17T18:16:19.503Z）差 24.64h——刚好越过 24h " +
-          "伴生阈值。60 天窗口内 57 个写入间隔：中位 3.16h / p90 30.68h / 最大 737.62h ⇒ 静默跨过 24h 是它自身" +
-          "节奏的常规尾部（历史上 >24h 的间隔反复出现），不是输入消失。窗口形态（同一截至时刻）：末次写入 " +
-          "2026-12-16T17:38Z 之后载体共 22 条 suite-end，其中 ok:false 仅 1 条" +
-          "（2026-12-16T19:32:44.686Z task gap-meta-report-refresh-routine），且该轮 4ms 内有同 task 的 " +
-          "suite-incomplete + suite-never-started（确定性成因短路）⇒ 既没有 rerun 的触发面，也就没有本组的。" +
-          "条件读的是 rerun 的【可达性】：窗口内 rerun 0 条时证成红全是 OOM/incomplete（每条 suite-end " +
-          "ok:false 都等到同 task 的 suite-incomplete）；rerun 非 0 时沿用三态判据（出现 rerun-green 而没写本组、" +
-          "或未知/缺失 state，本裁定立即失效、回到 decayed[]）。⛔ 不点名任何红文件实例——那会让裁定随「当前" +
-          "哪个文件红」翻转。⚠️ 本组缺席**不再**能由「rerun 结构上不可达」解释：2026-12-16T17:37:45Z 的 " +
-          "rerun-green 是本组最近一次写入本身，之后的窗口里没有新的 rerun-green 输入（见上面的红轮形态）。",
+          "写手 worker-fan-in.ts:5934（2027-01-01 HEAD 实读；旧文写的 :5811 已随文件增长漂移）：" +
+          "`traceSuiteEvent(\"suite-rerun-green\", …)` 在 :5934，只在 :5933 `if (rerun.state === \"rerun-green\")` " +
+          "分支里、与 rerun 同一时刻写 ⇒ rerun 不转绿时本组必然静默。**这是节奏型写手，不是写手腐烂**——" +
+          "判读只用两个量，复核当日都能原地重算（catch-up-develop / suite-recovery 先例）：① 末次写入时刻；" +
+          "② 静默 vs **本组自身历史最大写入间隔**。2027-01-01T01:53Z 复核实读（源 .quay/fan-in-step-trace.jsonl，" +
+          "与检测器同口径排除 kind=\"goal-merge\"）：末次写入 2026-12-30T18:07:02.604Z、最近 30 天 41 条、静默 " +
+          "31.78h < 本组自身" +
+          "历史最大写入间隔 737.62h ⇒ 静默落在它自己的节奏尾部，⛔ 不是停写（24h 只是 Shape B 的候选触发条件，" +
+          "不是腐烂判据）。**窗口内的触发输入确实跑了，只是没转绿**（窗口 = 末次本组写入之后）：截至 " +
+          "2027-01-01T01:53Z 现读，窗口内 step=\"rerun\" 8 条、state 逐条全为 \"rerun-red\"（0 条 rerun-green、" +
+          "0 条缺失/未知），同窗口 suite-end 43 条其中 ok:false 9 条 ⇒ 「输入跑了 8 次都没转绿」与「输入一次都" +
+          "没跑」在读数上不同形：前者证明绿分支在窗口内没有可达入口，只有后者才要怀疑写手。⛔ 上面这批绝对条数" +
+          "（8 / 43 / 9 / 141 个间隔 / 中位 1.49h / p90 24.62h / 最大 737.62h / 15 个 >24h）各带自己的读取时刻 " +
+          "2027-01-01T01:53Z，会随载体增长，复核当日必须重取，⛔ 不得照抄。条件读的是 rerun 的【可达性】：" +
+          "窗口内 rerun 0 条时证成红全是 OOM/incomplete（每条 suite-end ok:false 都等到同 task 的 suite-incomplete）；" +
+          "rerun 非 0 时沿用三态判据（出现 rerun-green 而没写本组、或未知/缺失 state，本裁定立即失效、回到 " +
+          "decayed[]）。⛔ 不点名任何红文件实例——那会让裁定随「当前哪个文件红」翻转。" +
+          "⛔ 旧文四句在 2027-01-01 实读下已为假，本版删除（留此对照，便于下次复核确认改写成立）：" +
+          "（a）「截至 2026-12-17T18:20Z……全历史 126 条、最近 30 天 25 条、末次写入 2026-12-16T17:37:45.401Z、" +
+          "与载体 freshest 差 24.64h」；（b）「60 天窗口内 57 个写入间隔：中位 3.16h / p90 30.68h」；" +
+          "（c）「末次写入之后载体共 22 条 suite-end，其中 ok:false 仅 1 条……既没有 rerun 的触发面」；" +
+          "（d）「2026-12-16T17:37:45Z 的 rerun-green 是本组最近一次写入本身，之后的窗口里没有新的 rerun-green " +
+          "输入」。末次写入与窗口形态此后都已推进，这四句不再描述任何当前窗口。",
         // ⚠️ 只读、亚秒级、可证伪：窗口 = 末次 suite-rerun-green 写入之后。窗口内 rerun 0 条时读 OOM/
         //    incomplete 可达性（⛔ 不再要求「≥1 条 rerun」——rerun 本身不可达时该代理恒 exit 1，把「声明
         //    成因消失」误报出来，本任务修的正是这个）；rerun 非 0 时读三态（rerun-red / rerun-not-evaluated
@@ -725,10 +734,11 @@ export const MANIFEST: CarrierSpec[] = [
         // ⛔ 三态不得压成布尔（硬规则 3b）：rerun-not-evaluated 是写手明确保留的第三态，不得读成「原因消失」。
         // ⛔ 与检测器同口径排除 kind=goal-merge（那不是任务 fan-in 的步骤链）。
         conditionCmd: SUITE_RERUN_GREEN_CONDITION_CMD,
-        // 2026-12-17 续期（gap-instrument-decay-rate-stopped-four-groups-adjudications-expired）：落地日
-        // + 15 天。⛔ 不是永久豁免，也⛔ 不是继续沿用已过期的 2026-11-22；到期后 Shape B 会把它打回
+        // 2027-01-01 续期（gap-instrument-decay-suite-rerun-green-adjudication-expired-20270101）：落地日
+        // + 15 天（在 14–16 天窗口内，⛔ 不是永久豁免、⛔ 不是哨兵远期）。前一次是 2026-12-17 续期的
+        // 2027-01-01，已于判定时刻过期 ⇒ 本次按当日实读重新裁定后续期。到期后 Shape B 会把它打回
         // decayed[]（测试「墙钟走过 reviewAfter」负控制）。
-        reviewAfter: "2027-01-01T00:00:00.000Z",
+        reviewAfter: "2027-01-16T00:00:00.000Z",
       },
       // ── 6 条新增（gap-instrument-decay-suite-red-blocks-landing-steps-unadjudicated）：2026-11-04T16:06
       //    起的 task-introduced 红（full-suite-runner-cgroup）把每一轮 fan-in 挡死在 suite 闸（suite-end
