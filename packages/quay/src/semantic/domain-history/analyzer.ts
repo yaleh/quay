@@ -170,6 +170,16 @@ export type AnalyzerRefusalCode =
   | "answer-shape-invalid"
   | "answer-unknown-endpoint"
   | "answer-self-relation"
+  // ── A DECLARED DEPENDENCY EDGE HAS ONE DIRECTION, AND THE FROZEN ROW OWNS IT ─────────────────
+  // Not a shape error and not an unknown endpoint: both endpoints are real frozen tasks and the
+  // relation is well formed — what is wrong is that the reply's arrow points the OTHER way, so the
+  // claim it makes ("A depends on B") contradicts the field it was derived from ("B dependsOn A").
+  // Measured (quay-cohort `rep-20261231T172824Z-8b1ed5`): 3 of 9 `depends_on` relations were
+  // inverted against the frozen `dependsOn` and every one of them passed, because no validator read
+  // the direction at all. A separate code because the repair is separate: the reader must swap the
+  // endpoints, ⛔ not re-derive the material or re-cite it. Raised by the GLOBAL pass only (a unit
+  // answer's inverted edge reaches the same judge through the reduce's carry-forward rule).
+  | "answer-relation-direction-contradicts-frozen"
   | "answer-multi-evidence-missing"
   | "answer-omitted-relation"
   | "answer-fabricated-coverage"
