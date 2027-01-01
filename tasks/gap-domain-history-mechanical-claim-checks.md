@@ -52,6 +52,10 @@ goal_ac: AC-1108
 - plugin/test/domain-history-compact-answer.test.mjs
 - plugin/test/fixtures/domain-history-compact-answer.json
 - tasks/gap-domain-history-mechanical-claim-checks.md
+- packages/quay/src/semantic/domain-history/refusal-repair.ts
+- plugin/test/domain-history-corrective-retry.test.mjs
+
+以上两项不是范围扩张：commit `9b016c494`（内部一致性注记，`answer-theme-basis-mismatch` 可修复）在 develop 的历史里存在，但它对 `refusal-repair.ts` 的改动**不在已落地的树里**——一次合并把该文件解析回 develop 一侧，而任务当时读作 done。本分支按**内容**（不是 `git merge-base --is-ancestor`）核实并重新应用，故这两个文件是机械必需。
 
 ## 执行状态
 
