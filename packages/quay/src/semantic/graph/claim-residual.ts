@@ -47,8 +47,8 @@ import type {
   ContractIssue,
   Coverage,
   DatePrecision,
-  EvidenceRef,
   EvidenceType,
+  GraphEvidenceRef,
   GraphNode,
   GraphRelation,
   NodeTemporal,
@@ -168,7 +168,7 @@ export interface ModelOpenItem {
   category: string;
   status: string;
   taskIds: string[];
-  evidenceRefs: EvidenceRef[];
+  evidenceRefs: GraphEvidenceRef[];
 }
 
 /** A model open item that has entered the graph as a residual NODE. It is still not a task: the
@@ -192,7 +192,7 @@ export interface DecisionConfirmation {
   decidedBy: string;
   decidedAt: string;
   residualIds: string[];
-  evidenceRefs: EvidenceRef[];
+  evidenceRefs: GraphEvidenceRef[];
 }
 
 /** A residual set a decision has promoted to "this should become a task". Still not a task: it is a
@@ -400,9 +400,9 @@ function unknownTemporal(reason: string): NodeTemporal {
 
 /** Derive an evidence ref's locator through the CONTRACT's derivation (never a local copy of the
  *  format string) and refuse the ref if the derivation fails. */
-function taskSectionRef(taskId: string, section: string, startLine: number, endLine: number, excerptHash: string): EvidenceRef | null {
-  const ref: EvidenceRef = { kind: "task-section", taskId, section, startLine, endLine, excerptHash, locator: "" };
-  const derived = locatorFor(ref as unknown as Pick<EvidenceRef, "kind"> & Record<string, unknown>);
+function taskSectionRef(taskId: string, section: string, startLine: number, endLine: number, excerptHash: string): GraphEvidenceRef | null {
+  const ref: GraphEvidenceRef = { kind: "task-section", taskId, section, startLine, endLine, excerptHash, locator: "" };
+  const derived = locatorFor(ref as unknown as Pick<GraphEvidenceRef, "kind"> & Record<string, unknown>);
   if (derived === null) return null;
   ref.locator = derived;
   return ref;
@@ -622,7 +622,7 @@ export function sliceFromReportClaimLayer(input: { report: unknown; reportRunId:
         );
         continue;
       }
-      const refs: EvidenceRef[] = [];
+      const refs: GraphEvidenceRef[] = [];
       for (const [refIndex, rawRef] of (Array.isArray(raw.evidenceRefs) ? raw.evidenceRefs : []).entries()) {
         const node = evidenceNodeFor(rawRef, `report.openItems[${index}].evidenceRefs[${refIndex}]`);
         if (node) refs.push(node.evidenceRefs[0]);
@@ -763,10 +763,10 @@ export function sliceFromTaskClaimLayer(input: {
   // ── goal ──
   const goalAc = typeof frontmatter.goal_ac === "string" && frontmatter.goal_ac !== "" ? frontmatter.goal_ac : null;
   if (goalAc) {
-    const fileRef: EvidenceRef | null = input.filePath
+    const fileRef: GraphEvidenceRef | null = input.filePath
       ? (() => {
-          const ref: EvidenceRef = { kind: "file", path: String(input.filePath), excerptHash: fingerprintOfText(text), locator: "" };
-          const derived = locatorFor(ref as unknown as Pick<EvidenceRef, "kind"> & Record<string, unknown>);
+          const ref: GraphEvidenceRef = { kind: "file", path: String(input.filePath), excerptHash: fingerprintOfText(text), locator: "" };
+          const derived = locatorFor(ref as unknown as Pick<GraphEvidenceRef, "kind"> & Record<string, unknown>);
           if (derived === null) return null;
           ref.locator = derived;
           return ref;
@@ -931,7 +931,7 @@ export function modelOpenItemsOfReport(report: unknown): { items: ModelOpenItem[
       });
       continue;
     }
-    const evidenceRefs: EvidenceRef[] = [];
+    const evidenceRefs: GraphEvidenceRef[] = [];
     for (const [refIndex, rawRef] of (Array.isArray(raw.evidenceRefs) ? raw.evidenceRefs : []).entries()) {
       if (!isPlainObject(rawRef)) {
         dropped.push({ aspect: `report.openItems[${index}].evidenceRefs[${refIndex}]`, reason: "evidence ref is not an object", affectedNodeIds: [] });
@@ -1171,7 +1171,7 @@ export interface ResidualReading {
   state: ResidualState | "unknown";
   description: string;
   category: string | null;
-  evidenceRefs: EvidenceRef[];
+  evidenceRefs: GraphEvidenceRef[];
 }
 
 /**

@@ -80,7 +80,7 @@ export const GRAPH_CONTRACT_VERSION = "quay-pec-graph/v1";
  *  edges between them are NOT free — they live in one table, `claim-residual.ts`'s
  *  `CLAIM_EDGE_MATRIX`, and each member of that table is a subset of this list (the checker compares
  *  the two, so a claim edge can never introduce a relation kind the contract does not know).
- *  `evidence` is a NODE and not an `EvidenceRef`: a ref is a pointer to a re-readable carrier
+ *  `evidence` is a NODE and not a `GraphEvidenceRef`: a ref is a pointer to a re-readable carrier
  *  (`task:PEC-002#Acceptance Criteria@L40-L44`), while an evidence node is an entity in the claim
  *  graph that carries a stance toward a claim and can itself be cited. Collapsing the two would make
  *  "the evidence for X" and "the pointer to where X's text lives" the same value, and PEC-007 needs
@@ -145,7 +145,7 @@ export type RelationKind = (typeof GRAPH_RELATION_KINDS)[number];
  * never re-spells it. `scripts/analysis/pec-002-graph-contract.mjs` refuses a second literal.
  */
 
-/** What kind of carrier an `EvidenceRef` points at. Each kind has its own required locator parts
+/** What kind of carrier a `GraphEvidenceRef` points at. Each kind has its own required locator parts
  *  (see `EVIDENCE_LOCATOR_SPECS`) so a consumer knows how to re-read it. */
 export const EVIDENCE_KINDS = [
   "task-section",
@@ -307,8 +307,19 @@ export const EVIDENCE_LOCATOR_SPECS: Readonly<Record<EvidenceKind, { required: r
  * shape mirrors what the real task-history report already emits
  * (`{taskId, section, startLine, endLine, excerptHash}` in `developments[].evidence[]`), so PEC-003
  * ingests by mapping, not by inventing.
+ *
+ * ── WHY THE `Graph` PREFIX (gap-routine-architecture-analysis-cross-package-type-name-collisions-
+ * semantic-sibl) ────────────────────────────────────────────────────────────────────────────────
+ * `packages/quay/src/semantic/domain-history/contract.ts` declares a DIFFERENT `EvidenceRef`
+ * (`{evidenceId, locator: EvidenceLocator, spans, observedAt, readPrefix?}`). The two field sets are
+ * disjoint — this is a NAME collision, not a duplicate — so neither import is wrong and no compiler
+ * ever complained: with two sibling subpackages exporting the same top-level name, `import type
+ * { EvidenceRef }` binds to a different contract depending on WHICH FILE the reader opened. A future
+ * cross-package import could not be wrong loudly, only silently. The prefix names the owner in the
+ * one place a reader cannot avoid reading it. The check that keeps it 0 is
+ * `plugin/scripts/semantic-cross-package-name-collision-check.ts`.
  */
-export interface EvidenceRef {
+export interface GraphEvidenceRef {
   kind: EvidenceKind;
   /** Derived from the kind's required fields — validated, not trusted. */
   locator: string;
@@ -344,7 +355,7 @@ export interface GraphNode {
   kind: NodeKind;
   label: string;
   attrs: Record<string, unknown>;
-  evidenceRefs: EvidenceRef[];
+  evidenceRefs: GraphEvidenceRef[];
   temporal: NodeTemporal;
 }
 
@@ -364,7 +375,7 @@ export interface GraphRelation {
   from: string;
   to: string;
   evidenceType: EvidenceType;
-  evidenceRefs: EvidenceRef[];
+  evidenceRefs: GraphEvidenceRef[];
   assertedAt: string;
   datePrecision: DatePrecision;
   note: string | null;
@@ -428,7 +439,7 @@ export interface ContractIssue {
   message: string;
 }
 
-export type ValidationResult =
+export type GraphValidationResult =
   | { ok: true; document: GraphDocument; issues: [] }
   | { ok: false; issues: ContractIssue[] };
 
@@ -614,7 +625,7 @@ const SOURCE_FINGERPRINT_RE = /^sha256:[a-f0-9]{64}$/;
 // ── EVIDENCE REF ────────────────────────────────────────────────────────────────────────────
 
 /** Re-derive a ref's canonical locator from its own structured fields (see EVIDENCE_LOCATOR_SPECS). */
-export function locatorFor(ref: Pick<EvidenceRef, "kind"> & Record<string, unknown>): string | null {
+export function locatorFor(ref: Pick<GraphEvidenceRef, "kind"> & Record<string, unknown>): string | null {
   const pick = (key: string): string | null => {
     const v = (ref as Record<string, unknown>)[key];
     if (typeof v === "string" && v !== "") return v;
@@ -659,7 +670,7 @@ export function locatorFor(ref: Pick<EvidenceRef, "kind"> & Record<string, unkno
 
 /** Validate ONE evidence ref. Exported because PEC-003 validates incrementally (per node/relation)
  *  rather than re-validating a whole document on every ingest. */
-export function validateEvidenceRef(value: unknown, issues: ContractIssue[], path: string): EvidenceRef | null {
+export function validateEvidenceRef(value: unknown, issues: ContractIssue[], path: string): GraphEvidenceRef | null {
   const rec = asRecord(value);
   if (!rec) {
     push(issues, "FIELD_WRONG_TYPE", path, "evidence ref must be an object");
@@ -715,7 +726,7 @@ export function validateEvidenceRef(value: unknown, issues: ContractIssue[], pat
     }
   }
 
-  return rec as unknown as EvidenceRef;
+  return rec as unknown as GraphEvidenceRef;
 }
 
 // ── TEMPORAL ────────────────────────────────────────────────────────────────────────────────
@@ -1036,7 +1047,7 @@ export function validateUnknownRecord(
  * sees the whole repair list in one pass — PEC-003 ingests many sources and needs to report all of
  * them, not the leftmost one.
  */
-export function validateGraphDocument(value: unknown): ValidationResult {
+export function validateGraphDocument(value: unknown): GraphValidationResult {
   const issues: ContractIssue[] = [];
   const rec = asRecord(value);
   if (!rec) {
@@ -1152,7 +1163,7 @@ export function validateGraphDocument(value: unknown): ValidationResult {
 }
 
 /** Parse + validate. A non-JSON string is `DOCUMENT_NOT_JSON`, never an empty document. */
-export function parseGraphDocument(json: string): ValidationResult {
+export function parseGraphDocument(json: string): GraphValidationResult {
   let parsed: unknown;
   try {
     parsed = JSON.parse(json);
@@ -1174,7 +1185,7 @@ export function isGraphDocument(value: unknown): value is GraphDocument {
  * of it) and the result is validated, so a consumer that builds through this function cannot emit
  * an unchecked document.
  */
-export function createGraphDocument(input: GraphDocumentInput): ValidationResult {
+export function createGraphDocument(input: GraphDocumentInput): GraphValidationResult {
   return validateGraphDocument({ contractVersion: GRAPH_CONTRACT_VERSION, ...input });
 }
 

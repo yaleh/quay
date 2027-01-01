@@ -219,7 +219,7 @@ export interface FeedbackRecord {
 }
 
 export interface ProposalEvidence {
-  refs: G.EvidenceRef[];
+  refs: G.GraphEvidenceRef[];
   /** Covered by PEC-011's own re-read; this module never re-implements it. */
   reachable: string[];
   unreachable: string[];
@@ -366,7 +366,7 @@ function uniqueSorted(values: readonly string[]): string[] {
   return [...new Set(values)].sort();
 }
 
-function sortedEvidence(refs: readonly G.EvidenceRef[]): G.EvidenceRef[] {
+function sortedEvidence(refs: readonly G.GraphEvidenceRef[]): G.GraphEvidenceRef[] {
   return [...refs].sort((left, right) => left.locator.localeCompare(right.locator));
 }
 

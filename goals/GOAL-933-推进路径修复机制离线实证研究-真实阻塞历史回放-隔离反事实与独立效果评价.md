@@ -1,7 +1,7 @@
 ---
 id: GOAL-933
 title: 推进路径修复机制离线实证研究：真实阻塞历史回放、隔离反事实与独立效果评价
-status: active
+status: achieved
 kind: goal
 origin: 本会话用户2026-12-31明确批准原方案Goal
   R、五条AC、R0–R8九条任务，并明确将GOAL-926暂缓为needs-human、保留其AC/历史/分支且不停driver；goals.cap保持5。只授权创建激活和非付费准备，不视为批准尚未声明的真实模型实验费用；Goal
@@ -13,6 +13,11 @@ statusLog:
     to: active
     actor: goal-cli
     reason: ""
+  - at: 2027-01-01T17:25:36.011Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: all ACs achieved + sufficiency covered"
 ---
 ## 命题
 

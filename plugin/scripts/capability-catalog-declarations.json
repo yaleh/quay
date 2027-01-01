@@ -26,6 +26,7 @@
     "NEW_SCRIPT_REGISTRATION_REQUIRED so a new-script task must declare it in Touches."
   ],
   "QUESTION": {
+    "semantic-cross-package-name-collision-check.ts": "Do two SIBLING subpackages under packages/quay/src/semantic/ declare the same top-level exported name (export interface|type|function|const|class|enum), so one identifier binds to two DIFFERENT contracts depending on which file a reader opened — a collision no compiler can see, because neither package imports the other's copy? Measured on the pre-fix tree: EvidenceRef / LineageReplay / NormalizedQuery as export interface plus ValidationResult as export type (the sibling the finding's interface-only wording would have missed), all four renamed on the graph side, now 0 (tasks/gap-routine-architecture-analysis-cross-package-type-name-collisions-semantic-sibl)",
     "agy-compat-probe.ts": "Does the INSTALLED agy discover and accept quay's portable skill set — ONE three-valued verdict (compatible / incompatible / not-evaluated) per skill declared in plugin/hosts.json portableSkills (package presence + body size judged per skill), plus a live slash-command expansion read from agy's OWN record with a genuine supported-skill positive control, and an explicit not-evaluated verdict when agy is missing or unauthenticated?",
     "agy-mcp-path-probe.ts": "Where does the installed agy look for MCP configuration, from which cwd does it spawn a USER-level vs a PLUGIN-level server, and does the configured Quay server complete agy's handshake (server/discover -> initialize fallback -> tools/list) from the measured cwd?",
     "agy-stage1-selfcheck.sh": "Is the agy Stage-1 surface actually LIVE — package valid under agy plugin validate --strict, the packaged skill a symlink into plugin/skills (no second policy copy), Core free of agy/host branches, and a nested-cwd agy session that really connected to the configured Quay MCP server (agy's own tool-schema record)?",
@@ -550,6 +551,7 @@
     "verification-marginal-return.ts": "invariant:一个 checker/闸 的拦截数只有三种取值（查过且有 / 查过且零 / 未查），「没有拦截通道」绝不与「拦截数 = 0」同形（硬规则 6 + 3b）—— 并给出判据：谓词 isPureTax 必须对一个【已知有拦截】的行干跑一次返回 false"
   },
   "CADENCE": {
+    "semantic-cross-package-name-collision-check.ts": "按需",
     "agy-compat-probe.ts": "按需",
     "agy-mcp-path-probe.ts": "按需",
     "agy-stage1-selfcheck.sh": "按需",
@@ -1064,6 +1066,7 @@
     "not-evaluated-report.ts": "按需"
   },
   "INVALIDATION": {
+    "semantic-cross-package-name-collision-check.ts": "失效前提：① packages/quay/src/semantic/ 仍以【直接子目录】为 sibling subpackage；若在其上引入 barrel（semantic/index.ts 统一再导出）或把两个包合并，本检测的表面须同步重画（届时同名由 barrel 直接冲突，编译器会报，本检测退休）。② 判据锚在【行首 column 0】的 export 声明——若声明改为缩进、export default、或包在 declare module 里，行首锚会漏（真样本干跑会红，不会静默绿）。③ 非导出名、以及同一 subpackage 内的重名不在判定面（后者只作信息报告）。检测：已知真样本 exit 1、本仓 semantic/ exit 0、缺面/单包/零声明 exit 3。",
     "agy-compat-probe.ts": "失效前提：① agy still records skill expansion in its --log-file as the printmode.go line 'expanded slash command \"NAME\" (skill)' — that line IS the instrument (agy 1.5.22/1.5.23, measured 2026-12-04); a future agy that stops logging it makes the probe report not-evaluated, not compatible; ② agy still resolves .agents/skills from the workspace root (the enclosing git root), so a nested cwd sees the skill; ③ a symlinked workspace skill is still accepted exactly like a real directory.",
     "agy-mcp-path-probe.ts": "失效前提：① agy still reads MCP config ONLY from ~/.gemini/config/mcp_config.json and plugins/NAME/mcp_config.json, and still IGNORES a project-scoped .agents/mcp_config.json / .mcp.json (measured 2026-12-04 on 1.5.22); ② a user-level server is still spawned with the session cwd and a plugin-level one with the installed plugin directory (measured with shim servers, not taken from docs); ③ agy still opens with server/discover (protocolVersion 2026-07-28) and falls back to initialize only on -32601; ④ agy still writes one JSON schema file per discovered tool under ~/.gemini/antigravity-cli/mcp/SERVER/.",
     "agy-stage1-selfcheck.sh": "失效前提：① agy plugin install still REFUSES a symlink that escapes the plugin root (hence the staged dereference) and still does not expand ~ in args (hence the per-machine rewrite of the installed copy only); ② agy plugin validate --strict still fails on warnings (a versionless manifest is a warning — plugin.json must carry a version); ③ same assumptions as agy-mcp-path-probe.ts about where servers are read from and which cwd they inherit; ④ the stable dist at ~/.local/share/quay/quay.js is installed by plugin/scripts/codex-mcp-sync.sh --install-only (absent => NOT-EVALUATED, exit 3).",
@@ -1578,6 +1581,7 @@
     "not-evaluated-report.ts": "失效前提：仍有 ≥2 个报告生产者需要同一份 NOT-EVALUATED 信封骨（evaluated/reason/countsPolicy）；若七个消费者全部改走别的统一入口、或信封不再携带报告体，本条按 ④ 失效。检测：对 plugin/scripts 下 import 本模块的消费者数（实测 7）。"
   },
   "LAST_REAFFIRMED": {
+    "semantic-cross-package-name-collision-check.ts": "2027-01-02",
     "agy-compat-probe.ts": "2026-12-04",
     "agy-mcp-path-probe.ts": "2026-12-04",
     "agy-stage1-selfcheck.sh": "2026-12-04",
@@ -2092,6 +2096,7 @@
     "not-evaluated-report.ts": "2027-01-01"
   },
   "MATCHING": {
+    "semantic-cross-package-name-collision-check.ts": "position",
     "agy-compat-probe.ts": "enumerative",
     "agy-mcp-path-probe.ts": "enumerative",
     "agy-stage1-selfcheck.sh": "enumerative",
@@ -2606,6 +2611,7 @@
     "not-evaluated-report.ts": "n/a"
   },
   "CONSUMER": {
+    "semantic-cross-package-name-collision-check.ts": "谁按：plugin/test/semantic-cross-package-name-collision-check.test.mjs（全量 suite 每轮跑：RED 两臂=已知真样本的同名 interface 与同名 export type；GREEN=真实 semantic/ 面 0 碰撞且声明数 >0；三态 not-evaluated 三臂）；人工 node --experimental-strip-types plugin/scripts/semantic-cross-package-name-collision-check.ts --check。条件=要判定两个 sibling semantic 子包之间是否存在同名顶层导出。",
     "ready-pool-starvation.ts": "谁按：轮次里要回答「为什么没任务可派」的人与会话 —— node --experimental-strip-types plugin/scripts/ready-pool-starvation.ts --root <workspace> [--tasks-dir <dir>] [--develop <ref>] [--top <N>] [--json]；退出码 0=已评估（计数是读数，⛔ 不是通过/失败）/ 2=用法 / 3=NOT-EVALUATED（输入不可读或分区不成立，reasons=null，⛔ 不与「全零」同形）。测试面 = plugin/test/ready-pool-starvation.test.mjs。⛔ 只读：不写 tasks/**、不翻转状态、不改调度、不进 fan-in / scoped-gate / 任何每轮热路径。",
     "agy-compat-probe.ts": "谁按：AGENTS.md 的 agy 段与 plugin/scripts/agy-stage1-selfcheck.sh 的读者；运行 node --experimental-strip-types plugin/scripts/agy-compat-probe.ts --json，退出码 0=compatible / 1=incompatible / 3=not-evaluated。⛔ 不是 Core 运行时依赖。",
     "agy-mcp-path-probe.ts": "谁按：AGENTS.md 的 agy 段（路径解析正本）与 gap-agy-cli-quay-mcp-stage1 的证据；运行 node --experimental-strip-types plugin/scripts/agy-mcp-path-probe.ts --project DIR --cwd DIR --json，退出码 0/1/3。",

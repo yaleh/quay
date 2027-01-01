@@ -54,7 +54,7 @@
 //   `CLAIM_EDGE_KINDS` (the checker fails if a new kind appears unmapped).
 
 import { validateEvidenceRef } from "./contract/graph-contract.ts";
-import type { ContractIssue, Coverage, EvidenceRef, GraphRelation } from "./contract/graph-contract.ts";
+import type { ContractIssue, Coverage, GraphEvidenceRef, GraphRelation } from "./contract/graph-contract.ts";
 import { CLAIM_EDGE_KINDS, residualClosureOf, readClaimLayer, residualReadings } from "./claim-residual.ts";
 import type { ClaimEdgeKind, ClaimLayerReading, ResidualReading } from "./claim-residual.ts";
 import type { GraphStoreFile, IncompleteItem } from "./graph-store.ts";
@@ -136,7 +136,7 @@ export interface TaskStatusReading {
   /** Where it was read (`provider:native merge-target:develop`, `tasks/PEC-007.md`, …). */
   readFrom: string;
   /** Re-readable citation for the status (e.g. a task-section ref to the frontmatter line). */
-  evidenceRefs?: EvidenceRef[];
+  evidenceRefs?: GraphEvidenceRef[];
 }
 
 /** An explicit acceptance act. `evidenceRefs` must be non-empty AND validate against the contract's
@@ -145,7 +145,7 @@ export interface AcceptanceDecision {
   decisionId: string;
   acceptedBy: string;
   acceptedAt: string;
-  evidenceRefs: EvidenceRef[];
+  evidenceRefs: GraphEvidenceRef[];
 }
 
 /** A signal FROM the source that the work is not accepted. It is evidence, not a verdict: it is
@@ -154,7 +154,7 @@ export interface AdverseSignal {
   signalId: string;
   kind: AdverseSignalKind;
   detail: string;
-  evidenceRefs: EvidenceRef[];
+  evidenceRefs: GraphEvidenceRef[];
   /** Which reading it pulls against; `accepted` unless the signal is about unclosed work. */
   dimension?: AssessmentDimension;
 }
@@ -165,7 +165,7 @@ export interface AssessmentSubject {
   label?: string;
   /** The ORIGINAL requirement, as re-readable refs. Kept in the output so "done but not accepted"
    *  can always be traced back to what was actually asked for (AC4). */
-  requirementRefs?: EvidenceRef[];
+  requirementRefs?: GraphEvidenceRef[];
 }
 
 export interface StatusAssessmentInput {
@@ -203,7 +203,7 @@ export interface AssessmentEvidence {
   source: AssessmentEvidenceSource;
   /** Human-readable statement of WHAT this is (the stance word, the residual state, the signal kind). */
   detail: string;
-  refs: EvidenceRef[];
+  refs: GraphEvidenceRef[];
   /** Set for `claim-edge` items: the claim layer's relation id. */
   edgeId?: string;
   /** Set for `claim-edge` items: the stance word, so a consumer never has to parse `detail`. */
@@ -266,8 +266,8 @@ function unknownCoverage(note: string): Coverage {
 
 /** A ref is usable only if the CONTRACT's own validator accepts it AND it names an excerpt hash that
  *  can be re-computed. One judge (the contract), not a local opinion about ref shape. */
-function usableRefs(refs: unknown): { refs: EvidenceRef[]; rejected: number } {
-  const accepted: EvidenceRef[] = [];
+function usableRefs(refs: unknown): { refs: GraphEvidenceRef[]; rejected: number } {
+  const accepted: GraphEvidenceRef[] = [];
   let rejected = 0;
   if (!Array.isArray(refs)) return { refs: accepted, rejected };
   for (const [index, raw] of refs.entries()) {
@@ -553,7 +553,7 @@ export function assessStatus(input: StatusAssessmentInput): StatusAssessment {
   // The subject's own requirement refs are carried through only when they are re-readable, and a
   // rejected one is RECORDED rather than dropped: the link back to what was actually asked for must
   // not disappear because its citation broke (硬规则 3b / 5).
-  const requirementRefs: EvidenceRef[] = [];
+  const requirementRefs: GraphEvidenceRef[] = [];
   if (input && input.subject && Array.isArray(input.subject.requirementRefs)) {
     const usableRequirements = usableRefs(input.subject.requirementRefs);
     requirementRefs.push(...usableRequirements.refs);
