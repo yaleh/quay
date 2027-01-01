@@ -151,7 +151,7 @@ Usage:
   quay gate-log <task-id> [--gate <name>] [--json] [--file <log-path>]
   quay complete <task-id> [--file <log-path>] [--cwd <dir>] [--timeout <ms>]
   quay adjudicate <task-id> [--file <log-path>]
-  quay promote <task-id> [--file <log-path>] [--cwd <dir>] [--timeout <ms>]
+  quay promote <task-id> [--expected-status <status>] [--file <log-path>] [--cwd <dir>] [--timeout <ms>]
   quay retreat <task-id> --reason <reason> [--file <log-path>]
   quay run [--once] [--file <log-path>] [--cwd <dir>] [--timeout <ms>]
   quay migrate --from <providerId> --to <providerId> [--json]
@@ -396,6 +396,10 @@ Lifecycle commands (QENG-3) — status-writing verbs over the {todo,ready,done,n
   adjudicate <id>   Independent read-only audit pass; records an audit GateEvent (see gate-log);
                     never writes status; exit 0 always.
   promote <id>      One legal forward step (todo->ready via the dod gate; ready->done via complete).
+                    --expected-status <status> names WHICH step you mean: if the task is no longer in
+                    that status (another actor advanced it since you read it), the call stops with
+                    'already-advanced' — no gate runs, no status write — instead of walking the next
+                    edge. Omitted ⇒ read-then-walk (the historical behaviour).
   retreat <id> --reason <r>   One legal backward step (done->ready, ready->todo, needs-human->todo);
                     --reason is required and recorded in the GateEvent. An illegal transition
                     exits nonzero with a message.
