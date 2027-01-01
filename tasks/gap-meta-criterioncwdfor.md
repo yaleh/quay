@@ -32,6 +32,7 @@ AC-1110 is `achieved` yet fails: 4 of 4 in-scope achieved GOAL-927 ACs (AC-1069,
 
 ## 读数
 
+**为何前序 done 任务没关掉它（Finding 里那条 ⚠️ 的直接回答）**：`gap-goal-branch-criteria-evaluated-on-goal-worktree`[done] 接的是「判据 cwd = 判据 worktree」的三个求值点，`gap-goal927-activation-gate-criterion-root`[done] 接的是第四个（激活闸的 `gateRoot`/`fidelityRoot`）——**两条改的都是「在哪棵树跑」**；⛔ 没有任何一条改「跑的那棵树有没有载体」。`.quay/` 的处置只在 `created`/`refreshed` 两态发生，而生产常态是 `current`（存量 worktree 的 HEAD 不动就永远走不到建/刷）⇒ 载体永远补不上，achieved AC 永远判在 ENOENT 上。本任务补的是同一条 address 的**第二半**（carrier），⛔ 不是第三处并行机制。
 **读数 1｜正臂（2027-01-02，cwd = 本任务 worktree）**
 ```
 $ node --no-warnings --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1110 --root .
