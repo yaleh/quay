@@ -1,0 +1,65 @@
+{
+  "schema": "quay-report-failed-run-repair-handoff-evidence/v1",
+  "task": "gap-report-failed-run-obligation-repair-handoff",
+  "subject": {
+    "runId": "rep-20270101T135653Z-cab602",
+    "shardId": "task:units:u000-df80677fd887",
+    "failedAt": "2027-01-01T13:57:32.786Z",
+    "refusal": {
+      "code": "answer-count-contradicts-frozen",
+      "subject": "counts[0]",
+      "reason": "the reply counts 4 task record(s), but the frozen material holds 10 — the asserted number and the material it is counted from must be ONE number"
+    },
+    "rawHash": "65c31b60a341df241a34f0b67df67a2dd224ac96fb827daee756690fec6bc08f",
+    "rawChars": 11941,
+    "inputHash": "6fc52ecd836c9c298fa4f505024c7b780f1385c46891d27ee81ee4c23f7a9249",
+    "obligation": {
+      "taskId": "gap-domain-history-real-project-evaluation",
+      "ac": "AC-1108",
+      "status": "needs-human"
+    },
+    "repair": {
+      "ownerKind": "branch-commit",
+      "ownerId": "task/gap-domain-history-counts-drop-refs",
+      "revision": "c23ca3a9d6d15f5d1387d978ea756ae320e584e8",
+      "codecVersion": "quay-domain-history-task-codec/compact/v5",
+      "shippingCodecVersionAtImplementation": "quay-domain-history-task-codec/compact/v3",
+      "subject": "domain-history: a count is of the tasks the answer was ASKED about (codec compact/v5)"
+    },
+    "scope": {
+      "unitId": "u000-df80677fd887",
+      "unitTaskIds": [
+        "gap-domain-history-authority-aware-snapshot",
+        "gap-domain-history-contract-capabilities",
+        "gap-domain-history-goal-commit-attempt-facts",
+        "gap-domain-history-identity-legacy-report-compat"
+      ],
+      "unitTaskCount": 4,
+      "corpusTaskCount": 10,
+      "derivation": "planTaskUnits(corpus.taskIds) over the frozen domain snapshot; the unit id is `u<index>-<sha256(unitTaskIds.join(\"\\n\")).slice(0,12)>`, so substituting the corpus (10) for the unit (4) cannot re-derive the shard id"
+    }
+  },
+  "baseline": {
+    "note": "PRE-EXECUTION digests, captured before any implementation ran against the production carriers. --check re-derives every one of them and fails the IMMUTABILITY arm on the first difference. The `extra.report_repair_links` declaration added to the obligation task is a FRONTMATTER-ONLY change and is listed separately below; the body sections hashed here (## Acceptance Criteria / ## Definition of Done) and the status are NOT touched.",
+    "capturedAt": "2027-01-01T15:38:38.656Z",
+    "runJson": "2d4865111c6e23d814755b19aaf1750e02f9bd6852f62d3d7052ddd170a0b469",
+    "attemptFile": ".quay/reports/runs/rep-20270101T135653Z-cab602/analyzer-attempts/task_units_u000-df80677fd887--e2-a1.json",
+    "attempt": "3de97282a256fbda0a3bd24a349b28023774bc81c00a9b56178dd4d2123b8b32",
+    "snapshotFile": ".quay/reports/snapshots/domain/dh-snap_45edb3696569fc09a19c190c3aaba936e1ce4c50d12923b0b10f8460556e5eee.json",
+    "snapshot": "dfab456263d90f5b76cb6964d6e4129f52c7724f1cda7da0a363ad83f3951c8c",
+    "latestFile": ".quay/reports/latest.json",
+    "latest": "9842ecdabaf92d77cd121a1d778d2da2ac19e21b1baad67747a981ead802a025",
+    "obligationAc": "e3dc63c181fa0aa5df4c28ceba7da24fc4de06241e615a76693a70ec07a23889",
+    "obligationDod": "fdf49a57a9d1d44cf9e3df64ca6891d81c42a57d2bd7503ad3b4d265229214a8",
+    "obligationStatus": "needs-human"
+  },
+  "declarationChange": {
+    "carrier": "tasks/gap-domain-history-real-project-evaluation.md",
+    "field": "extra.report_repair_links",
+    "preserved": ["extra.schema", "extra.acceptance", "goal_ac", "status", "depends_on", "body (## Proposal / ## Plan / ## Acceptance Criteria / ## Definition of Done)", "AC/DoD checkbox state"],
+    "added": "one link object (schema/runId/shardId/attempt/execution/obligation/owner/repair/rawHash/note)",
+    "addedKeysPreservedElsewhere": "no key of `extra` was removed or rewritten; the write was an expectedStatus-CAS patch followed by a read-back"
+  },
+  "consumption": null,
+  "runs": []
+}
