@@ -2,7 +2,7 @@
 id: gap-progress-path-replay-criterion-red-at-judging-root
 title: AC-1118 的 replay 判据在求值根仍 exit 3：批次内 evaluations.jsonl 与批次作用域修法都只在未落地的
   worktree 里
-status: ready
+status: done
 labels:
   - gap
 parent: null
