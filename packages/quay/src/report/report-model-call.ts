@@ -40,12 +40,12 @@ import { finiteNumberOrNull } from "../kernel/finite-number.ts";
 import { readModelShard, writeModelShard } from "./run-store/model-shards.ts";
 import type { ModelCallRecord, ModelShardRecord, TokenReading } from "./run-store/types.ts";
 import type { AnalyzerCall, AnalyzerShardAnswer, AnalyzerShardRequest } from "../semantic/domain-history/analyzer.ts";
-import { resolvePluginScriptExec } from "../core/plugin-root.ts";
+import { resolvePluginScriptRunArgv } from "../core/plugin-root.ts";
 import { answerProducerProblem, type AnalyzerModelBinding } from "./analyzer-execution-binding.ts";
 import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE } from "../core/profile-roles.ts";
 
 /** The host script (plugin layer) this adapter spawns — plugin-root-relative, the form
- *  `resolvePluginScriptExec` takes. */
+ *  `resolvePluginScriptRunArgv` takes. */
 export const REPORT_MODEL_HOST_SCRIPT = "scripts/report-model-host.ts";
 export const REPORT_MODEL_CALL_SCHEMA = "quay-report-model-call/v1";
 /** The profile ROLE a report call resolves through: `report-synthesizer` (GOAL-923 S2), which
@@ -135,16 +135,15 @@ export const DEFAULT_MODEL_LIMITS: ReportModelLimits = {
   retryBackoffMs: DEFAULT_MODEL_RETRY_BACKOFF_MS,
 };
 
-/** Resolve the host argv (`node [--experimental-strip-types] <plugin>/scripts/report-model-host.ts`).
+/** Resolve the host argv (`node [--no-warnings] [--experimental-strip-types] <plugin>/scripts/report-model-host.ts`).
  *  `argv: null` ⇒ the host could not be located; the caller must surface that by NAME rather than
- *  silently running without a model. */
+ *  silently running without a model.
+ *
+ *  The argv shape is `core/plugin-root.ts`'s (`resolvePluginScriptRunArgv`), not re-spelled here:
+ *  this function's whole content is WHICH script the report's model calls run (routine finding
+ *  `plugin-runner-argv-triplet`). */
 export function resolveReportModelHostArgv(): { argv: string[] | null; path: string | null; reason: string | null } {
-  const resolved = resolvePluginScriptExec(REPORT_MODEL_HOST_SCRIPT);
-  if (!resolved) {
-    return { argv: null, path: null, reason: `the plugin's ${REPORT_MODEL_HOST_SCRIPT} was not found (QUAY_PLUGIN_ROOT / plugin checkout missing)` };
-  }
-  const argv = [process.execPath, "--no-warnings", ...(resolved.stripTypes ? ["--experimental-strip-types"] : []), resolved.path];
-  return { argv, path: resolved.path, reason: null };
+  return resolvePluginScriptRunArgv(REPORT_MODEL_HOST_SCRIPT);
 }
 
 /** The host's answer document (the shape `report-model-host.ts` prints on stdout). */

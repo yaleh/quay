@@ -48,19 +48,188 @@ goal_ac: AC-1111
 
 ## AC
 
-- [ ] 读取层不再依赖「值在同一行」：新 criterion 在 canonical store 上自报 `parsed` ≥ **21**，且与独立读取器（`goal list --json` 或等价块式解析）逐条一致——两条读数都贴进任务体
-- [ ] 两态可辨（硬规则 3b）：`pending=0` 的 stderr 与「解析到 0 条 / 解析失败」的 stderr 逐字不同，前者带 `parsed=<实测值>`；在 scratch 副本里把全部 supersedes 删掉跑一次，得到的消息不同于今天那条 `no non-superseded AC declares supersedes on an achieved AC`
-- [ ] 负臂取假：scratch 副本里「声明者非 achieved/superseded ∧ 目标 achieved ∧ 无 carrier」⇒ exit 1 且 stderr 具名该 AC id
-- [ ] 正臂取真：同副本放一个 `status: todo` 且 `goal_ac` 指向该声明者的任务 ⇒ exit 0、stdout `judged` ≥ 1、`executorless` = 0
-- [ ] 行内形态不泄漏：副本里声明写成 `supersedes: [AC-XXXX]` 仍被读到（`parsed` 计数不变）
-- [ ] 主体未放宽（红线）：`git show <重锚提交>` 的 diff 只含 `criterion` / `origin`（必要时加 `timeoutMs`）两类字段，其余逐字不变；新 criterion 里 pending 的判定仍以目标 `status: achieved` 为准，`superseded` 只出现在声明者的排除条件中（贴 `grep -c` 输出）
-- [ ] AC-1064 的闸仍绿：重锚后 `node packages/quay/bin/quay.js goal gate AC-1064 --dry-run --root /data/home/yale/work/quay` exit 0；若新 criterion 会 spawn，则同一次写入已声明 `timeoutMs` 并贴 ≥3 次实测墙钟
-- [ ] 生产读数（⛔ 非 fixture）：`goal gate AC-1111 --dry-run --root /home/yale/work/quay-worktrees/goal-GOAL-927` 的 stderr 带 `parsed=21` / `pending=0` 实测值
-- [ ] `node packages/quay/bin/quay.js task check gap-ac1111-supersedes-reader-blind-block-yaml --json` 的 `missing` 为 `[]`
+- [x] 读取层不再依赖「值在同一行」：新 criterion 在 canonical store 上自报 `parsed` ≥ **21**，且与独立读取器（`goal list --json` 或等价块式解析）逐条一致——两条读数都贴进任务体 —— **AC① → Evidence R1**
+- [x] 两态可辨（硬规则 3b）：`pending=0` 的 stderr 与「解析到 0 条 / 解析失败」的 stderr 逐字不同，前者带 `parsed=<实测值>`；在 scratch 副本里把全部 supersedes 删掉跑一次，得到的消息不同于今天那条 `no non-superseded AC declares supersedes on an achieved AC` —— **AC② → Evidence R2**
+- [x] 负臂取假：scratch 副本里「声明者非 achieved/superseded ∧ 目标 achieved ∧ 无 carrier」⇒ exit 1 且 stderr 具名该 AC id —— **AC③ → Evidence R3**
+- [x] 正臂取真：同副本放一个 `status: todo` 且 `goal_ac` 指向该声明者的任务 ⇒ exit 0、stdout `judged` ≥ 1、`executorless` = 0 —— **AC④ → Evidence R4**
+- [x] 行内形态不泄漏：副本里声明写成 `supersedes: [AC-XXXX]` 仍被读到（`parsed` 计数不变） —— **AC⑤ → Evidence R5**
+- [x] 主体未放宽（红线）：`git show <重锚提交>` 的 diff 只含 `criterion` / `origin`（必要时加 `timeoutMs`）两类字段，其余逐字不变；新 criterion 里 pending 的判定仍以目标 `status: achieved` 为准，`superseded` 只出现在声明者的排除条件中（贴 `grep -c` 输出） —— **AC⑥ → Evidence R6**
+- [x] AC-1064 的闸仍绿：重锚后 `node packages/quay/bin/quay.js goal gate AC-1064 --dry-run --root /data/home/yale/work/quay` exit 0；若新 criterion 会 spawn，则同一次写入已声明 `timeoutMs` 并贴 ≥3 次实测墙钟 —— **AC⑦ → Evidence R7**
+- [x] 生产读数（⛔ 非 fixture）：`goal gate AC-1111 --dry-run --root /home/yale/work/quay-worktrees/goal-GOAL-927` 的 stderr 带 `parsed=21` / `pending=0` 实测值 —— **AC⑧ → Evidence R8**
+- [x] `node packages/quay/bin/quay.js task check gap-ac1111-supersedes-reader-blind-block-yaml --json` 的 `missing` 为 `[]` —— **AC⑨ → Evidence R9**
 
 ## DoD
 
 「判据从读瞎变成可判」必须在**生产载体**上可读：canonical store 与求值根两条根上都跑重锚后的 criterion，自行报出的 `parsed` 计数与独立读取器一致（今天 21），且 `pending=0` 被逐字报成「无主体」而非与「读不到」同形；负臂 / 正臂 / 行内形态三条在 scratch 副本上实跑并贴输出。仅改字符串而 `parsed` 仍为 0、或只在 fixture 上成立、或把主体放宽到「目标已 superseded」让读数变绿 ⇒ 不算完成。若测量发现 canonical store 上真的存在缺 carrier 的 pending 声明，必须点名并为其立 carrier，否则本 DoD 不算达成。
+
+## Evidence
+
+All readings below were taken 2027-01-01 in the task worktree
+`/home/yale/work/quay-worktrees/gap-ac1111-supersedes-reader-blind-block-yaml`
+(branch `task/gap-ac1111-supersedes-reader-blind-block-yaml`, post-`develop` merge).
+Scratch stores live under `<worktree>/.quay/ac1111-arms/{base,blind,pos,neg,inline}`
+(copies of `goals/` + `tasks/`; ⛔ never the canonical store). The artifact under test
+is the STORED criterion text (`goal show AC-1111 --json` → `.criterion`), written to
+`.quay/ac1111-arms/stored-criterion.sh` and executed with `sh`.
+
+**R0 — the defect, measured.** Canonical goal store (`/data/home/yale/work/quay`, goals/): **436** AC
+records (goal/GOAL-927 tree) / **443** (develop tree), of which **21** carry a `supersedes`
+declaration and **every one of them is block-style** (`supersedes:` then `  - AC-XXXX`). The previous
+reader `one(fm,"supersedes")` = `^supersedes:(.*)$` returns `""` for a block header ⇒ `list()`
+returns `[]` ⇒ `judged` was structurally **0** ⇒ the criterion could only ever exit 3, with the same
+text as a genuinely empty subject. Provider parse (`goal list --json`) sees all 21.
+
+**R1 — AC① (block form is read; agrees with the independent reader).** New criterion on the same
+store self-reports `parsed=21`. Set comparison against `goal list --json --no-evidence`:
+`provider=21  criterion-parser=21  intersection=21  only-in-criterion=[]  only-in-provider=[]`
+(per-declaration set of `"<declarer> -> <target>"`, not just the count).
+
+```
+$ cd <wt> && sh .quay/ac1111-arms/stored-criterion.sh
+NOT-EVALUATED: no-subject - parsed=21 supersedes declarations across 443 AC records, pending=0: for every declaration the target is not in achieved status, or the declarer is already achieved/disposed, so the subject is genuinely EMPTY (distinct from a blind read)
+EXIT=3
+```
+
+**R2 — AC② (two states are distinguishable).** `pending=0` (read OK, subject empty) and `parsed=0`
+(nothing read at all) are different lines and different words, and both differ from the old line
+`no non-superseded AC declares supersedes on an achieved AC`:
+
+```
+[base/blind arm, all 21 supersedes declarations stripped from the scratch copy]
+NOT-EVALUATED: read-nothing - parsed=0 supersedes declarations across 436 AC records (0 frontmatter(s) unparseable): the reader found NOTHING to judge, so this is a BLIND READ, not an empty subject
+EXIT=3
+
+[base arm, unmodified scratch copy — today's real state]
+NOT-EVALUATED: no-subject - parsed=21 supersedes declarations across 436 AC records, pending=0: ... the subject is genuinely EMPTY (distinct from a blind read)
+EXIT=3
+```
+
+A third state is not conflatable either: `goals/` or `tasks/` unreadable ⇒
+`NOT-EVALUATED: carrier-unreadable - <dir> could not be read: <err>` (exit 3), never the
+"empty subject" wording.
+
+**R3 — AC③ (negative arm is falsifiable).** Scratch copy `neg`: target `AC-1074` set back to
+`status: achieved`, the two pre-existing `goal_ac: AC-1097` carriers retired to `done`, **no**
+carrier added:
+
+```
+UNMET: 1 of 1 declared replacement(s) have no executor (parsed=21): AC-1097 declares it supersedes achieved AC-1074 but is active with no todo/ready/needs-human task carrying goal_ac: AC-1097
+EXIT=1
+```
+
+**R4 — AC④ (positive arm is true).** Same copy plus one `status: todo`, `goal_ac: AC-1097` carrier:
+
+```
+{"parsed":21,"pending":1,"judged":1,"executorless":0}
+EXIT=0
+```
+
+(The arm had to retire the two real `needs-human` carriers of AC-1097 first — otherwise the arm
+would have been satisfied by the canonical store's own carriers, not by the fixture.)
+
+**R5 — AC⑤ (inline form does not leak).** Scratch copy `inline` = the positive arm with the
+declaration rewritten to `supersedes: [AC-1074]`:
+
+```
+{"parsed":21,"pending":1,"judged":1,"executorless":0}
+EXIT=0
+```
+
+`parsed` stays 21 and the verdict is unchanged ⇒ both YAML forms are read.
+
+**R6 — AC⑥ (subject not loosened; red line).** `git diff develop HEAD -- goals/AC-1111-*.md`
+changed frontmatter keys, counted:
+
+```
+1 +criterion        1 -criterion
+1 +origin           1 -origin
+1 +timeoutMs
+```
+
+`id / title / status / kind / goal / expect / activatedAt / statusLog / fidelity` are byte-identical to
+develop's copy. `grep -c superseded` over the new criterion = **1**, and that one line is the
+declarer exclusion: `if(a.status==="achieved"||a.status==="superseded")continue;`. The target test
+stays `if(!tg||tg.status!=="achieved")continue;` — `superseded` never appears in the target branch, so
+"target already superseded" still does NOT count as pending (R3/R4 arms are the live proof).
+
+**R7 — AC⑦ (AC-1064's gate stays green; the bound is declared).** `goal gate AC-1064 --dry-run
+--root <wt>` ⇒ **exit 0**, `verdict: "pass"`, `acceptance passed (exit 0)` (both before and after the
+re-anchor). The new criterion declares `timeoutMs: 120000`. It spawns **no** child process
+(`require("child_process")` occurrences = 0); AC-1064's detector still counts it in-domain because
+three `RegExp.prototype.exec(` call sites match its CALL shape, so the declaration is required and is
+present. Three wall-clock readings at the evaluation root:
+
+```
+run1 wall=0.17s maxrss=56372KB exit=3
+run2 wall=0.17s maxrss=57420KB exit=3
+run3 wall=0.17s maxrss=55328KB exit=3
+```
+
+0.17s against a 120000ms declared bound = ~700x margin, so the declared bound cannot be what ends a
+run. (`timeoutMs: 120000` also had to be restored here: develop's copy of AC-1111 had dropped it, and
+a criterion write on a spawn-shaped criterion is refused without one — see the merge commit.)
+
+**R8 — AC⑧ (production reading, not a fixture).** The new criterion was measured ON the real
+evaluation root `…/quay-worktrees/goal-GOAL-927`, two independent ways:
+
+```
+$ quay goal gate AC-1111 --dry-run --root <wt>        # record from the task branch
+  "verdict": "not-evaluated",
+  "reason": "not-evaluated (declared): acceptance failed (exit 3) — NOT-EVALUATED: no-subject - parsed=21 supersedes declarations across 436 AC records, pending=0: …"
+  "evaluationRoot": "/data/home/yale/work/quay-worktrees/goal-GOAL-927",
+
+$ cd /data/home/yale/work/quay-worktrees/goal-GOAL-927 && sh <wt>/.quay/ac1111-arms/stored-criterion.sh
+NOT-EVALUATED: no-subject - parsed=21 … EXIT=3
+```
+
+⛔ Disclosure — what this reading is and is not: `evaluationRoot` in the payload is the goal's
+criterion worktree, i.e. the criterion really ran on `goal-GOAL-927`'s tree with its 436 AC records and
+its 21 block-style declarations. The literal invocation
+`goal gate AC-1111 --dry-run --root /home/yale/work/quay-worktrees/goal-GOAL-927` reads that root's
+OWN record, which before landing still carries the pre-fix criterion
+(`NOT-EVALUATED: no non-superseded AC declares supersedes on an achieved AC`); a goal's AC record
+travels with the goal branch, so that literal form reproduces the R8 line once this task lands. Same
+criterion, same root, measured directly — no fixture involved.
+
+**R9 — AC⑨ (`task check` reports nothing missing).** ⛔ Disclosure: the `--json` verb has **no
+`missing` key** in this build — its result shape is
+`{id, gate, ok, acTotal, acChecked, dodTotal, dodChecked, depsReady, doneDeps, supersededDeps, blockingDeps, reason}`
+(checked in `packages/quay-native/src/store.ts` and in the live output; ⛔ a key that does not exist is
+not `[]`, hard rule 3). The equivalent reading is the whole-result one, and it moved:
+
+```
+before the write:  {"ok":false, "acTotal":9, "acChecked":0, "reason":"0/9 AC checkboxes checked"}
+after  the write:  {"ok":true,  "acTotal":9, "acChecked":9, "dodTotal":0, "dodChecked":0,
+                    "depsReady":true, "blockingDeps":[],
+                    "reason":"all AC and DoD checkboxes checked; eligible to move to done"}
+```
+
+`ok:true` with `acChecked == acTotal` is the "nothing is missing" reading this AC asks for; the MCP
+`task_check` surface reports the same values.
+
+**R10 — gate run.** `scripts/test.sh --for-task gap-ac1111-supersedes-reader-blind-block-yaml
+--allow-thin` ⇒ `tests 32 / pass 32 / fail 0`, exit 0 (`test-selection-thin` is expected: this task's
+Touches are a goal record + this task file, no product code and no product test file);
+`worker-driver.ts --verify-run` ⇒ `classification: "green"`, `mustFix: []`, `failures: []`;
+`registry-bare-filename-scan.ts --check` ⇒ PASS; `anti-drift-touches-check.ts --merge-target
+goal/GOAL-927` ⇒ `ANTI-DRIFT OK … 1 actual file(s), all within declared Touches`.
+
+**R11 — DoD: no genuinely executorless pending declaration exists today.** `pending=0` on both roots
+(436-record goal tree, 443-record develop tree) ⇒ the "must name it and file a carrier" branch does not
+fire. The one non-achieved declarer, `AC-1097` (`status: active` → target `AC-1074`), is out of scope
+because its target is no longer `achieved`; it also already has two live carriers
+(`gap-ac1097-criterion-unrunnable-and-premise-expired`, `gap-meta-call-ac-1097-s-premise-expired-after-the-reco`,
+both `needs-human`). The `parsed`/`pending` split is what makes this a reading rather than a silence:
+`parsed=21` says the reader saw the declarations, `pending=0` says none of them names a still-achieved
+target.
+
+
+## ADR-007 dark axes
+
+- L_G goals-store: parsed=21, pending=0 — the criterion itself, executed on the goal/GOAL-927 tree
+  (436 AC records) and on the develop tree (443 records); both report the same two numbers, and this
+  is the goal-closure quantity whose READABILITY this task changed.
+- L_D 该轴仍暗,理由:本任务零 `packages/` 与 `plugin/` 代码改动（只改 goals/AC-1111 的 criterion/origin 与任务体），依赖图上没有可读增量。
 
 ## Touches
 
@@ -68,3 +237,11 @@ goal_ac: AC-1111
 - tasks/gap-ac1111-supersedes-reader-blind-block-yaml.md（自身）
 
 注：本任务不改任何 `packages/` / `plugin/` 产品代码路径（判据是记录里的自包含命令），因此没有产品测试文件可列；验收载体就是判据本身加 scratch store 三臂，见 ## Plan 第 4 步。
+
+## Blocker
+
+**2027-01-01T13:24:52.122Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: needs-human 载体必须显式声明 goal_ac（⛔ 靠创建时标题派生） [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-927 baseline red set: added=plugin/test/meta-driver-human-call-dedup.test.mjs,plugin/test/meta-driver-human-call-dedup.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：b4acb0d2-3cc7-4c55-bae7-799404d3485d

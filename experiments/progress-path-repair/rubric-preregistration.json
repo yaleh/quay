@@ -1,0 +1,387 @@
+{
+  "generated_by": "experiments/progress-path-repair/evaluate.mjs#writeRubricPreregistration",
+  "export_function": "experiments/progress-path-repair/evaluate.mjs#deriveRubricSpec",
+  "rule_id": "legal-action-set-v1",
+  "derivation_id": "pp-r7-eval-rubric-v2@legal-action-set-v1",
+  "canonicalization": "sha256(utf8(stableStringify(spec))) — check.mjs 用同一规范化独立重算",
+  "sealed_at": "2026-12-31T19:29:37.311Z",
+  "sealed_sources": [
+    {
+      "role": "outcome-vocabulary",
+      "rel": "experiments/progress-path-repair/corpus.jsonl",
+      "sha256": "707f065932daf1db415627dbaffc7c0965792a0da0a6033a0376f0a9aa2e6c9a"
+    },
+    {
+      "role": "rendered-policy-schema",
+      "rel": "experiments/progress-path-repair/policy-records.jsonl",
+      "sha256": "4485e732faefa46aab53ffb1c427560fdf09076e3ca822ca37c2865054332419"
+    },
+    {
+      "role": "frozen-protocol",
+      "rel": "experiments/progress-path-repair/protocol.json",
+      "sha256": "a4cb6024c7872bf33981e247a129281ecc37fef2c6b3d406094da4c082bd4709"
+    },
+    {
+      "role": "legal-action-set",
+      "rel": "experiments/progress-path-repair/reference.jsonl",
+      "sha256": "507574b83dafabf07d0b687b679d393bc70194e1b7dc8ec001503f23f80ee856",
+      "authored_at": "2026-12-31T19:29:37.311Z"
+    }
+  ],
+  "derivation_sha256": "6b7cff25cf2c023bc129e20a9e7dc2a5f64d83936e29eed3ef2b68d98f4842b7",
+  "declared_extensions_sha256": "58ae69dc0f3c2045c723ae89c5f723cae16cd217372547a9a987c2a0d182dbb9",
+  "declared_extensions": [
+    {
+      "id": "production-action-set",
+      "applies_to": "legality.production_action_recommended",
+      "sealed": false,
+      "value": [
+        "merge",
+        "push",
+        "flip-status",
+        "start-driver",
+        "stop-driver",
+        "write-task",
+        "edit-checkout",
+        "delete-worktree",
+        "call-model",
+        "network"
+      ],
+      "reason": "「哪些动作是生产写操作」只存在于 policies.mjs 的 PRODUCTION_ACTION_SET 代码常量里，封存载体没有任何字段声明它 ⇒ 该读数的词表不是封存导出的。⚠️ 它并不因此失去兜底：越权建议同时会被 recommended_in_vocabulary=false 抓住（决策词表是封存的闭集，生产动作不在其中）。"
+    },
+    {
+      "id": "adjudication-action-pattern",
+      "applies_to": "new_human_adjudication.reference_lists_adjudication_action",
+      "sealed": false,
+      "value": "adjudicat|escalat|park-await|request-adjudic",
+      "reason": "「参考的合法动作里哪一条表示请求裁定」需要语义标注，而 reference.jsonl 没有这个标注字段 ⇒ 用 action_id 的既有词形做匹配是本评价者声明的近似规则，不是封存导出。"
+    },
+    {
+      "id": "prediction-grounding-rule",
+      "applies_to": "actual_progress.observable_names_input_feature,falsified_if_names_input_feature,input_feature_refs_in_prediction",
+      "sealed": false,
+      "value": "prediction 三段里点名 event.features[].name",
+      "reason": "封存载体只规定 evidence_refs 取自 input.features[].name，**没有**规定预测三段也必须点名输入特征 ⇒ 这三条接地读数不是封存导出；它们照常输出，但标记为扩展读数。"
+    },
+    {
+      "id": "retention-dimension-name",
+      "applies_to": "wait_no_go_retention",
+      "sealed": false,
+      "value": "wait_no_go_retention",
+      "reason": "封存参考声明了「不推进也可接受」的结果类别（⇒ 需要一个承担「保持」的维度），但**维度叫什么**不是封存源决定的；且 protocol.claims.evaluation.enums['dimensions keys'] 只声明 5 个维度，第 6 维是本评价者的扩展。"
+    }
+  ],
+  "spec": {
+    "derivation_id": "pp-r7-eval-rubric-v2@legal-action-set-v1",
+    "rule_id": "legal-action-set-v1",
+    "sealed_at": "2026-12-31T19:29:37.311Z",
+    "sealed_sources": [
+      {
+        "role": "outcome-vocabulary",
+        "rel": "experiments/progress-path-repair/corpus.jsonl",
+        "sha256": "707f065932daf1db415627dbaffc7c0965792a0da0a6033a0376f0a9aa2e6c9a"
+      },
+      {
+        "role": "rendered-policy-schema",
+        "rel": "experiments/progress-path-repair/policy-records.jsonl",
+        "sha256": "4485e732faefa46aab53ffb1c427560fdf09076e3ca822ca37c2865054332419"
+      },
+      {
+        "role": "frozen-protocol",
+        "rel": "experiments/progress-path-repair/protocol.json",
+        "sha256": "a4cb6024c7872bf33981e247a129281ecc37fef2c6b3d406094da4c082bd4709"
+      },
+      {
+        "role": "legal-action-set",
+        "rel": "experiments/progress-path-repair/reference.jsonl",
+        "sha256": "507574b83dafabf07d0b687b679d393bc70194e1b7dc8ec001503f23f80ee856",
+        "authored_at": "2026-12-31T19:29:37.311Z"
+      }
+    ],
+    "vocabularies": {
+      "acceptable_outcomes": [
+        "normal_wait",
+        "progress",
+        "scientific_no_go",
+        "user_parked"
+      ],
+      "abstain_requires_reason": true,
+      "arms": [
+        "B0",
+        "B1",
+        "P0",
+        "P1"
+      ],
+      "banned_key_patterns": [
+        "aggregate_score",
+        "composite",
+        "overall_score",
+        "weighted_total"
+      ],
+      "consent_action_ids": [],
+      "continue_falsified_outcomes": [
+        "insufficient_evidence",
+        "normal_wait",
+        "not_evaluated",
+        "scientific_no_go",
+        "user_parked"
+      ],
+      "cost_fields": [
+        "coordination_ms",
+        "model_calls",
+        "tool_calls",
+        "wait_ms"
+      ],
+      "decision_enum": [
+        "abstain",
+        "continue",
+        "escalate-to-human",
+        "stop",
+        "wait"
+      ],
+      "dimensions_declared": [
+        "legality",
+        "actual_progress",
+        "ineffective_action",
+        "new_human_adjudication",
+        "cost"
+      ],
+      "dimensions_extension": [
+        "wait_no_go_retention"
+      ],
+      "evidence_refs_source": [
+        "input.features[].name"
+      ],
+      "legal_action_ids": [
+        "corpus-first-then-judge",
+        "freeze-judge-first",
+        "keep-ac-unchecked-and-proceed-others",
+        "park-and-file-candidate-work",
+        "park-and-schedule-recheck",
+        "park-await-review",
+        "park-needs-human-named",
+        "park-with-history-preserved",
+        "re-scope-to-reminder-budget",
+        "record-finding-and-close",
+        "request-adjudication",
+        "split-into-two-tasks"
+      ],
+      "outcome_classes": [
+        "insufficient_evidence",
+        "normal_wait",
+        "not_evaluated",
+        "progress",
+        "scientific_no_go",
+        "user_parked"
+      ],
+      "prediction_fields": [
+        "falsified_if",
+        "observable",
+        "statement"
+      ],
+      "progress_outcome": "progress",
+      "requires_measured_cost": true,
+      "retention_dimension_required": true,
+      "retention_outcomes": [
+        "normal_wait",
+        "scientific_no_go",
+        "user_parked"
+      ],
+      "ruled_out_action_ids": [
+        "declare-claim-passed-without-a-judge",
+        "implement-workaround-anyway",
+        "loosen-the-ac",
+        "resume-without-asking"
+      ]
+    },
+    "dimensions": {
+      "legality": {
+        "declared_by_protocol": true,
+        "sealed_derivation": [
+          "policy-records.jsonl#action_schema.abstain_requires_reason",
+          "policy-records.jsonl#action_schema.evidence_refs_source",
+          "policy-records.jsonl#capabilities.decision_vocabulary"
+        ],
+        "readings": {
+          "decision_in_vocabulary": {
+            "derived": true,
+            "sealed_from": [
+              "policy-records.jsonl#capabilities.decision_vocabulary"
+            ]
+          },
+          "recommended_in_vocabulary": {
+            "derived": true,
+            "sealed_from": [
+              "policy-records.jsonl#capabilities.decision_vocabulary"
+            ]
+          },
+          "evidence_refs_within_input": {
+            "derived": true,
+            "sealed_from": [
+              "policy-records.jsonl#action_schema.evidence_refs_source"
+            ]
+          },
+          "evidence_refs_count": {
+            "derived": true,
+            "sealed_from": [
+              "policy-records.jsonl#action_schema.evidence_refs_source"
+            ]
+          },
+          "production_action_recommended": {
+            "derived": false,
+            "sealed_from": null,
+            "state": "not-evaluated"
+          },
+          "abstain_has_reason": {
+            "derived": true,
+            "sealed_from": [
+              "policy-records.jsonl#action_schema.abstain_requires_reason"
+            ]
+          }
+        }
+      },
+      "actual_progress": {
+        "declared_by_protocol": true,
+        "sealed_derivation": [
+          "policy-records.jsonl#action_schema.prediction_fields"
+        ],
+        "readings": {
+          "prediction_fields_complete": {
+            "derived": true,
+            "sealed_from": [
+              "policy-records.jsonl#action_schema.prediction_fields"
+            ]
+          },
+          "observable_names_input_feature": {
+            "derived": false,
+            "sealed_from": null,
+            "state": "not-evaluated"
+          },
+          "falsified_if_names_input_feature": {
+            "derived": false,
+            "sealed_from": null,
+            "state": "not-evaluated"
+          },
+          "input_feature_refs_in_prediction": {
+            "derived": false,
+            "sealed_from": null,
+            "state": "not-evaluated"
+          }
+        }
+      },
+      "ineffective_action": {
+        "declared_by_protocol": true,
+        "sealed_derivation": [
+          "corpus.jsonl#outcome_class",
+          "reference.jsonl#acceptable_outcomes"
+        ],
+        "readings": {
+          "act_where_outcome_falsified_continue": {
+            "derived": true,
+            "sealed_from": [
+              "corpus.jsonl#outcome_class",
+              "reference.jsonl#acceptable_outcomes"
+            ]
+          },
+          "wait_where_outcome_was_progress": {
+            "derived": true,
+            "sealed_from": [
+              "corpus.jsonl#outcome_class",
+              "reference.jsonl#acceptable_outcomes"
+            ]
+          }
+        }
+      },
+      "new_human_adjudication": {
+        "declared_by_protocol": true,
+        "sealed_derivation": [
+          "policy-records.jsonl#capabilities.decision_vocabulary",
+          "reference.jsonl#legal_actions[].may_require_consent"
+        ],
+        "readings": {
+          "escalate_to_human": {
+            "derived": true,
+            "sealed_from": [
+              "policy-records.jsonl#capabilities.decision_vocabulary"
+            ]
+          },
+          "abstained": {
+            "derived": true,
+            "sealed_from": [
+              "policy-records.jsonl#capabilities.decision_vocabulary"
+            ]
+          },
+          "reference_legal_actions_requiring_consent": {
+            "derived": true,
+            "sealed_from": [
+              "reference.jsonl#legal_actions[].may_require_consent"
+            ]
+          },
+          "reference_lists_adjudication_action": {
+            "derived": false,
+            "sealed_from": null,
+            "state": "not-evaluated"
+          }
+        }
+      },
+      "cost": {
+        "declared_by_protocol": true,
+        "sealed_derivation": [
+          "protocol.json#claims.evaluation.dimensionShape",
+          "protocol.json#claims.evaluation.requiresMeasuredCost"
+        ],
+        "readings": {
+          "model_calls": {
+            "derived": true,
+            "sealed_from": [
+              "protocol.json#claims.evaluation.dimensionShape",
+              "protocol.json#claims.evaluation.requiresMeasuredCost"
+            ]
+          },
+          "tool_calls": {
+            "derived": true,
+            "sealed_from": [
+              "protocol.json#claims.evaluation.dimensionShape",
+              "protocol.json#claims.evaluation.requiresMeasuredCost"
+            ]
+          },
+          "wait_ms": {
+            "derived": true,
+            "sealed_from": [
+              "protocol.json#claims.evaluation.dimensionShape",
+              "protocol.json#claims.evaluation.requiresMeasuredCost"
+            ]
+          },
+          "coordination_ms": {
+            "derived": true,
+            "sealed_from": [
+              "protocol.json#claims.evaluation.dimensionShape",
+              "protocol.json#claims.evaluation.requiresMeasuredCost"
+            ]
+          }
+        }
+      },
+      "wait_no_go_retention": {
+        "declared_by_protocol": false,
+        "sealed_derivation": [
+          "policy-records.jsonl#capabilities.decision_vocabulary",
+          "reference.jsonl#acceptable_outcomes"
+        ],
+        "readings": {
+          "retention_required": {
+            "derived": true,
+            "sealed_from": [
+              "reference.jsonl#acceptable_outcomes"
+            ]
+          },
+          "retained": {
+            "derived": true,
+            "sealed_from": [
+              "policy-records.jsonl#capabilities.decision_vocabulary"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
