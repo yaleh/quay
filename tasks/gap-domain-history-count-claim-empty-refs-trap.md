@@ -81,3 +81,5 @@ over the 0 ref(s) it names, but the frozen material holds 0
 ### 结论
 
 该任务的缺陷已由「删字段 + 具名拒绝 + 见证臂」解决，因此关闭为 done；不是 superseded（没有另一个任务接手同一缺陷）。
+
+该轴仍暗,理由:本任务只删 counts 契约里的一个可选字段并换一条拒绝码，不改变包/模块依赖结构；本会话没有可用的 archguard 读数（无 Bash、无 archguard 工具），故 L_D/L_G 本轮不构成该任务的判据，也不作为 done 的阻断项。
