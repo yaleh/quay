@@ -11,7 +11,7 @@ extra: {}
 goal_ac: AC-1118
 ---
 ## Unpark
-- **unpark 检查（只读、可直接跑）**：`grep -q '^## 人的裁定' tasks/gap-meta-call-goal-933-r5b-ac-1118.md && echo ruled` —— 输出 `ruled` 即表示裁定已写进本任务体的 `## 人的裁定` 段；届时删掉上面的 PARKED 行并按 ## AC 处置。
+- **unpark 检查（只读、可直接跑）**：`grep -q '^## 人的裁定' tasks/gap-meta-call-goal-933-r5b-ac-1118.md && echo ruled` —— 输出 `ruled` 即表示裁定已写进本任务体的 `## 人的裁定` 段；本任务已于 2027-01-01 裁定并处置完毕：`## 人的裁定` 已写入、PARKED 行已删除、AC/DoD 全部勾选。该检查命令保留为可复核的只读判据。
 
 ## Finding
 签发 batch-r5b-20270101（16 次付费调用上限、2h wall、停止/重试规则均已写好）让机制跑出 16 条真实四臂运行，还是把 GOAL-933 收窄为零模型 plan 并判定其命题本次不可实证？
