@@ -61,6 +61,7 @@ extract
   - `countsPolicy: "null" | "zero"` 是**必填具名字段** ⇒ 「这套数字怎么被清空的」从约定变成一条读数（`grep -n countsPolicy plugin/scripts/*.ts` 一屏可读完）；
   - `emptiedCountsViolations()` 把声明的策略变成**可对照报告判定**的读数，违约时**具名到字段路径**（硬规则 3：枚举，不布尔）。
 - 七个文件全部改为经它构造，各自策略**显式声明**：ready-pool-starvation.ts = `"null"`；sh-census-check.ts / shipped-set-rules.ts / shipped-shell-reachability.ts / touches-relax-tighten.ts / routine-file-gate.ts / role-carrier-criterion-address-check.ts = `"zero"`（本次没扫到东西 ⇒ 定义上是 0，靠 `evaluated:false` + `reason` 与「真的没东西」分开）。routine-file-gate.ts 的两条 escalation 臂与两条 producer 臂（无报告体，仅两骨）走 `notEvaluatedEnvelope()`。
+- `plugin/scripts/capability-catalog-declarations.json` 补一条 `not-evaluated-report.ts` 的六字段声明 —— 新 plugin 脚本必须在 capability catalog 里可分类（`capability-catalog.test.mjs` 的 `unclassified == 0` 是硬闸；首个 `--for-task` 跑就是被它挡下的，读数 510 scripts | 509 declared | 1 unclassified）。
 - `plugin/test/not-evaluated-report.test.mjs` 把这件事**钉住**（种群 = finding 点名的七个文件，写成显式清单而非 glob）：必须 import 构造器；不得再自建超额度字面量（额度**按文件实测**、逐条注明理由，⛔ 不是一刀切 0 —— 一刀切会被「换个字段名」满足）；不得出现 `cause:` 键；策略字面量必须与表一致。
 - **负控制实跑**（`negative-control-red.txt` / `negative-control-restored-green.txt`）：把 sh-census-check.ts 改回 `cause:` + 自建 `evaluated:false` + 非法策略 ⇒ **3 条臂变红，exit 1**；恢复 ⇒ **9/9 绿，exit 0**。
 
@@ -84,6 +85,7 @@ extract
 - `.quay/ac-envelope-nine/readings.txt` — 七个文件 before(develop)/after(HEAD) 的代码位置计数：手搓 `evaluated:false` **12 → 1**，`cause:` 键 **2 → 0**，外加每文件的构造器调用数与 `cause`/策略实测。
 - `.quay/ac-envelope-nine/negative-control-red.txt` — 注入缺陷（`cause:` + 自建信封 + 非法策略）后 3 臂红、exit 1。
 - `.quay/ac-envelope-nine/negative-control-restored-green.txt` — 恢复后 9/9 绿、exit 0。
+- `.quay/ac-envelope-nine/scoped-gate.log` — `scripts/test.sh --for-task … --allow-thin` 的 scoped 门输出（含 capability-catalog 18/18 与被它挡下时的那次读数）。
 - 被改动的既有测试：`plugin/test/role-carrier-criterion-address-check.test.mjs`（`report.cause` → `report.reason`，并新增「`cause` 不得回归」断言；⛔ 未删任何断言）。
 
 ## Touches
@@ -95,6 +97,7 @@ extract
 - `plugin/scripts/routine-file-gate.ts`
 - `plugin/scripts/role-carrier-criterion-address-check.ts`
 - `plugin/scripts/not-evaluated-report.ts`
+- `plugin/scripts/capability-catalog-declarations.json`
 - `plugin/test/not-evaluated-report.test.mjs`
 - `plugin/test/role-carrier-criterion-address-check.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-not-evaluated-envelope-nine.md`
