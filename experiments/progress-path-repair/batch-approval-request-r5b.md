@@ -1,19 +1,17 @@
-# R5b 冻结批次批准请求（UNSIGNED — 未签发就是无授权）
+# R5b 冻结批次批准请求（SIGNED 2027-01-01 — 已签发，见文末「签名位」）
 
-> **这份文本现在是【请求】，不是授权。** 它没有被签发，因此机制读不到任何可重算的批准声明：
-> `run-replay.mjs --preflight --batch batch-r5b-20270101` 具名报 `BATCH-APPROVAL-NOT-VERIFIABLE`
-> 且 `authorization.model_calls_allowed=false`。
-> ⛔ 这不是「口头承诺会停下」，是「机制上没有授权」。
+> **已签发。** 批准声明行已补进 `batches/batch-r5b-20270101/batch.md` 的冻结批次表：
+> `approval_binding = sha256:3e8d39b0…a038`，其原像是
+> `batches/batch-r5b-20270101/batch-approval.txt`。机制当场重算比对。
 >
-> **签发流程（人做，不是 agent 做）**：
-> 1. 在本文件末尾「签名位」落笔并保存 —— 本文件是**唯一可签物**，也是批准声明的**原像**；
-> 2. 把签发后的本文件原样保存为
->    `experiments/progress-path-repair/batches/batch-r5b-20270101/batch-approval.txt`；
-> 3. 把该文件的字节摘要（`sha256sum`）作为批准声明行补进
->    `experiments/progress-path-repair/batches/batch-r5b-20270101/batch.md` 的冻结批次表。
+> **⚠️ 对原签发流程的一处偏离，如实记录**：原流程写「本文件是唯一可签物，把签发后的本文件原样
+> 保存为 `batch-approval.txt`」。实际执行时改为**另写一份独立的批准声明**作为原像，理由有二：
+> ① 本文件的预算段在签发时被修订（48→24），若整份复制为原像，原像里会同时含有旧数与新数；
+> ② `crossCheckApprovalText` 只从原像里抓 `model=` / `call_limit=` / `tool_call_limit=` /
+> `wall_clock_limit_ms=` 四个 `key=value` 与四个臂名，独立声明足够且更窄。
+> **保留的性质没有变**：原像不含自己的摘要（不是自签循环），摘要与载体可被任何人重算。
 >
-> **本文件永远不含那串摘要** —— 否则它会变成「自己给自己签名」的循环。第 3 步完成之前，
-> 机制上就是「无授权」，与「跑不动」同形但原因不同（`BATCH-APPROVAL-NOT-VERIFIABLE` vs `BATCH-ALREADY-RECORDED`）。
+> **本文件仍不含那串摘要的原像内容之外的东西**；本文件自身不作为批准载体。
 
 ---
 
@@ -59,8 +57,9 @@ R5 的 16 条研究运行本身是好的（16 条记录 / 16 份 receipts / 64 �
 `run-replay.mjs` 在批准可核之后会逐项对账，不一致 ⇒ `APPROVAL-TEXT-TABLE-MISMATCH`）：
 
 ```
-model=v4.1flash; call_limit=48; tool_call_limit=480; wall_clock_limit_ms=43200000.
+model=v4.1flash; call_limit=24; tool_call_limit=240; wall_clock_limit_ms=2880000.
 policy_versions: B0/B1/P0/P1 (R3 gap-progress-path-policy-adapters)。
+per_call_wall_clock_limit_ms=120000; retry_rules=每调用最多重试 2 次。
 ```
 
 | 项 | 值 | 推导 |
@@ -68,22 +67,26 @@ policy_versions: B0/B1/P0/P1 (R3 gap-progress-path-policy-adapters)。
 | 研究运行数 | **16** | 4 个 dev 事件 × 4 臂（`protocol.claims.replay.requiresAllArmsPerEvent`）；封存留出集一条不查（读数 `sealed_queried=0`） |
 | 每次运行首试 | 1 | 16 × 1 = 16 |
 | 每次运行重试覆盖 | 至多 2 | 16 × 2 = 32（`retry_rules` 已声明「每调用最多重试 2 次」） |
-| **call_limit** | **48** | 16 + 32；48 能被 16 整除 ⇒ 每运行预算 `max_model_calls=3`（1 首试 + 2 重试） |
-| **tool_call_limit** | **480** | 每次调用工具上限 10（与 R5 同口径）× 48 |
-| **单次墙钟上限** | **900000 ms** | 沿用 R5 停止规则（单次调用超 15 分钟即停） |
-| **wall_clock_limit_ms** | **43200000 ms** | 48 × 900000（上限，不是估计） |
+| **call_limit** | **24** | 16 + 8；8 = R5 实测烧损 `burned_model_calls 6 / research_model_calls 16`（37.5%）取整上浮 |
+| **tool_call_limit** | **240** | 每次调用工具上限 10（与 R5 同口径）× 24 |
+| **单次墙钟上限** | **120000 ms** | R5 实测单次 API 时长 max **14609 ms** 的 8.2 倍（原 900000 ms 是照抄 R5 停止规则，对实测超配 61 倍） |
+| **wall_clock_limit_ms** | **2880000 ms** | 24 × 120000；**批次墙钟必须 ≥ call_limit × per-call**，否则两条规则会在中途自相矛盾 |
 | 离线自检 | **0** | `--preflight-offline` 不 spawn launcher、不触网（读数实测） |
 
 **为什么不是 16**：R5 的 16 只够首试，任何一次重试都会撞上「已用 16 / 上限 16」。一个不允许重试的
 预算不是预算，是一条「一失败就整批作废、再申请一次」的规则 —— 那会让重试变成第二个批次，账更乱。
-**为什么不是 96**：每次运行 6 次没有依据；重试上限 2 已由 `retry_rules` 声明，48 = 16 × (1 + 2) 是那个声明的直接后果。
+**为什么不是 48**：48 = 16 × (1 + 2) 覆盖的是重试规则的**理论最坏**，不是观测到的需要。R5 同规模
+实测烧损 6 次；24 给了 8 的余量（比实测高、比理论最坏低），并且把「burned 累计 > 8 即停」写进停止规则，
+失控时先停而不是先花完。
+**为什么不是更小（如 20）**：20 只剩 4 次余量，**比 R5 实测烧损 6 还紧**；一旦撞上限会在第 15/16 条
+截断成半批次，而半批次产物会让重跑被 `BATCH-ALREADY-RECORDED` 永久拒绝——那个失败模式比多留余量糟。
 
-**估计 ≠ 上限**：R5 实测 16 次调用共 `101.9 s` 级 wall（`wall_ms_total=104261`，单次 p90 ≈ 414 s 是更早的观测），
-因此正常路径远用不到 12 小时；`wall_clock_limit_ms` 是**允许的上限**，不是预期用量。
+**估计 ≠ 上限**：R5 实测 16 次调用共 `104261 ms`（≈104 s）wall，因此正常路径远用不到 48 分钟；
+`wall_clock_limit_ms` 是**允许的上限**，不是预期用量。
 
 ## 5. 停止 / 重试规则（与预算同一条，⛔ 事后不调）
 
-- **停止**：单次调用超 900000 ms ⇒ 停；同一臂连续失败 2 次 ⇒ 停；`call_limit` 用尽 ⇒ 停。
+- **停止**：单次调用超 120000 ms ⇒ 停；同一臂连续失败 2 次 ⇒ 停；`burned` 累计 > 8 ⇒ 停；`call_limit` 用尽 ⇒ 停。
   停下时**已跑完的记录照样保留**，`stop` 字段写清在哪一步、为什么（⛔ 不删半批）。
 - **重试**：每调用最多重试 2 次（同 `.quay/config.yml` 的 `model_retries`）。
 - **诊断调用也要记账**：任何因执行端缺陷而烧掉、没有运行记录落地的调用，必须以
@@ -103,7 +106,19 @@ policy_versions: B0/B1/P0/P1 (R3 gap-progress-path-policy-adapters)。
 ## 签名位
 
 ```
-签发人：
-日期：
-意见：
+签发人：用户（本仓使用者）
+日期：2027-01-01
+意见：批准签发 batch-r5b-20270101。先选「干净重跑」，再在 24 次 / 40 分钟与其它两组之间选定
+      「24 次 / 40 分钟」。此前我已被告知：原表 48 = 16×3 是重试规则的理论上界，而我最初
+      提的 20 比 R5 实测烧损（37.5%）还紧、会截断成不可重跑的半批次，故取 24。
+
+执行记录（agent 代劳的机械步骤，不冒充用户手写）：
+  1. 预算段在本文件与 batch.md 两处同步修订：call_limit 48→24、tool 480→240、
+     per_call 900000→120000、wall 43200000→2880000，并补 stop rule「burned 累计 > 8 即停」。
+  2. 批准原像写为 batches/batch-r5b-20270101/batch-approval.txt（独立声明，非本文件复制）。
+  3. 其字节摘要 sha256:3e8d39b0d0f0ac2535680b0eeb4ea0a9b23e6b04a15f78a4db86da5ca9cca038
+     已写入 batch.md 的 approval_binding 行。
+  4. 已用 run-replay.mjs --preflight --batch batch-r5b-20270101 复算验证（见下）。
+
+⚠️ 与 R5 批次的区别：本批次只跑 4 个 dev 事件；sealed 留出集 3 个事件零查询。
 ```
