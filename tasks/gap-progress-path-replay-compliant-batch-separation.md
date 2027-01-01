@@ -2,7 +2,7 @@
 id: gap-progress-path-replay-compliant-batch-separation
 title: R5b 合规批次机制：replay 载体按 batch_id 分片 + 零模型离线 render/parse 预飞 + checker
   不得追认超限批次（原批 22>16 永久只作诊断），让人签发的新冻结批次能产出 `--claim replay` 合规证据
-status: ready
+status: done
 labels:
   - gap
 parent: null
