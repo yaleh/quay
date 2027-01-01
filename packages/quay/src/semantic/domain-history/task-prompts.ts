@@ -165,6 +165,29 @@ function corpusTask(task: DomainSnapshotTask): CorpusTask {
   };
 }
 
+/** How much of a free-text reading the ONE-LINE summary carries. Bounded so that one pathological
+ *  assertion message cannot push a fact's reading past the block that prints it (and past the
+ *  prompt's budget) — the fact's own `raw` bytes stay the authority for the whole value. */
+const READING_CHARS = 160;
+
+/** ONE optional scalar reading, printed **only when the record states it**.
+ *
+ *  ⛔ A missing value prints NOTHING — never `key=`, `key=null` or `key=unknown`. Each of those
+ *  three turns 「the record does not say」 into a token a reply can quote back as if it had read a
+ *  value, which is the same defect as inventing one (硬规则 3/3b). A field that is ABSENT from the
+ *  printed line is the honest spelling of 「the record does not state this」.
+ *
+ *  Strings are quoted (and clipped to {@link READING_CHARS}) so the key/value boundary survives a
+ *  free-text value with spaces — the shipped failure reasons are whole sentences, and an unquoted
+ *  one would let a reader attribute half of the reason to the next key. */
+function reading(key: string, value: string | number | boolean | null | undefined): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number" || typeof value === "boolean") return ` ${key}=${String(value)}`;
+  const text = value.trim();
+  if (text === "") return "";
+  return ` ${key}=${JSON.stringify(text.length > READING_CHARS ? `${text.slice(0, READING_CHARS)}…` : text)}`;
+}
+
 /** A deterministic ONE-LINE reading of a fact. The summary is what a prompt prints beside the
  *  fact's bytes; it is derived (⛔ never authored by a model) and holds no field the fact does not
  *  carry. The four statuses an attempt record conflates elsewhere are printed under their OWN names:
@@ -198,7 +221,24 @@ export function factSummaryOf(fact: DomainFact): string {
     }
     case "attempt": {
       const attempt = fact as AttemptFact;
-      return `${attempt.factId} task=${attempt.taskId ?? "unknown"} run=${attempt.runId ?? "none"} process=${attempt.process.finalState ?? "unknown"} fanIn=${attempt.fanIn.outcome ?? "none"} dispatched=${attempt.times.dispatchedAt ?? "unknown"} exited=${attempt.times.processExitedAt ?? "unknown"} endedAtBasis=${attempt.endedAtBasis}`;
+      // ── WHY IT ENDED THAT WAY IS PART OF THE READING ────────────────────────────────────────────
+      // The `raw` bytes printed beside this line are the frozen attempt ROW. That row states
+      // `processFinalState` / `fanInOutcome` and ⛔ NOT why — so a projection that stopped at the
+      // state left 「an attempt ended `exited-not-landed`」 with no answer to 「and?」. The measured
+      // damage (quay-cohort `rep-20261231T172824Z-8b1ed5`, re-review): a reviewer read the printed
+      // block, saw no reason, and reported 「the frozen attempt rows carry no failure reason」 about
+      // rows that DO carry one (`process.failureReason`, `fanIn.reason`). An absence of the
+      // PROJECTION was read as an absence of the FACT (硬规则 3/3b).
+      //
+      // Each reason is printed ONLY where the record states it (`reading()` — ⛔ never `reason=""`),
+      // and the sibling scalars the same `raw` drops for the same reason are printed on the same
+      // rule: they answer the two questions a reader actually asks of an attempt — 「how did the
+      // process end」 (`exit` / `signal` / `timedOut`) and 「what did the fan-in do instead」
+      // (`fanInStep` / `landed`). ⛔ Bounded by construction: every one of them is ONE scalar, and
+      // the log PATHS (`fanIn.suiteLog` / `fanIn.fanInLog`) are deliberately NOT printed — a path
+      // is a locator whose bytes nobody can read from the prompt, so printing one would invite
+      // 「the log says …」 about material this projection never carried.
+      return `${attempt.factId} task=${attempt.taskId ?? "unknown"} run=${attempt.runId ?? "none"} process=${attempt.process.finalState ?? "unknown"}${reading("exit", attempt.process.exitCode)}${reading("signal", attempt.process.signal)}${attempt.process.timedOut === true ? " timedOut=true" : ""}${reading("processReason", attempt.process.failureReason)} fanIn=${attempt.fanIn.outcome ?? "none"}${reading("fanInStep", attempt.fanIn.step)}${reading("fanInReason", attempt.fanIn.reason)}${reading("landed", attempt.fanIn.landedSha)} dispatched=${attempt.times.dispatchedAt ?? "unknown"} exited=${attempt.times.processExitedAt ?? "unknown"} endedAtBasis=${attempt.endedAtBasis}`;
     }
     case "session-ref": {
       const ref = fact as SessionRefFact;

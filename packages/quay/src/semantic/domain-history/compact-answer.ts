@@ -141,7 +141,34 @@ import { verifyFactEntry } from "./fact-evidence.ts";
  *  the repair is what the reply is TOLD about the window, not the window's size. The version moves
  *  because the prompt BYTES move for BOTH passes — `COMPACT_RULES` is printed by the UNIT and the
  *  GLOBAL prompt alike — so a shard cached under v9 must not be served as a reading of v10 (硬规则 3b). */
-export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v10";
+/** v11 (task gap-domain-history-mechanical-claim-checks; GOAL-932): the printed FACT line for an
+ *  `attempt` now states WHY the attempt ended that way, because the `raw` bytes printed beside it do
+ *  not. The frozen attempt row carries `processFinalState` / `fanInOutcome` and ⛔ no reason, so the
+ *  projection stopped at the state and a reviewer reading the prompt reported 「the frozen attempt
+ *  rows carry no failure reason」 about rows that DO carry one — an absence of the PROJECTION read as
+ *  an absence of the FACT (quay-cohort `rep-20261231T172824Z-8b1ed5`, re-review).
+ *    · `process.failureReason` and `fanIn.reason` are printed under their OWN keys, each only when
+ *      the record states it (⛔ never `reason=""`), so 「the record does not say」 stays visible as an
+ *      ABSENT key rather than as an empty value a reply could quote back;
+ *    · the sibling scalars the same `raw` drops (`exit`, `signal`, `timedOut`, `fanInStep`,
+ *      `landed`) are printed on the same rule — one scalar each, clipped; the fan-in LOG PATHS are
+ *      deliberately NOT printed (a locator whose bytes the prompt never carried).
+ *  ⛔ NO validator moved for this: the answer shape, the codec and every refusal are the ones v10
+ *  had, and `corpusDigest` is unchanged (it folds `(factId, rawHash)`, ⛔ not the summary). The label
+ *  moves because the prompt BYTES move for BOTH passes — the facts block is printed by the UNIT and
+ *  the GLOBAL prompt alike — so a shard cached under v10 must not be served as a reading of v11
+ *  (硬规则 3b).
+ *
+ *  The `depends_on` DIRECTION refusal added in the same task
+ *  (`answer-relation-direction-contradicts-frozen`) is ⛔ NOT why this label moves: it touches no
+ *  prompt byte. It is also deliberately NOT a `COMPACT_CODEC_VERSION` move (that axis stays
+ *  `compact/v3`): the codec version labels how an ACCEPTED payload is READ, and `compact/v2`/`v3`
+ *  each REINTERPRETED a field (`f…` citations; a three-way `label` basis). This rule reinterprets
+ *  nothing — it cross-checks an already-read `kind`/`from`/`to` against the frozen `dependsOn` and
+ *  refuses; every payload it accepts reads exactly as it did under v3. ⛔ No stale-cache hazard
+ *  either way: the shard identity is (prompt, codec), and the prompt axis moved to v11 here, so no
+ *  shard written under v10 can be served. */
+export const COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v11";
 
 /** The answer schemas a v5 reply declares. Distinct from the v4 schema strings on purpose: a reply
  *  that declares v4 in a v5 slot is `answer-contract-mismatch`, not a shape error to be patched.

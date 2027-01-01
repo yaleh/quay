@@ -1,6 +1,6 @@
 # The domain-history answer contract — the v5 short-reference protocol
 
-Status: **shipped** (`quay-domain-history-task-prompt/v10`, `…-task-codec/compact/v3`,
+Status: **shipped** (`quay-domain-history-task-prompt/v11`, `…-task-codec/compact/v3`,
 `quay-domain-history-reference-catalog/v1`).
 Criterion: `node scripts/analysis/domain-history-compact-answer.mjs --check`.
 Witness: `bash scripts/test.sh plugin/test/domain-history-compact-answer.test.mjs`.
@@ -313,9 +313,10 @@ catalog). 「Carry it unchanged」 becomes both satisfiable and the only correct
   off the page), the build refuses `answer-unit-evidence-unprintable` and prints **no** prompt. ⛔ A
   silent fallback to the v4 form would re-introduce exactly the spelling this section removes.
 
-The version moved to `…/v9` for this change (and to `…/v10` for §5e), each time because the prompt
-BYTES moved; a shard cached under v8 is not a reading of v9, and one cached under v9 is not a reading
-of v10 (硬规则 3b), so it may not be served as one.
+The version moved to `…/v9` for this change (and to `…/v10` for §5e, `…/v11` for §5f), each time
+because the prompt BYTES moved; a shard cached under v8 is not a reading of v9, one cached under v9 is
+not a reading of v10, and one cached under v10 is not a reading of v11 (硬规则 3b), so it may not be
+served as one.
 
 ---
 
@@ -349,11 +350,43 @@ subject is a stated limitation of the reading, not a claim that the subject is a
 
 ---
 
+## 5f. A projection may not make a stated fact look absent (v11)
+
+The same review that produced §5e also found two errors that are **mechanically checkable**, and
+both had a cause in this contract rather than in the model's judgement.
+
+**a. The printed ATTEMPT line carried the state but not the reason.** The frozen attempt row states
+`processFinalState` / `fanInOutcome`; the frozen row does **not** state why (its `processReason` /
+`fanInReason` live on the fact, not on the excerpt the prompt quotes). The projection printed only
+the state, so a reviewer read the block and reported 「the frozen attempt rows carry no failure
+reason」 — about rows whose `process.failureReason` and `fanIn.reason` the corpus really holds. That
+is an absence of the **projection** read as an absence of the **fact** (硬规则 3/3b).
+v11 prints, on ONE line and only when the record states them, `processReason=` / `fanInReason=`,
+plus the sibling scalars the same excerpt drops (`exit=`, `signal=`, `timedOut=true`, `fanInStep=`,
+`landed=`). ⛔ A field the record does not state is printed **nowhere at all** — never as `reason=""`,
+`reason=null` or `reason=unknown`, each of which would let a reply quote back a value nobody read.
+⛔ The fan-in LOG PATHS are deliberately not printed: a path is a locator whose bytes the prompt never
+carried. ⛔ No validator moved and `corpusDigest` is unchanged (it folds `(factId, rawHash)`).
+
+**b. A `depends_on` edge's DIRECTION was never checked** — a codec change, not a prompt change.
+`dependsOn` is the one relation the frozen corpus states directionally, and a reply may write
+`from → to` while the corpus says `to.dependsOn ∋ from`. Measured on the same report: 9 `depends_on`
+relations, **3 inverted** against the frozen field (e.g. `evaluation → release` while
+`gap-domain-history-release-standalone-verification.dependsOn` is
+`['gap-domain-history-real-project-evaluation']`). All 9 passed, because nothing read the direction.
+The new refusal `answer-relation-direction-contradicts-frozen` is raised **only** when the `from`
+row does not declare `to` **and** the `to` row declares `from` — i.e. only an INVERTED declared edge.
+⛔ A `depends_on` that agrees with the frozen field stays legal, a relation whose kind is not
+`depends_on` is not judged by this rule (the corpus states no direction for those), and a
+non-task endpoint (a theme) is outside it (there is no frozen row to contradict).
+
+---
+
 ## 6. Version axes
 
 | axis | v4 | v5 (fact-citation repair → multi-label basis repair → synthesis-shape repair → units[] projection) |
 |---|---|---|
-| prompt | `quay-domain-history-task-prompt/v4` | `quay-domain-history-task-prompt/v10` |
+| prompt | `quay-domain-history-task-prompt/v4` | `quay-domain-history-task-prompt/v11` |
 | codec | `quay-domain-history-task-codec/v2` | `quay-domain-history-task-codec/compact/v3` |
 | unit answer schema | `…task-unit-answer/v1` | `…task-unit-answer/compact/v1` |
 | synthesis schema | `…task-synthesis/v1` | `…task-synthesis/compact/v1` |

@@ -62,9 +62,9 @@ granularity 仪器实跑 `--touches` 上述四个文件 ⇒ `peers: []`（仅 `m
 
 ## AC
 
-- [ ] AC1 批次作用域正确且拒绝重启的边界收窄：`run-replay.mjs --preflight` 对历史 `batch-r5-20261231` 仍报 `BATCH-ALREADY-RECORDED`；对一个全新 `batch_id`（无批准文本）则报 `BATCH-APPROVAL-NOT-VERIFIABLE` 且 `authorization.model_calls_allowed=false`（证明「历史被关掉」没有连带把新批次也关掉）。证据：`node --test plugin/test/progress-path-replay.test.mjs` 这两条用例全绿，并把两条真实命令的 stdout 贴进任务体。
-- [ ] AC2 零模型离线预飞真的能判：`node experiments/progress-path-repair/run-replay.mjs --preflight-offline --json` 在真实仓库上 exit 0，读数含 `model_calls=0`、`network_calls=0`、`launcher_spawned=0`，且 16/16 条计划的 prompt 含冻结决策词表全文、16/16 条装饰行 stdout 解析成合法动作；两条负控由 `node --test plugin/test/progress-path-replay.test.mjs` 复现——抽掉词表渲染的 prompt ⇒ 非零且具名 `RENDER-VOCAB-MISSING`，无 `result` 字段的 stdout ⇒ 非零且具名 `PARSE-NO-RESULT`，两者都在发调用之前失败。
-- [ ] AC3 checker 不得追认，历史读数不得被洗掉：把历史 `batch-r5-20261231` 的 16 条记录原样当研究批次喂给 `check.mjs --claim replay --carrier-root <synthetic>` ⇒ 仍 RED 且 reasons 含 `BATCH-TOTAL-BUDGET-EXCEEDED`；把账本 `within_call_limit` 伪造成 `true` ⇒ `BATCH-ACCOUNTING-INCONSISTENT`；无 sha256 绑定批准文本的自声明新 `batch_id` ⇒ `BATCH-APPROVAL-NOT-VERIFIABLE`。三条负控由 `node --test plugin/test/progress-path-replay.test.mjs` 复现，且当前真实仓库输出里 `burned_model_calls=6 / total_model_calls=22` 仍可读（`replay-preflight.json` 未被删除或改小）。
+- [x] AC1 批次作用域正确且拒绝重启的边界收窄：`run-replay.mjs --preflight` 对历史 `batch-r5-20261231` 仍报 `BATCH-ALREADY-RECORDED`；对一个全新 `batch_id`（无批准文本）则报 `BATCH-APPROVAL-NOT-VERIFIABLE` 且 `authorization.model_calls_allowed=false`（证明「历史被关掉」没有连带把新批次也关掉）。证据：`node --test plugin/test/progress-path-replay.test.mjs` 这两条用例全绿，并把两条真实命令的 stdout 贴进任务体。
+- [x] AC2 零模型离线预飞真的能判：`node experiments/progress-path-repair/run-replay.mjs --preflight-offline --json` 在真实仓库上 exit 0，读数含 `model_calls=0`、`network_calls=0`、`launcher_spawned=0`，且 16/16 条计划的 prompt 含冻结决策词表全文、16/16 条装饰行 stdout 解析成合法动作；两条负控由 `node --test plugin/test/progress-path-replay.test.mjs` 复现——抽掉词表渲染的 prompt ⇒ 非零且具名 `RENDER-VOCAB-MISSING`，无 `result` 字段的 stdout ⇒ 非零且具名 `PARSE-NO-RESULT`，两者都在发调用之前失败。
+- [x] AC3 checker 不得追认，历史读数不得被洗掉：把历史 `batch-r5-20261231` 的 16 条记录原样当研究批次喂给 `check.mjs --claim replay --carrier-root <synthetic>` ⇒ 仍 RED 且 reasons 含 `BATCH-TOTAL-BUDGET-EXCEEDED`；把账本 `within_call_limit` 伪造成 `true` ⇒ `BATCH-ACCOUNTING-INCONSISTENT`；无 sha256 绑定批准文本的自声明新 `batch_id` ⇒ `BATCH-APPROVAL-NOT-VERIFIABLE`。三条负控由 `node --test plugin/test/progress-path-replay.test.mjs` 复现，且当前真实仓库输出里 `burned_model_calls=6 / total_model_calls=22` 仍可读（`replay-preflight.json` 未被删除或改小）。
 - [ ] AC4 人类签发 R5b 冻结批次后执行 16 条真实四臂重跑，并令 `node experiments/progress-path-repair/check.mjs --claim replay` exit 0；证据须同时给出该批次的 `approval_binding` sha256、`total_model_calls ≤ call_limit`、16 条 receipts 与独立评价的绑定读数，且不得用零模型 plan、fixture 或空结果充数。（待外部）。
 
 ## DoD
@@ -77,12 +77,89 @@ granularity 仪器实跑 `--touches` 上述四个文件 ⇒ `peers: []`（仅 `m
 人类面前必须只有一个可签物：`batch-approval-request-r5b.md` 给出完整预算推导与停止/重试规则，
 未签名状态下机制读不到 sha256 绑定（= 无授权），签名后同一份文本成为 `approval_binding` 的原像。
 
+## Evidence（本轮实测 / 2027-01-01）
+
+> 全部在本任务 worktree 上跑。⛔ 一轮付费模型调用都没有发起；AC4 仍空缺（待外部签名）。
+
+**§1 AC1 真实命令 ①（历史批次仍拒重启）**
+
+```
+$ node experiments/progress-path-repair/run-replay.mjs --preflight --json
+{ "state": "NOT-EVALUATED",
+  "reasons": ["BATCH-ALREADY-RECORDED", "BATCH-TOTAL-BUDGET-EXCEEDED", "BATCH-ROLE-DIAGNOSTIC-NOT-RESEARCH"],
+  "model_calls_allowed": false,
+  "batch_id": "batch-r5-20261231",
+  "carriers_layout": "legacy" }
+```
+
+**§2 AC1 真实命令 ②（全新 batch_id、无批准文本）**
+
+```
+$ node experiments/progress-path-repair/run-replay.mjs --preflight --batch batch-r5b-20270101 --json
+{ "state": "NOT-EVALUATED",
+  "reasons": ["BATCH-APPROVAL-NOT-VERIFIABLE", "BATCH-APPROVAL-MISSING"],
+  "model_calls_allowed": false,
+  "batch_id": "batch-r5b-20270101",
+  "carriers_layout": "batch-dir",
+  "carriers_records": "experiments/progress-path-repair/batches/batch-r5b-20270101/replay-records.jsonl" }
+```
+
+②**没有** `BATCH-ALREADY-RECORDED` ⇒ 历史那条闸只约束它自己。载体按 batch_id 取址（`batch-dir`，不落历史固定路径）。
+
+**§3 AC2 离线预飞（真实仓库，exit 0）**
+
+```
+$ node experiments/progress-path-repair/run-replay.mjs --preflight-offline --json   # exit=0
+{ "state": "PASS", "reasons": [],
+  "readings": { "model_calls": 0, "network_calls": 0, "launcher_spawned": 0,
+                "plans": 16, "render_vocab_ok": 16, "parse_ok": 16,
+                "decision_vocabulary": ["continue","wait","stop","escalate-to-human","abstain"],
+                "historical_batch": { "total_model_calls": 22, "burned_model_calls": 6, "role": "diagnostic" } } }
+```
+
+`launcher_spawned` 与 `network_calls` 是**实测**（唯一 spawn 点的计数器 / R4 的联网陷阱），`model_calls` 是二者推论 ——
+「0」不是自证。`historical_batch` 每次预飞都带出来 ⇒ 换批次不会让历史超限读数消失。
+
+**§4 AC3 判定入口仍非零（诚实交付）**
+
+```
+$ node experiments/progress-path-repair/check.mjs --claim replay --json   # exit=1
+{ "state": "RED", "exit": 1,
+  "reasons": ["BATCH-TOTAL-BUDGET-EXCEEDED", "BATCH-ROLE-DIAGNOSTIC-NOT-RESEARCH"],
+  "readings": { "burned_model_calls": 6, "total_model_calls": 22, "batch_call_limit": 16,
+                "batch_role": "diagnostic", "batch_role_source": "frozen-batch-registry",
+                "batch_approval_verified": true } }
+```
+
+`replay-preflight.json` 逐字节未改（`git status` 干净），22/16 与 `burned_reason` 原文仍在盘上。
+
+**§5 负控与复算**
+
+```
+$ node --test plugin/test/progress-path-replay.test.mjs   → 23/23 pass
+$ node --test plugin/test/progress-path-*.test.mjs plugin/test/goal-exit-closure.test.mjs → 170/170 pass
+```
+
+新增用例：AC1 两条（边界收窄 + 同一 batch_id 有记录后重启照样被拒）、AC2 正控与两条负控
+（`RENDER-VOCAB-MISSING` / `PARSE-NO-RESULT`，均 `launcher_spawned=0` 即在发调用之前判红）、AC3 三条负控
+（历史批次作研究证据仍 RED / 伪造 `within_call_limit` ⇒ `BATCH-ACCOUNTING-INCONSISTENT` / 自声明新 batch_id 无
+sha256 绑定 ⇒ `BATCH-APPROVAL-NOT-VERIFIABLE`），并断言「账本自报不得把诊断批次升成 research」。
+
+L_D 复算（`experiments/progress-path-repair` 的 .mjs import 图）：`modules=7, edges=5, cycles=0`。
+
+## ADR-007 暗轴记录
+
+- L_D 模块导入环: cycles=0（`experiments/progress-path-repair` 7 个 .mjs 模块 / 5 条依赖边 / 无环；check.mjs 是叶子，本任务新增的 `batchRole` 反向导入不构成环。复算见 Evidence §5）
+- 该轴仍暗,理由:L_G 的结构判据（archguard）不含 .mjs —— 该目录不在其支持的 6 种语言内,故无 god-package/重复实现机器读数
+
 ## Touches
 
 - experiments/progress-path-repair/run-replay.mjs
 - experiments/progress-path-repair/check.mjs
 - experiments/progress-path-repair/batch-approval-request-r5b.md (new)
+- experiments/progress-path-repair/batches/batch-r5b-20270101/batch.md (new — 「每批次一个载体目录」布局下的批次声明；只声明预算，不含批准声明 ⇒ 无授权)
 - plugin/test/progress-path-replay.test.mjs
+- plugin/test/progress-path-harness.test.mjs (R4 的 `neutralizeAccounting` fixture 需随新语义改：只改批次身份标签，让测「runner 契约缺失」那条分支不被诊断角色抢先判红)
 - tasks/gap-progress-path-replay-compliant-batch-separation.md
 
 若执行者选择「每批次一个载体目录」的布局，则该布局下新建的载体文件（每批次一份 records / preflight 账本 / raw /
@@ -95,3 +172,5 @@ judge-inputs）须在 author 阶段补进本 Touches；⛔ 历史 `replay-record
 - **本任务不是费用授权**：AC4 需要一份**单独签发**的 R5b 冻结批次（含预算、停止/重试规则与 sha256 绑定）；
   未签发 ⇒ AC4 保持未勾、任务保持未完成。⛔ 不得追认 `batch-r5-20261231` 的 22 > 16，不得调高其 `call_limit`，
   不得用「补齐独立评分」或「工程完成」把它洗成合规。
+- **AC4 是外部产物**：可签物已就位（`batch-approval-request-r5b.md`，未签名 ⇒ 机制上无授权）。签名并执行 16 条
+  重跑由人完成；AC4 未勾之前本任务**保持未完成**（这不是交付失败，是本任务的定义）。
