@@ -40,7 +40,14 @@ import {
   sequentialFeedbackEffect,
   verifyEvaluations,
 } from "../../experiments/progress-path-repair/evaluate.mjs";
-import { evaluateClaim, sha256, stableStringify } from "../../experiments/progress-path-repair/check.mjs";
+import {
+  BATCH_SCOPED_CARRIERS,
+  carrierRootFor,
+  evaluateClaim,
+  isBatchScopedCarrier,
+  sha256,
+  stableStringify,
+} from "../../experiments/progress-path-repair/check.mjs";
 import { ACTION_VOCABULARY, ARM_ORDER, PRODUCTION_ACTION_SET, readCorpus } from "../../experiments/progress-path-repair/policies.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -697,5 +704,93 @@ test("AC5: 落盘的批次评价与 evaluate.mjs 产物同源（确定性，连�
   assert.equal(verdict.readings.matched, 16);
   assert.equal(verdict.readings.blind_leaks, 0);
   assert.equal(verdict.readings.self_evaluations, 0);
+  void t;
+});
+
+// ══ AC2（gap-progress-path-replay-criterion-red-at-judging-root）：`BATCH_SCOPED_CARRIERS`
+// 必须含 `evaluations.jsonl`，并有可执行负控证明这条分类**真的改了判定行为** ═══════════════════════
+//
+// 「评价载体还没交」是交付状态，不是机制态；本用例钉的是机制：批次目录**没有**评价载体、而父根躺着
+// **另一批**的 16 条时，判据必须 exit 3 NOT-EVALUATED 并具名 `evaluations.jsonl`，⛔ 不得退回父根那份。
+// 退回父根那一份有**两种**错形态，方向相反、都在现场实测过：
+//   ① replay claim：父根 16 条在新批次的 run 集合里一个都对不上 ⇒ 16 条 `JUDGE-OUTPUT-DANGLING`
+//      ⇒ 一份 16/32、零烧损的干净批次被判 RED（机制报了「对不上」，但判的批次是错的）；
+//   ② evaluation claim：按 `event_id/arm` 索引（不按 run_id），两批 16 个 key 逐个重合
+//      ⇒ **静默判绿**，读数里没有任何字段能看出读的是另一批。
+// ⇒ 所以负控必须是**双臂**：同一份离线现场，「当前 5 项名单」给 exit 3，「修之前的 4 项名单」必须给出
+//    **另一个**判定（这里实测到 `judge_outputs=16`，即它真的读了父根）。只复述常量内容的断言不是负控。
+
+test("AC2 负控: 批次目录缺评价载体、父根有另一批 16 条 ⇒ exit 3 具名 evaluations.jsonl，⛔ 不读父根", (t) => {
+  // ① 分类正本：按**裸名**比较，`evaluations.jsonl` 属于批次作用域，共享冻结依赖不属于。
+  assert.ok(BATCH_SCOPED_CARRIERS.includes("evaluations.jsonl"), JSON.stringify(BATCH_SCOPED_CARRIERS));
+  assert.equal(isBatchScopedCarrier("evaluations.jsonl"), true);
+  assert.equal(isBatchScopedCarrier("batches/batch-r5b-20270101/evaluations.jsonl"), true, "按裸名比较：声明里带目录也算");
+  const batchRoot = "/carrier/batches/batch-r5b-20270101";
+  const sharedRoot = "/carrier";
+  assert.equal(carrierRootFor({ batchRoot, sharedRoot }, "evaluations.jsonl"), batchRoot);
+  assert.equal(carrierRootFor({ batchRoot, sharedRoot }, "reference.jsonl"), sharedRoot, "共享冻结依赖不跟着批次走");
+
+  // ② 现场：批次目录里的评价载体拿掉，父根那 16 条（属于另一批）**原样留着** —— 它就是污染源。
+  const fx = evidenceCopy(t);
+  const batchDir = path.join(fx.carrier, "batches", CLEAN_BATCH);
+  const batchEvals = path.join(batchDir, "evaluations.jsonl");
+  const parentEvals = path.join(fx.carrier, "evaluations.jsonl");
+  assert.ok(fs.existsSync(batchEvals), "前置：批次自带评价载体");
+  assert.ok(fs.existsSync(parentEvals), "前置：父根确实带着另一批的评价载体（这才构成污染源）");
+  const parentRunIds = readJsonl(parentEvals).map((r) => r.run_id);
+  assert.equal(parentRunIds.length, 16);
+  assert.ok(parentRunIds.every((id) => id.endsWith(`::${DIAGNOSTIC_BATCH}`)), "前置：父根那 16 条属于历史批次");
+  fs.rmSync(batchEvals);
+
+  const runCli = (script) => {
+    const res = spawnSync(process.execPath, [script, "--claim", "replay", "--batch", CLEAN_BATCH, "--json", "--repo-root", fx.root, "--carrier-root", fx.carrier], {
+      encoding: "utf8",
+      timeout: 180000,
+    });
+    return {
+      code: res.status,
+      stdout: res.stdout || "",
+      stderr: res.stderr || "",
+      json: (() => {
+        try {
+          return JSON.parse(res.stdout);
+        } catch {
+          return null;
+        }
+      })(),
+    };
+  };
+
+  // ③ 当前分类（5 项）：判「未评估」，并**具名**缺的是哪一个载体；父根那 16 条一条都不许进来。
+  const current = runCli(CHECK);
+  assert.equal(current.code, 3, `缺评价载体必须是 exit 3（NOT-EVALUATED），不是 1、更不是 0：${current.stderr.slice(0, 400)}`);
+  assert.equal(current.json.state, "NOT-EVALUATED");
+  assert.ok(
+    current.json.missing.some((m) => m.includes("evaluations.jsonl")),
+    `missing 必须具名 evaluations.jsonl：${JSON.stringify(current.json.missing)}`,
+  );
+  assert.equal(current.json.readings.judge_outputs, 0, "⛔ 不得读到父根那 16 条");
+  assert.equal(current.json.readings.judge_outputs_bound, 0, "⛔ 不得把父根那 16 条绑到本批次的 run 上");
+  assert.equal(current.json.readings.judge_missing_outputs, 16, "16 条待评，读得到父根就不会是这个数");
+  assert.deepEqual(current.json.reasons, [], "缺载体不是违规：⛔ 不得判 RED");
+
+  // ④ 对照臂（同一份现场）：把分类退回**修之前的 4 项名单**（去掉 evaluations.jsonl），
+  //    判据就会去父根读那 16 条 —— judge_outputs 变成 16，且判定不再是 exit 3。
+  //    这一步就是「这条分类真的改了行为」的可执行证据；⚠️ 只在离线副本上改，⛔ 不动真 check.mjs。
+  const source = fs.readFileSync(path.join(fx.carrier, "check.mjs"), "utf8");
+  const unscopedSource = source.replace(/(BATCH_SCOPED_CARRIERS = Object\.freeze\(\[)([^\]]*)\]/, (whole, head, body) => {
+    const shrunk = body.replace(/,\s*"evaluations\.jsonl"/, "");
+    return shrunk === body ? whole : `${head}${shrunk}]`;
+  });
+  assert.notEqual(unscopedSource, source, "对照臂前提：分类行必须真的被改到了（⛔ 否则下面的对照恒真）");
+  const unscoped = path.join(fx.carrier, "check-evaluations-unscoped.mjs");
+  fs.writeFileSync(unscoped, unscopedSource, "utf8");
+  const prefix = runCli(unscoped);
+  assert.equal(prefix.json.readings.judge_outputs, 16, `退回父根时它确实读到了那 16 条（缺陷形状）：${prefix.stdout.slice(0, 400)}`);
+  assert.notEqual(prefix.code, 3, "退回父根的判定不再是「未评估」—— 同一现场、相反判定");
+  assert.ok(
+    prefix.json.reasons.some((r) => r.code === "JUDGE-OUTPUT-DANGLING"),
+    `退回父根时 16 条评价对新批次全部悬空：${JSON.stringify((prefix.json.reasons || []).map((r) => r.code).slice(0, 3))}`,
+  );
   void t;
 });
