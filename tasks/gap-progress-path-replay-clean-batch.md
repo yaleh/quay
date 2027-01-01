@@ -98,3 +98,11 @@ batch_wall 600000ms = R5 实测整批墙钟 104261ms 的 5.8 倍。
 ⛔ 不再新建 `batches/batch-r5-clean-20270101/`，不再新增第二个批准请求。本任务的全部内容仅作为**参数推导的存证**保留：`call_limit 20 = 16 × 1.25`（按 R5 实测 burned/successful 6/16 预留 25%）、`per_call 120000ms`（R5 实测 max 14609ms 的 8.2 倍）、`batch_wall 600000ms`（R5 实测整批 104261ms 的 5.8 倍）。
 
 后续「干净重跑」一律走 `batch-r5b-20270101` 的签发流程。
+
+## Blocker
+
+**2027-01-01T09:43:19.381Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：task status=superseded (not done)
+- run_id：wk-prod-anchor
+- session_id：14c36abc-d1a0-4569-ace2-d6cd82040ea4
