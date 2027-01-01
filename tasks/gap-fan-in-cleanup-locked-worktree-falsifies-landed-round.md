@@ -3,7 +3,7 @@ id: gap-fan-in-cleanup-locked-worktree-falsifies-landed-round
 title: fan-in cleanup 对 harness 锁定的 worktree 单 --force 必然 exit 128：已 ff 落地且已
   flip done 的轮次被记成 exited-not-landed（2027-01-01 实测 5/5，worktree 位置 × cleanup 结果
   2×2 零例外）
-status: todo
+status: ready
 labels:
   - gap
   - defect
