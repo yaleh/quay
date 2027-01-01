@@ -784,12 +784,22 @@ test("repair: handoff integrity is independent of later grading and is not resea
   const { verifyHandoff } = await import("../../experiments/progress-path-repair/run-replay.mjs");
   assert.equal(typeof verifyHandoff, "function");
   const before = evidenceHashes(root);
+  // ⚠️ 这条判据原先写成「evaluations.jsonl 不存在」。那是一个**交付状态**断言，不是机制断言：
+  // 独立评分载体由另一个任务（gap-progress-path-independent-evaluation）交付，它一旦到位，
+  // 原断言就会因为「证据来了」而变红。机制要的是「交接完整性不依赖后来的评分」——
+  // 因此改成状态无关的强形式：verifyHandoff 既不得**创建**也不得**改写**那个载体。
+  const evalsFile = path.join(root, "experiments", "progress-path-repair", "evaluations.jsonl");
+  const evalsBefore = fs.existsSync(evalsFile) ? sha256(fs.readFileSync(evalsFile)) : null;
   const result = verifyHandoff({ repoRoot: root });
   assert.equal(result.handoff_integrity, "PASS");
   assert.equal(result.research_admissibility, "rejected");
   assert.equal(result.readings.runs, 16);
   assert.equal(result.readings.judge_inputs_bound, 16);
-  assert.equal(fs.existsSync(path.join(root, "experiments/progress-path-repair/evaluations.jsonl")), false);
+  assert.equal(
+    fs.existsSync(evalsFile) ? sha256(fs.readFileSync(evalsFile)) : null,
+    evalsBefore,
+    "交接完整性不得创建或改写 evaluations.jsonl（交接 ≠ 后来的独立评分）",
+  );
   assert.deepEqual(evidenceHashes(root), before);
   const raw = Object.keys(before).find((f) => f.startsWith("replay-raw/"));
   fs.appendFileSync(path.join(root, "experiments/progress-path-repair", raw), "tampered");
