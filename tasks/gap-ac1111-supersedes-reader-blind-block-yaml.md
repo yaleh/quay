@@ -2,7 +2,7 @@
 id: gap-ac1111-supersedes-reader-blind-block-yaml
 title: AC-1111 的判据看不见块式 supersedes 声明（443 条 AC 记录里 21 条块式声明、判据命中 0 条）⇒ 永远 exit
   3，且「读不到」与「无主体」同形；重锚判据读取层并让两态可分
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -237,14 +237,3 @@ target.
 - tasks/gap-ac1111-supersedes-reader-blind-block-yaml.md（自身）
 
 注：本任务不改任何 `packages/` / `plugin/` 产品代码路径（判据是记录里的自包含命令），因此没有产品测试文件可列；验收载体就是判据本身加 scratch store 三臂，见 ## Plan 第 4 步。
-
-## Blocker
-
-**2027-01-01T14:02:07.122Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=catch-up-develop: Auto-merging plugin/scripts/capability-catalog-declarations.json
-Auto-merging tasks/gap-ac1111-supersedes-reader-blind-block-yaml.md
-CONFLICT (content): Merge conflict in tasks/gap-ac1111-supersedes-reader-blind-block-yaml.md
-Automatic merge failed; fix conflicts and then commit the result.
-- run_id：wk-prod-anchor
-- session_id：8e970f8f-44b9-4f71-8c6e-78abc6d6d663
