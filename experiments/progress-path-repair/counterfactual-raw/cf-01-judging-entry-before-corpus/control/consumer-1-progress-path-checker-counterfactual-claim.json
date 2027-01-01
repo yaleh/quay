@@ -1,0 +1,47 @@
+{
+  "consumer_id": "progress-path-checker:counterfactual-claim",
+  "argv": [
+    "node",
+    "experiments/progress-path-repair/check.mjs",
+    "--claim",
+    "counterfactual",
+    "--json"
+  ],
+  "cwd": "/tmp/pp-cf-sandboxes/cf-01-judging-entry-before-corpus-control-1798770490362-a9558f",
+  "started_at": "2027-01-01T02:28:11.491Z",
+  "finished_at": "2027-01-01T02:28:11.517Z",
+  "wall_ms": 26,
+  "exit_code": 1,
+  "signal": null,
+  "verdict_class": "consumer-unavailable",
+  "verdict_basis": "exit_code ∈ {0,1,3} ∧ stdout 是 checker 载荷（带 claim 字段）⇒ 三态判定；stderr 命中 ERR_MODULE_NOT_FOUND ⇒ 消费者没被加载；探针拒绝记录非空 ⇒ 越界写",
+  "payload": null,
+  "payload_parse_error": "Unexpected end of JSON input",
+  "stdout_truncated": false,
+  "stdout_head": "",
+  "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stderr_head": "node:internal/modules/cjs/loader:1568\n  throw err;\n  ^\n\nError: Cannot find module '/tmp/pp-cf-sandboxes/cf-01-judging-entry-before-corpus-control-1798770490362-a9558f/experiments/progress-path-repair/check.mjs'\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1564:15)\n    at wrapResolveFilename (node:internal/modules/cjs/loader:1118:27)\n    at defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1142:10)\n    at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1169:12)\n    at Module._load (node:internal/modules/cjs/loader:1341:5)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)\n    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)\n    at node:internal/main/run_main_module:33:47 {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}\n\nNode.js v24.21.0\n",
+  "stop": {
+    "rule": null,
+    "triggered": false
+  },
+  "trap_loaded": true,
+  "production_write_attempts": [],
+  "delivery": {
+    "from_commit": "7489d47b05561323211484114cdb7880fe04a219",
+    "applied": [
+      {
+        "path": "experiments/progress-path-repair/corpus.mjs",
+        "from_commit": "7489d47b05561323211484114cdb7880fe04a219",
+        "sha256": "1354cc0be7a4afc420f83c542919f10681e06012a7a279728e0f48623c7f1339",
+        "bytes": 44968
+      },
+      {
+        "path": "experiments/progress-path-repair/corpus.jsonl",
+        "from_commit": "7489d47b05561323211484114cdb7880fe04a219",
+        "sha256": "707f065932daf1db415627dbaffc7c0965792a0da0a6033a0376f0a9aa2e6c9a",
+        "bytes": 21569
+      }
+    ]
+  }
+}

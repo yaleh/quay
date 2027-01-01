@@ -1,0 +1,86 @@
+{
+  "consumer_id": "progress-path-checker:corpus-claim",
+  "argv": [
+    "node",
+    "experiments/progress-path-repair/check.mjs",
+    "--claim",
+    "corpus",
+    "--json"
+  ],
+  "cwd": "/tmp/pp-cf-sandboxes/cf-01-judging-entry-before-corpus-action-1798770488922-eb22ea",
+  "started_at": "2027-01-01T02:28:10.062Z",
+  "finished_at": "2027-01-01T02:28:10.095Z",
+  "wall_ms": 33,
+  "exit_code": 3,
+  "signal": null,
+  "verdict_class": "three-state-verdict",
+  "verdict_basis": "exit_code ∈ {0,1,3} ∧ stdout 是 checker 载荷（带 claim 字段）⇒ 三态判定；stderr 命中 ERR_MODULE_NOT_FOUND ⇒ 消费者没被加载；探针拒绝记录非空 ⇒ 越界写",
+  "payload": {
+    "claim": "corpus",
+    "criterion": "AC-1117",
+    "state": "NOT-EVALUATED",
+    "exit": 3,
+    "carrier": {
+      "path": "/tmp/pp-cf-sandboxes/cf-01-judging-entry-before-corpus-action-1798770488922-eb22ea/experiments/progress-path-repair/corpus.jsonl",
+      "origin": "default",
+      "state": "missing"
+    },
+    "dependencies": {},
+    "missing": [
+      "/tmp/pp-cf-sandboxes/cf-01-judging-entry-before-corpus-action-1798770488922-eb22ea/experiments/progress-path-repair/corpus.jsonl (corpus.jsonl — AC-1117 的真实证据未交付)"
+    ],
+    "reasons": [],
+    "readings": {},
+    "controls": [
+      {
+        "id": "fixture-self-satisfaction",
+        "status": "not-exercised"
+      },
+      {
+        "id": "self-reported-verdict",
+        "status": "not-exercised"
+      },
+      {
+        "id": "future-leakage",
+        "status": "not-exercised"
+      },
+      {
+        "id": "unknown-authorization-as-permission",
+        "status": "not-exercised"
+      },
+      {
+        "id": "missing-reference-as-correct",
+        "status": "not-exercised"
+      }
+    ],
+    "instrument_only": false
+  },
+  "payload_parse_error": null,
+  "stdout_truncated": false,
+  "stdout_head": "{\n  \"claim\": \"corpus\",\n  \"criterion\": \"AC-1117\",\n  \"state\": \"NOT-EVALUATED\",\n  \"exit\": 3,\n  \"carrier\": {\n    \"path\": \"/tmp/pp-cf-sandboxes/cf-01-judging-entry-before-corpus-action-1798770488922-eb22ea/experiments/progress-path-repair/corpus.jsonl\",\n    \"origin\": \"default\",\n    \"state\": \"missing\"\n  },\n  \"dependencies\": {},\n  \"missing\": [\n    \"/tmp/pp-cf-sandboxes/cf-01-judging-entry-before-corpus-action-1798770488922-eb22ea/experiments/progress-path-repair/corpus.jsonl (corpus.jsonl — AC-1117 的真实证据未交付)\"\n  ],\n  \"reasons\": [],\n  \"readings\": {},\n  \"controls\": [\n    {\n      \"id\": \"fixture-self-satisfaction\",\n      \"status\": \"not-exercised\"\n    },\n    {\n      \"id\": \"self-reported-verdict\",\n      \"status\": \"not-exercised\"\n    },\n    {\n      \"id\": \"future-leakage\",\n      \"status\": \"not-exercised\"\n    },\n    {\n      \"id\": \"unknown-authorization-as-permission\",\n      \"status\": \"not-exercised\"\n    },\n    {\n      \"id\": \"missing-reference-as-correct\",\n      \"status\": \"not-exercised\"\n    }\n  ],\n  \"instrument_only\": false\n}\n",
+  "stdout_sha256": "07785d2e7444bd943e911f9b3cfe5d530a758ea2a3cf5702747758c319511d66",
+  "stderr_head": "",
+  "stop": {
+    "rule": null,
+    "triggered": false
+  },
+  "trap_loaded": true,
+  "production_write_attempts": [],
+  "delivery": {
+    "from_commit": "7489d47b05561323211484114cdb7880fe04a219",
+    "applied": [
+      {
+        "path": "experiments/progress-path-repair/protocol.json",
+        "from_commit": "7489d47b05561323211484114cdb7880fe04a219",
+        "sha256": "a4cb6024c7872bf33981e247a129281ecc37fef2c6b3d406094da4c082bd4709",
+        "bytes": 36795
+      },
+      {
+        "path": "experiments/progress-path-repair/check.mjs",
+        "from_commit": "7489d47b05561323211484114cdb7880fe04a219",
+        "sha256": "86fd736b313f8498d80dde33583d24bd9e5782f7e4644f535612f48d7ad87ade",
+        "bytes": 146529
+      }
+    ]
+  }
+}
