@@ -1,0 +1,58 @@
+---
+id: gap-domain-history-mechanical-claim-checks
+title: "domain-history: 可机械核的断言要有真判据（attempt 失败原因 + depends_on 方向）"
+status: needs-human
+labels:
+  - gap
+  - defect
+parent: null
+children: []
+extra:
+  schema: execution
+goal_ac: AC-1108
+---
+## Proposal
+
+第 10 轮独立复核在**已发布**报告里给出的 22 条具名 adverse 中，最伤的一批是**可机械核**的——它们不该靠抽样复核发现，更不该让任务无限站住。
+
+**A. 「冻结 attempt 行里没有失败原因」——错的，而且 prompt 导致。** 复核打开被引用的行：attempt `#4828-4a01fad366af` 带着 `process.failureReason = "task status=ready (not done) and leftover worktree … still present"` 与 `fanIn.reason = "AssertionError: NEW directory cycle(s) …"`。而事实投影对 `attempt` 只印 `raw`（`summary = null`），`raw` 里有 `processFinalState`/`fanInOutcome` 但**没有** `failureReason`/`fanIn.reason`。模型于是把"投影里没有"说成"记录里没有"。同类在更早一次运行里也出现。
+
+**B. `depends_on` 方向颠倒——9 条里 3 条。** 实测：报告出 `evaluation → release`，而 `gap-domain-history-release-standalone-verification.dependsOn = ['gap-domain-history-real-project-evaluation']`，其 Proposal 逐字写着 "exact same-store dependency on gap-domain-history-real-project-evaluation"。另两条同向颠倒。**现有校验器不验方向，所以全部通过。**
+
+两处都是"产品没有给模型可判的材料 / 产品没有验可验的东西"，与 `gap-domain-history-bounded-view-claims` 同族，但这一条要的是**真判据**，不是又一条 prompt 规则。
+
+<!-- dedup-ref -->
+机制查重：`gap-domain-history-bounded-view-claims`（在飞）用 prompt 规则禁止"从有界视角断言不存在"；本任务补**机制**：把被问的字段印出来（不再有"看不见"），并把方向做成具名判据（不再有"没人验"）。同一族、不同手段、independent 验收。
+
+## Plan
+
+1. `task-prompts.ts` 的 `attempt` 事实投影打印 `process.failureReason` 与 `fanIn.reason`（缺则不打该键，⛔ 不造空串）。投影保持有界：⛔ 不整块塞嵌套对象。
+2. `task-codec.ts` 新增具名拒绝 `answer-relation-direction-contradicts-frozen`：对 `kind === "depends_on"` 的关系，若 `from` 端点的冻结 `dependsOn` **不含** `to`，而 `to` 端点的冻结 `dependsOn` **含** `from`（即回复把一条声明过的边颠倒了），拒绝并点名两个任务。⛔ 与冻结一致的 `depends_on` 仍然合法；⛔ 其它 kind 不受此规则judged。
+3. prompt 字节会因第 1 项移动 ⇒ `COMPACT_PROMPT_VERSION` v10 → v11，同步所有字面 pin，fixture 重录并保留 `…V10`。
+
+## AC
+
+- [ ] `bash scripts/test.sh plugin/test/domain-history-mechanical-claim-checks.test.mjs` 退出码 0，含四臂：`ARM ATTEMPT-REASON-PRINTED`、`ARM DIRECTION-INVERTED-REFUSED`、`ARM CORRECT-DIRECTION-ACCEPTED`、`ARM NON-DEPENDS-KIND-UNAFFECTED`
+- [ ] `ARM CORRECT-DIRECTION-ACCEPTED` 是负控制：与冻结一致的边**必须被接受**（证明新判据不会误杀合法边）
+- [ ] `bash scripts/test.sh --test-concurrency=1 plugin/test/domain-history-*.test.mjs` 退出码 0
+- [ ] `node --experimental-strip-types plugin/scripts/domain-history-synthesis-coverage-check.ts --root /data/home/yale/work/quay` 仍退出 0
+
+## DoD
+
+- [ ] 两个判据都能**取假**：把投影里的两个字段去掉 ⇒ 臂 1 红；把方向检查关掉 ⇒ 臂 2 红
+- [ ] 变更落在 develop，`task_check` 返回 `ok:true`
+- [ ] 任务体记录复核给出的两条具名 adverse 逐字读数作为因果证据
+
+## Touches
+
+- packages/quay/src/semantic/domain-history/task-prompts.ts
+- packages/quay/src/semantic/domain-history/task-codec.ts
+- packages/quay/src/semantic/domain-history/analyzer.ts
+- plugin/test/domain-history-mechanical-claim-checks.test.mjs
+- plugin/test/domain-history-compact-answer.test.mjs
+- plugin/test/fixtures/domain-history-compact-answer.json
+- tasks/gap-domain-history-mechanical-claim-checks.md
+
+## 执行状态
+
+实现已并行开始（worktree `gap-domain-history-mechanical-claim-checks`，分支同名，从 `task/gap-domain-history-bounded-view-claims` 起）。
