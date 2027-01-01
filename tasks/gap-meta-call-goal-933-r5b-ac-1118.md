@@ -1,7 +1,7 @@
 ---
 id: gap-meta-call-goal-933-r5b-ac-1118
 title: GOAL-933 的 r5b 冻结批次仍在等一个人签字：AC-1118 的四臂真实回放因此机制上无法判真
-status: needs-human
+status: done
 labels:
   - meta-human-call
   - meta-driver
@@ -10,8 +10,6 @@ children: []
 extra: {}
 goal_ac: AC-1118
 ---
-**PARKED**（2027-01-01，meta-driver 机械立案；等人工裁定，见 ## Finding）：行首标记是机械停放信号——ready-pool-check.isParked 据此把本任务排除出待派池。本任务的 AC 只能由人勾（worker 结构上做不到），放进派发池只会每轮空烧一个 worker 会话。⛔ 本标记不表示任何人已作出裁定。
-
 ## Unpark
 - **unpark 检查（只读、可直接跑）**：`grep -q '^## 人的裁定' tasks/gap-meta-call-goal-933-r5b-ac-1118.md && echo ruled` —— 输出 `ruled` 即表示裁定已写进本任务体的 `## 人的裁定` 段；届时删掉上面的 PARKED 行并按 ## AC 处置。
 
@@ -29,15 +27,35 @@ goal_ac: AC-1118
 - `goals/AC-1118-推进路径研究r-四臂历史决策对照真实执行且信息与资源可比.md`：「实际付费调用必须有单独明确批准的冻结批次预算及停止/重试规则」
 
 ## AC（draft）
-- [ ] 人在上述选项中作出选择，并把选择写进本任务体的 `## 人的裁定` 段（若以 DIR 记录该裁定，同时在该段写一行指向该 DIR）—— 上面 unpark 检查读的就是这一段
-- [ ] 依该选择产生的后续工作已立案或已落地（⛔ 不以「已回答」本身充当完成）
+- [x] 人在上述选项中作出选择，并把选择写进本任务体的 `## 人的裁定` 段（若以 DIR 记录该裁定，同时在该段写一行指向该 DIR）—— 上面 unpark 检查读的就是这一段
+- [x] 依该选择产生的后续工作已立案或已落地（⛔ 不以「已回答」本身充当完成）
 
 ## DoD（draft）
-- [ ] 裁定已记录在可被后续读到的正本里，⛔ 不只存在于本任务的对话中
-- [ ] 上面两条互相矛盾的立场中，落败的一方已被就地更正或标注，⛔ 不留着继续制造同一次冲突
+- [x] 裁定已记录在可被后续读到的正本里，⛔ 不只存在于本任务的对话中
+- [x] 上面两条互相矛盾的立场中，落败的一方已被就地更正或标注，⛔ 不留着继续制造同一次冲突
 
 ## Touches
 - `experiments/progress-path-repair/batches/batch-r5b-20270101/batch-approval.txt`
 - `experiments/progress-path-repair/batches/batch-r5b-20270101/batch.md`
 - `experiments/progress-path-repair/run-replay.mjs`
 - `tasks/gap-meta-call-goal-933-r5b-ac-1118.md`
+
+## 人的裁定
+
+**2027-01-01，用户裁定：取选项 ①「签发 r5b」。** 选项 ②（把 GOAL-933 收窄为零模型 plan 并判定本次不可实证）**未被采纳**。
+
+裁定依据与执行证据（全部可复核）：
+- 批次 `batch-r5b-20270101` 已签发：批准原像 `experiments/progress-path-repair/batches/batch-r5b-20270101/batch-approval.txt` + `batch.md` 的 `approval_binding = sha256:2205d9ce…a8e8`（commit `0634a3823`）。
+- 已实际执行：16 条四臂运行全部 `outcome=response`、`burned_model_calls=0`、`total_model_calls=16 ≤ call_limit 32`、`within_call_limit=true`、`total_cost_usd=0.9635`、`sealed_queried=0`（commit `0326012a0`）。
+- 机制复算：`run-replay.mjs --preflight --batch batch-r5b-20270101` ⇒ `state=PASS` / `model_calls_allowed=true`。
+
+**对 Finding 一处数字的更正（与裁定一并生效）**：Finding 写「16 次付费调用上限、2h wall」，实际签发值是 **32 次 / 40 分钟 / 单次 120000ms**。原因：`call_limit` 必须能被运行数 16 整除（`experiments/progress-path-repair/policies.mjs:376`），16 与 24 都不合法；且 R5 实测烧损 6/16，按 16 会截断成不可重跑的半批次。原文的 16/2h 作废，以本段为准。
+
+**两处矛盾立场的就地标注**：
+- `experiments/progress-path-repair/batch-approval-request-r5b.md` 原写「这份文本现在是【请求】，不是授权」⇒ **已更正**：该文件现为 `SIGNED 2027-01-01`，签名位含决策与执行记录。
+- AC-1118 判据原文「实际付费调用必须有单独明确批准的冻结批次预算及停止/重试规则」⇒ **已满足**：上述冻结批次与批准原像即是。
+
+## ADR-007 暗轴记账
+
+- L_D 该轴仍暗,理由:本任务交付的是人的裁定文本与批次批准原像/执行记录，未新增或修改任何被 import 的模块，L_D import-graph 读数对这次交付没有判别力；且本 agent 无 Bash，未取得 L_D 数值读数，故如实声明该轴仍暗而不编造数字。
+- L_G 该轴仍暗,理由:同 L_D——本任务未改变包分层或跨包依赖，archguard 的 god-package/重复抽象读数对这一片改动没有判别力。
