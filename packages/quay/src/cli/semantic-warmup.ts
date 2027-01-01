@@ -65,7 +65,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import type { CliCtx } from "./context.ts";
-import { resolvePluginScriptExec } from "../core/plugin-root.ts";
+import { resolvePluginScriptRunArgv } from "../core/plugin-root.ts";
 import { pidAlive } from "../kernel/pid-alive.ts";
 import {
   CANONICALIZATION_VERSION,
@@ -1541,13 +1541,12 @@ export function warmupStatus(root: string, runId: string, opts: { now?: () => Da
 }
 
 // ── the plugin runner boundary ───────────────────────────────────────────────────────────────
+// The argv shape itself is NOT re-spelled here: `core/plugin-root.ts` owns the one definition
+// (`resolvePluginScriptRunArgv`) because the `stripTypes` flag it needs is that resolver's own
+// output (routine finding `plugin-runner-argv-triplet`). Each call below keeps its NAME — the name
+// is the reading ("the warmup runner", "the coordinator"), not a second implementation.
 export function resolveWarmupRunnerArgv(): { argv: string[] | null; path: string | null; reason: string | null } {
-  const resolved = resolvePluginScriptExec(SEMANTIC_WARMUP_RUNNER_SCRIPT);
-  if (!resolved) {
-    return { argv: null, path: null, reason: `the plugin's ${SEMANTIC_WARMUP_RUNNER_SCRIPT} was not found (QUAY_PLUGIN_ROOT / plugin checkout missing)` };
-  }
-  const argv = [process.execPath, "--no-warnings", ...(resolved.stripTypes ? ["--experimental-strip-types"] : []), resolved.path];
-  return { argv, path: resolved.path, reason: null };
+  return resolvePluginScriptRunArgv(SEMANTIC_WARMUP_RUNNER_SCRIPT);
 }
 
 export function buildWarmupRunnerArgv(prefix: readonly string[], root: string, runId: string, opts: { transport?: WarmupTransport | null } = {}): string[] {
@@ -2553,13 +2552,10 @@ export function warmupProjectsStatus(hostRoot: string, runId: string, opts: { no
 }
 
 // ── the coordinator boundary (a PROCESS: packages/** never imports plugin/**) ────────────────
+// Same split as the single-workspace runner above: the coordinator's argv is built by the ONE
+// `resolvePluginScriptRunArgv`, and this wrapper exists only to name WHICH script it is.
 export function resolveProjectsRunnerArgv(): { argv: string[] | null; path: string | null; reason: string | null } {
-  const resolved = resolvePluginScriptExec(SEMANTIC_WARMUP_COORDINATOR_SCRIPT);
-  if (!resolved) {
-    return { argv: null, path: null, reason: `the plugin's ${SEMANTIC_WARMUP_COORDINATOR_SCRIPT} was not found (QUAY_PLUGIN_ROOT / plugin checkout missing)` };
-  }
-  const argv = [process.execPath, "--no-warnings", ...(resolved.stripTypes ? ["--experimental-strip-types"] : []), resolved.path];
-  return { argv, path: resolved.path, reason: null };
+  return resolvePluginScriptRunArgv(SEMANTIC_WARMUP_COORDINATOR_SCRIPT);
 }
 
 export function buildProjectsRunnerArgv(prefix: readonly string[], hostRoot: string, runId: string): string[] {

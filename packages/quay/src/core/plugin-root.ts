@@ -393,3 +393,42 @@ export function resolvePluginScriptExec(rel: string): { path: string; stripTypes
   // there is — keep today's behaviour rather than turning a resolvable script into null.
   return raw ? { path: raw, stripTypes: isTs } : null;
 }
+
+/**
+ * The RUNNABLE argv prefix for an already-resolved plugin script:
+ * `node [--no-warnings] [--experimental-strip-types] <path>` — the flag present iff the resolved
+ * form is raw `.ts`. `--no-warnings` is unconditional on purpose: the only thing it can suppress
+ * here is Node's own `ExperimentalWarning: Type Stripping`, which is a property of HOW the child is
+ * launched, not a signal any caller reads.
+ *
+ * ⛔ One definition, not N: `resolveWarmupRunnerArgv` / `resolveProjectsRunnerArgv` /
+ * `resolveReportModelHostArgv` each spelled this array out byte-identically (routine finding
+ * `plugin-runner-argv-triplet`, `semantic-dedup-scan` run `semantic-dedup-scan-1798803948836`),
+ * which meant a change to the launch form — a new flag, a dropped `--no-warnings` — had to be made
+ * in three places across two modules or it would silently diverge.
+ *
+ * It lives HERE, next to `resolvePluginScriptExec`, because `resolved.stripTypes` is the resolver's
+ * own output: this function is the other half of that contract, and every caller that resolves a
+ * plugin script in order to RUN it needs both halves together (see `resolvePluginScriptRunArgv`).
+ */
+export function pluginScriptArgv(resolved: { path: string; stripTypes: boolean }): string[] {
+  return [process.execPath, "--no-warnings", ...(resolved.stripTypes ? ["--experimental-strip-types"] : []), resolved.path];
+}
+
+/**
+ * Resolve a plugin script to BOTH its runnable form and the argv that runs it — the
+ * `{ argv, path, reason }` triple that three modules used to build by hand.
+ *
+ * Failure is a NAMED reading, never a silent absence (硬规则 3b): `argv`/`path` are `null` AND
+ * `reason` says which script could not be found, so a caller surfacing "the model path is
+ * unavailable" quotes the actual script name instead of an empty string.
+ */
+export function resolvePluginScriptRunArgv(
+  rel: string,
+): { argv: string[] | null; path: string | null; reason: string | null } {
+  const resolved = resolvePluginScriptExec(rel);
+  if (!resolved) {
+    return { argv: null, path: null, reason: `the plugin's ${rel} was not found (QUAY_PLUGIN_ROOT / plugin checkout missing)` };
+  }
+  return { argv: pluginScriptArgv(resolved), path: resolved.path, reason: null };
+}

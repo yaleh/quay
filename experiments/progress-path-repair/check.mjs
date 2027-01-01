@@ -235,7 +235,15 @@ export function loadProtocol(file = PROTOCOL_FILE) {
 //
 // WHY：载体不全是同一层的。**批次自己的**载体每个批次一份、互不取址（新批次在
 // `batches/<id>/`，历史批次原地留在父根）；而 corpus / protocol / reference / policy-schema /
-// policy-records / runner-protocol / evaluations 是**共享且冻结**的依赖，⛔ 不随批次迁移。
+// policy-records / runner-protocol 是**共享且冻结**的依赖，⛔ 不随批次迁移。
+//
+// ⚠️ `evaluations.jsonl` **是**批次自己的载体，不是共享依赖：它的每条记录都以 run 为单位回绑
+// （`evaluation_id = eval:<run_id>`，而 `run_id` 里带 `batch_id`），所以两批的评价集合**必然不相交**。
+// 把它留在共享根会让判据读错批次，而且是**静默**读错——两种形态都实测过：
+//   ① `judge_outputs_bound = 0` + 16 条 `JUDGE-OUTPUT-DANGLING`：读到的 16 条历史批次评价在新批次的
+//      run 集合里一个都对不上；
+//   ② 更危险的一种：`evaluation` claim 按 `event_id/arm` 索引（不按 run_id），历史批次的 16 条在
+//      key 上与干净批次**逐个重合** ⇒ 它会拿另一批的评价判绿，而读数里没有任何字段能看出这件事。
 //
 // 修之前只有一半：`--batch` 认了运行记录，判定端却把父根写死，于是用**历史批次的账本**去核
 // **新批次的记录** ⇒ `BATCH-ACCOUNTING-MISBOUND`（机制报了「对不上」，这点是对的），但它把一份
@@ -248,7 +256,7 @@ export const BATCH_DIR_NAME = "batches";
  * ⛔ 这里是**唯一的分类正本**：加一个批次级载体必须同时更新它，否则它会静默留在共享根
  * ——那正是「读错账本」这个缺陷的形状。
  */
-export const BATCH_SCOPED_CARRIERS = Object.freeze(["replay-records.jsonl", "replay-preflight.json", "judge-inputs.jsonl", "replay-raw"]);
+export const BATCH_SCOPED_CARRIERS = Object.freeze(["replay-records.jsonl", "replay-preflight.json", "judge-inputs.jsonl", "replay-raw", "evaluations.jsonl"]);
 
 /** 一个载体名是否属于批次作用域（按裸名比较：声明里可能带目录）。 */
 export function isBatchScopedCarrier(carrierName) {
@@ -257,7 +265,7 @@ export function isBatchScopedCarrier(carrierName) {
 }
 
 /**
- * 解析 `--batch <id>` 的作用域：这个批次的四个载体到底在哪。
+ * 解析 `--batch <id>` 的作用域：这个批次的载体到底在哪（名单见 `BATCH_SCOPED_CARRIERS`）。
  *
  *   批次目录存在            → {layout:"batch-dir", batchRoot: batches/<id>}
  *   批次目录不存在、但共享根账本自报这个 batch_id → {layout:"legacy", batchRoot:null}（历史批次的载体就地不动）
@@ -289,7 +297,7 @@ export function resolveBatchScope({ sharedRoot = HERE, batchId = null } = {}) {
 }
 
 /**
- * 某个载体该从哪个根读：批次作用域的四个走批次根，其余（含一切共享冻结依赖）走共享根。
+ * 某个载体该从哪个根读：`BATCH_SCOPED_CARRIERS` 里的走批次根，其余（含一切共享冻结依赖）走共享根。
  * 老的 `ctx = {carrierRoot}`（无 batchRoot/sharedRoot）⇒ 原样返回 carrierRoot，行为逐字节不变。
  */
 export function carrierRootFor(ctx, carrierName) {
@@ -2701,7 +2709,7 @@ const SUB_BRANCHES = {
 
 function makeCtx(opts) {
   // sharedRoot = 共享且冻结的父载体根（corpus / protocol / reference / policy-schema / …）；
-  // batchRoot  = `--batch <id>` 的批次作用域根（只有批次自己的四个载体在这里）。
+  // batchRoot  = `--batch <id>` 的批次作用域根（只有批次自己的载体在这里，见 BATCH_SCOPED_CARRIERS）。
   // carrierRoot = **本 claim 的 records/账本/批准**所在的那个根（批次作用域时 = batchRoot）——
   // verifyReplayAccounting 直接吃 ctx，因此进位的是它，而不是父根。
   const sharedRoot = path.resolve(opts.sharedRoot || opts.carrierRoot || HERE);
@@ -2949,10 +2957,10 @@ const USAGE_TEXT = `usage: node experiments/progress-path-repair/check.mjs --cla
        node experiments/progress-path-repair/check.mjs --all [--json] [--batch <id>]
        node experiments/progress-path-repair/check.mjs --claim <c> --instrument-selftest --carrier-root <synthetic-dir>
 
---batch <id> : 批次作用域。批次自己的四个载体（${BATCH_SCOPED_CARRIERS.join(" / ")}）取自
+--batch <id> : 批次作用域。批次自己的载体（${BATCH_SCOPED_CARRIERS.join(" / ")}）取自
                <carrier-root or 本目录>/${BATCH_DIR_NAME}/<id>/（历史批次就地留在父根）；
                共享且冻结的依赖（corpus / protocol / reference / policy-schema / policy-records /
-               runner-protocol / evaluations）仍取自父根。缺省 = 父根，行为与无批次时逐字相同。
+               runner-protocol）仍取自父根。缺省 = 父根，行为与无批次时逐字相同。
 
 states / exit codes: PASS=0  RED=1  NOT-EVALUATED=3  USAGE=2
   NOT-EVALUATED=3 is this repo's shared third state (goal gate + harness read ONLY 3);
@@ -3011,7 +3019,7 @@ export function main(argv = process.argv.slice(2)) {
     if (!st.isDirectory()) return usageError(`--repo-root ${opts.repoRoot} is not a directory`);
   }
 
-  // 批次作用域：把「这个批次的四个载体在哪」解析成明确的根，⛔ 解析不出就 USAGE 报错——
+  // 批次作用域：把「这个批次的载体在哪」解析成明确的根，⛔ 解析不出就 USAGE 报错——
   // 静默退回父根正是要修的缺陷（拿历史账本核新批次的记录）。
   const sharedRoot = path.resolve(opts.carrierRoot || HERE);
   const scope = resolveBatchScope({ sharedRoot, batchId: opts.batchId });
