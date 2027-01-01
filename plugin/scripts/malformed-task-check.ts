@@ -58,27 +58,14 @@ async function importStoreFactory(repoRoot) {
   return import(pathToFileURL(path.join(repoRoot, "packages/quay-native/src/store.ts")).href);
 }
 
-// ── Tasks-dir resolution (config-aware, fail-open to <root>/tasks) ─────────────────────────────────
-// A fresh worktree lacks the gitignored .quay/config.yml until scripts/worktree-include.sh
-// copies it; a repo with no native provider declared has no tasks_dir. Both fall back to
-// <root>/tasks — the same fallback loop-complete-task.ts uses.
-export async function resolveTasksDir(root) {
-  const fallback = path.join(root, "tasks");
-  try {
-    const { loadConfig, activeProvider } = await import(
-      pathToFileURL(path.join(root, "packages/quay/src/config.ts")).href
-    );
-    const loaded = loadConfig(root);
-    const { workspaceRoot } = loaded;
-    const provider = activeProvider(loaded, "native");
-    if (provider && provider.tasks_dir) {
-      return path.resolve(workspaceRoot, provider.tasks_dir);
-    }
-  } catch {
-    // no config / no native provider — fall back to <root>/tasks
-  }
-  return fallback;
-}
+// ── Tasks-dir resolution ──────────────────────────────────────────────────────────────────────────
+// SINGLE SOURCE (routine `semantic-dedup-scan`, finding `resolve-tasks-dir-fork`, runId
+// `semantic-dedup-scan-1798803948836`): the body lives in ./tasks-dir-resolve.ts, NOT here.
+// This file and extension-point-criteria-check.ts used to carry two different answers to the same
+// question — this one config-aware, that one a regex over the config text. Re-exported below so
+// this checker's existing surface (`resolveTasksDir(root)` from its own module) keeps working.
+import { resolveTasksDir } from "./tasks-dir-resolve.ts";
+export { resolveTasksDir };
 
 // ── The core judgment: scan one tasks dir through the store's own parser ───────────────────────────
 // Returns the store's malformed array ({file, error}[]). Throws only on store/environment
