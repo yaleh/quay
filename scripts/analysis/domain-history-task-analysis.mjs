@@ -459,6 +459,9 @@ if (produced === null) {
       continue;
     }
     if (JSON.stringify(actual.labels) !== JSON.stringify(theme.labels)) problems.push(`theme ${theme.key} labels ${JSON.stringify(actual.labels)} != ${JSON.stringify(theme.labels)}`);
+    // ⛔ A member's labels are compared in the FROZEN ROW's order: the contract promises source
+    // order, and the reply only SELECTS a subset (task gap-domain-history-counts-drop-refs). The
+    // fixture's `expected` was re-anchored to the same rule — its orders had recorded the reply's.
     const members = actual.members.map((member) => ({ taskId: member.subject.subjectId, labels: member.labels }));
     if (JSON.stringify(members) !== JSON.stringify(theme.members)) problems.push(`theme ${theme.key} members ${JSON.stringify(members)} != ${JSON.stringify(theme.members)}`);
     if (!(Array.isArray(actual.evidence) && actual.evidence.length >= 1)) problems.push(`theme ${theme.key} cites no evidence`);
