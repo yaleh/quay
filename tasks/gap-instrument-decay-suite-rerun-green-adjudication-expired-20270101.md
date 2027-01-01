@@ -1,0 +1,92 @@
+---
+id: gap-instrument-decay-suite-rerun-green-adjudication-expired-20270101
+title: "instrument-decay: suite-rerun-green 的 rate-stopped 裁定于 2027-01-01 过期 —
+  复核后带可重算证据续期（写手活、窗口内 8 次 rerun 全红 ⇒ 触发未转绿，不是写手腐烂）"
+status: ready
+labels:
+  - gap
+  - defect
+  - meta
+parent: null
+children: []
+extra:
+  schema: execution
+---
+## Proposal
+
+**Finding（2027-01-01 实读，主检出 `/data/home/yale/work/quay`，HEAD `592b70ad9`，分支 `author`）。**
+常驻检测器 `plugin/scripts/instrument-decay-check.ts` 在墙钟 2027-01-01 的 Shape B 读数里，全载体只剩这一条腐烂：
+
+```
+$ node --experimental-strip-types plugin/scripts/instrument-decay-check.ts --carrier fan-in-step-trace.jsonl --json
+ok:false  evaluated:true  decayedCount:1  adjudicatedCount:10  idleWindowExplainedCount:0
+fan-in-step-trace.jsonl  totalRecords=54336  freshest=2026-12-31T20:38:00.202Z  groupCount=36
+decayed[]（全文，1 条）:
+  suite-rerun-green  kind=rate-stopped  count=142  lastWrite=2026-12-30T18:07:02.604Z
+    detail="adjudication expired at 2027-01-01T00:00:00.000Z — re-review it (an adjudication is not a permanent exemption)"
+```
+
+其余 10 条裁定的 `reviewAfter` 实读为 `2027-01-11T00:00:00.000Z`（9 条）与 `2027-01-02T00:00:00.000Z`（`suite-never-started`），均晚于判定时刻。**过期 ≠ 腐烂，但也 ≠ 已复核**：本任务要拿今天的读数把这一组重判一次，成立就以新证据续期，不成立就改按写手/触发修复。
+
+**结论先行（执行时须逐条复核，任一读数取反即推翻，见 AC2/AC3）：这是裁定到期，不是写手腐烂。**
+
+1. **写手路径在场**：`plugin/scripts/worker-fan-in.ts:5934` —— `if (rerun.state === "rerun-green") { traceSuiteEvent("suite-rerun-green", { …`（2027-01-01 HEAD 实读；旧 reason 里写的 `:5811` 已随文件增长漂移，续期时必须换掉行号）。
+2. **载体仍在这组上写字**：末次写入 `2026-12-30T18:07:02.604Z`（task `gap-meta-semantic-round-terminal-invariant`），距判定时刻 ≈31.7h；最近 30 天 41 条。
+3. **静默落在它自己的节奏尾部，不构成停写证据**：141 个历史写入间隔中位 1.49h / p90 24.62h / 最大 737.62h，其中 15 个 >24h ⇒ 跨过 24h 伴生阈值是这组的常规形态（24h 只是 Shape B 的候选触发条件，不是腐烂判据）。
+4. **触发输入在窗口内确实跑了，只是没转绿**：末次本组写入之后的窗口里 `step:"rerun"` 记录 **8 条，state 全部 `rerun-red`**（逐条见 AC3 Evidence），配套 `suite-end ok:false` 9 条 ⇒ 绿分支结构上不可达，符合裁定声明的成因。
+
+**rare-by-design 还是节奏型？——明确回答：节奏型，且触发在窗口内发生过 8 次。**
+按「写手路径是否消失 / 触发是否远超自身节奏未发生」两问判定：写手路径在场且被行使；触发窗口 31.7h 内发生 8 次，**远未**超出自身节奏。故本组的正确处置是**复核后按新证据续期**——既不改 Shape B 判定逻辑，也不加永久豁免、不改 `kind` / `conditionCmd`。
+
+<!-- dedup-ref -->
+**去重（按机制，不按症状词）。** OPEN 面扫描：`tasks/*.md` 中 `status ∈ {todo, ready, needs-human}` 且提及本载体 / `suite-rerun-green` / instrument-decay 的任务 = **0**（无 open 同案，故不存在 duplicate）。
+prior-claim（全为 `done`，仅作追溯，不证明当前读数不暗——硬规则 5b）：
+- `gap-instrument-decay-rate-stopped-four-groups-adjudications-expired` —— 2026-12-17 复核时把本组 `reviewAfter` 设为 `2027-01-01T00:00:00.000Z`（+15d），今天到期，正是本次立案对象。
+- `gap-instrument-decay-fan-in-step-trace-adjudications-expired-20261227` —— 同载体 7 组的批量复核，本组当时尚未到期故未被重判；其文件里本组 `reviewAfter` 仍为 2027-01-01。
+- `gap-instrument-decay-suite-skip-adjudication-expired-20261230` —— 同族兄弟（换 `suite-skip` 分组）的最近一次过期复核，本次沿用其「证据句一律写成落地时刻可重算」的形态要求。
+- `gap-instrument-decay-suite-rerun-green-condition-misreads-not-evaluated` / `gap-instrument-decay-suite-rerun-green-file-pin-expired` —— 本组 `conditionCmd` 的两次修法（三态不得压成布尔、条件不得点名具体文件）；今天该条件 exit 0 且不含文件名，说明那两次修复仍成立，本次不动它们。
+DONE 不等于腐烂已消失：本次在 HEAD `592b70ad9` 重跑生产检测器，本组仍带 `adjudication expired at 2027-01-01T00:00:00.000Z` 出现在 `decayed[]` ⇒ 按硬规则 5b 立新任务。
+合并候选：`node --experimental-strip-types plugin/scripts/task-granularity-advice.ts --touches plugin/scripts/instrument-decay-check.ts --touches plugin/test/instrument-decay-check.test.mjs --json` 的 `peers[] = []` ⇒ 无 Touches 重叠的 open 任务，**separate**（本任务只改一条裁定的日期与证据句，不改判定逻辑）。
+
+## AC
+
+- [ ] AC1（现状复现，机器面）主检出跑 `node --experimental-strip-types plugin/scripts/instrument-decay-check.ts --carrier fan-in-step-trace.jsonl --json`，断言：`decayedCount === 1`、`decayed[0].group === "suite-rerun-green"`、`decayed[0].kind === "rate-stopped"`、`decayed[0].count === 142`、`decayed[0].detail` 匹配 `/adjudication expired at 2027-01-01T00:00:00\.000Z/`；且 `adjudicated[]` 里其余 10 条的 `reviewAfter` 全部晚于判定时刻。贴 `decayed[]` 全文、`freshest`、`totalRecords`、`groupCount`。判据可假：若执行时本组恰好因别的成因变化（例如窗口内出现 rerun-green 而被写、或载体整段静默把它推进 `idleWindowExplained[]`），读数即不同 ⇒ 以实跑为准并在 Evidence 写明实际读到的是哪一态，⛔ 不得照抄立案读数充作执行时读数。
+
+- [ ] AC2（载体活性直接量：写手没死）从 `.quay/fan-in-step-trace.jsonl` 统计（与检测器同口径排除 `kind === "goal-merge"`）：`step === "suite-rerun-green"` 的总条数 n、首条 / 末条时刻、最近 30 天条数、全部写入间隔的中位 / p90 / 最大 / `>24h` 的间隔数，以及静默时长。断言：末次写入晚于 `2026-12-20`、最近 30 天 ≥ 20 条、**静默 < 本组自身历史最大写入间隔**。贴末 5 条记录（`ts` / `task` / `files`）。判据可假：写手真死或降频时这些量会取到相反值（末次写入停在旧时刻、最近 30 天归零、静默超自身历史最大间隔）。
+
+- [ ] AC3（触发缺席而非写手腐烂：直接量，且必须与「触发从未发生」区分开）两段都做，⛔ 不许用「本组多久没写」代替：
+  ① 从 `MANIFEST[0].adjudicated[]` 取出 `suite-rerun-green` 的 `conditionCmd` **逐字**（不改写、不重命名）在仓库根 `sh -c` 执行，断言 **exit 0**，并贴出完整命令与 exit 码。
+  ② 同一窗口（末次本组写入之后）按谓词打印：窗口内记录数、`step:"rerun"` 条数与**每条记录的 `state`**、`suite-end ok:false` 条数。断言：`rerun` 条数 ≥ 1，且**每条 state 都是 `rerun-red` 或 `rerun-not-evaluated`（⛔ 不得出现 `rerun-green`，⛔ 不得有缺失/未知 state）**。这一条是本任务成立的核心理由：**输入跑了 N 次都没转绿**与「输入一次都没跑」在读数上不同形，前者证明绿分支不可达，后者才需要怀疑写手。
+  判据可假：任一 `state === "rerun-green"` 而本组未写 ⇒ 声明的成因已消失（写手真腐烂）⇒ **止损：本任务改按写手修复收口，不得续期**，并在 Evidence 点名是哪一条记录。
+
+- [ ] AC4（机制落点）只改 `MANIFEST[0].adjudicated[]` 中 `suite-rerun-green` 这一条：
+  ① `reviewAfter` 更新为落地日起 **14–16 天**的有限日期（不早于落地日、不晚于落地日 + 30 天，⛔ 非永久豁免、⛔ 非哨兵远期）。
+  ② `reason` 按 AC2/AC3 的实读改写，且写成**落地时刻仍可重算**的形态：点名写手 `worker-fan-in.ts:行号`（按当前 HEAD 实读的新行号，旧文 `:5811` 已漂移）、给末次写入时刻、以「静默 vs 本组自身历史最大写入间隔」陈述判读。⛔ 不冻结任何会随载体增长的条数；若保留绝对条数，每个数必须带它自己的读取时刻。以下四句**已为假**，必须删除或改写（对照 2027-01-01 实读）：
+     (a)「截至 2026-12-17T18:20Z 的实读……全历史 126 条、最近 30 天 25 条、末次写入 2026-12-16T17:37:45.401Z，与载体 freshest（2026-12-17T18:16:19.503Z）差 24.64h」——今为 142 条、最近 30 天 41 条、末次写入 2026-12-30T18:07:02.604Z；
+     (b)「60 天窗口内 57 个写入间隔：中位 3.16h / p90 30.68h / 最大 737.62h」——今按全历史 141 个间隔中位 1.49h / p90 24.62h / 最大 737.62h；
+     (c)「末次写入 2026-12-16T17:38Z 之后载体共 22 条 suite-end，其中 ok:false 仅 1 条……」——今窗口内 43 条 suite-end、9 条 ok:false；
+     (d)「2026-12-16T17:37:45Z 的 rerun-green 是本组最近一次写入本身，之后的窗口里没有新的 rerun-green 输入」——旧末次写入已成历史，此句不再描述任何窗口。
+  ③ `kind`、`conditionCmd`、其余 10 条裁定、Shape B 判定逻辑、`skipKind:"goal-merge"` 一律不动；⛔ 不加永久豁免开关、⛔ 不新增机制。贴 `git diff` 与 `git diff --stat`，并逐项指明上述四项禁止项无 diff 行。
+
+- [ ] AC5（正/负控制）用**改动后**的检测器读同一份生产载体：
+  ① 正（墙钟，不带 `--now`）：`suite-rerun-green` **不再**带过期 detail 出现在 `decayed[]`；若此刻它仍被判 rate-stopped，必须出现在 `adjudicated[]` 且 `state === "explained-absent"`、`condition.exitCode === 0`，且 `count` / `lastWrite` 与 AC1 逐字相同（⛔ 不得从读数里消失）。
+  ② 负（`--now <新 reviewAfter + 1 天>`）：同一份载体下本组回到 `decayed[]`，detail 点名**新**的过期时刻（证明续期不是白名单，只是把重看日期推后）。贴两次 `--json` 的相关字段。
+
+- [ ] AC6（回归）在落地 worktree 跑 `node --test --test-reporter=tap plugin/test/instrument-decay-check.test.mjs`，断言全绿（立案基线 2027-01-01：tests 109 / pass 109 / fail 0）。特别是：墙钟负控制用例必须仍绿；`没有任何用例的绿依赖「生产里恰有一条 reviewAfter 已过期」` 必须仍绿（它断言全部生产 `reviewAfter` 在夹具时刻 `2026-10-23` 未过期——续期只会让这条更成立）；`生产 MANIFEST — 8 个 rate-stopped 分组全部被裁定……` 里对 `suite-rerun-green` 条件命令「不含任何具体文件名」的两条断言必须仍绿。贴 `# tests` / `# pass` / `# fail` 行与这三个用例的 TAP 行。
+
+## DoD
+
+- `develop` 的 `plugin/scripts/instrument-decay-check.ts` 中 `suite-rerun-green` 的 `reviewAfter` 晚于落地日且是有穷日期（不是永久豁免），`reason` 里每一条证据都能在落地时刻从 `.quay/fan-in-step-trace.jsonl` 与写手源码重新取到（写手文件与行号、末次写入时刻、静默与自身历史最大间隔的比较）。
+- 落地后在主检出具真实读数：AC1 的命令不再把本组判为 `adjudication expired at 2027-01-01`；`--now <新 reviewAfter + 1 天>` 能把它打回 `decayed[]`（续期不是白名单）。
+- 检测器测试文件全绿，且两个臂仍自给自足——在落地日之后的任意一天运行仍绿，不依赖任何一条生产日期恰好过期。
+- 本任务 AC 全部带可复现的命令输出，任务体文件随分支落地。
+
+## Touches
+
+- plugin/scripts/instrument-decay-check.ts
+- plugin/test/instrument-decay-check.test.mjs
+- tasks/gap-instrument-decay-suite-rerun-green-adjudication-expired-20270101.md
+
+## Dark Axis
+
+- 该轴仍暗，理由：本轮只改一条裁定的日期与理由文本（外加按需的测试夹具），不新增依赖边或模块（`L_D` / `L_G` 无新读数），不新增行为方差臂（`L_S` 无新读数）；读数照记，不因「不是我的那一维」略去。
