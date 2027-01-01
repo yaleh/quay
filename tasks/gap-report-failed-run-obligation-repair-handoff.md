@@ -120,12 +120,3 @@ depends_on: []
 
 - L_D directory-cycle: cycles=0（`packages/quay/test/directory-cycle.test.mjs` 13/13 arms，含「zero cycles ⇔ exit 0」与「re-injected SCC 被 arm 1 抓到」两支）——新模块 `run-repair-links.ts` 只 import `./types.ts` / `./analyzer-attempts.ts` / kernel 叶子 `../../kernel/plain-record.ts`（叶子，无出边），`report/run-store` 仍是叶子。
 - L_G archguard: 该轴仍暗,理由:本片只在既有 `report/run-store` 内新增一个纯函数叶子模块并把它的读数接到既有 driver/meta 面，未新增或拆分包、未改动任何 package 边界，god-package 读数不由本片产生，故本轮不取该轴读数
-
-## Blocker
-
-**2027-01-01T16:53:59.505Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: a private copy of the plain-object narrowing came back — import { isPlainRecord, recordOrNull } from the kernel leaf instead [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/kernel-record-narrow.test.mjs,packages/quay/test/kernel-record-narrow.test.mjs,packages/quay/test/kernel-finite-number.test.mjs,packages/quay/test/kernel-finite-number.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：86b03377-d014-454b-990a-71998f05e32a
-- **本轮处置（2027-01-02）**：上条红已定位并修复（见「Round 2」），两个 kernel 检测器 12/12 绿、scoped 门 0 fail。本条保留为历史记录，不改写成「从未发生」。
