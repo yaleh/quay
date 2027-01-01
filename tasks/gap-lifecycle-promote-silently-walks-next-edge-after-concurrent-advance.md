@@ -37,14 +37,14 @@ extra:
 
 1. `runPromote` 增加「调用方意图」入口：可选 `expectStatus`。**缺省时既有行为逐字不变**。给了 `expectStatus` 且实际 status ≠ 它 ⇒ 返回独立取值 `ok:false, to:null`，reason 具名形如 `already-advanced: expected todo but actual ready (by promotion-driver, 2027-01-01T12:52:15.103Z)`，**不进入任何 gate**（⛔ 不与「门失败」同形，硬规则 3b）。
 2. 表层：MCP `lifecycle_promote` 与 CLI `quay promote` 增可选 `expectedStatus`；不传 ⇒ 行为不变（默认不变式）。
-3. 文案：当 promote 委托到 `runComplete`、且该任务没有 acceptance meter 时，reason 前置一句具名说明（形如「this promote advanced past todo→ready because the task was already ready; completing requires an acceptance meter」），让报错说出「边被谁走掉了」。
+3. 文案：当 promote 委托到 `runComplete`、且该任务没有 acceptance meter 时，reason 开头加一句具名说明（形如「this promote advanced past todo→ready because the task was already ready; completing requires an acceptance meter」），让报错说出「边被谁走掉了」。
 
 ## AC
 
-1. **复现臂**：fixture 里 status 已 ready，调 `runPromote({expectStatus:"todo"})` ⇒ 返回 `already-advanced`（含 actor 与时刻），且 **gate-events 里新增条数为 0**（证明它没进 acceptance gate）。
-2. **不变臂**：同一 fixture，不传 `expectStatus` ⇒ 与改前逐字一致（贴改前/改后两次输出，diff 为空）。
-3. **文案臂**：任务无 acceptance 且 status=ready 时，委托到 `runComplete` 的失败 reason 含上面那句具名说明（贴输出）。
-4. `node scripts/test.sh --for-task <本任务 id>` 通过，贴末 20 行。
+- [ ] **复现臂**：fixture 里 status 已 ready，调 `runPromote({expectStatus:"todo"})` ⇒ 返回 `already-advanced`（含 actor 与时刻），且 **gate-events 里新增条数为 0**（证明它没进 acceptance gate）。
+- [ ] **不变臂**：同一 fixture，不传 `expectStatus` ⇒ 与改前逐字一致（贴改前/改后两次输出，diff 为空）。
+- [ ] **文案臂**：任务无 acceptance 且 status=ready 时，委托到 `runComplete` 的失败 reason 含上面那句具名说明（贴输出）。
+- [ ] `node scripts/test.sh --for-task <本任务 id>` 通过，贴末 20 行。
 
 ## DoD
 
@@ -59,3 +59,4 @@ extra:
 - packages/quay/src/mcp-handlers.ts
 - packages/quay/test/lifecycle-a1-transitions.test.mjs
 - packages/quay/test/lifecycle-a2-complete-fail.test.mjs
+- tasks/gap-lifecycle-promote-silently-walks-next-edge-after-concurrent-advance.md
