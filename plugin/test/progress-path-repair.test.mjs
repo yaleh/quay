@@ -335,6 +335,13 @@ const CARRIER_FILES = {
   conclusion: "conclusion.md",
 };
 
+/** 依赖边只从冻结协议读一次，⛔ 不在测试里另写一份（那是漂移源）。 */
+const CLAIM_DEPS = loadProtocol(PROTOCOL).protocol.claims;
+function depsOf(claim) {
+  const d = CLAIM_DEPS[claim]?.dependsOn;
+  return Array.isArray(d) ? d : [];
+}
+
 for (const claim of CLAIM_ORDER) {
   test(`--claim ${claim}: undelivered carrier ⇒ named NOT-EVALUATED, non-zero exit`, (t) => {
     // ① 空载体目录：稳定的「证据未交付」状态（不会被后续任务落地的新证据弄红）。
@@ -352,9 +359,21 @@ for (const claim of CLAIM_ORDER) {
     // ⛔ 白名单里少 3 会把「无法评估」判成非法码，正是本任务要消灭的那种折叠。
     assert.ok([0, 1, 2, 3].includes(canonical.status), `exit code must be one of 0/1/2/3, got ${canonical.status}`);
     if (!fs.existsSync(path.join(CARRIER_ROOT, CARRIER_FILES[claim]))) {
-      assert.equal(canonical.status, EXIT.NOT_EVALUATED, canonical.stdout);
-      assert.match(canonical.stdout, /RESULT NOT-EVALUATED/);
-      assert.ok(canonical.stdout.includes(CARRIER_FILES[claim]), `must name ${CARRIER_FILES[claim]}`);
+      // 自己的载体缺席本来意味着 NOT-EVALUATED，但若某条依赖已【确定失败】（replay 的真实
+      // 22 > 16 超限），整条 claim 不得被这个缺席「降级」成无法评估 —— 确定失败必须传播。
+      // 依赖态从依赖自己的 claim 判定独立读出（⛔ 不从本 claim 的输出反推期望值）。
+      const failedDeps = depsOf(claim).filter((d) => runCheck(["--claim", d]).status === EXIT.RED);
+      if (failedDeps.length) {
+        assert.equal(canonical.status, EXIT.RED, canonical.stdout);
+        assert.match(canonical.stdout, /DEPENDENCY-RED/);
+        for (const d of failedDeps) {
+          assert.ok(canonical.stdout.includes(d), `${claim} 必须具名失败的依赖 ${d}`);
+        }
+      } else {
+        assert.equal(canonical.status, EXIT.NOT_EVALUATED, canonical.stdout);
+        assert.match(canonical.stdout, /RESULT NOT-EVALUATED/);
+        assert.ok(canonical.stdout.includes(CARRIER_FILES[claim]), `must name ${CARRIER_FILES[claim]}`);
+      }
     }
   });
 }

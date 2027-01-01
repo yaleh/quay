@@ -93,6 +93,16 @@ function copyCarriers(t) {
   return dir;
 }
 
+/** 把副本里那笔【真实超限账】改成自洽且在限内：让测别的分支的 fixture 不被整批 accounting 抢先判红。 */
+function neutralizeAccounting(dir) {
+  const file = path.join(dir, "replay-preflight.json");
+  const ledger = JSON.parse(fs.readFileSync(file, "utf8"));
+  ledger.readings.burned_model_calls = 0;
+  ledger.readings.total_model_calls = ledger.readings.research_model_calls;
+  ledger.readings.within_call_limit = ledger.readings.total_model_calls <= ledger.batch.call_limit;
+  fs.writeFileSync(file, JSON.stringify(ledger));
+}
+
 function corpus() {
   const read = readCorpus(CORPUS);
   assert.equal(read.state, "ok");
@@ -203,6 +213,10 @@ test("check --claim replay: 运行收据缺失时以非零退出，并具名该�
 test("check --claim replay: runner 契约缺失 ⇒ 具名 NOT-EVALUATED（⛔ 不是 PASS）", (t) => {
   const dir = copyCarriers(t);
   fs.rmSync(path.join(dir, "runner-protocol.json"));
+  // 仪器隔离：本节只测「契约缺失」这一条分支，所以先要把【真载体那笔 22 > 16 超限】从 fixture
+  // 里换成一份自洽且在限内的账 —— 否则整批 accounting 会先判 RED，把被测分支的 NOT-EVALUATED
+  // 状态掩盖掉。⛔ 这不动真载体，也不弱化真实超限拒绝（那条由 replay 测试的负控覆盖）。
+  neutralizeAccounting(dir);
   const out = judgeReplay(dir);
   assert.equal(out.state, STATE.NOT_EVALUATED);
   assert.ok(out.missing.some((m) => m.includes("runner-protocol.json")), JSON.stringify(out.missing));

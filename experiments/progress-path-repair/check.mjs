@@ -1534,9 +1534,41 @@ function verifyReplayPolicyBranch(c) {
   };
 }
 
+/** Whole-batch accounting, including discarded diagnostics; a runner report is not independent billing proof. */
+export function verifyReplayAccounting(records, { repoRoot = path.resolve(HERE, "..", ".."), carrierRoot = path.join(repoRoot, "experiments/progress-path-repair") } = {}) {
+  const file = path.join(carrierRoot, "replay-preflight.json");
+  let ledger;
+  try { ledger = JSON.parse(fs.readFileSync(file, "utf8")); }
+  catch (e) {
+    return { state: e.code === "ENOENT" ? STATE.NOT_EVALUATED : STATE.RED,
+      reasons: [{ code: e.code === "ENOENT" ? "BATCH-ACCOUNTING-MISSING" : "BATCH-ACCOUNTING-UNREADABLE", detail: `${file}: ${e.code || e.message}` }], readings: {} };
+  }
+  const reasons = [];
+  const r = ledger?.readings;
+  const batch = ledger?.batch;
+  const number = (v) => Number.isSafeInteger(v) && v >= 0;
+  if (!isObj(r) || !isObj(batch) || ![r.research_model_calls, r.burned_model_calls, r.total_model_calls].every(number) || !isPositiveInt(batch.call_limit)) {
+    return { state: STATE.RED, reasons: [{ code: "BATCH-ACCOUNTING-INVALID", detail: "research/burned/total calls and a positive batch.call_limit are required" }], readings: {} };
+  }
+  if (!("within_call_limit" in r) || !("batch_call_limit" in r)) return { state: STATE.NOT_EVALUATED, reasons: [{ code: "BATCH-ACCOUNTING-INCOMPLETE", detail: "persisted accounting lacks within_call_limit/batch_call_limit" }], readings: {} };
+  const successful = records.reduce((n, x) => n + (number(x?.usage?.model_calls) ? x.usage.model_calls : 0), 0);
+  const total = r.research_model_calls + r.burned_model_calls;
+  if (successful !== r.research_model_calls || total !== r.total_model_calls || r.within_call_limit !== (total <= batch.call_limit) || r.batch_call_limit !== batch.call_limit) {
+    reasons.push({ code: "BATCH-ACCOUNTING-INCONSISTENT", detail: `records=${successful}, research=${r.research_model_calls}, burned=${r.burned_model_calls}, total=${r.total_model_calls}, limit=${batch.call_limit}` });
+  }
+  if (records.some((x) => x?.batch?.batch_id !== batch.batch_id || x?.batch?.call_limit !== batch.call_limit)) {
+    reasons.push({ code: "BATCH-ACCOUNTING-MISBOUND", detail: "accounting batch identity/limit differs from recorded runs" });
+  }
+  if (total > batch.call_limit) reasons.push({ code: "BATCH-TOTAL-BUDGET-EXCEEDED", detail: `${r.research_model_calls} research + ${r.burned_model_calls} discarded/diagnostic = ${total} > ${batch.call_limit}` });
+  return { state: reasons.length ? STATE.RED : STATE.PASS, reasons,
+    readings: { research_model_calls: r.research_model_calls, burned_model_calls: r.burned_model_calls, total_model_calls: total, batch_call_limit: batch.call_limit, within_call_limit: total <= batch.call_limit, accounting_source: "persisted-runner-report-not-independent-billing-proof" } };
+}
+
 function verifyReplay(c) {
   const { records, def, protocol, ctx, depRecords } = c;
   const reasons = [];
+  const accounting = !ctx.instrumentOnly ? verifyReplayAccounting(records, ctx) : null;
+  if (accounting?.state === STATE.RED) reasons.push(...accounting.reasons);
   const arms = def.enums?.arm || ["B0", "B1", "P0", "P1"];
   const outcomeEnum = def.enums?.outcome || [];
   const corpus = corpusEventIndex(depRecords.corpus);
@@ -1666,7 +1698,9 @@ function verifyReplay(c) {
 
   return {
     reasons,
+    missing: accounting?.state === STATE.NOT_EVALUATED ? accounting.reasons.map((r) => r.detail) : [],
     readings: {
+      ...(accounting?.readings || {}),
       runs: records.filter(isObj).length,
       events: byEvent.size,
       // R3 的 policy 分支与本判定都对【不同载体】数同一件事（策略记录 vs 运行记录）。

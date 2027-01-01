@@ -67,7 +67,7 @@ import {
   toRunRecord,
   withNetworkTrap,
 } from "./harness.mjs";
-import { sha256, verifyBinding, visibleSnapshotHash } from "./check.mjs";
+import { sha256, verifyBinding, visibleSnapshotHash, verifyReplayAccounting, verifyRunReceipts, loadProtocol } from "./check.mjs";
 
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const TASK_ID = "gap-progress-path-replay-experiment";
@@ -307,8 +307,18 @@ export function planReplay({ repoRoot = REPO_ROOT, batchRead, corpusRead, schema
  * 返回 {state, reasons, plan, readings, authorization, batch, executor}。
  * `state==="PASS"` 是**允许发调用**的必要条件；它本身不是任何 AC 证据。
  */
+/** Existing evidence closes this batch across process restarts; never overwrite it to retry. */
+function recordedReplayFiles(repoRoot) {
+  return [REPLAY_RECORDS_REL, PREFLIGHT_RECORD_REL, JUDGE_INPUTS_REL, RAW_DIR_REL].filter((rel) => {
+    try { fs.lstatSync(path.join(repoRoot, rel)); return true; }
+    catch (e) { return e.code !== "ENOENT"; }
+  });
+}
+
 export function preflightReplay({ repoRoot = REPO_ROOT, batchRead, approvalBinding = null, overrideApproval = null } = {}) {
   const reasons = [];
+  const recorded = recordedReplayFiles(repoRoot);
+  if (recorded.length) reasons.push({ code: "BATCH-ALREADY-RECORDED", detail: `closed historical evidence: ${recorded.join(", ")}; a restart is not a new budget` });
   const corpusRead = readCorpus();
   const schemaLoad = loadPolicySchema();
   const runnerLoad = loadRunnerProtocol();
@@ -350,8 +360,12 @@ export function preflightReplay({ repoRoot = REPO_ROOT, batchRead, approvalBindi
   });
   reasons.push(...authorization.reasons.filter((r) => !reasons.some((x) => x.code === r.code && x.detail === r.detail)));
 
+  const accounting = recorded.length ? verifyReplayAccounting(readJsonlFile(path.join(repoRoot, REPLAY_RECORDS_REL)).records, { repoRoot }) : null;
+  if (accounting) reasons.push(...accounting.reasons);
   const ok = reasons.length === 0 && authorization.state === STATE.PASS;
+  authorization.authorization.model_calls_allowed = ok;
   return {
+    repoRoot,
     // ⛔ 预检只有两态：PASS（可执行）/ NOT-EVALUATED（不可执行，具名原因）。RED 留给 checker。
     state: ok ? STATE.PASS : STATE.NOT_EVALUATED,
     reasons,
@@ -364,6 +378,7 @@ export function preflightReplay({ repoRoot = REPO_ROOT, batchRead, approvalBindi
       batch_state: bRead.state,
       approval_state: approval ? approval.state : "not-loaded",
       approval_sha256: approval && approval.actual ? approval.actual : null,
+      ...(accounting?.readings || {}),
       model_calls_allowed: authorization.authorization?.model_calls_allowed === true,
     },
   };
@@ -623,6 +638,11 @@ export async function executeReplay({
       readings: { runs_executed: 0, model_calls: 0 },
       reasons: preflight?.reasons || [{ code: "PREFLIGHT-NOT-PASS", detail: "no preflight" }],
     };
+  }
+  if (recordedReplayFiles(repoRoot).length) {
+    return { state: STATE.NOT_EVALUATED, records: [], runs: 0,
+      stop: { code: "BATCH-ALREADY-RECORDED", detail: "persisted evidence cannot be rerun or reset" },
+      readings: { runs_executed: 0, model_calls: 0 }, reasons: [{ code: "BATCH-ALREADY-RECORDED", detail: repoRoot }] };
   }
   if (!executor) {
     return {
@@ -994,6 +1014,54 @@ export function writeCarrier(repoRoot, rel, records) {
   return { path: abs, sha256: sha256(fs.readFileSync(abs)) };
 }
 
+/** Read-only engineering handoff. Integrity PASS explicitly does not certify the research. */
+export function verifyHandoff({ repoRoot = REPO_ROOT } = {}) {
+  const carrierRoot = path.join(repoRoot, "experiments/progress-path-repair");
+  const runRead = readJsonlFile(path.join(repoRoot, REPLAY_RECORDS_REL));
+  const judgeRead = readJsonlFile(path.join(repoRoot, JUDGE_INPUTS_REL));
+  const protocolRead = loadProtocol(path.join(carrierRoot, "protocol.json"));
+  if (runRead.state !== "ok" || judgeRead.state !== "ok" || protocolRead.state !== "ok") {
+    const invalid = [runRead.state, judgeRead.state, protocolRead.state].some((s) => s === "unreadable" || s === "empty" || s === "invalid");
+    return { handoff_integrity: invalid ? STATE.RED : STATE.NOT_EVALUATED, research_admissibility: "not-evaluated", reasons: [{ code: "HANDOFF-CARRIER-UNAVAILABLE", detail: `${runRead.state}/${judgeRead.state}/${protocolRead.state}` }], readings: {} };
+  }
+  const records = runRead.records;
+  const protocol = protocolRead.protocol;
+  const reasons = [];
+  const ctx = { repoRoot, carrierRoot, instrumentOnly: false };
+  const expected = buildJudgeInputs({ repoRoot, records });
+  reasons.push(...expected.reasons);
+  const byId = new Map(judgeRead.records.map((x) => [x?.judge_input_id, x]));
+  if (byId.size !== judgeRead.records.length || judgeRead.records.length !== expected.inputs.length) reasons.push({ code: "HANDOFF-INPUT-CARDINALITY", detail: "duplicate or missing judge inputs" });
+  let bound = 0;
+  for (const input of expected.inputs) {
+    if (JSON.stringify(byId.get(input.judge_input_id)) !== JSON.stringify(input)) reasons.push({ code: "HANDOFF-INPUT-DRIFT", detail: input.judge_input_id });
+    else bound += 1;
+  }
+  const corpus = readJsonlFile(path.join(carrierRoot, "corpus.jsonl"));
+  const dev = corpus.records.filter((x) => x.split === "dev");
+  const ids = new Set();
+  const slots = new Set();
+  for (const rec of records) {
+    const event = dev.find((x) => x.event_id === rec?.event_id);
+    const slot = `${rec?.event_id}::${rec?.arm}`;
+    if (!event || !ARM_ORDER.includes(rec?.arm) || ids.has(rec?.run_id) || slots.has(slot) || rec?.executed !== true || rec.info_set_sha256 !== visibleSnapshotHash(event.features)) reasons.push({ code: "HANDOFF-RUN-INVALID", detail: String(rec?.run_id) });
+    ids.add(rec?.run_id); slots.add(slot);
+    const raw = verifyBinding(rec?.raw_response, ctx);
+    if (!raw.ok || raw.verified !== true) reasons.push({ code: "HANDOFF-RAW-UNVERIFIED", detail: String(rec?.run_id) });
+    if (!isObj(rec?.usage) || !Number.isFinite(rec?.usage?.wall_ms) || !isObj(rec?.cost)) reasons.push({ code: "HANDOFF-COST-MISSING", detail: String(rec?.run_id) });
+  }
+  if (!dev.length || records.length !== dev.length * ARM_ORDER.length) reasons.push({ code: "HANDOFF-ARMS-INCOMPLETE", detail: `${records.length} records for ${dev.length} events` });
+  const receipts = verifyRunReceipts(records, { def: protocol.claims.replay, protocol, ctx });
+  reasons.push(...receipts.reasons);
+  const accounting = verifyReplayAccounting(records, ctx);
+  // Budget rejection belongs to admission, not to byte-integrity; corrupt/missing accounts do not.
+  reasons.push(...accounting.reasons.filter((r) => r.code !== "BATCH-TOTAL-BUDGET-EXCEEDED"));
+  return { handoff_integrity: reasons.length ? STATE.RED : STATE.PASS,
+    research_admissibility: accounting.state === STATE.RED ? "rejected" : "not-evaluated",
+    research_admission_reasons: accounting.reasons, independent_evaluation: "required-from-R7-not-certified-here",
+    reasons, readings: { runs: records.length, judge_inputs_bound: bound, ...accounting.readings, ...receipts.readings } };
+}
+
 // ── ⑨ CLI ────────────────────────────────────────────────────────────────────────────────────
 
 const USAGE = `usage: node experiments/progress-path-repair/run-replay.mjs --preflight [--json]
@@ -1001,7 +1069,9 @@ const USAGE = `usage: node experiments/progress-path-repair/run-replay.mjs --pre
        node experiments/progress-path-repair/run-replay.mjs --judge-input [--write] [--json]
        node experiments/progress-path-repair/run-replay.mjs --write-stop [--json]
        node experiments/progress-path-repair/run-replay.mjs --rebuild-carrier [--write] [--json]
+       node experiments/progress-path-repair/run-replay.mjs --verify-handoff --json
 
+--verify-handoff: 只读核验交接完整性；研究准入另列，完整性 PASS 不代表研究 PASS
 --preflight   : 批准可核性 / 预算可派生 / 数据组 / 参考隔离 / 策略记录齐备（只读，不发调用）
 --run         : 执行 4 开发事件 × 4 臂；缺 --write 时是 dry-run（打印计划与受限 argv）
 --judge-input : 由 replay-records.jsonl 派生盲评价输入（不读 reference）
@@ -1012,7 +1082,7 @@ function parseArgs(argv) {
   const opts = { mode: null, json: false, write: false, launcher: "claude", burnedCalls: 0, burnedReason: null, help: false };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
-    if (a === "--preflight" || a === "--run" || a === "--judge-input" || a === "--write-stop" || a === "--rebuild-carrier") opts.mode = a.slice(2);
+    if (a === "--preflight" || a === "--run" || a === "--judge-input" || a === "--write-stop" || a === "--rebuild-carrier" || a === "--verify-handoff") opts.mode = a.slice(2);
     else if (a === "--json") opts.json = true;
     else if (a === "--write") opts.write = true;
     else if (a === "--launcher") opts.launcher = argv[++i];
@@ -1036,6 +1106,17 @@ export async function main(argv = process.argv.slice(2), { repoRoot = REPO_ROOT 
     process.stdout.write(`${USAGE}\n`);
     return 0;
   }
+  if (opts.mode === "verify-handoff") {
+    if (opts.write) return EXIT.USAGE;
+    const result = verifyHandoff({ repoRoot });
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return result.handoff_integrity === STATE.PASS ? EXIT.PASS : result.handoff_integrity === STATE.RED ? EXIT.RED : EXIT.NOT_EVALUATED;
+  }
+  const mutating = opts.write || opts.mode === "write-stop";
+  if (mutating && recordedReplayFiles(repoRoot).length) {
+    process.stdout.write(`${JSON.stringify({ state: STATE.NOT_EVALUATED, model_calls: 0, reasons: [{ code: "BATCH-ALREADY-RECORDED", detail: "read-only historical batch: refusing execution and evidence overwrite" }] })}\n`);
+    return EXIT.NOT_EVALUATED;
+  }
   const pre = preflightReplay({ repoRoot });
 
   if (opts.mode === "preflight") {
@@ -1053,6 +1134,10 @@ export async function main(argv = process.argv.slice(2), { repoRoot = REPO_ROOT 
   }
 
   if (opts.mode === "run") {
+    if (opts.write && pre.state !== STATE.PASS) {
+      process.stdout.write(`${JSON.stringify({ state: pre.state, reasons: pre.reasons, model_calls: 0 })}\n`);
+      return EXIT.NOT_EVALUATED;
+    }
     const executor = opts.write ? createClaudeExecutor({ model: pre.batch?.model, launcher: opts.launcher, cwd: os.tmpdir(), timeoutMs: pre.batch?.per_call_wall_clock_limit_ms || 900000 }) : null;
     if (!opts.write) {
       const payload = {
