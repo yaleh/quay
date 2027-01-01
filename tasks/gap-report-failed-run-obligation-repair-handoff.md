@@ -30,11 +30,11 @@ depends_on: []
 
 ## Acceptance Criteria
 
-- [ ] `node scripts/analysis/report-failed-run-repair-handoff.mjs --check` exit 0，逐段核对真实 cab602 失败、Q8/AC-1108 义务、可核既有 repair owner/revision 和同一原回复的零模型重判，输出各段绑定与枚举状态；声明、文件存在或历史 replayOk=true 单独不能满足。删除/脱绑任一段、篡改 rawHash、用全语料10替代当次unit4，均具名非通过。
-- [ ] 同一 `--check` 读取实现后真实 meta 消费载体，至少一条新 round/Fact 逐项绑定上述真实事件、implementation revision、输入 hash、重判结果和下一步；关闭该新消费接线时，真实记录要求不成立并非通过。无 fixture/注入 seam 的真实案例仍可核；不得用自身回显或作者手填 consumed 字段替代消费者输出。
-- [ ] `bash scripts/test.sh plugin/test/report-failed-run-repair-handoff.test.mjs` exit 0 且 tests>0，覆盖修复未就绪/owner未知/源载体缺失或不可读/重判拒绝/重判通过/仍待人或授权；合法 unit4 正控通过，故意错误计数或错误作用域仍拒绝。新进程在无父会话内存条件下重读并得出相同实质状态和 nextAction；重复扫描不新增模型/worker 调用，也不重复创建同一修复承载。link缺失、载体不可读、owner未解析与完整有效关联的取值不同形。
-- [ ] 上述测试和 `--check` 分开证明：phase=failed 的 terminal 事件被本链消费，running+死executor 的 interruption/quarantine 仍由原路径判断；needs-human 与明确用户停车不被自动恢复；未完成/未评估与通过不混同。关闭新 link consumer 时 cab602 不再被消费，但旧中断恢复与停车读面正控不变。
-- [ ] `--check` 核对实际执行前后原 run.json、attempt/raw、冻结输入、latest 及原评估 body/AC/status 字节/字段不变（关联声明的专属 extra 变更单独列出并保留其余 extra）；全过程零新模型/付费/诊断调用，无发布、无原 run 复活或改成功。测试以调用陷阱、私有副本及非空反例证明这些边界，不以恒零自报证明。
+- [x] `node scripts/analysis/report-failed-run-repair-handoff.mjs --check` exit 0，逐段核对真实 cab602 失败、Q8/AC-1108 义务、可核既有 repair owner/revision 和同一原回复的零模型重判，输出各段绑定与枚举状态；声明、文件存在或历史 replayOk=true 单独不能满足。删除/脱绑任一段、篡改 rawHash、用全语料10替代当次unit4，均具名非通过。
+- [x] 同一 `--check` 读取实现后真实 meta 消费载体，至少一条新 round/Fact 逐项绑定上述真实事件、implementation revision、输入 hash、重判结果和下一步；关闭该新消费接线时，真实记录要求不成立并非通过。无 fixture/注入 seam 的真实案例仍可核；不得用自身回显或作者手填 consumed 字段替代消费者输出。
+- [x] `bash scripts/test.sh plugin/test/report-failed-run-repair-handoff.test.mjs` exit 0 且 tests>0，覆盖修复未就绪/owner未知/源载体缺失或不可读/重判拒绝/重判通过/仍待人或授权；合法 unit4 正控通过，故意错误计数或错误作用域仍拒绝。新进程在无父会话内存条件下重读并得出相同实质状态和 nextAction；重复扫描不新增模型/worker 调用，也不重复创建同一修复承载。link缺失、载体不可读、owner未解析与完整有效关联的取值不同形。
+- [x] 上述测试和 `--check` 分开证明：phase=failed 的 terminal 事件被本链消费，running+死executor 的 interruption/quarantine 仍由原路径判断；needs-human 与明确用户停车不被自动恢复；未完成/未评估与通过不混同。关闭新 link consumer 时 cab602 不再被消费，但旧中断恢复与停车读面正控不变。
+- [x] `--check` 核对实际执行前后原 run.json、attempt/raw、冻结输入、latest 及原评估 body/AC/status 字节/字段不变（关联声明的专属 extra 变更单独列出并保留其余 extra）；全过程零新模型/付费/诊断调用，无发布、无原 run 复活或改成功。测试以调用陷阱、私有副本及非空反例证明这些边界，不以恒零自报证明。
 
 ## Definition of Done
 
@@ -60,3 +60,36 @@ depends_on: []
 ## Verification notes
 
 立案时所有 AC 未勾，验收脚本/实现尚未交付；这不是已执行或已消费的声明。原始回复和冻结数据留在既有授权 runtime 载体，只提交脱敏引用/hash/摘要，不提交私有正文、原始模型思维或秘密。实现时如需额外源码文件，先通过 ABI 明确补 Touches 并核并发 owner，不能擅自改 source codec 或报告发布路径。
+
+## Execution record — 2027-01-01/02
+
+**同一次失败事件的四个分割面，全部从盘上重新推导，无一条来自本会话记忆。**
+
+| 段 | 真实取值 |
+|---|---|
+| ① 事件 | run `rep-20270101T135653Z-cab602`，phase=`failed`，error code `answer-count-contradicts-frozen`；shard `task:units:u000-df80677fd887`，execution 2 / attempt 1 |
+| ② 义务 | task `gap-domain-history-real-project-evaluation`，`goal_ac: AC-1108`，status `needs-human` |
+| ③ owner | kind `branch-commit` `task/gap-domain-history-counts-drop-refs` @ `c23ca3a9d6d15f5d1387d978ea756ae320e584e8`（"a count is of the tasks the answer was ASKED about (codec compact/v5)"）——解析器核的是「该 commit 存在 且 触及 packages/quay/src/semantic/domain-history/」，⛔ 不是「声明里写了」 |
+| ④ 重判 | 同一 11941 字节，inputHash `6fc52ecd836c9c298fa4f505024c7b780f1385c46891d27ee81ee4c23f7a9249`，rawHash `65c31b60…bc08f`；unitTaskCount=4 / corpusTaskCount=10 |
+
+**SCOPE 是算出来的，不是常量**：unit id = `u<index>-<sha256(unitTaskIds.join("\n")).slice(0,12)>`，`planTaskUnits` 从冻结快照的 10 条 corpus 重排得到 4 条成员的 `df80677fd887`。⇒「用全语料 10 替代当次 unit 4」无法再推导出这个 id，控制臂具名 `unit-scope-substituted`，不是「与某个字面量不符」。
+
+**实现身份**：`packages/quay/src/report/run-store/run-repair-links.ts`（新，纯函数状态机 + 词汇）、`scripts/analysis/report-failed-run-repair-handoff.mjs`（新，唯一判据）、`plugin/scripts/driver-runtime.ts#readReportRepairReading`（消费面）、`plugin/scripts/meta-driver.ts`（`collectReadings` + digest + round fact + `--report-repair-round`）。
+
+**实际执行的命令 / 退出码 / 时间窗**（窗口全部在实现 commit 之后）：
+
+| 命令 | 退出码 | 观测 |
+|---|---|---|
+| `node scripts/analysis/report-failed-run-repair-handoff.mjs --emit --root /data/home/yale/work/quay` | 0 | 写 `.quay/reports/report-repair-reading.json` |
+| `node --no-warnings --experimental-strip-types plugin/scripts/meta-driver.ts --root /data/home/yale/work/quay --report-repair-round` | 0 | 轮记录 `.quay/meta-driver-round.jsonl`：round 0 / run_id `meta-1798818465900` / ts `2027-01-01T15:47:45.907Z` / fact name `meta-driver` state `verified` / `value.scope="report-repair-only"` |
+| `node scripts/analysis/report-failed-run-repair-handoff.mjs --check --root /data/home/yale/work/quay` | 0 | 9/9 arms PASS |
+| `bash scripts/test.sh --for-task gap-report-failed-run-obligation-repair-handoff --allow-thin` | 0 | 334 tests / 331 pass / 0 fail / 3 skipped（3 条真实载体臂在本 worktree 无 `.quay/reports` 时按名跳过，绝不静默绿） |
+
+**正反控制**：`--check` 注入四个缺陷，各具名红 —— `link-unbound`→`link-missing`、`obligation-segment-dropped`→`link-invalid`、`rawhash-tampered`→`link-invalid`（点名两份不同字节）、`scope-substituted`→`unit-scope-substituted`。关闭消费接线时 `CONSUMPTION` 在该真实载体的私有副本上红且具名，其余七臂仍绿。
+
+**⛔ 本片交付的是交接，不是 Q8**：本树 shipping codec 为 `compact/v3`，修复声明 `compact/v5` ⇒ 状态如实为 `repair-not-ready`，重判结果带 `attributable:false`（用 v3 判 v15 时代的字节不是关于该修复的判决），下一步 `land-repair-revision`。重判通过 ≠ Q8 通过；Q8 的 AC 一条未动。
+
+## ADR-007 dark-axis record
+
+- L_D directory-cycle: cycles=0（`packages/quay/test/directory-cycle.test.mjs` 13/13 arms，含「zero cycles ⇔ exit 0」与「re-injected SCC 被 arm 1 抓到」两支）——新模块 `run-repair-links.ts` 只 import `./types.ts` / `./analyzer-attempts.ts`，`report/run-store` 仍是叶子。
+- L_G archguard: 该轴仍暗,理由:本片只在既有 `report/run-store` 内新增一个纯函数叶子模块并把它的读数接到既有 driver/meta 面，未新增或拆分包、未改动任何 package 边界，god-package 读数不由本片产生，故本轮不取该轴读数
