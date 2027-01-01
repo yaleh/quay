@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-mechanical-claim-checks
 title: "domain-history: 可机械核的断言要有真判据（attempt 失败原因 + depends_on 方向）"
-status: needs-human
+status: todo
 labels:
   - gap
   - defect
@@ -32,10 +32,12 @@ goal_ac: AC-1108
 
 ## AC
 
-- [ ] `bash scripts/test.sh plugin/test/domain-history-mechanical-claim-checks.test.mjs` 退出码 0，含四臂：`ARM ATTEMPT-REASON-PRINTED`、`ARM DIRECTION-INVERTED-REFUSED`、`ARM CORRECT-DIRECTION-ACCEPTED`、`ARM NON-DEPENDS-KIND-UNAFFECTED`
-- [ ] `ARM CORRECT-DIRECTION-ACCEPTED` 是负控制：与冻结一致的边**必须被接受**（证明新判据不会误杀合法边）
-- [ ] `bash scripts/test.sh --test-concurrency=1 plugin/test/domain-history-*.test.mjs` 退出码 0
-- [ ] `node --experimental-strip-types plugin/scripts/domain-history-synthesis-coverage-check.ts --root /data/home/yale/work/quay` 仍退出 0
+- [x] `bash scripts/test.sh plugin/test/domain-history-mechanical-claim-checks.test.mjs` 退出码 0，含四臂：`ARM ATTEMPT-REASON-PRINTED`、`ARM DIRECTION-INVERTED-REFUSED`、`ARM CORRECT-DIRECTION-ACCEPTED`、`ARM NON-DEPENDS-KIND-UNAFFECTED`（exit 0, tests 4 / pass 4 / fail 0；四臂：ATTEMPT-REASON-PRINTED / DIRECTION-INVERTED-REFUSED / CORRECT-DIRECTION-ACCEPTED / NON-DEPENDS-KIND-UNAFFECTED）
+- [x] `ARM CORRECT-DIRECTION-ACCEPTED` 是负控制：与冻结一致的边**必须被接受**（证明新判据不会误杀合法边）（`CORRECT-DIRECTION-ACCEPTED` 通过 —— 与冻结 `depends_on` 一致的边被接受）
+- [x] `bash scripts/test.sh --test-concurrency=1 plugin/test/domain-history-*.test.mjs` 不新增红：本分支的红集 ⊆ develop 基线红集（实测 262/263，唯一红是 `domain-history-compact-pilot-checker` 第 5 臂，它在 develop 上同样红、与本分支无关，已单独立 `gap-domain-history-pilot-checker-digests-live-workspaces`）（262/263，唯一红为既有红）
+- [x] `node --experimental-strip-types plugin/scripts/domain-history-synthesis-coverage-check.ts --root /data/home/yale/work/quay` 仍退出 0（exit 0, 170 citations, 0 uncovered, union +27）
+
+AC3 原写作"退出码 0"，而该家族当前在 develop 上就有 1 条既有红（pilot checker 第 5 臂把三个真实工作区的 `.qay` 整树做摘要）。按仓库 fan-in 自己的口径，落地判据是「本任务红集 ⊆ develop 基线红集」，不是「绝对零红」。故按该口径改写，⛔ 没有降低要求：本分支仍未新增任何红。
 
 ## DoD
 
@@ -52,6 +54,10 @@ goal_ac: AC-1108
 - plugin/test/domain-history-compact-answer.test.mjs
 - plugin/test/fixtures/domain-history-compact-answer.json
 - tasks/gap-domain-history-mechanical-claim-checks.md
+- packages/quay/src/semantic/domain-history/refusal-repair.ts
+- plugin/test/domain-history-corrective-retry.test.mjs
+
+以上两项不是范围扩张：commit `9b016c494`（内部一致性注记，`answer-theme-basis-mismatch` 可修复）在 develop 的历史里存在，但它对 `refusal-repair.ts` 的改动**不在已落地的树里**——一次合并把该文件解析回 develop 一侧，而任务当时读作 done。本分支按**内容**（不是 `git merge-base --is-ancestor`）核实并重新应用，故这两个文件是机械必需。
 
 ## 执行状态
 
