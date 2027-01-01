@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-shard-output-cap-divides-by-shard-count
 title: "domain-history: 每个 shard 的输出上限被「总 reserve ÷ shard 数」压到 2k，答案被截断两次且重问同样字节"
-status: needs-human
+status: todo
 labels:
   - gap
   - defect
