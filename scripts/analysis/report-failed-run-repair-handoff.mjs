@@ -370,16 +370,20 @@ function serializeLinkParse(parse) {
 function readMetaConsumption(root, implRevision) {
   const file = path.join(root, META_ROUND_REL);
   if (!fs.existsSync(file)) return { state: "absent", facts: 0, binding: null, reason: "the meta round carrier does not exist" };
-  const text = fs.readFileSync(file, "utf8");
-  const lines = text.split("\n");
-  // The implementation revision is only meaningful when it is a real commit; its timestamp is the
-  // lower bound a consuming round must be written AFTER (a round written before the code existed
-  // cannot have consumed it).
-  let afterMs = null;
-  if (typeof implRevision === "string" && /^[0-9a-f]{7,40}$/.test(implRevision)) {
-    const at = git(["show", "-s", "--format=%cI", implRevision]);
-    if (at.ok && at.stdout !== "") { const t = Date.parse(at.stdout); if (Number.isFinite(t)) afterMs = t; }
-  }
+  const lines = fs.readFileSync(file, "utf8").split("\n");
+  // ⚠️ The lower bound is EACH RECORD'S OWN implementation revision, ⛔ not the CURRENT HEAD's commit
+  // time. A later, unrelated commit (a doc update) would otherwise move the bound past a round that
+  // legitimately consumed the implementation, and the record it is judging would 「detach」 from a
+  // fact that is still true. What must hold is: the round was written AFTER the revision it NAMES.
+  const committedAt = new Map();
+  const commitTimeOf = (rev) => {
+    if (typeof rev !== "string" || !/^[0-9a-f]{7,40}$/.test(rev)) return null;
+    if (committedAt.has(rev)) return committedAt.get(rev);
+    const at = git(["show", "-s", "--format=%cI", rev]);
+    const value = at.ok && at.stdout !== "" && Number.isFinite(Date.parse(at.stdout)) ? Date.parse(at.stdout) : null;
+    committedAt.set(rev, value);
+    return value;
+  };
   const matches = [];
   for (const line of lines) {
     if (line.trim() === "") continue;
@@ -387,16 +391,19 @@ function readMetaConsumption(root, implRevision) {
     try { record = JSON.parse(line); } catch { continue; }
     const ts = typeof record?.ts === "string" ? Date.parse(record.ts) : NaN;
     if (!Number.isFinite(ts)) continue;
-    if (afterMs !== null && ts < afterMs) continue;
     for (const fact of Array.isArray(record.facts) ? record.facts : []) {
       const value = fact && typeof fact === "object" ? fact.value : null;
       const block = value && typeof value === "object" ? value.reportRepair : null;
       if (!block || typeof block !== "object") continue;
+      const bound = commitTimeOf(block.implementationRevision);
+      // A round that names no real revision, or was written BEFORE the revision it names, cannot
+      // have consumed that implementation — it is not a consumption record at all.
+      if (bound === null || ts < bound) continue;
       matches.push({ ts: record.ts, round: record.round ?? null, fact: fact.name ?? null, block });
     }
   }
   if (matches.length === 0) {
-    return { state: "absent", facts: 0, binding: null, reason: `no meta round after ${implRevision ?? "the implementation revision"} carries value.reportRepair` };
+    return { state: "absent", facts: 0, binding: null, reason: `no meta round carries a value.reportRepair written after the implementation revision it names (HEAD is ${implRevision ?? "unresolved"})` };
   }
   const last = matches[matches.length - 1];
   return { state: "ok", facts: matches.length, binding: last, reason: null };

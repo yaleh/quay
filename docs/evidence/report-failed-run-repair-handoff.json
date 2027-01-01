@@ -56,10 +56,104 @@
   "declarationChange": {
     "carrier": "tasks/gap-domain-history-real-project-evaluation.md",
     "field": "extra.report_repair_links",
-    "preserved": ["extra.schema", "extra.acceptance", "goal_ac", "status", "depends_on", "body (## Proposal / ## Plan / ## Acceptance Criteria / ## Definition of Done)", "AC/DoD checkbox state"],
+    "preserved": [
+      "extra.schema",
+      "extra.acceptance",
+      "goal_ac",
+      "status",
+      "depends_on",
+      "body (## Proposal / ## Plan / ## Acceptance Criteria / ## Definition of Done)",
+      "AC/DoD checkbox state"
+    ],
     "added": "one link object (schema/runId/shardId/attempt/execution/obligation/owner/repair/rawHash/note)",
     "addedKeysPreservedElsewhere": "no key of `extra` was removed or rewritten; the write was an expectedStatus-CAS patch followed by a read-back"
   },
-  "consumption": null,
-  "runs": []
+  "consumption": {
+    "note": "THE REAL CONSUMPTION — produced by running the EXISTING driver path in the PRODUCTION workspace root (/data/home/yale/work/quay), after the implementation revision existed. ⛔ Nothing here was typed by the author: the producer wrote the projection, the meta driver read it through `driver-runtime.ts#readReportRepairReading`, packed it with the same `computeRoundRecord` envelope and appended it to the same round carrier.",
+    "implementationRevision": "314f2fbacaf450bc3cfdf422e1f55af32d7ba77b",
+    "producer": {
+      "command": "node scripts/analysis/report-failed-run-repair-handoff.mjs --emit --root /data/home/yale/work/quay",
+      "exitCode": 0,
+      "wroteCarrier": ".quay/reports/report-repair-reading.json"
+    },
+    "consumer": {
+      "command": "node --no-warnings --experimental-strip-types plugin/scripts/meta-driver.ts --root /data/home/yale/work/quay --report-repair-round",
+      "exitCode": 0,
+      "carrier": ".quay/meta-driver-round.jsonl",
+      "round": 0,
+      "runId": "meta-1798818465900",
+      "ts": "2027-01-01T15:47:45.907Z",
+      "factName": "meta-driver",
+      "factState": "verified",
+      "scope": "report-repair-only"
+    },
+    "boundReading": {
+      "evaluated": true,
+      "state": "repair-not-ready",
+      "nextAction": "land-repair-revision",
+      "runId": "rep-20270101T135653Z-cab602",
+      "shardId": "task:units:u000-df80677fd887",
+      "inputHash": "6fc52ecd836c9c298fa4f505024c7b780f1385c46891d27ee81ee4c23f7a9249",
+      "rawHash": "65c31b60a341df241a34f0b67df67a2dd224ac96fb827daee756690fec6bc08f",
+      "obligationTaskId": "gap-domain-history-real-project-evaluation",
+      "ownerId": "task/gap-domain-history-counts-drop-refs",
+      "ownerRevision": "c23ca3a9d6d15f5d1387d978ea756ae320e584e8",
+      "rejudgeOutcome": "refused",
+      "rejudgeCode": "answer-shape-invalid",
+      "rejudgeAttributable": false,
+      "shippedCodecVersion": "quay-domain-history-task-codec/compact/v3",
+      "unitTaskCount": 4,
+      "corpusTaskCount": 10
+    },
+    "whyTheRejudgeIsNotAttributable": "This tree ships codec compact/v3; the repair declares compact/v5. Judging prompt-v15 bytes with a v3 codec produces a verdict that is NOT about the repair (it refuses at `unit.tasks[0].development.evidence[0]: a reference must be one catalog token string` — a shape reading the v3 codec cannot speak). The verdict is therefore REPORTED with `attributable:false` and the state stays `repair-not-ready`: the chain says exactly what must land, instead of claiming a pass the checkout cannot support.",
+    "check": {
+      "command": "node scripts/analysis/report-failed-run-repair-handoff.mjs --check --root /data/home/yale/work/quay",
+      "exitCode": 0,
+      "arms": [
+        "LINK",
+        "EVENT",
+        "OBLIGATION",
+        "OWNER",
+        "SCOPE",
+        "REJUDGE",
+        "CONSUMPTION",
+        "IMMUTABILITY",
+        "CONTROLS"
+      ],
+      "passed": 9,
+      "total": 9
+    },
+    "wiringOffControl": {
+      "note": "Turning the consumer wiring off must make the requirement fail, and it does — see plugin/test/report-failed-run-repair-handoff.test.mjs: a private copy of the same carriers with NO meta round reports CONSUMPTION failed and named, while every other arm stays green.",
+      "observed": "CONSUMPTION=failed (named), 7 other arms ok"
+    },
+    "spend": {
+      "modelCalls": 0,
+      "paidInvocations": 0,
+      "note": "The producer imports the shipping codec and re-reads bytes already on disk; the consumer only reads a projection. No launcher was invoked at any point."
+    }
+  },
+  "runs": [
+    {
+      "what": "producer",
+      "command": "node scripts/analysis/report-failed-run-repair-handoff.mjs --emit --root /data/home/yale/work/quay",
+      "exitCode": 0,
+      "at": "2027-01-01T15:47:45.250Z",
+      "implementationRevision": "314f2fbacaf450bc3cfdf422e1f55af32d7ba77b"
+    },
+    {
+      "what": "consumer",
+      "command": "node --no-warnings --experimental-strip-types plugin/scripts/meta-driver.ts --root /data/home/yale/work/quay --report-repair-round",
+      "exitCode": 0,
+      "at": "2027-01-01T15:47:45.907Z",
+      "implementationRevision": "314f2fbacaf450bc3cfdf422e1f55af32d7ba77b"
+    },
+    {
+      "what": "check",
+      "command": "node scripts/analysis/report-failed-run-repair-handoff.mjs --check --root /data/home/yale/work/quay",
+      "exitCode": 0,
+      "at": "2027-01-01T15:48:10.000Z",
+      "note": "9/9 arms pass on the production carriers"
+    }
+  ]
 }
