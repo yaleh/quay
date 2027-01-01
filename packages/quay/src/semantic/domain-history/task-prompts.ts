@@ -43,7 +43,13 @@ import type { AttemptFact, CommitFact, DomainFact, DomainFactsBundle, EventFact,
 // v4: the synthesis prompt DECLARES the dependency-edge spelling (`->` / `→`, exactly two endpoints)
 // and the basis shape states the format. The prompt bytes are a cache axis, so a reply produced
 // against v3's silent format must not be read as an answer to v4's stated one.
-export const TASK_PROMPT_VERSION = "quay-domain-history-task-prompt/v4";
+// ── v5: THE QUANTITATIVE CLAIMS (task gap-domain-history-structured-quantitative-claims) ────────
+// The answer shape now prints `counts` and `scope`, and `QUANTITATIVE_CLAIMS_RULE` is a new
+// instruction line, so the BYTES move and the axis moves with them: a v4 shard was produced by a
+// model that was never asked where a number belongs. ⛔ The codec version does NOT move — both fields
+// are OPTIONAL, so every payload accepted under the previous codec still reads exactly as it did;
+// the judge only refuses more.
+export const TASK_PROMPT_VERSION = "quay-domain-history-task-prompt/v5";
 export const TASK_UNIT_ANSWER_SCHEMA = "quay-domain-history-task-unit-answer/v1";
 export const TASK_SYNTHESIS_ANSWER_SCHEMA = "quay-domain-history-task-synthesis/v1";
 export const TASK_UNIT_SHARD_PREFIX = "task:units:";
@@ -696,6 +702,20 @@ const FACT_INSTRUCTION_SYNTHESIS = [
   "A commit/fan-in outcome is a PROCESS reading, not acceptance evidence; ⛔ do not describe any fact as proof that acceptance passed.",
 ];
 
+/** ── THE ONE SENTENCE THAT MOVES A NUMBER OUT OF PROSE (task
+ *     gap-domain-history-structured-quantitative-claims) ──────────────────────────────────────
+ *  The 2027-01-01 re-review's surviving adverse claims were numbers and unit memberships written in
+ *  free text (`两次` against one record; `五个` followed by six names; `两个在本 unit 之外` when zero
+ *  were). Nothing could refuse them because nothing READ them: prose is, by construction, the
+ *  material the codec does not judge. So the contract states where those two readings belong, and
+ *  `counts`/`scope` are checked against frozen material (see `quantitativeCountProblem` /
+ *  `unitScopeProblem` in the codec). ⛔ This does not ask prose to become perfect — it removes the
+ *  number and the membership from prose entirely, which is a smaller ask and a checkable one.
+ *  Lives HERE (not in the compact contract) so both contracts state the SAME rule and a reply cannot
+ *  be judged against wording only one of them printed. */
+export const QUANTITATIVE_CLAIMS_RULE =
+  "NUMBERS AND UNIT MEMBERSHIP GO IN `counts` AND `scope`, ⛔ never in a sentence. Every count you state — a family's size, how many attempts ended a certain way, how many files or tasks carry something — is one `counts` entry, and every statement about whether a task sits inside or outside this unit is one `scope` entry. A number or membership written in `note`/`summary`/`question`/`interpretation` is an assertion nothing can check; ⛔ do not write it there. Omit both arrays entirely if you assert neither — an empty array says 「I counted zero」.";
+
 const SHARED_RULES = [
   "Answer with ONE JSON object and nothing else (no prose, no code fence).",
   "Cite ONLY task ids and section headings that appear in the material below; copy each section's excerptHash verbatim.",
@@ -766,6 +786,13 @@ export function taskUnitPrompt(input: TaskUnitPromptInput): string {
       note: "<what this relation means in your reading>",
       evidence: [{ taskId: "<id>", section: "<heading>", excerptHash: "<that section's excerptHash>" }],
     }],
+    // ── THE TWO STRUCTURED QUANTITATIVE FAMILIES (task
+    //    gap-domain-history-structured-quantitative-claims) ──────────────────────────────────────
+    // ⛔ `refs` is the reply's OWN enumeration: leave it out to assert the FAMILY's count (the frozen
+    // `recordCount` printed in FACT FAMILIES), name refs to assert the count OF THOSE records. Either
+    // reading is checked against frozen material, so a wrong number is refused by name.
+    counts: [{ family: "<a fact family printed in FACT FAMILIES, or `task`>", value: "<the integer you counted>", refs: ["<factId>"] }],
+    scope: [{ subject: "<taskId>", inUnit: "<true if it is one of this unit's tasks, else false>" }],
   };
   return [
     JSON.stringify(header, null, 2),
@@ -776,6 +803,7 @@ export function taskUnitPrompt(input: TaskUnitPromptInput): string {
     ...(facts ? FACT_INSTRUCTION_UNIT : []),
     "- One `tasks` entry per task printed above — no more, no fewer.",
     "- Every `relations` entry must name two DIFFERENT tasks from this unit.",
+    QUANTITATIVE_CLAIMS_RULE,
     "",
     "ANSWER SHAPE (a description, not a schema; the codec is the authority):",
     JSON.stringify(answer, null, 2),
@@ -870,6 +898,11 @@ export function taskSynthesisPrompt(input: TaskSynthesisPromptInput): string {
       note: "<what this relation means in your reading>",
       evidence: [{ taskId: "<id>", section: "<heading>", excerptHash: "<that section's excerptHash>" }],
     }],
+    // The SAME two structured families the map pass answers with, carried through the reduce. A count
+    // or a membership stated in a `summary` is prose nothing can check (task
+    // gap-domain-history-structured-quantitative-claims).
+    counts: [{ family: "<a fact family printed in FACT FAMILIES, or `task`>", value: "<the integer you counted>", refs: ["<factId>"] }],
+    scope: [{ subject: "<taskId>", inUnit: "<true if it sits in one of the units listed above, else false>" }],
   };
   return [
     JSON.stringify(header, null, 2),
@@ -878,6 +911,7 @@ export function taskSynthesisPrompt(input: TaskSynthesisPromptInput): string {
     scopeStatement(input.corpus),
     ...SHARED_RULES.map((rule) => `- ${rule}`),
     ...(facts ? FACT_INSTRUCTION_SYNTHESIS : []),
+    QUANTITATIVE_CLAIMS_RULE,
     "- This is the GLOBAL pass over the units listed above: a relation whose two endpoints sit in DIFFERENT units is exactly what this pass exists to record.",
     "- Every relation a unit pass recorded must be carried here UNCHANGED — same kind, direction, from, to, note and evidence references. The global pass REDUCES the units, it does not rewrite or drop their readings; a re-worded note is a different claim and is refused by name.",
     "- Each theme names at least one label, and each of its members lists the frozen labels that put it there.",

@@ -71,9 +71,15 @@ const sha256 = (text) => crypto.createHash("sha256").update(text, "utf8").digest
 // ⛔ If a later change moves the v4 prompt bytes for any other reason, this constant must be
 // re-measured deliberately — that is exactly the drift a byte pin exists to catch.
 const GOLDEN = Object.freeze({
-  v4UnitPromptChars: 7501,
-  v4UnitPromptSha: "911a12381ca3518f5d52c5fcc060f8edae73d0af17a02d6dd38e885655c39a7e",
-  v4PromptVersion: "quay-domain-history-task-prompt/v4",
+  v4UnitPromptChars: 8367,
+  v4UnitPromptSha: "e2c387ecc707dd45abd5ca92d3005fe33fe4894b5ba9c04b03ba661451f2f634",
+  // ── RE-MEASURED for the v4→v5 prompt move (task
+  //    gap-domain-history-structured-quantitative-claims) ────────────────────────────────────────
+  // ⛔ The PROTOCOL is still `v4` (that axis names the payload SHAPE and did not move); what moved is
+  // the prompt's own version label, because the v4 answer shape now prints `counts`/`scope` and the
+  // shared rule that moves a number out of prose. The codec version does NOT move: both fields are
+  // optional, so every payload accepted under `v2` still reads exactly as it did.
+  v4PromptVersion: "quay-domain-history-task-prompt/v5",
   v4CodecVersion: "quay-domain-history-task-codec/v2",
 });
 

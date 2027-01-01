@@ -352,7 +352,7 @@ test("1 ARM TRUNCATED-IS-MARKED: a section past the window is printed as a marke
   assert.deepEqual(boundedViewRuleProblems(w.unitPrompt), [], `the shipped UNIT prompt does not state the bounded-view rules:\n${boundedViewRuleProblems(w.unitPrompt).join("\n")}`);
   // the rule reaches BOTH passes — the whole reason the version label had to move for both
   assert.deepEqual(boundedViewRuleProblems(w.synthPrompt), [], `the shipped GLOBAL prompt does not carry the SAME rule set:\n${boundedViewRuleProblems(w.synthPrompt).join("\n")}`);
-  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v11",
+  assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v12",
     "the rule set moved, so the prompt identity must have moved with it (硬规则 3b)");
 });
 

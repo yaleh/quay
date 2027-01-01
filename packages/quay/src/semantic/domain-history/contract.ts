@@ -549,7 +549,14 @@ export interface DomainHistoryReport {
   relations: DomainCollection<DomainRelation>;
   developments: DomainCollection<DomainDevelopment>;
   openItems: DomainCollection<DomainOpenItem>;
-  comparison: MechanicalComparison | null;
+  /** The COUNT and UNIT-MEMBERSHIP sentences the report states, rendered from the reply's structured
+   *  `counts`/`scope` and ⛔ never copied from its prose (task
+   *  gap-domain-history-structured-quantitative-claims). Kept apart from every other collection
+   *  because it is not a cluster, a relation or a reading of a task: it is the report saying what it
+   *  COUNTED, in the one form the codec could check before it was written. Absent on reports produced
+   *  before the field existed — a report with no quantitative claims states none, which is a
+   *  different reading from stating zero (硬规则 6). */
+  quantitativeClaims?: string[];
 }
 
 /** The paging cursor: bound to scope + analysis + report bytes + the query snapshot. */
@@ -1515,6 +1522,10 @@ const REPORT_KEYS = [
   "relations",
   "developments",
   "openItems",
+  // Optional: a report produced before the quantitative-claims field existed carries no such key,
+  // and one that states no count/membership omits it too (⛔ never an empty array standing in for
+  // 「not asked」).
+  "quantitativeClaims",
   "comparison",
 ] as const;
 const ANALYSIS_KEYS = ["kind", "synthesis", "modelCalls"] as const;
@@ -1594,6 +1605,25 @@ export function validateDomainReport(input: unknown): ValidationResult<DomainHis
     developments: validateCollection<DomainDevelopment>(input.developments, "developments", "developments", issues, (item, itemPath) => validateDevelopmentItem(item, itemPath, scope, issues)),
     openItems: validateCollection<DomainOpenItem>(input.openItems, "openItems", "openItems", issues, (item, itemPath) => validateOpenItemItem(item, itemPath, scope, issues)),
   };
+
+  // ── THE RENDERED QUANTITATIVE SENTENCES (task
+  //    gap-domain-history-structured-quantitative-claims) ──────────────────────────────────────────
+  // A LIST OF STRINGS, and ⛔ not a `DomainCollection`: this field is not a reading of a subject (it
+  // has no state, no reason and no items-with-a-subject), it is what the report SAYS it counted. The
+  // codec refused any `counts`/`scope` entry that disagreed with the frozen material, so the only
+  // defect left here is a malformed carrier — which is a shape reading, not a truth reading.
+  if ("quantitativeClaims" in input && input.quantitativeClaims !== null && input.quantitativeClaims !== undefined) {
+    const claims = input.quantitativeClaims;
+    if (!Array.isArray(claims)) {
+      issue(issues, "wrong-type", "quantitativeClaims", "quantitativeClaims must be an array of rendered sentences");
+    } else {
+      claims.forEach((sentence, index) => {
+        if (typeof sentence !== "string" || sentence.trim() === "") {
+          issue(issues, "wrong-type", `quantitativeClaims[${index}]`, "a quantitative-claim sentence must be a non-empty string");
+        }
+      });
+    }
+  }
 
   if (input.comparison !== null) validateMechanicalComparison(input.comparison, "comparison", issues);
 
