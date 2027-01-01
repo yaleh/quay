@@ -1,7 +1,7 @@
 ---
 id: gap-progress-path-replay-clean-batch
 title: R5 干净重跑：新批次在新载体目录产出 16 条无超限、无中批修改的研究运行
-status: todo
+status: ready
 labels:
   - gap
 parent: null
