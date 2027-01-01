@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-truncated-citation-must-declare-prefix
 title: "domain-history: 引用整节却只读了 600 字符前缀，必须声明前缀或显式披露"
-status: ready
+status: todo
 labels:
   - gap
   - defect
