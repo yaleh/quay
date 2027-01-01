@@ -689,6 +689,9 @@ export function resolveStableSubjects(input: SubjectResolutionInput): IdentityOk
   return ok({ schema: DOMAIN_SUBJECT_LEDGER_SCHEMA, scope: { ...input.scope }, subjects, events });
 }
 
+/** ⛔ NOT the same contract as `semantic/graph/theme-identity.ts`'s `GraphLineageReplay` (that one
+ *  replays the theme-identity journal and carries `identities`/`edges`/`issues`; this one is the
+ *  subject-ledger replay). The `Graph` prefix there names the owner. */
 export interface LineageReplay {
   ok: boolean;
   evaluated: boolean;

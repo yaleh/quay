@@ -56,14 +56,14 @@ import type {
   ContractIssue,
   Coverage,
   DatePrecision,
-  EvidenceRef,
   GraphDocument,
+  GraphEvidenceRef,
   GraphNode,
   GraphRelation,
+  GraphValidationResult,
   TimeSource,
   UnknownItem,
   UnknownRecord,
-  ValidationResult,
 } from "./contract/graph-contract.ts";
 
 // ── LAYOUT + VERSIONS ────────────────────────────────────────────────────────────────────────────
@@ -444,8 +444,8 @@ function issue(code: StoreErrorCode, pathname: string, message: string): StoreIs
 
 /** Evidence union for a merged row: dedupe on the derived locator (the contract's own identity for a
  *  citation), keeping the first-seen order so a re-ingest never reshuffles the array. */
-export function unionEvidenceRefs(left: readonly EvidenceRef[], right: readonly EvidenceRef[]): EvidenceRef[] {
-  const seen = new Map<string, EvidenceRef>();
+export function unionEvidenceRefs(left: readonly GraphEvidenceRef[], right: readonly GraphEvidenceRef[]): GraphEvidenceRef[] {
+  const seen = new Map<string, GraphEvidenceRef>();
   for (const ref of [...left, ...right]) {
     const key = ref.locator || JSON.stringify(ref);
     if (!seen.has(key)) seen.set(key, ref);
@@ -1504,7 +1504,7 @@ export function snapshotDocument(source: GraphStoreFile | StoreReading): Snapsho
     relations: relations.length > 0 ? { state: "evaluated" as const, relations, reason: null } : evaluatedZeroRelations(),
   };
 
-  const result: ValidationResult = createGraphDocument(documentInput);
+  const result: GraphValidationResult = createGraphDocument(documentInput);
   if (!result.ok) {
     return {
       state: "not-evaluated",
@@ -1564,10 +1564,10 @@ export function sectionSpan(text: string, heading: string): { startLine: number;
 /**
  * Derive a ref's canonical locator through the CONTRACT's derivation (never a local copy of the
  * format string). The cast is only about TypeScript's index-signature complaint: `locatorFor` takes
- * `Pick<EvidenceRef,"kind"> & Record<string, unknown>`, and an interface has no index signature.
+ * `Pick<GraphEvidenceRef,"kind"> & Record<string, unknown>`, and an interface has no index signature.
  */
-function derivedLocatorOf(ref: EvidenceRef): string | null {
-  return locatorFor(ref as unknown as Pick<EvidenceRef, "kind"> & Record<string, unknown>);
+function derivedLocatorOf(ref: GraphEvidenceRef): string | null {
+  return locatorFor(ref as unknown as Pick<GraphEvidenceRef, "kind"> & Record<string, unknown>);
 }
 
 /**
@@ -1627,7 +1627,7 @@ export function sliceFromTaskHistoryReport(input: {
         });
         return;
       }
-      const evidenceRefs: EvidenceRef[] = [];
+      const evidenceRefs: GraphEvidenceRef[] = [];
       for (const [refIndex, rawRef] of (Array.isArray(raw.evidenceRefs) ? raw.evidenceRefs : []).entries()) {
         const mapped = taskSectionRefFromReportRef(rawRef, `report.themes[${index}].evidenceRefs[${refIndex}]`, incomplete);
         if (mapped) evidenceRefs.push(mapped);
@@ -1701,7 +1701,7 @@ export function sliceFromTaskHistoryReport(input: {
       const at = typeof raw.at === "string" && precisionOfDateLiteral(raw.at) !== null ? raw.at : null;
       const atPrecision = at ? (precisionOfDateLiteral(at) as DatePrecision) : "unknown";
 
-      const evidenceRefs: EvidenceRef[] = [];
+      const evidenceRefs: GraphEvidenceRef[] = [];
       for (const [refIndex, rawRef] of (Array.isArray(raw.evidence) ? raw.evidence : []).entries()) {
         const mapped = taskSectionRefFromReportRef(rawRef, `report.developments[${index}].evidence[${refIndex}]`, incomplete);
         if (mapped) evidenceRefs.push(mapped);
@@ -1851,7 +1851,7 @@ function temporalFromReportInstant(instant: unknown, timeSource: unknown, label:
 /** Map one report evidence ref (`{taskId, section, startLine, endLine, excerptHash}`) onto the
  *  contract's `task-section` ref. A ref that cannot be mapped becomes an IncompleteItem — never a
  *  silently shorter evidence list (the contract refuses an empty-evidence relation for this reason). */
-function taskSectionRefFromReportRef(raw: unknown, aspect: string, incomplete: IncompleteItem[]): EvidenceRef | null {
+function taskSectionRefFromReportRef(raw: unknown, aspect: string, incomplete: IncompleteItem[]): GraphEvidenceRef | null {
   if (!isPlainObject(raw)) {
     incomplete.push({ aspect, reason: "evidence ref is not an object", affectedNodeIds: [] });
     return null;
@@ -1872,7 +1872,7 @@ function taskSectionRefFromReportRef(raw: unknown, aspect: string, incomplete: I
     incomplete.push({ aspect, reason: `evidence ref dropped: ${missing.join(", ")} missing`, affectedNodeIds: [] });
     return null;
   }
-  const ref: EvidenceRef = {
+  const ref: GraphEvidenceRef = {
     kind: "task-section",
     taskId: taskId as string,
     section: section as string,
@@ -1939,12 +1939,12 @@ export function sliceFromTaskFile(input: {
       affectedNodeIds: [],
     });
   } else {
-    const evidenceRefs: EvidenceRef[] = [];
+    const evidenceRefs: GraphEvidenceRef[] = [];
     const section = input.section ?? "Acceptance Criteria";
     const bodyOffset = parsed.bodyStartLine;
     const span = sectionSpan(parsed.body, section);
     if (span) {
-      const ref: EvidenceRef = {
+      const ref: GraphEvidenceRef = {
         kind: "task-section",
         taskId,
         section,
@@ -2012,7 +2012,7 @@ export interface ThemeAnchorProjection {
   taskIds: string[];
   /** `"<taskId>#<section>"` for every `task-section` ref cited by the node or its relations. */
   sectionKeys: string[];
-  evidenceRefs: EvidenceRef[];
+  evidenceRefs: GraphEvidenceRef[];
   /** Which sources contributed this theme, and which of them are still PENDING — a theme computed
    *  over a dirty/absent source is not fully covered, and saying so is the point. */
   coverage: Coverage;
