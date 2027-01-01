@@ -1,7 +1,7 @@
 ---
 id: gap-progress-path-replay-clean-batch
 title: R5 干净重跑：新批次在新载体目录产出 16 条无超限、无中批修改的研究运行
-status: ready
+status: superseded
 labels:
   - gap
 parent: null
@@ -85,3 +85,16 @@ batch_wall 600000ms = R5 实测整批墙钟 104261ms 的 5.8 倍。
 - experiments/progress-path-repair/batches/batch-r5-clean-20270101/judge-inputs.jsonl (new)
 - experiments/progress-path-repair/batches/batch-r5-clean-20270101/replay-raw/ (new)
 - tasks/gap-progress-path-replay-clean-batch.md
+
+## 已撤回（2027-01-01）
+
+本任务被撤回，原因：它引入了**第二个干净批次身份** `batch-r5-clean-20270101`，而同一交付物上已有一条更早、更完整、且已走完机制实现的路：
+
+- 批次分离机制已由 `gap-progress-path-replay-compliant-batch-separation` 交付并 done（`--batch <id>` 批次作用域载体根）；
+- 干净批次 `batch-r5b-20270101` 已备好（`experiments/progress-path-repair/batches/batch-r5b-20270101/batch.md`）；
+- 待签发请求已写好（`experiments/progress-path-repair/batch-approval-request-r5b.md`，明文自述「这份文本现在是【请求】，不是授权」）；
+- 人类决策点挂在 `gap-meta-call-goal-933-r5b-ac-1118`。
+
+⛔ 不再新建 `batches/batch-r5-clean-20270101/`，不再新增第二个批准请求。本任务的全部内容仅作为**参数推导的存证**保留：`call_limit 20 = 16 × 1.25`（按 R5 实测 burned/successful 6/16 预留 25%）、`per_call 120000ms`（R5 实测 max 14609ms 的 8.2 倍）、`batch_wall 600000ms`（R5 实测整批 104261ms 的 5.8 倍）。
+
+后续「干净重跑」一律走 `batch-r5b-20270101` 的签发流程。
