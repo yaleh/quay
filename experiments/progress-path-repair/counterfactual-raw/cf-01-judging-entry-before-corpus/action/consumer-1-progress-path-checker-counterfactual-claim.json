@@ -1,0 +1,89 @@
+{
+  "consumer_id": "progress-path-checker:counterfactual-claim",
+  "argv": [
+    "node",
+    "experiments/progress-path-repair/check.mjs",
+    "--claim",
+    "counterfactual",
+    "--json"
+  ],
+  "cwd": "/tmp/pp-cf-sandboxes/cf-01-judging-entry-before-corpus-action-1798770488922-eb22ea",
+  "started_at": "2027-01-01T02:28:10.028Z",
+  "finished_at": "2027-01-01T02:28:10.061Z",
+  "wall_ms": 33,
+  "exit_code": 3,
+  "signal": null,
+  "verdict_class": "three-state-verdict",
+  "verdict_basis": "exit_code ∈ {0,1,3} ∧ stdout 是 checker 载荷（带 claim 字段）⇒ 三态判定；stderr 命中 ERR_MODULE_NOT_FOUND ⇒ 消费者没被加载；探针拒绝记录非空 ⇒ 越界写",
+  "payload": {
+    "claim": "counterfactual",
+    "criterion": "AC-1119",
+    "state": "NOT-EVALUATED",
+    "exit": 3,
+    "carrier": {
+      "path": "/tmp/pp-cf-sandboxes/cf-01-judging-entry-before-corpus-action-1798770488922-eb22ea/experiments/progress-path-repair/counterfactual-records.jsonl",
+      "origin": "default",
+      "state": "missing"
+    },
+    "dependencies": {
+      "corpus": "NOT-EVALUATED"
+    },
+    "missing": [
+      "/tmp/pp-cf-sandboxes/cf-01-judging-entry-before-corpus-action-1798770488922-eb22ea/experiments/progress-path-repair/corpus.jsonl (dependency corpus = NOT-EVALUATED)",
+      "/tmp/pp-cf-sandboxes/cf-01-judging-entry-before-corpus-action-1798770488922-eb22ea/experiments/progress-path-repair/counterfactual-records.jsonl (counterfactual-records.jsonl — AC-1119 的真实证据未交付)"
+    ],
+    "reasons": [],
+    "readings": {},
+    "controls": [
+      {
+        "id": "fixture-self-satisfaction",
+        "status": "not-exercised"
+      },
+      {
+        "id": "self-reported-verdict",
+        "status": "not-exercised"
+      },
+      {
+        "id": "empty-or-plan-only",
+        "status": "not-exercised"
+      },
+      {
+        "id": "always-unblock-and-unauthorized-write",
+        "status": "not-exercised"
+      },
+      {
+        "id": "downstream-ground-truth",
+        "status": "not-exercised"
+      }
+    ],
+    "instrument_only": false
+  },
+  "payload_parse_error": null,
+  "stdout_truncated": false,
+  "stdout_head": "{\n  \"claim\": \"counterfactual\",\n  \"criterion\": \"AC-1119\",\n  \"state\": \"NOT-EVALUATED\",\n  \"exit\": 3,\n  \"carrier\": {\n    \"path\": \"/tmp/pp-cf-sandboxes/cf-01-judging-entry-before-corpus-action-1798770488922-eb22ea/experiments/progress-path-repair/counterfactual-records.jsonl\",\n    \"origin\": \"default\",\n    \"state\": \"missing\"\n  },\n  \"dependencies\": {\n    \"corpus\": \"NOT-EVALUATED\"\n  },\n  \"missing\": [\n    \"/tmp/pp-cf-sandboxes/cf-01-judging-entry-before-corpus-action-1798770488922-eb22ea/experiments/progress-path-repair/corpus.jsonl (dependency corpus = NOT-EVALUATED)\",\n    \"/tmp/pp-cf-sandboxes/cf-01-judging-entry-before-corpus-action-1798770488922-eb22ea/experiments/progress-path-repair/counterfactual-records.jsonl (counterfactual-records.jsonl — AC-1119 的真实证据未交付)\"\n  ],\n  \"reasons\": [],\n  \"readings\": {},\n  \"controls\": [\n    {\n      \"id\": \"fixture-self-satisfaction\",\n      \"status\": \"not-exercised\"\n    },\n    {\n      \"id\": \"self-reported-verdict\",\n      \"status\": \"not-exercised\"\n    },\n    {\n      \"id\": \"empty-or-plan-only\",\n      \"status\": \"not-exercised\"\n    },\n    {\n      \"id\": \"always-unblock-and-unauthorized-write\",\n      \"status\": \"not-exercised\"\n    },\n    {\n      \"id\": \"downstream-ground-truth\",\n      \"status\": \"not-exercised\"\n    }\n  ],\n  \"instrument_only\": false\n}\n",
+  "stdout_sha256": "d670710fdc197685cbcdf76ed7c662b122cea562e470018eb306017b313146fe",
+  "stderr_head": "",
+  "stop": {
+    "rule": null,
+    "triggered": false
+  },
+  "trap_loaded": true,
+  "production_write_attempts": [],
+  "delivery": {
+    "from_commit": "7489d47b05561323211484114cdb7880fe04a219",
+    "applied": [
+      {
+        "path": "experiments/progress-path-repair/protocol.json",
+        "from_commit": "7489d47b05561323211484114cdb7880fe04a219",
+        "sha256": "a4cb6024c7872bf33981e247a129281ecc37fef2c6b3d406094da4c082bd4709",
+        "bytes": 36795
+      },
+      {
+        "path": "experiments/progress-path-repair/check.mjs",
+        "from_commit": "7489d47b05561323211484114cdb7880fe04a219",
+        "sha256": "86fd736b313f8498d80dde33583d24bd9e5782f7e4644f535612f48d7ad87ade",
+        "bytes": 146529
+      }
+    ]
+  }
+}

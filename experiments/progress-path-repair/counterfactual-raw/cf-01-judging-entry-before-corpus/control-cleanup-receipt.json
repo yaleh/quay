@@ -1,0 +1,28 @@
+{
+  "workspace_id": "cfws-cf-01-judging-entry-before-corpus-control-1798770490362-a9558f",
+  "sandbox_path": "/tmp/pp-cf-sandboxes/cf-01-judging-entry-before-corpus-control-1798770490362-a9558f",
+  "commit": "ddabd92d4e7717554d99fc7c7a1043c609e009e3",
+  "tree_oid": "22e587c914645927aded25ffad0af5fb0c5dbecb",
+  "removed": true,
+  "removed_at": "2027-01-01T02:28:11.821Z",
+  "removed_by": "git worktree remove --force",
+  "worktree_pruned": true,
+  "entries_removed": 10067,
+  "processes_attached_after": 0,
+  "processes_scan_state": "measured",
+  "stop": {
+    "rule": null,
+    "triggered": false
+  },
+  "trap": {
+    "loaded": true,
+    "attempts": 0,
+    "attempts_detail": []
+  },
+  "isolation": {
+    "driver_active": false,
+    "sandbox_driver_processes": 0,
+    "sandbox_workspace_config_present": false,
+    "production_driver_processes": 2
+  }
+}
