@@ -355,7 +355,10 @@ test("the driver layer's closed state set does not drift from Core's", () => {
 
 test("the digest sees a CHANGED conclusion but not a re-emitted one", () => {
   const absent = collectReportRepairReading(tmpRoot("d1"));
-  assert.deepEqual(readingsDigestPartsForReportRepair(absent), ["reportRepair:not-evaluated:carrier-absent"]);
+  // ⛔ An unreadable projection contributes NO digest token: 「nobody produced one」 is not a
+  // conclusion change, and waking the semantic half for it would make a workspace with nothing to
+  // say look like one whose conclusion moved. The absence is still visible in the round record.
+  assert.deepEqual(readingsDigestPartsForReportRepair(absent), []);
 
   const root = tmpRoot("d2");
   const reading = notReady();

@@ -2654,9 +2654,16 @@ export function collectReportRepairReading(root: string): ReportRepairMetaReadin
  *  ⚠️ `evaluated:false` contributes its OWN token (with the cause), ⛔ never an empty string: an
  *  unread carrier and 「read: nothing to do」 must not digest identically. */
 export function readingsDigestPartsForReportRepair(reading: ReportRepairMetaReading | null | undefined): string[] {
-  if (!reading || reading.evaluated !== true) {
-    return [`reportRepair:not-evaluated:${reading?.cause ?? "absent"}`];
-  }
+  // ⛔ NOTHING is contributed while the reading could not be taken. The digest is the CHANGE-DETECTION
+  // gate, and 「the producer has not written a projection」 is not a conclusion change — it is the
+  // steady state of every workspace that never wired one. Contributing a token for it would wake the
+  // semantic half on a workspace that has nothing to say, and (worse) would make the token set depend
+  // on whether the carrier happens to exist rather than on what it says.
+  // ⚠️ Absence is STILL falsifiable where it matters: the projection can only become readable by the
+  // producer running, which adds these tokens ⇒ the first real reading always changes the digest. And
+  // a reading that STOPS being readable after having been readable removes its tokens, which also
+  // changes it. The full reading (including `cause`) is in the round record either way.
+  if (!reading || reading.evaluated !== true) return [];
   return [
     `reportRepair:evaluated:${reading.state}`,
     `reportRepair:next:${reading.nextAction ?? "none"}`,
