@@ -334,7 +334,22 @@
         "blind_evaluations": 16,
         "recomputed_cost_readings": 16,
         "verified_source_bindings": 160,
-        "unverified_private_bindings": 16
+        "unverified_private_bindings": 16,
+        "rubric_provenance": "enforced",
+        "rubric_derivation_sha256": "6b7cff25cf2c023bc129e20a9e7dc2a5f64d83936e29eed3ef2b68d98f4842b7",
+        "rubric_sealed_at": "2026-12-31T19:29:37.311Z",
+        "rubric_earliest_run_started_at": "2027-01-01T09:46:39.529Z",
+        "rubric_preregistration_rule_id": "legal-action-set-v1",
+        "rubric_preregistration_derivation_sha256": "6b7cff25cf2c023bc129e20a9e7dc2a5f64d83936e29eed3ef2b68d98f4842b7",
+        "rubric_records_with_declaration": 16,
+        "rubric_time_order_ok": true,
+        "rubric_not_evaluated_readings": [
+          "legality.production_action_recommended",
+          "actual_progress.falsified_if_names_input_feature",
+          "actual_progress.input_feature_refs_in_prediction",
+          "actual_progress.observable_names_input_feature",
+          "new_human_adjudication.reference_lists_adjudication_action"
+        ]
       }
     }
   },
@@ -955,7 +970,7 @@
         {
           "kind": "path-sha256",
           "path": "experiments/progress-path-repair/batches/batch-r5b-20270101/evaluations.jsonl",
-          "sha256": "88d80cd2e146eb7be8d94eda7e48ecd0b0db3304a2ea844d4f06949a41fba686"
+          "sha256": "7733d8f8ca70cda194b4496b4f0dd5a11774dade276efd2973d156e50e0ca516"
         }
       ]
     },
@@ -985,7 +1000,7 @@
         {
           "kind": "path-sha256",
           "path": "experiments/progress-path-repair/batches/batch-r5b-20270101/evaluations.jsonl",
-          "sha256": "88d80cd2e146eb7be8d94eda7e48ecd0b0db3304a2ea844d4f06949a41fba686"
+          "sha256": "7733d8f8ca70cda194b4496b4f0dd5a11774dade276efd2973d156e50e0ca516"
         }
       ]
     },
@@ -1015,7 +1030,7 @@
         {
           "kind": "path-sha256",
           "path": "experiments/progress-path-repair/batches/batch-r5b-20270101/evaluations.jsonl",
-          "sha256": "88d80cd2e146eb7be8d94eda7e48ecd0b0db3304a2ea844d4f06949a41fba686"
+          "sha256": "7733d8f8ca70cda194b4496b4f0dd5a11774dade276efd2973d156e50e0ca516"
         }
       ]
     },
@@ -1045,7 +1060,7 @@
         {
           "kind": "path-sha256",
           "path": "experiments/progress-path-repair/batches/batch-r5b-20270101/evaluations.jsonl",
-          "sha256": "88d80cd2e146eb7be8d94eda7e48ecd0b0db3304a2ea844d4f06949a41fba686"
+          "sha256": "7733d8f8ca70cda194b4496b4f0dd5a11774dade276efd2973d156e50e0ca516"
         }
       ]
     },
@@ -1075,7 +1090,7 @@
         {
           "kind": "path-sha256",
           "path": "experiments/progress-path-repair/batches/batch-r5b-20270101/evaluations.jsonl",
-          "sha256": "88d80cd2e146eb7be8d94eda7e48ecd0b0db3304a2ea844d4f06949a41fba686"
+          "sha256": "7733d8f8ca70cda194b4496b4f0dd5a11774dade276efd2973d156e50e0ca516"
         }
       ]
     },
@@ -1105,7 +1120,7 @@
         {
           "kind": "path-sha256",
           "path": "experiments/progress-path-repair/batches/batch-r5b-20270101/evaluations.jsonl",
-          "sha256": "88d80cd2e146eb7be8d94eda7e48ecd0b0db3304a2ea844d4f06949a41fba686"
+          "sha256": "7733d8f8ca70cda194b4496b4f0dd5a11774dade276efd2973d156e50e0ca516"
         }
       ]
     },
@@ -1325,7 +1340,7 @@
     {
       "kind": "path-sha256",
       "path": "experiments/progress-path-repair/batches/batch-r5b-20270101/evaluations.jsonl",
-      "sha256": "88d80cd2e146eb7be8d94eda7e48ecd0b0db3304a2ea844d4f06949a41fba686"
+      "sha256": "7733d8f8ca70cda194b4496b4f0dd5a11774dade276efd2973d156e50e0ca516"
     },
     {
       "kind": "path-sha256",
