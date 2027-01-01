@@ -1741,10 +1741,13 @@ test("17 IDENTITY-MOVE: the ask moved to v15 and the reading to compact/v5, so e
   // is a SCOPE move, not a field move: a `family: "task"` count is judged against the tasks the
   // answer was ASKED about, so an honest unit answer counting its own 4 of the corpus's 10 is no
   // longer refused. That is a different READING of the same payload (`value: 4` in a four-task unit
-  // went from refused to accepted), which is exactly what this axis exists to name. Authoritative
+  // went from refused to accepted), which is exactly what this axis exists to name.
+  // `compact/v6` (same task) is a SPELLING move in task slots: the exact `taskId` the header prints
+  // beside a token now binds that task, because two paid runs were refused `answer-unknown-ref` for
+  // copying an id their own prompt had printed (`scope[0].subject` / `scope[4].subject`). Authoritative
   // per-version rationale lives in `compact-answer.ts`; this arm only pins the shipped identity.
   assert.equal(CA.COMPACT_PROMPT_VERSION, "quay-domain-history-task-prompt/v15");
-  assert.equal(CA.COMPACT_CODEC_VERSION, "quay-domain-history-task-codec/compact/v5");
+  assert.equal(CA.COMPACT_CODEC_VERSION, "quay-domain-history-task-codec/compact/v6");
   assert.equal(TA.TASK_DOMAIN_PROMPT_VERSION_COMPACT, CA.COMPACT_PROMPT_VERSION, "the adapter reports another prompt version than the contract");
   assert.equal(TA.TASK_DOMAIN_CODEC_VERSION_COMPACT, CA.COMPACT_CODEC_VERSION, "the adapter reports another codec version than the contract");
   // the anchor is UNCHANGED: the catalog did not move (a basis READING moved, not the material)

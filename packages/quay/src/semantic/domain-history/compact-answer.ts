@@ -267,8 +267,15 @@ export const COMPACT_SYNTHESIS_ANSWER_SCHEMA = "quay-domain-history-task-synthes
  *  record(s), but the frozen material holds 10`) — a refusal with no repair, since the answer was
  *  right. The reading of an already-shaped payload therefore CHANGES: `value: 4` in a four-task unit
  *  was refused under v4 and is accepted here. ⛔ Still no frozen material: `corpusDigest` and the
- *  catalog are unchanged; what moved is which frozen number a claim is compared to. */
-export const COMPACT_CODEC_VERSION = "quay-domain-history-task-codec/compact/v5";
+ *  catalog are unchanged; what moved is which frozen number a claim is compared to.
+ *  `compact/v6` reads a TASK SLOT leniently: the exact `taskId` string the material prints beside a
+ *  token now binds that same task instead of being refused as `answer-unknown-ref`. The synthesis
+ *  header prints every task as `{ref: "t…", taskId: "gap-…"}`, so writing the id it was SHOWN is not an
+ *  invention — yet two paid runs (`rep-20270101T143424Z-2fe2d7` on `scope[0].subject`,
+ *  `rep-20270101T145213Z-356203` on `scope[4].subject`) were refused for exactly that, ~40k tokens
+ *  each. An id naming nothing the frozen material prints is still refused, code and message unchanged.
+ *  This is the same reading the `<taskId>#<hash>` leniency already applies to section citations. */
+export const COMPACT_CODEC_VERSION = "quay-domain-history-task-codec/compact/v6";
 
 /** The catalog schema a v5 reply echoes. Stated here so a stored reply names the contract it answered. */
 export const COMPACT_CATALOG_SCHEMA_VERSION = REFERENCE_CATALOG_VERSION;
@@ -957,14 +964,34 @@ function proseReferenceRefusal(
   return null;
 }
 
-/** Resolve ONE task token to the task id it binds, or refuse by name. */
+/** Resolve ONE task token — or the RAW task id the same prompt printed beside it — to the task id
+ *  it binds, or refuse by name.
+ *
+ *  ⛔ THE RAW-ID SPELLING IS NOT AN INVENTION (task gap-domain-history-counts-drop-refs). The synthesis
+ *  header prints every task TWICE — `{ref: "t…", taskId: "gap-…"}` — so a reply that writes the
+ *  `taskId` into a task slot is copying what it was SHOWN, and refusing it `answer-unknown-ref`
+ *  (「an invented id is not a reading」) states something false about the material. Measured on
+ *  `rep-20270101T143424Z-2fe2d7` (`scope[0].subject: "gap-domain-history-authority-aware-snapshot"`)
+ *  and `rep-20270101T145213Z-356203` (`scope[4].subject: "gap-domain-history-task-theme-synthesis"`) —
+ *  two paid runs, ~40k tokens each, for spelling a printed task the way the header printed it.
+ *  This is the same defect the `<taskId>#<hash>` leniency above already closed for sections: the
+ *  ANTI-INVENTION guarantee is 「the id must name an object THIS prompt printed」, ⛔ not 「it must be
+ *  written in the one spelling the shape example used」. An id that names nothing in the frozen
+ *  material is still refused, by name, with both spellings stated. */
 function taskIdOfRef(
   catalog: ReferenceCatalog,
   ref: unknown,
   subject: string,
   shardId: string,
 ): AnalyzerOk<string> | AnalyzerRefusal {
+  if (typeof ref === "string") {
+    const printed = catalog.tasks.find((entry) => entry.taskId === ref);
+    if (printed !== undefined) return { ok: true, value: printed.taskId };
+  }
   const resolved = resolveReference(catalog, ref, { shardId, echoedDigest: null, subject });
+  // ⛔ The refusal `resolveReference` produced is returned UNCHANGED, code and message: `answer-foreign-ref`
+  // (a token of another shard) and `answer-unknown-ref` (a token this catalog never bound) are
+  // DIFFERENT repairs, and collapsing them here would trade one trap for another (硬规则 3).
   if (isAnalyzerRefusal(resolved)) return resolved;
   if (resolved.value.kind !== "task") {
     // ⛔ A KNOWN token of another kind is not 「unknown」: the catalog bound it, the prompt printed

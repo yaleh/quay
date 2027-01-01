@@ -597,3 +597,63 @@ test("11 ARM TASK-COUNT-IS-UNIT-SCOPED: a unit answer counts ITS OWN tasks; the 
     assert.equal(refused.code, "answer-count-contradicts-frozen", `the corpus-sized unit count was refused as ${refused.code}`);
   }
 });
+
+// ══ 12. THE SPELLING OF A TASK SLOT ═══════════════════════════════════════════════════════════
+// MEASURED, TWICE, ON PAID RUNS: `rep-20270101T143424Z-2fe2d7` (synthesis `scope[0].subject:
+// "gap-domain-history-authority-aware-snapshot"`) and `rep-20270101T145213Z-356203` (unit
+// `scope[4].subject: "gap-domain-history-task-theme-synthesis"`) — ~40k tokens each. Both replies wrote
+// the raw `taskId` the header prints BESIDE each token (`{ref: "t…", taskId: "gap-…"}`), and both were
+// refused with 「an invented id is not a reading」 — a statement about material that had printed it.
+// THE ANTI-INVENTION RULE IS 「must name something this prompt printed」, ⛔ not 「must use one spelling」.
+test("12 ARM RAW-TASK-ID-BINDS: a task slot accepts the `taskId` printed beside the token, and still refuses an id that names nothing printed", () => {
+  const w = witness();
+  const header = headerOf(w.compactPrompt);
+  const catalog = CA.unitCatalogOf(w.corpus, w.unit, INPUT_HASH);
+  const tokenOf = (taskId) => {
+    const entry = (header.catalog?.refs ?? []).find((ref) => ref.kind === "task" && ref.taskId === taskId);
+    assert.ok(entry, `the compact catalog prints no task ref for ${taskId}`);
+    return entry.ref;
+  };
+  const compactAnswer = (extra) => JSON.stringify({
+    schema: CA.COMPACT_UNIT_ANSWER_SCHEMA,
+    shardId: w.unit.shardId,
+    unitId: w.unit.unitId,
+    corpusDigest: header.corpusDigest,
+    catalogDigest: header.catalogDigest,
+    tasks: w.unit.taskIds.map((taskId) => ({
+      taskRef: tokenOf(taskId),
+      themeKeys: [],
+      claimedStatus: null,
+      development: null,
+      openItems: [],
+    })),
+    relations: [],
+    ...extra,
+  });
+  const decodeCompact = (extra) => CA.decodeCompactUnitAnswer({
+    shardId: w.unit.shardId,
+    unit: w.unit,
+    corpus: w.corpus,
+    catalog,
+    text: compactAnswer(extra),
+  });
+
+  // ── (a) THE RAW ID IS A READING: the same claim as the token, in the other printed spelling.
+  const raw = decodeCompact({ scope: [{ subject: w.inside, inUnit: true }] });
+  assert.equal(raw.ok, true, `a task slot holding the printed \`taskId\` was refused: ${JSON.stringify(raw).slice(0, 400)}`);
+  assert.deepEqual(raw.value.scope, [{ subject: w.inside, inUnit: true }], "the raw-id spelling did not bind to the same task the token names");
+  // The control: the TOKEN spelling still reads as the same claim, so (a) is about spelling only.
+  const token = decodeCompact({ scope: [{ subject: tokenOf(w.inside), inUnit: true }] });
+  assert.equal(token.ok, true, `the token spelling of the same claim was refused: ${JSON.stringify(token).slice(0, 300)}`);
+  assert.deepEqual(token.value.scope, raw.value.scope, "the two printed spellings of ONE task decoded to different claims");
+
+  // ── (b) AN ID THIS PROMPT NEVER PRINTED IS STILL REFUSED — the leniency is 「printed」, not 「string」.
+  const invented = decodeCompact({ scope: [{ subject: "gap-not-in-this-material", inUnit: true }] });
+  assert.equal(invented.ok, false, "an id naming nothing in the frozen material decoded as a reading");
+  assert.equal(invented.code, "answer-unknown-ref", `an unprinted id was refused as ${invented.code}`);
+
+  // ── (c) …AND A TOKEN OF ANOTHER SHARD IS STILL ITS OWN, DIFFERENT REFUSAL (硬规则 3: two states).
+  const foreign = decodeCompact({ scope: [{ subject: "tffffff-01", inUnit: true }] });
+  assert.equal(foreign.ok, false, "a foreign-shard token decoded as a reading");
+  assert.notEqual(foreign.code, "answer-unknown-ref", "a foreign token collapsed into the unknown-ref reading");
+});
