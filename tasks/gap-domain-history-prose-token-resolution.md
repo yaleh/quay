@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-prose-token-resolution
 title: "domain-history: 散文里的 token 也必须能解析（结构槽位已验，散文没人验）"
-status: ready
+status: done
 labels:
   - gap
   - defect
