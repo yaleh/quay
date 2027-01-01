@@ -1,6 +1,6 @@
 ---
 id: GOAL-922
-title: GOAL-918 的主指标已被完整评估且读数为负：接受未达成并退役/重定目标，还是判定该测量无效重测
+title: GOAL-918 的主指标不可用作退出判据：退役该度量（3），供给侧另立新目标（4）
 status: draft
 kind: goal
 origin: >-
