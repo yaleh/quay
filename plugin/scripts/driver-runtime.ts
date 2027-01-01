@@ -61,6 +61,8 @@ import { mainCheckoutRoot, repoRoot } from "./repo-root.ts";
 // and the ONE invariant/judgment (`core/branch-model.ts`, whose own closure is ancestry + git-runner).
 import { resolveDocBranchName } from "../../packages/quay/src/core/config.ts";
 import { checkDocBranchInvariant, ensureDocBranch } from "../../packages/quay/src/core/branch-model.ts";
+// kernel leaf — the ONE finite-number narrowing (see `readReportRepairReading`; ⛔ no local copy).
+import { finiteNumberOrNull as num } from "../../packages/quay/src/kernel/finite-number.ts";
 // Layer 1a · filters（AC152 单一实现：可组合谓词列表，两 driver 共用）。
 import { TASK_FILTERS, applyTaskFilters, makeFilterContext, allDepsDone, readTaskStatus } from "./driver-filters.ts";
 // Layer 0 · ResultVocab + verify（AC153 单一实现：核心不变式 + 词表强制含 not-evaluated）。
@@ -785,7 +787,9 @@ export function readReportRepairReading(root: string): ReportRepairMetaReading {
   const owner = segments?.owner as Record<string, unknown> | null | undefined;
   const rejudge = segments?.rejudge as Record<string, unknown> | null | undefined;
   const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
-  const num = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
+  // ⛔ NOT a local narrowing — the finite-number body has exactly one home (kernel leaf
+  // `packages/quay/src/kernel/finite-number.ts`), and `packages/quay/test/kernel-finite-number.test.mjs`
+  // ① fails if a second copy reappears. `num` is the local reading label, imported (not re-declared).
   const bool = (value: unknown): boolean | null => (typeof value === "boolean" ? value : null);
   return {
     evaluated: true,

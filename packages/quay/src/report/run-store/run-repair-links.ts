@@ -55,6 +55,8 @@ import {
   type AnalyzerAttemptRead,
   type AnalyzerAttemptRecord,
 } from "./analyzer-attempts.ts";
+// kernel leaf — the ONE plain-object narrowing (see the note above `nonEmpty`).
+import { isPlainRecord } from "../../kernel/plain-record.ts";
 import type { RunRead } from "./types.ts";
 import {
   REPORT_REPAIR_LINK_SCHEMA,
@@ -81,9 +83,10 @@ export interface ReportRepairLinkParse {
   reason: string | null;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+// The plain-object narrowing has exactly ONE home — the kernel leaf. ⛔ Not re-declared here: a private
+// copy of this predicate is what `packages/quay/test/kernel-record-narrow.test.mjs` ①b exists to catch,
+// and a copy would be able to drift from the leaf while every call site still read as correct.
+// `isRecord` was the local reading label; the leaf's canonical name is used directly instead.
 
 function nonEmpty(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
@@ -95,7 +98,7 @@ export function parseReportRepairLink(raw: unknown): ReportRepairLinkParse {
     return { state: "missing", link: null, reason: "no report_repair_links entry was declared for this run" };
   }
   const invalid = (reason: string): ReportRepairLinkParse => ({ state: "invalid", link: null, reason });
-  if (!isRecord(raw)) return invalid(`a link must be an object (got ${Array.isArray(raw) ? "array" : typeof raw})`);
+  if (!isPlainRecord(raw)) return invalid(`a link must be an object (got ${Array.isArray(raw) ? "array" : typeof raw})`);
   if (raw.schema !== REPORT_REPAIR_LINK_SCHEMA) {
     return invalid(`schema is ${JSON.stringify(raw.schema)} — a link must declare ${JSON.stringify(REPORT_REPAIR_LINK_SCHEMA)}`);
   }
@@ -115,13 +118,13 @@ export function parseReportRepairLink(raw: unknown): ReportRepairLinkParse {
     return invalid(`execution must be a positive integer or null (got ${JSON.stringify(raw.execution)})`);
   }
 
-  if (!isRecord(raw.obligation)) return invalid("obligation is absent — a failed run without the obligation it served is not a handoff");
+  if (!isPlainRecord(raw.obligation)) return invalid("obligation is absent — a failed run without the obligation it served is not a handoff");
   const obligationTaskId = nonEmpty(raw.obligation.taskId);
   const obligationAc = nonEmpty(raw.obligation.ac);
   if (obligationTaskId === null) return invalid("obligation.taskId is absent or empty");
   if (obligationAc === null) return invalid("obligation.ac is absent or empty");
 
-  if (!isRecord(raw.owner)) return invalid("owner is absent — ⛔ an unowned repair is `owner-unresolved`, not 「no owner field」");
+  if (!isPlainRecord(raw.owner)) return invalid("owner is absent — ⛔ an unowned repair is `owner-unresolved`, not 「no owner field」");
   const ownerKind = nonEmpty(raw.owner.kind);
   if (ownerKind === null || !(REPORT_REPAIR_OWNER_KINDS as readonly string[]).includes(ownerKind)) {
     return invalid(`owner.kind is ${JSON.stringify(raw.owner.kind)} — it must be one of ${JSON.stringify(REPORT_REPAIR_OWNER_KINDS)}`);
@@ -131,7 +134,7 @@ export function parseReportRepairLink(raw: unknown): ReportRepairLinkParse {
   const ownerRevision = nonEmpty(raw.owner.revision);
   if (ownerRevision === null) return invalid("owner.revision is absent or empty — a repair with no revision cannot be checked for readiness");
 
-  if (!isRecord(raw.repair)) return invalid("repair is absent — a link must say WHAT the repair promises");
+  if (!isPlainRecord(raw.repair)) return invalid("repair is absent — a link must say WHAT the repair promises");
   const repairCodec = nonEmpty(raw.repair.codecVersion);
   if (repairCodec === null) return invalid("repair.codecVersion is absent or empty");
   const repairRevision = nonEmpty(raw.repair.revision);
@@ -160,7 +163,7 @@ export function parseReportRepairLink(raw: unknown): ReportRepairLinkParse {
  *  decides what that means for the run it is asking about); a key that is not an array ⇒ one
  *  `invalid` parse naming the container, ⛔ never folded into 「no links」. */
 export function parseReportRepairLinks(extra: unknown): ReportRepairLinkParse[] {
-  if (!isRecord(extra)) return [];
+  if (!isPlainRecord(extra)) return [];
   if (!("report_repair_links" in extra)) return [];
   const raw = extra.report_repair_links;
   if (raw === null || raw === undefined) return [];
