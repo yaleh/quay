@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-prefix-boundary-computed-not-declared
 title: "domain-history: 前缀边界是解码器算得出来的事实，却要模型声明 —— 三次付费 run 因此各死一次"
-status: todo
+status: ready
 labels:
   - gap
   - defect
