@@ -2,7 +2,7 @@
 id: AC-1128
 title: No active or achieved goal AC may be judged from a goal-branch record
   that differs from the copy landed in the judging tree
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const cp=require(\"child_process\");const g=a=>{const
@@ -42,4 +42,15 @@ origin: Five of this round's divergences carry recordState
   state is computed and reported to this driver but measured by no AC — and the
   two guards that come closest (AC-1114, AC-1125) are themselves
   record-behind-branch, so neither is judging this drift.
+activatedAt: 2027-01-02T14:49:28.633Z
+statusLog:
+  - at: 2027-01-02T14:49:28.633Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2027-01-02T14:49:28.633Z
 ---
