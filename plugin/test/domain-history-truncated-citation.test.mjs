@@ -226,41 +226,41 @@ test("0 ARM FIXTURE-SHAPE: one frozen section over the window and one under it, 
 
 // ══ 1. AN UNDECLARED PREFIX-ONLY CITATION IS REFUSED ═════════════════════════════════════════════
 
-test("1 ARM PREFIX-UNDECLARED-REFUSED: citing an over-window section without declaring the prefix is refused by name, with the section and both lengths", () => {
+test("1 ARM BOUNDARY-IS-COMPUTED: an over-window citation is ACCEPTED and ANNOTATED from the frozen lengths, with no declaration asked for", () => {
   const w = witness();
   const section = planSectionOf(w.corpus, "trunc-beta");
-  const refused = decode(w, unitAnswer({ ...w, taskId: "trunc-beta", section, declared: null }));
+  const accepted = decode(w, unitAnswer({ ...w, taskId: "trunc-beta", section, declared: null }));
+  const ref = decodedRef(accepted);
 
-  assert.equal(refused.ok, false, `an undeclared prefix-only citation was ACCEPTED — the whole mechanism is absent (${JSON.stringify(refused).slice(0, 400)})`);
-  assert.equal(refused.code, "answer-truncated-citation-undeclared", `the refusal code is ${JSON.stringify(refused.code)}, not the named truncated-citation code`);
-  // the refusal must name WHERE the missing field goes — a path the model can act on
-  assert.match(refused.subject, /\.evidence\[0\]\.readPrefix$/, `the refusal's subject ${JSON.stringify(refused.subject)} does not name the field path`);
-  // …and BOTH lengths: the window that was shown AND the section it was cut from
-  assert.ok(refused.reason.includes(String(WINDOW)), `the refusal does not state the ${WINDOW}-char window: ${refused.reason}`);
-  assert.ok(refused.reason.includes(String(section.excerpt.length)), `the refusal does not state the frozen section's own ${section.excerpt.length} chars: ${refused.reason}`);
-  assert.ok(refused.reason.includes("Plan"), `the refusal does not name the section it is about: ${refused.reason}`);
-  assert.ok(refused.reason.includes("trunc-beta"), `the refusal does not name the task it is about: ${refused.reason}`);
-  // the repair a model is given names the FIELD (the repair note carries this reason verbatim)
-  assert.ok(refused.reason.includes("readPrefix"), `the refusal does not name the declaration it wants: ${refused.reason}`);
+  // ── (a) THE READING: the citation decodes, and the boundary comes from the FROZEN lengths.
+  // task gap-domain-history-prefix-boundary-computed-not-declared: the reply used to have to DECLARE
+  // this, which made the answer depend on a threshold (600 vs 612 chars) it cannot see in the printed
+  // excerpt — measured as both spellings wrong in the same shard across three paid runs.
+  assert.deepEqual(
+    ref.readPrefix,
+    { shownChars: WINDOW, sectionChars: section.excerpt.length },
+    `the decoded reference records ${JSON.stringify(ref.readPrefix)}, not the boundary the codec must compute (${WINDOW} of ${section.excerpt.length})`,
+  );
+  // ── (b) THE NEGATIVE CONTROL, and it is falsifiable: the annotation is NOT a copy of anything the
+  //        reply wrote (the reply wrote nothing), and the citation still resolves to the WHOLE frozen
+  //        span — the qualifier narrows the CLAIM, ⛔ not the evidence.
+  assert.equal(ref.spans.length, 1, `the reference carries ${ref.spans.length} span(s), not 1`);
+  assert.equal(ref.spans[0].excerptHash, section.excerptHash, "the annotated reference no longer carries the frozen excerpt hash");
+  assert.equal(ref.spans[0].end - ref.spans[0].start, section.excerpt.length, "the annotated reference's span is not the frozen section");
 
-  // ── THE ONE SEAM, STATED AND MEASURED: a REPLAY of bytes an EARLIER contract produced ──────────
-  // The vendored paid replies were produced before `readPrefix` existed. Re-judging them against a
-  // contract that ASKED for the field would turn every retained answer into a refusal — so the seam is
-  // an EXPLICIT caller decision (`citationMode: "historical"`), ⛔ never something a reply can claim
-  // for itself. It decodes …, and it is NOT annotated: a replay must produce the answer its earlier
-  // codec produced (the answer object is folded into the reduce's `corpusDigest`).
+  // ── (c) THE ONE SEAM, STATED AND MEASURED: a REPLAY of bytes an EARLIER contract produced is NOT
+  //        annotated. Its whole property is that it decodes to the SAME answer object the earlier codec
+  //        produced — that object is folded into the reduce's `corpusDigest`, so adding a field here
+  //        would move a retained campaign's digest. ⛔ And it is a caller decision, never the reply's.
   const replayed = TC.decodeUnitAnswer({ shardId: w.unit.shardId, unit: w.unit, corpus: w.corpus, text: JSON.stringify(unitAnswer({ ...w, taskId: "trunc-beta", section, declared: null })), citationMode: "historical" });
   const replayedRef = decodedRef(replayed);
   assert.equal("readPrefix" in replayedRef, false, "a historical replay was ANNOTATED — it no longer decodes to the answer its earlier codec produced");
-  // …and the LIVE mode is still the default: the same bytes, no explicit mode, still refuse.
-  assert.equal(decode(w, unitAnswer({ ...w, taskId: "trunc-beta", section, declared: null })).code, "answer-truncated-citation-undeclared",
-    "the historical seam leaked into the default path — a reply that omits the declaration would be accepted");
-  console.log(`# PREFIX-UNDECLARED-REFUSED ${refused.code} at ${refused.subject}; historical replay → decodes, unannotated`);
+  console.log(`# BOUNDARY-IS-COMPUTED ${ref.evidenceId} ${JSON.stringify(ref.readPrefix)}; historical replay → unannotated`);
 });
 
 // ══ 2. THE SAME CITATION, DECLARED, IS ACCEPTED (THE NEGATIVE CONTROL) ══════════════════════════
 
-test("2 ARM PREFIX-DECLARED-ACCEPTED: the SAME citation carrying readPrefix:true decodes, and the reference records the boundary the codec measured", () => {
+test("2 ARM DECLARATION-IS-IGNORED: the same citation with or without readPrefix decodes to ONE annotation, the codec's own", () => {
   const w = witness();
   const section = planSectionOf(w.corpus, "trunc-beta");
   const accepted = decode(w, unitAnswer({ ...w, taskId: "trunc-beta", section, declared: true }));
@@ -306,41 +306,43 @@ test("2 ARM PREFIX-DECLARED-ACCEPTED: the SAME citation carrying readPrefix:true
   const compactRef = decodedRef(compactDecoded);
   assert.deepEqual(compactRef.readPrefix, ref.readPrefix, "the compact path decoded a DIFFERENT boundary than the v4 path for the same frozen section");
   assert.equal(compactRef.evidenceId, ref.evidenceId, "the two protocols built different evidence ids for one frozen section");
-  // and the UNDECLARED compact spelling is refused by the same judge (not a second opinion)
-  const undeclaredCompact = structuredClone(compactPayload);
-  undeclaredCompact.tasks.find((task) => task.taskRef === betaToken).development.evidence = [planToken];
-  const compactRefused = CA.decodeCompactUnitAnswer({ shardId: w.unit.shardId, unit: w.unit, corpus: w.corpus, catalog, text: JSON.stringify(undeclaredCompact) });
-  assert.equal(compactRefused.ok, false, "a bare section token for an over-window section was accepted by the compact path");
-  assert.equal(compactRefused.code, "answer-truncated-citation-undeclared", `the compact path refused with ${JSON.stringify(compactRefused.code)} instead of the named code`);
+  // ── and the BARE compact spelling is the SAME reading: the declaration is IGNORED, so both
+  //    spellings must decode to one annotation (⛔ two readings for one section).
+  const bareCompact = structuredClone(compactPayload);
+  bareCompact.tasks.find((task) => task.taskRef === betaToken).development.evidence = [planToken];
+  const compactBare = decodedRef(CA.decodeCompactUnitAnswer({ shardId: w.unit.shardId, unit: w.unit, corpus: w.corpus, catalog, text: JSON.stringify(bareCompact) }));
+  assert.deepEqual(compactBare.readPrefix, compactRef.readPrefix, "the declared and bare compact spellings decoded DIFFERENT boundaries for one frozen section");
+  assert.equal(compactBare.evidenceId, compactRef.evidenceId, "the declared and bare compact spellings built different evidence ids for one frozen section");
   console.log(`# PREFIX-DECLARED-ACCEPTED ${ref.evidenceId} ${JSON.stringify(ref.readPrefix)}; compact ${compactRef.evidenceId}`);
 });
 
 // ══ 3. A SECTION AT OR UNDER THE WINDOW IS UNCHANGED ════════════════════════════════════════════
 
-test("3 ARM SHORT-SECTION-UNCHANGED: a section within the window needs no declaration, and a declaration on it is REFUSED (not silently accepted)", () => {
+test("3 ARM SHORT-SECTION-CARRIES-NO-BOUNDARY: a section within the window gets no annotation, and a written declaration cannot manufacture one", () => {
   const w = witness();
   const section = planSectionOf(w.corpus, "trunc-alpha");
   assert.ok(section.excerpt.length <= WINDOW, "the control section is over the window — this arm would not test the unchanged case");
 
-  // ── (a) no declaration required, and none recorded ───────────────────────────────────────────
+  // ── (a) no annotation, and the citation is the frozen span exactly ───────────────────────────
   const plain = decodedRef(decode(w, unitAnswer({ ...w, taskId: "trunc-alpha", section, declared: null })));
   assert.equal("readPrefix" in plain, false, `a within-window citation recorded a boundary (${JSON.stringify(plain.readPrefix)}) — a complete read must carry no qualifier`);
   assert.equal(plain.spans[0].excerptHash, section.excerptHash, "the within-window citation no longer carries the frozen excerpt hash");
 
-  // ── (b) THE DESIGN DECISION, STATED: a declaration here is a FALSE statement about the material,
-  //        so it is refused rather than ignored. Accepting it would let the report print a boundary
-  //        the section does not have — and would make the field unfalsifiable (硬规则 4).
-  const unfounded = decode(w, unitAnswer({ ...w, taskId: "trunc-alpha", section, declared: true }));
-  assert.equal(unfounded.ok, false, `a readPrefix declaration on a ${section.excerpt.length}-char section (window ${WINDOW}) was ACCEPTED — the field would be unfalsifiable`);
-  assert.equal(unfounded.code, "answer-prefix-declaration-unfounded", `the refusal code is ${JSON.stringify(unfounded.code)}, not the named unfounded-declaration code`);
-  assert.match(unfounded.subject, /\.evidence\[0\]\.readPrefix$/, `the refusal's subject ${JSON.stringify(unfounded.subject)} does not name the false field`);
-  assert.ok(unfounded.reason.includes(String(section.excerpt.length)) && unfounded.reason.includes(String(WINDOW)), `the refusal does not state both lengths: ${unfounded.reason}`);
+  // ── (b) THE DESIGN DECISION THAT REPLACED THE OLD REFUSAL: a declaration on a section that FITS is
+  //    IGNORED — and the assertion that keeps this falsifiable is that the PUBLISHED record still
+  //    carries NO boundary. Accepting the reply's claim here would let one document print a qualifier
+  //    the material does not have (硬规则 4: a field the reply can set at will measures nothing).
+  const declaredShort = decode(w, unitAnswer({ ...w, taskId: "trunc-alpha", section, declared: true }));
+  const shortRef = decodedRef(declaredShort);
+  assert.equal("readPrefix" in shortRef, false, `a readPrefix declaration on a ${section.excerpt.length}-char section (window ${WINDOW}) produced a BOUNDARY in the record — the reply would be writing the qualifier`);
+  assert.deepEqual(shortRef.spans, plain.spans, "the declaration changed the resolved span of a section that fits the window");
 
-  // ── (c) a NON-BOOLEAN declaration is a shape error, ⛔ not an accepted truthy value ────────────
+  // ── (c) the SHAPE is still closed: a non-boolean declaration is a spelling error, ⛔ not a
+  //    silently dropped field and ⛔ not a truthy value.
   const truthy = decode(w, unitAnswer({ ...w, taskId: "trunc-alpha", section, declared: "yes" }));
   assert.equal(truthy.ok, false, "a string `readPrefix` was accepted — the declaration is not a truthy test");
   assert.equal(truthy.code, "answer-shape-invalid", `the refusal code is ${JSON.stringify(truthy.code)}, not the shape code`);
-  console.log(`# SHORT-SECTION-UNCHANGED ${section.excerpt.length}/${WINDOW}: undeclared ok, declared ${unfounded.code}`);
+  console.log(`# SHORT-SECTION-CARRIES-NO-BOUNDARY ${section.excerpt.length}/${WINDOW}: undeclared and declared both unannotated; shaped "${"yes"}" refused`);
 });
 
 // ══ 4. THE REPORT PRINTS THE QUALIFIER BESIDE THE CLAIM ═════════════════════════════════════════

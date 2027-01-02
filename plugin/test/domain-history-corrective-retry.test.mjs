@@ -657,7 +657,7 @@ test("4c ARM FIDELITY: a drifted relation is repaired — attempt 2 copies the u
 
 // ══ 5. THE TABLE: EXACTLY THIRTEEN REPAIRABLE CODES, EACH WITH ITS OWN NOTE KIND, ELSE FAIL CLOSED ══
 
-test("5 the refusal families are ONE table: thirteen repairable codes, each with a note kind", () => {
+test("5 the refusal families are ONE table: eleven repairable codes, each with a note kind", () => {
   const expected = [
     "answer-unknown-ref",
     "answer-foreign-ref",
@@ -676,14 +676,12 @@ test("5 the refusal families are ONE table: thirteen repairable codes, each with
     "answer-relation-drift",
     "answer-omitted-relation",
     "answer-theme-basis-mismatch",
-    // task gap-domain-history-truncated-citation-must-declare-prefix: a citation of a section the
-    // prompt only printed as a PREFIX must DECLARE it (`readPrefix: true`). Two codes, one repair
-    // class: the refusal NAMES the field path and both lengths, so a `reference` note carries the
-    // whole correction — and its mirror (a declaration on a section that fits the window) is repaired
-    // the same way, by dropping a field. ⛔ Neither is repairable by copying a prior reading and ⛔
-    // neither is a blind re-ask (the bytes were well-formed; the citation was not).
-    "answer-truncated-citation-undeclared",
-    "answer-prefix-declaration-unfounded",
+    // ⛔ TWO CODES RETIRED HERE (task gap-domain-history-prefix-boundary-computed-not-declared):
+    // `answer-truncated-citation-undeclared` and `answer-prefix-declaration-unfounded` no longer
+    // exist. The prefix boundary is a property of the FROZEN material — the decoder knows which
+    // sections the prompt truncated and the reply cannot see the threshold (600 vs 612 chars) — so it
+    // is ANNOTATED from the frozen lengths and a written declaration is ignored. ⛔ A refusal may only
+    // demand what its reader could have got right; measured across three paid runs, this one could not.
   ].sort();
   assert.deepEqual([...RR.REPAIRABLE_REFUSAL_CODES].sort(), expected, "the repairable family moved");
   assert.equal(Object.keys(RR.REFUSAL_REPAIR_TABLE).length, expected.length + RR.NON_REPAIRABLE_REFUSAL_CODES.length);
@@ -699,13 +697,13 @@ test("5 the refusal families are ONE table: thirteen repairable codes, each with
     assert.equal(RR.repairNoteKind(code), "fidelity", `${code} must take the fidelity note`);
   }
   assert.equal(RR.repairNoteKind("answer-theme-basis-mismatch"), "internal", "a self-inconsistency must take the INTERNAL note");
-  // ⛔ THE TRUNCATION CODES TAKE THEIR OWN BODY, and the reason is a measured contradiction rather
-  // than taste: `referenceNoteBody` closes with 「replace every citation with exactly one of the tokens
-  // above」, which is the BARE-TOKEN spelling the truncation rule refuses. rep-20270101T143424Z-2fe2d7
-  // spent its one repair on `answer-unknown-ref`; the reply came back citing a truncated section as a
-  // bare token, having been told by that very note to do so.
-  for (const code of ["answer-truncated-citation-undeclared", "answer-prefix-declaration-unfounded"]) {
-    assert.equal(RR.repairNoteKind(code), "declaration", `${code} must take the DECLARATION note`);
+  // ⛔ THE TWO TRUNCATION CODES ARE GONE, and their absence is the assertion (task
+  // gap-domain-history-prefix-boundary-computed-not-declared): the prefix boundary is computed from
+  // the frozen lengths now, so no repair note can be attached to a code that no longer exists. ⛔ A
+  // code that silently kept a note kind here would be a note for a refusal nobody can earn.
+  for (const retired of ["answer-truncated-citation-undeclared", "answer-prefix-declaration-unfounded"]) {
+    assert.equal(RR.refusalFamily(retired), "not-repairable", `${retired} must not be repairable — the code is retired`);
+    assert.equal(RR.repairNoteKind(retired), null, `${retired} must have NO note kind — the code is retired`);
   }
   // ⛔ A SYNTHETIC catalog is enough HERE and is the right instrument: this arm judges the note's
   // BYTES (which spellings it teaches), not the catalog build — arm 6 derives a real one.
@@ -715,14 +713,6 @@ test("5 the refusal families are ONE table: thirteen repairable codes, each with
     sections: [{ ref: "sabcdef-01" }],
     facts: [{ ref: "fabcdef-01" }],
   });
-  const declarationNote = RR.repairNoteFor(
-    { code: "answer-truncated-citation-undeclared", subject: "synthesis.themes[0].evidence[0].readPrefix", reason: "a frozen section of 1106 chars, but the prompt printed only its first 600" },
-    CATALOG,
-  );
-  assert.match(declarationNote, /"readPrefix": true/, "the note must print the declaration spelling verbatim");
-  assert.match(declarationNote, /excerptTruncated: false/, "the note must state the OTHER spelling too, or it trades one trap for another");
-  assert.doesNotMatch(declarationNote, /every citation replaced by exactly one of the tokens/, "the reference body's closing instruction would re-teach the refused spelling");
-  assert.match(declarationNote, /⛔ A fact token never takes the declaration/);
   // ⛔ AND THE ASSOCIATION CODE TAKES ITS OWN BODY, for the same measured reason: `reference` answers
   // 「cite a token this prompt printed」, but a reply refused here ALREADY cited a printed token — the
   // defect is that the fact's own `taskIds` do not name the task the claim is about.
@@ -738,7 +728,7 @@ test("5 the refusal families are ONE table: thirteen repairable codes, each with
   assert.match(associationNote, /Do ONE of two things/, "the note must name BOTH corrections, or the reply can only guess which one is wanted");
   assert.doesNotMatch(associationNote, /every citation replaced by exactly one of the tokens/, "the reference body's instruction is what a wrong-task citation already obeyed");
   assert.doesNotMatch(associationNote, /[tsf][0-9a-f]{6}-[0-9]{2}/, "an association note must name no catalog token — the correction is a task binding, not a lookup");
-  for (const code of expected.filter((entry) => !["answer-relation-drift", "answer-omitted-relation", "answer-theme-basis-mismatch", "answer-truncated-citation-undeclared", "answer-prefix-declaration-unfounded", "answer-fact-unbound-task"].includes(entry))) {
+  for (const code of expected.filter((entry) => !["answer-relation-drift", "answer-omitted-relation", "answer-theme-basis-mismatch", "answer-fact-unbound-task"].includes(entry))) {
     assert.equal(RR.repairNoteKind(code), "reference", `${code} must take the reference note`);
   }
   // THE SECOND, INDEPENDENT DECISION: a blind re-ask is worth its cost only for a FORM defect.
