@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-238-04952366
 title: "freshness-refresh: AC-238's newest carrier record is
   .quay/productization-verification.jsonl:565 at 2026-12-28T16:48:21Z and the
   declared delivery-face implementation recomputes d="
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
