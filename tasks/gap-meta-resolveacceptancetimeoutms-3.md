@@ -18,12 +18,15 @@ AC-360 (achieved, GOAL-036) declares no timeoutMs, so its criterion is killed at
 ⚠️ 机制词 `resolveAcceptanceTimeoutMs` 命中【已完成】任务：gap-ac353-goal-store-deadline-resolver-not-kernel.md[done]、gap-ac354-negctl-anchor-symbol-retired.md[done]、gap-ac355-postmerge-reverify-develop-carries-slice.md[done]、gap-criterion-side-effect-unguarded-at-write-and-execution-surface.md[done]、gap-cross-project-replay-verify-goal-timeout-and-anti-drift-fixes-on-claudecodeui-and-quay-fleet.md[done]、gap-meta-resolveacceptancetimeoutms.md[done]——问题仍在而任务已 done ⇒ 先查那些任务为何没解决它，⛔ 不要在它们旁边新造一个并行机制。
 
 ## AC（draft）
-- [ ] `node -e 'const cp=require("child_process");const r=cp.spawnSync(process.execPath,["--no-warnings","--experimental-strip-types","plugin/scripts/goal-ac-cost-calibration-check.ts","--root",".","--json"],{encoding:"utf8",maxBuffer:67108864});const out=String(r.stdout||"")+String(r.stderr||"");const i=out.indexOf("{");let j=null;if(i>=0){try{j=JSON.parse(out.slice(i))}catch(e){}}if(!j){console.error("NOT-EVALUATED: the calibration checker produced no parseable reading (exit "+r.status+")");process.exit(3)}if(!Array.isArray(j.violations)){console.error("NOT-EVALUATED: the checker returned no violations array, so the undeclared-kill population is unmeasured");process.exit(3)}const hit=j.violations.filter(v=>v&&v.id==="AC-360");if(hit.length){console.error("UNMET: AC-360 is still read as "+JSON.stringify(hit[0].arm)+" — its record declares no timeoutMs, so its verdict is about the 60000ms default, not the work: "+String(hit[0].message||"").slice(0,200));process.exit(1)}console.log(JSON.stringify({acRecords:j.acRecords,violations:j.violations.length}))'` ⇒ The store-wide calibration reading no longer names AC-360 as an undeclared bound-kill, because its record declares a timeoutMs calibrated to its own measured cost (cost at or under 60% of the bound); the same command exits 1 today and exits 0 once the declaration lands.
+- [x] `node -e 'const cp=require("child_process");const r=cp.spawnSync(process.execPath,["--no-warnings","--experimental-strip-types","plugin/scripts/goal-ac-cost-calibration-check.ts","--root",".","--json"],{encoding:"utf8",maxBuffer:67108864});const out=String(r.stdout||"")+String(r.stderr||"");const i=out.indexOf("{");let j=null;if(i>=0){try{j=JSON.parse(out.slice(i))}catch(e){}}if(!j){console.error("NOT-EVALUATED: the calibration checker produced no parseable reading (exit "+r.status+")");process.exit(3)}if(!Array.isArray(j.violations)){console.error("NOT-EVALUATED: the checker returned no violations array, so the undeclared-kill population is unmeasured");process.exit(3)}const hit=j.violations.filter(v=>v&&v.id==="AC-360");if(hit.length){console.error("UNMET: AC-360 is still read as "+JSON.stringify(hit[0].arm)+" — its record declares no timeoutMs, so its verdict is about the 60000ms default, not the work: "+String(hit[0].message||"").slice(0,200));process.exit(1)}console.log(JSON.stringify({acRecords:j.acRecords,violations:j.violations.length}))'` ⇒ The store-wide calibration reading no longer names AC-360 as an undeclared bound-kill, because its record declares a timeoutMs calibrated to its own measured cost (cost at or under 60% of the bound); the same command exits 1 today and exits 0 once the declaration lands.
 
 ## DoD（draft）
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
 
 ## Touches
 - `goals/AC-360-函数级契约-确定性负对照-回归-driver-filters-test-mjs-与-worker-driver-test.md`
 - `tasks/gap-meta-resolveacceptancetimeoutms-3.md`
+
+## 暗轴记录（ADR-007）
+- 该轴仍暗,理由:本刀只在 goals/AC-360 记录里补一个 timeoutMs 标量声明，不新增/移动模块、依赖边或导入，代码依赖结构零变化，L_D/L_G 无数值读数可测
