@@ -2,7 +2,7 @@
 id: gap-meta-criterion-population-status-filter
 title: AC-1064's criterion must exclude superseded/retired GOAL-927 records from
   its timeoutMs population
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
