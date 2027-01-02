@@ -3,7 +3,7 @@ id: AC-1130
 title: A `goal-branch-unmerged` gap task may not be `done` while its goal branch
   is not an ancestor of develop — task status may not outrun the landing it
   exists to force
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const
@@ -32,4 +32,15 @@ origin: "Readings: goalAcTasks.links row {ac: AC-1052, taskId:
   goal-branch copy'); the task's own AC text states `outcome=landed` was not
   observed this round. This mechanizes the project rule 'merge != done' so a
   false done cannot sit silently beside five record-behind-branch ACs."
+activatedAt: 2027-01-02T18:06:58.492Z
+statusLog:
+  - at: 2027-01-02T18:06:58.492Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2027-01-02T18:06:58.491Z
 ---
