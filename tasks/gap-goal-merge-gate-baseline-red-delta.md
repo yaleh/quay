@@ -72,3 +72,11 @@ extra:
 - packages/quay/src/goal-merge.ts
 - plugin/test/worker-fan-in.test.mjs
 - tasks/gap-goal-merge-gate-baseline-red-delta.md
+
+## Blocker
+
+**2027-01-02T07:43:41.801Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T07:43:04.647Z reason="another runner is already in flight (state=red, pid=41449); re-run after it finishes" — no test was executed by this round
+- run_id：wk-prod-anchor
+- session_id：9b0155be-5c99-478f-9272-0a87a1d02027

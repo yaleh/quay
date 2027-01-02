@@ -76,3 +76,11 @@ develop 基线已经连续 **2** 次求值非 clean（起点 `2027-01-01T17:26:3
 ## DoD（draft）
 
 - [ ] 真实落地：上面那次真实求值发生在修复提交之后，且本任务的优先信号不再越线（待外部）
+
+## Blocker
+
+**2027-01-02T06:51:05.409Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T06:50:38.452Z reason="another runner is already in flight (state=red, pid=2642); re-run after it finishes" — no test was executed by this round
+- run_id：wk-prod-anchor
+- session_id：e942a881-c051-4bdf-814e-ae2341384f9f
