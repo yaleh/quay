@@ -2,7 +2,7 @@
 id: gap-meta-resolveacceptancetimeoutms-3
 title: Declare a calibrated timeoutMs on AC-360 so its acceptance is not judged
   by the 60s gate default
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
