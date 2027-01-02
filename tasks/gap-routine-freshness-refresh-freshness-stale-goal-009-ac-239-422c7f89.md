@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-239-422c7f89
 title: "freshness-refresh: AC-239 rides the same producer run and the same aged
   evidence (carrier :566, ts 2026-12-28T16:48:21Z, d=174 recomputed to the same
   tip), but its leg has strictly"
-status: ready
+status: needs-human
 labels:
   - gap
   - routine-filed
@@ -129,8 +129,19 @@ reason: "2 = 2 non-merge commit(s) touching the delivery face + 0 merge(s) carry
 
 ## Blocker
 
-**2027-01-02T14:41:07.270Z — worker 未落地（exited-not-landed）**
+**2027-01-02T15:27:41.940Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T14:40:39.985Z reason="another runner is already in flight (state=running, pid=16055); re-run after it finishes" — no test was executed by this round
+- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T15:27:08.958Z reason="another runner is already in flight (state=red, pid=34522); re-run after it finishes" — no test was executed by this round
 - run_id：wk-prod-anchor
-- session_id：1f58a657-8393-4626-9f9f-1e40bf30c39d
+- session_id：b5c0467a-c054-41ab-955f-7e5cd1c38450
+
+## Needs-Human
+
+**执行 2027-01-02T15:27:42.331Z — 停派终止（失败无法归因，⛔ 不再重派）**
+
+- 阻碍原因：exited-not-landed：本轮失败已被独立证据确认为**基建事件**（subtype=refused），同一代内的基建重试预算已用尽（第二次已确认基建失败）⇒ 停止重派，⛔ 不再拿新会话撞同一堵墙。⛔ 未计入实现重试预算；人的 resolve（needs-human→ready）会开启新一代并恢复整份额度：infra budget: generation=genesis (this task has no needs-human→ready resolve event on the carrier); included=2 attempt(s); verdicts: infra-refused-exempt=2; confirmed-infra=2/1 [refused=2]; excluded-pre-reset=0; duplicate-records=0; remaining=0 — a second confirmed infrastructure failure inside the same generation parks this task instead of spending another worker session; the ordinary implementation retry budget was NOT consumed (confirmed infra failures never do), and a human resolve (needs-human→ready, kind=resolve) starts a new generation with a full budget
+- 失败步/判词：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T15:27:08.958Z reason="another runner is already in flight (state=red, pid=34522); re-run after it finishes" — no test was executed by this round
+- run_id：wk-prod-anchor
+- session_id：b5c0467a-c054-41ab-955f-7e5cd1c38450
+- suite 日志：/data/home/yale/work/quay/.quay/fan-in-suite-gap-routine-freshness-refresh-freshness-stale-goal-009-ac-239-422c7f89~wk-prod-anchor~1798902743668-853715.log
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-routine-freshness-refresh-freshness-stale-goal-009-ac-239-422c7f89-wk-prod-anchor.log
