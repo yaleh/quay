@@ -1,7 +1,7 @@
 ---
 id: gap-goal-merge-lock-shape-parity
 title: goal-merge 的 develop 锁改为落地段获取（验证在锁外），与任务 fan-in 同形
-status: ready
+status: needs-human
 labels:
   - gap
   - defect
