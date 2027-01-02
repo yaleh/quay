@@ -128,3 +128,11 @@ develop 锁才是剩下的那条串行链，正是本改动的对象。
 - packages/quay/src/fan-in/ff-merge.ts
 - plugin/test/worker-fan-in.test.mjs
 - tasks/gap-goal-merge-lock-shape-parity.md
+
+## Blocker
+
+**2027-01-02T11:41:36.152Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/4，剩余未勾 4）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：fb5bb2e4-3d23-4531-bc7e-4264a4bd63be
