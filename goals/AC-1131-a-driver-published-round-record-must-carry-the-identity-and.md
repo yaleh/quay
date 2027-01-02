@@ -3,7 +3,7 @@ id: AC-1131
 title: A driver-published round record must carry the identity and staleness of
   the driver code that produced it, so a round judged by pre-edit code is
   distinguishable from a current one
-status: draft
+status: active
 kind: criterion
 goal: GOAL-920
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -43,4 +43,15 @@ origin: 'This round every one of the six registered drivers reports
   the digest). GOAL-920 already binds three other carriers to their producer
   (AC-1002, AC-1012, AC-1049); this is the same rule for the carrier that
   decides whether anything else is current.'
+activatedAt: 2027-01-02T21:23:39.416Z
+statusLog:
+  - at: 2027-01-02T21:23:39.416Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2027-01-02T21:23:39.415Z
 ---
