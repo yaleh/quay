@@ -126,3 +126,11 @@ reason: "2 = 2 non-merge commit(s) touching the delivery face + 0 merge(s) carry
 - `plugin/freshness-producers.json`
 - `plugin/scripts/verify-deliver-coldstart.sh`
 - `tasks/gap-routine-freshness-refresh-freshness-stale-goal-009-ac-239-422c7f89.md`
+
+## Blocker
+
+**2027-01-02T14:41:07.270Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T14:40:39.985Z reason="another runner is already in flight (state=running, pid=16055); re-run after it finishes" — no test was executed by this round
+- run_id：wk-prod-anchor
+- session_id：1f58a657-8393-4626-9f9f-1e40bf30c39d

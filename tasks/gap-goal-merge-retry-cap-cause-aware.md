@@ -104,3 +104,11 @@ extra:
 ## ADR-007 暗轴
 
 - L_D 该轴仍暗,理由:本次只在 goal-merge 的重试计数里加一层成因分类（Core 一个纯函数 + 既有调用点），未新增或删除任何模块依赖边，L_D/L_C 结构不变。
+
+## Blocker
+
+**2027-01-02T14:17:56.381Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T14:17:29.886Z reason="another runner is already in flight (state=running, pid=26466); re-run after it finishes" — no test was executed by this round
+- run_id：wk-prod-anchor
+- session_id：272dca6f-cd9f-4a26-afec-80a3be8b12ba
