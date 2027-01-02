@@ -17,11 +17,19 @@ findGoalBranchUnmergedTask (plugin/scripts/worker-fan-in.ts:6548) matches on (ex
 涉及机制关键词：`findGoalBranchUnmergedTask`（立案前已搜既有任务，无人认领）。
 
 ## AC（draft）
-- [ ] `node --experimental-strip-types --input-type=module -e 'import fs from "node:fs";import os from "node:os";import path from "node:path";const m=await import("./plugin/scripts/worker-fan-in.ts");const fn=m.findGoalBranchUnmergedTask;if(typeof fn!=="function"){console.error("NOT-EVALUATED: the already-filed judge is not exported, so it cannot be exercised on a fixture");process.exit(3)}function mk(s){const r=fs.mkdtempSync(path.join(os.tmpdir(),"gbu-"));fs.mkdirSync(path.join(r,"tasks"));fs.writeFileSync(path.join(r,"tasks","gap-goal-branch-unmerged-goal-zzz.md"),["---","id: gap-goal-branch-unmerged-goal-zzz","status: "+s,"extra:","  kind: goal-branch-unmerged","  goal: GOAL-ZZZ","---",""].join("\n"));return r}const d=fn(mk("done"),"GOAL-ZZZ",[]);const rd=fn(mk("ready"),"GOAL-ZZZ",[]);const bad=[];if(d!==null)bad.push("a done gap task still answers already-filed ("+d+") — the stop condition is the branch landing, so this suppresses every later filing for that goal");if(rd===null)bad.push("a ready gap task no longer answers already-filed — the change would re-file a duplicate every round");if(bad.length){console.error("UNMET: "+bad.join(" | "));process.exit(1)}console.log(JSON.stringify({doneHit:d,readyHit:rd}))'` ⇒ A gap task whose status is `done` no longer answers 'already filed' (a person or the driver must see a new carrier once the old one is done without a landing), while a live todo/ready/needs-human gap task still does — both arms decided on one fixture root, no source-text matching.
+- [x] `node --experimental-strip-types --input-type=module -e 'import fs from "node:fs";import os from "node:os";import path from "node:path";const m=await import("./plugin/scripts/worker-fan-in.ts");const fn=m.findGoalBranchUnmergedTask;if(typeof fn!=="function"){console.error("NOT-EVALUATED: the already-filed judge is not exported, so it cannot be exercised on a fixture");process.exit(3)}function mk(s){const r=fs.mkdtempSync(path.join(os.tmpdir(),"gbu-"));fs.mkdirSync(path.join(r,"tasks"));fs.writeFileSync(path.join(r,"tasks","gap-goal-branch-unmerged-goal-zzz.md"),["---","id: gap-goal-branch-unmerged-goal-zzz","status: "+s,"extra:","  kind: goal-branch-unmerged","  goal: GOAL-ZZZ","---",""].join("\n"));return r}const d=fn(mk("done"),"GOAL-ZZZ",[]);const rd=fn(mk("ready"),"GOAL-ZZZ",[]);const bad=[];if(d!==null)bad.push("a done gap task still answers already-filed ("+d+") — the stop condition is the branch landing, so this suppresses every later filing for that goal");if(rd===null)bad.push("a ready gap task no longer answers already-filed — the change would re-file a duplicate every round");if(bad.length){console.error("UNMET: "+bad.join(" | "));process.exit(1)}console.log(JSON.stringify({doneHit:d,readyHit:rd}))'` ⇒ A gap task whose status is `done` no longer answers 'already filed' (a person or the driver must see a new carrier once the old one is done without a landing), while a live todo/ready/needs-human gap task still does — both arms decided on one fixture root, no source-text matching.
 
 ## DoD（draft）
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+
+## ADR-007 dark-axis record
+- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 (files=891 edges=2978) — measured on the task branch after this change. The fix edits two existing functions inside one existing module and adds no import edge, so the dependency structure is unchanged.
+
+## Evidence
+- AC criterion (verbatim from the body, run in the task worktree): exit 0, `{"doneHit":null,"readyHit":"gap-goal-branch-unmerged-goal-zzz"}`.
+- Negative control (the criterion can take the false value): with only the status guard removed and everything else identical, the same criterion exits 1 — `UNMET: a done gap task still answers already-filed (gap-goal-branch-unmerged-goal-zzz)`.
+- `node --test plugin/test/worker-fan-in.test.mjs` — 22/22 pass, including the three new fixtures (AC1 live-vs-retired statuses on one fixture root, AC1b the `goal_ac` identity arm, AC1c free-id selection).
 
 ## Touches
 - `plugin/scripts/worker-fan-in.ts`
