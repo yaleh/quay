@@ -39,7 +39,7 @@ AC-1124's criterion went from a fast 'sweep absent' fail to a bound-kill the mom
 **§2 实测成本（直接量：在 `goal-GOAL-927` worktree 跑 AC-1124 自身的判据）**
 - `bash <crit>` @ `/home/yale/work/quay-worktrees/goal-GOAL-927` → `Elapsed 3:45.70` = **225,700ms**，exit 0，stdout `{"flagged":4,"falsePositives":0}`。
 - 成本分解（先分解再定数）：其中 `scripts/analysis/goal-undecidability-sweep.mjs --json` 单独一次 = **106,033ms**（该脚本自报 `wallMs`，`inScope:17 checked:17 undecidable:4`）；余 ~119.7s 是 4 条 undecidable 各一次 `goal show` + 重跑其判据（≈30s/条）。
-- ⇒ 60000 只跑到毋的 27%；300000 也只剩 25% 余量。
+- ⇒ 60000 只够跑到实测成本的 27%；300000 也只剩 25% 余量。
 
 **§3 取值的推导（两个既有下限，不是拍的数）**
 - 下限①（判据同形 / AC-1074）：声明的 bound 必须 ≥ 判据内部允许的最长等待 = **180,000ms**。
