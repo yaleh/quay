@@ -1,7 +1,7 @@
 ---
 id: gap-goal-merge-lock-shape-parity
 title: goal-merge 的 develop 锁改为落地段获取（验证在锁外），与任务 fan-in 同形
-status: ready
+status: needs-human
 labels:
   - gap
   - defect
@@ -228,8 +228,19 @@ goal-merge 运行。本仓后续 goal-merge 的锁区间与 CAS 读数仍是 DoD
 
 ## Blocker
 
-**2027-01-02T17:57:24.270Z — worker 未落地（exited-not-landed）**
+**2027-01-02T18:45:05.822Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T17:57:23.601Z reason="another runner is already in flight (state=running, pid=52021); re-run after it finishes" — no test was executed by this round
+- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T18:44:28.187Z reason="another runner is already in flight (state=running, pid=46088); re-run after it finishes" — no test was executed by this round
 - run_id：wk-prod-anchor
-- session_id：4988fc36-e670-4e83-9205-5a8b4c2d59ce
+- session_id：55ca826b-c196-4f1b-af9f-51cb1de50702
+
+## Needs-Human
+
+**执行 2027-01-02T18:45:06.146Z — 停派终止（失败无法归因，⛔ 不再重派）**
+
+- 阻碍原因：exited-not-landed：本轮失败已被独立证据确认为**基建事件**（subtype=refused），同一代内的基建重试预算已用尽（第二次已确认基建失败）⇒ 停止重派，⛔ 不再拿新会话撞同一堵墙。⛔ 未计入实现重试预算；人的 resolve（needs-human→ready）会开启新一代并恢复整份额度：infra budget: generation=eventId:d324856d470cf8fdf5135089ad1c5c4b (needs-human→ready resolve at 2027-01-02T16:58:53.847Z, carrierEpoch=f0abc6d11b8c4c6aefdd687eb6b308dc, seq=4749); included=2 attempt(s); verdicts: infra-refused-exempt=2; confirmed-infra=2/1 [refused=2]; excluded-pre-reset=1; duplicate-records=0; remaining=0 — a second confirmed infrastructure failure inside the same generation parks this task instead of spending another worker session; the ordinary implementation retry budget was NOT consumed (confirmed infra failures never do), and a human resolve (needs-human→ready, kind=resolve) starts a new generation with a full budget
+- 失败步/判词：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T18:44:28.187Z reason="another runner is already in flight (state=running, pid=46088); re-run after it finishes" — no test was executed by this round
+- run_id：wk-prod-anchor
+- session_id：55ca826b-c196-4f1b-af9f-51cb1de50702
+- suite 日志：/data/home/yale/work/quay/.quay/fan-in-suite-gap-goal-merge-lock-shape-parity~wk-prod-anchor~1798915140731-d86376.log
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-goal-merge-lock-shape-parity-wk-prod-anchor.log
