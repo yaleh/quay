@@ -36,18 +36,18 @@ extra:
 
 ## AC
 
-- [ ] `node packages/quay/scripts/build-dist.mjs` 退出码 0，且 `grep -n 'COMPACT_CODEC_VERSION =\|COMPACT_PROMPT_VERSION =' packages/quay/src/semantic/domain-history/compact-answer.ts` 读出 `compact/v7` 与 `…/task-prompt/v17`
-- [ ] `grep -rn 'answer-truncated-citation-undeclared\|answer-prefix-declaration-unfounded' packages/quay/src --include=*.ts` 只命中注释（零个可执行引用）
-- [ ] `bash scripts/test.sh --test-concurrency=1 plugin/test/domain-history-*.test.mjs` 退出码 0
-- [ ] `node --test packages/quay/test/domain-history-layering.test.mjs` 退出码 0
-- [ ] 臂 1 的负控制能取假：把「未声明⇒接受并标注」改回「未声明⇒拒绝」⇒ 该臂红（读数写进 `## Evidence`）
+- [x] `node packages/quay/scripts/build-dist.mjs` 退出码 0，且 `grep -n 'COMPACT_CODEC_VERSION =\|COMPACT_PROMPT_VERSION =' packages/quay/src/semantic/domain-history/compact-answer.ts` 读出 `compact/v7` 与 `…/task-prompt/v17`；读数：compact-answer.ts:251 `COMPACT_PROMPT_VERSION = "quay-domain-history-task-prompt/v17"`；:309 `COMPACT_CODEC_VERSION = "quay-domain-history-task-codec/compact/v7"`；`node packages/quay/scripts/build-dist.mjs` exit 0。
+- [x] `grep -rn 'answer-truncated-citation-undeclared\|answer-prefix-declaration-unfounded' packages/quay/src --include=*.ts` 只命中注释（零个可执行引用）；读数：`grep -rn 'answer-truncated-citation-undeclared\|answer-prefix-declaration-unfounded' packages/quay/src --include=*.ts` 仅命中注释，零可执行引用。
+- [x] `bash scripts/test.sh --test-concurrency=1 plugin/test/domain-history-*.test.mjs` 退出码 0；读数：`bash scripts/test.sh --test-concurrency=1 plugin/test/domain-history-*.test.mjs` → EXIT=0，`ℹ tests 289 / ℹ pass 289 / ℹ fail 0`。
+- [x] `node --test packages/quay/test/domain-history-layering.test.mjs` 退出码 0；读数：`node --test packages/quay/test/domain-history-layering.test.mjs` → `ℹ tests 8 / ℹ pass 8 / ℹ fail 0`。
+- [x] 臂 1 的负控制能取假：把「未声明⇒接受并标注」改回「未声明⇒拒绝」⇒ 该臂红（读数写进 `## Evidence`）；读数（负控制）：在 task-codec.ts 注入「未声明 ⇒ 拒」后，`domain-history-truncated-citation` 由 5/5 变为 EXIT=1、`✖ 1 ARM BOUNDARY-IS-COMPUTED`（2 红）；恢复源码并重建后回到 EXIT=0、5/5。
 - [ ] 修好后在 plantuml-js 与 wesep-js 各重跑一次真实评估，`u003`/`u002` 一类 unit **不再出现这两个拒绝码**；读数（run id、tokens、是否发布）记进 `## Evidence`（待外部：需要付费 run 与人的授权）（待外部）
 
 ## DoD
 
 - [ ] 上面每条 AC 的读数从 develop 重取
 - [ ] 本任务体记录三次 run 的逐字拒绝与 tokens（已在 Finding 的表中）
-- [ ] Q8（`gap-domain-history-real-project-evaluation`）的 AC4(b) 判据随之重锚：它现在写「a citation to a section longer than `TASK_SECTION_EXCERPT_CHARS` must declare that only the prefix was read, and the report prints that qualifier」—— 前半句改由**解码器自动标注**满足，⛔ 不得整条删除：报告仍必须打印该 qualifier，只是不再由模型声明。重锚必须写进 Q8 的判据更正记录，并写明这次更换的理由与三次实测读数。
+- [x] Q8（`gap-domain-history-real-project-evaluation`）的 AC4(b) 判据随之重锚：它现在写「a citation to a section longer than `TASK_SECTION_EXCERPT_CHARS` must declare that only the prefix was read, and the report prints that qualifier」—— 前半句改由**解码器自动标注**满足，⛔ 不得整条删除：报告仍必须打印该 qualifier，只是不再由模型声明。重锚必须写进 Q8 的判据更正记录，并写明这次更换的理由与三次实测读数。；读数：Q8 的 AC4(b) 已按本任务要求重锚，并在其任务体追加「判据更正记录（2027-01-02）」，含三次 run 的逐条读数。
 
 ## Touches
 
@@ -62,3 +62,5 @@ extra:
 - plugin/test/domain-history-compact-answer.test.mjs
 - plugin/test/fixtures/domain-history-compact-answer.json
 - tasks/gap-domain-history-prefix-boundary-computed-not-declared.md
+
+**2027-01-02 实施记录**：源码半边在 `14c4fa5614`（停在独立分支），臂的重锚在 `8a3f919f3f`（`task/domain-history-annotation-not-declaration`，工作树 `/home/yale/work/quay-worktrees/gap-domain-history-prefix-boundary-computed-not-declared`）。10 条红臂的处置：`truncated-citation` 臂 1/2/3 改为断言「边界由冻结长度算出」；`corrective-retry` 臂 5 由 thirteen 改 eleven 并断言两个退役码无家族/无注记；两个 prompt 身份臂钉到 v17/v7；paid-replay 的 `repairedPromptHash` 重录（v16 值保留为 `…V16`）。⛔ 无一条是放宽：每条新断言都能取假（负控制见 AC5）。
