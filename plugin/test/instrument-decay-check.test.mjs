@@ -1159,6 +1159,9 @@ test("恢复阶梯条件 — 生产 MANIFEST 两个分组都声明同一条条�
 
 const SUITE_OLD = "2026-08-29T10:00:00.000Z"; // suite-incomplete 的末次写入（>24h 早于 RECENT）
 const SUITE_OLD2 = "2026-08-29T11:00:00.000Z"; // 阶梯终端（accepted / baseline-exempt）的末次写入
+/** goal→develop 并入实体的名字。⛔ 仅作被测数据：条件**不得**按 `GOAL-` 前缀判定人群（那是命名约定，
+ *  换一个 goal 命名方案就静默失效）——负臂 B 用「有 GOAL- 名字但没有 kind 记录」直接证这一点。 */
+const GOAL_FIX_ENTITY = "GOAL-FIX";
 const SUITE_CHAIN_GROUPS = [
   "suite-incomplete", "suite-recovery-accepted", "suite-recovery-baseline-exempt",
 ];
@@ -1181,6 +1184,7 @@ function suiteChainFixture({
   certWithoutBranch = false, // 追加一次「没有来路的认证」⇒ 负控制 ⑤
   exemptWithoutAccepted = false, // 追加一条【没有下游 accepted 的认证前置】⇒ 负控制 ④/⑧（2026-12-12 新不变式）
   recoveryOomRound = false, // 追加一条【恢复轮】OOM ⇒ 正控制 ⑥（必须仍被排除）
+  goalRound = null, // 追加一条 goal 实体的原轮 incomplete ⇒ 正臂 ⑩ / 负臂 A ⑪ / 负臂 B ⑫（见 GOAL_FIX_ENTITY）
 } = {}) {
   const dir = tmpDir("idc-suite-chain-");
   const rows = [];
@@ -1214,6 +1218,23 @@ function suiteChainFixture({
     //    因而不会顺手把 suite-recovery-certified/baseline-exempt 的分组陈旧度读数搅动。
     rows.push({ ...stepRec("suite-recovery-baseline-exempt", SUITE_OLD2), task: "gap-x-orphan" });
   }
+  // ── goal 实体原轮，载体侧（gap-instrument-decay-suite-incomplete-condition-counts-goal-merge-rounds）──
+  // 生产事实：goal→develop 并入的 suite 步骤**从不写 suite-incomplete**（全历史 176 条本组记录里
+  // `kind:"goal-merge"` 的是 0 条），它自己那条 suite 失败记在 goal-merge 步骤名下（另一个载体）。
+  // 所以账本侧若不在**同一人群口径**上排除 goal 实体，条件就会对每个 goal 原轮去找一条结构上不可能
+  // 存在的对应记录 ⇒ 恒 exit 1。三个臂都由这一个开关驱动，差别只在「载体写了什么 / 轮的 taskId 是谁」。
+  const GOAL_ROUND_ENDED_AT = new Date(Date.parse(SUITE_OLD) + 10800000).toISOString(); // 远超 120s 窗
+  if (goalRound !== null && goalRound !== "no-kind-record") {
+    // 只有 `excluded` / `task-chain` 两臂有这条记录（即「这个实体属于 goal 人群」）。
+    // task-chain 臂把轮次换成任务链实体、但保留该记录 ⇒ 排除集合非空而不含该实体（排除不是空转的）。
+    // no-kind-record 臂**删掉**这条记录、却保留 GOAL- 起头的 taskId ⇒ 证明排除读的是载体写下的
+    // `kind`，不是命名（硬规则 4 推论二同族）。
+    rows.push({
+      ...stepRec("suite", GOAL_ROUND_ENDED_AT), task: GOAL_FIX_ENTITY, kind: "goal-merge",
+      runId: `gm-${GOAL_FIX_ENTITY}-1`, ok: false,
+      reason: "full-suite-runner: FINAL state=red reason=aborted",
+    });
+  }
   for (const r of extraRows) rows.push(r);
   writeCarrier(dir, "fan-in-step-trace.jsonl", rows);
 
@@ -1225,6 +1246,14 @@ function suiteChainFixture({
   ];
   if (recoveryOomRound) {
     ledger.push(ledgerRound({ runId: "mfi-gap-x-1", endedAt: new Date(Date.parse(SUITE_OLD) + 1200000).toISOString(), laneCount: 32, notEvaluated: "oom-killed (3)" }));
+  }
+  // ── goal 实体原轮，账本侧：同一条未记账的 incomplete 原轮（载体侧记录见上面的 GOAL_ROUND_ENDED_AT）──
+  if (goalRound !== null) {
+    const roundTaskId = goalRound === "task-chain" ? "gap-goalish-chain" : GOAL_FIX_ENTITY;
+    ledger.push(ledgerRound({
+      runId: `mfi-${roundTaskId}-1`, taskId: roundTaskId,
+      endedAt: GOAL_ROUND_ENDED_AT, notEvaluated: "incomplete (1355/1355 missing)",
+    }));
   }
   for (const r of ledgerExtra) ledger.push(r);
   for (const r of extraLedger) ledger.push(r);
@@ -1332,6 +1361,57 @@ test("生产 MANIFEST 负控制 ⑦ — 账本里出现一条没被记录的原�
   assert.deepEqual(rateStoppedGroups(res), ["suite-incomplete"],
     "an original round that produced no complete verdict but left no record is exactly the rot this declares away");
   assert.equal(res.adjudicated.length, 2, "the two recovery terminals are unaffected");
+});
+
+test("生产 MANIFEST 正臂 ⑩ — goal 实体（载体标了 kind:\"goal-merge\"）的原轮未记账是【排除】不是【缺失】⇒ 本组仍 explained-absent", () => {
+  // 生产载体读数（2027-01-01）：5 条 GOAL-927 原轮 notEvaluated=incomplete (1355|1357/N missing)，载体里
+  // 没有对应的 suite-incomplete——因为 goal-merge 的 suite 步骤结构上从不写本组。旧条件把它们当成
+  // 「一轮没得出完整结论却没被记录」⇒ 恒 exit 1。修法 = 账本侧镜像载体侧那条 kind 排除。
+  const dir = suiteChainFixture({ goalRound: "excluded" });
+  const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
+  assert.deepEqual(rateStoppedGroups(res), [], "a goal-merge entity's original round is out of this group's population");
+  const a = res.adjudicated.find((x) => x.group === "suite-incomplete");
+  assert.ok(a, "suite-incomplete must stay adjudicated");
+  assert.equal(a.state, "explained-absent");
+  assert.equal(a.condition.exitCode, 0);
+  // 硬规则 3b：排除必须进读数，⛔ 不静默吞掉——stderr 逐条点名，且判词说的是「排除」不是「缺失」。
+  const cond = runCondition(SUITE_INCOMPLETE_TRIGGER_CMD, dir);
+  assert.equal(cond.status, 0);
+  assert.match(cond.stderr, new RegExp(`excluded window original round: task=${GOAL_FIX_ENTITY} `),
+    "the excluded round must be named on stderr");
+  assert.match(cond.stderr, /excluded, not missing/);
+  assert.doesNotMatch(cond.stderr, /unrecorded window original round/,
+    "an excluded round must never also read as a missing record");
+});
+
+test("生产 MANIFEST 负臂 A ⑪ — 同一个未记账轮落到【任务链】实体上 ⇒ 本组回到 decayed[]（排除没有把真腐烂弄瞎）", () => {
+  // 关键对照：载体仍有一条 kind:"goal-merge" 记录（排除集合非空、机制在场），只是这条轮次的实体
+  // 不在该集合里 ⇒ 它必须照旧被数成 bad。若这一臂变绿，说明排除把真腐烂一起豁免了。
+  const dir = suiteChainFixture({ goalRound: "task-chain" });
+  const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
+  assert.deepEqual(rateStoppedGroups(res), ["suite-incomplete"],
+    "a task-chain original round with no record is exactly the writer rot this declares away");
+  const d = res.decayed.find((x) => x.group === "suite-incomplete");
+  assert.match(d.detail, /condition command did not hold \(exit 1\)/);
+  const cond = runCondition(SUITE_INCOMPLETE_TRIGGER_CMD, dir);
+  assert.equal(cond.status, 1);
+  assert.match(cond.stderr, /unrecorded window original round: task=gap-goalish-chain /);
+  assert.doesNotMatch(cond.stderr, /excluded window original round/,
+    "the goal-merge record belongs to a different entity, so nothing may be excluded");
+});
+
+test("生产 MANIFEST 负臂 B ⑫ — 载体没写 kind:\"goal-merge\" 时同一 GOAL 轮次重又计入 bad（排除读的是载体写下的量，不是命名）", () => {
+  // ⛔ 承重：若修法按 `taskId` 前缀 `GOAL-` 判定人群，这一臂会静默变绿——那是命名约定，换一个 goal
+  // 命名方案就失效（硬规则 4 推论二同族）。taskId 逐字与正臂 ⑩ 相同，唯一差别是载体缺那条 kind 记录。
+  const dir = suiteChainFixture({ goalRound: "no-kind-record" });
+  const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
+  assert.deepEqual(rateStoppedGroups(res), ["suite-incomplete"],
+    "without the carrier's kind field the entity is an ordinary task-chain round, and its missing record is rot");
+  const cond = runCondition(SUITE_INCOMPLETE_TRIGGER_CMD, dir);
+  assert.equal(cond.status, 1);
+  assert.match(cond.stderr, new RegExp(`unrecorded window original round: task=${GOAL_FIX_ENTITY} `));
+  assert.doesNotMatch(cond.stderr, /excluded window original round/,
+    "the exclusion must be keyed on the carrier's written kind field, not on the task id's shape");
 });
 
 test("三条条件命令 — 载体或账本读不懂时 fail-closed 到 exit 1（⛔ 不是静默豁免）", () => {
