@@ -2,7 +2,7 @@
 id: gap-meta-report-failed-run-repair-handoff
 title: The failed-run repair handoff must not serve a projection it can no
   longer re-derive
-status: ready
+status: needs-human
 labels:
   - meta-driver
   - driver-candidate
@@ -66,13 +66,19 @@ extra: {}
 
 ## Blocker
 
-**2027-01-02T15:56:54.281Z — worker 未落地（exited-not-landed）**
+**2027-01-02T16:49:49.951Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T15:56:54.258Z reason="another runner is already in flight (state=running, pid=31083); re-run after it finishes" — no test was executed by this round
+- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T16:49:49.928Z reason="another runner is already in flight (state=running, pid=20226); re-run after it finishes" — no test was executed by this round
 - run_id：wk-prod-anchor
-- session_id：c0eb2bf0-70ec-43f1-96e9-ec0cabf5c4ed
+- session_id：9cd53833-82a2-453d-8054-ed56c6a3b094
 
-**2027-01-03 — 复跑归因（该 Blocker 的成因已消失，不是红）**
+## Needs-Human
 
-- 查证：`.quay/full-suite-state.json` 当时记的 `pid=31083` 已不存在，且该文件现为 **terminal**（`state:"red"`, `finishedAt` 已写）⇒ `isRunnerInFlight()` 的「state=running + 活 pid」两条不再同时成立，single-flight 拒绝的前提已解除。故上轮是**并发争用**，不是测试失败 —— 上轮日志只有那一行 SUITE-NOT-RUN，零测试。
-- 本轮重跑：merge develop（两次，develop 在验证期间前进了 1 个提交 `ab7ef7b7`，已再合入，`behind:0`）；scoped 门 exit 0（254 pass / 0 fail / 5 skipped）；`--verify-run` green；anti-drift Touches exit 0（3 个实际文件全在声明的 5 条内）；registry bare-filename scan exit 0（PASS）。
+**执行 2027-01-02T16:49:50.285Z — 停派终止（失败无法归因，⛔ 不再重派）**
+
+- 阻碍原因：exited-not-landed：本轮失败已被独立证据确认为**基建事件**（subtype=refused），同一代内的基建重试预算已用尽（第二次已确认基建失败）⇒ 停止重派，⛔ 不再拿新会话撞同一堵墙。⛔ 未计入实现重试预算；人的 resolve（needs-human→ready）会开启新一代并恢复整份额度：infra budget: generation=genesis (this task has no needs-human→ready resolve event on the carrier); included=2 attempt(s); verdicts: infra-refused-exempt=2; confirmed-infra=2/1 [refused=2]; excluded-pre-reset=0; duplicate-records=0; remaining=0 — a second confirmed infrastructure failure inside the same generation parks this task instead of spending another worker session; the ordinary implementation retry budget was NOT consumed (confirmed infra failures never do), and a human resolve (needs-human→ready, kind=resolve) starts a new generation with a full budget
+- 失败步/判词：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T16:49:49.928Z reason="another runner is already in flight (state=running, pid=20226); re-run after it finishes" — no test was executed by this round
+- run_id：wk-prod-anchor
+- session_id：9cd53833-82a2-453d-8054-ed56c6a3b094
+- suite 日志：/data/home/yale/work/quay/.quay/fan-in-suite-gap-meta-report-failed-run-repair-handoff~wk-prod-anchor~1798907493088-c4fd1f.log
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-meta-report-failed-run-repair-handoff-wk-prod-anchor.log
