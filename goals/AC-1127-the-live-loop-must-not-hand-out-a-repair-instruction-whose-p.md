@@ -3,7 +3,7 @@ id: AC-1127
 title: The live loop must not hand out a repair instruction whose premise the
   tree has already satisfied — read as a production carrier, not as a fresh
   library call
-status: draft
+status: active
 kind: criterion
 goal: GOAL-932
 criterion: "node -e 'const
@@ -51,4 +51,15 @@ origin: This round's `reportRepair` reading is `state:"repair-not-ready"`,
   a criterion that imports the library fresh passes while production is red.
   That gap is why the criterion must read `.quay/meta-driver-readings.json`,
   which is what the loop actually emitted.
+activatedAt: 2027-01-02T14:50:07.099Z
+statusLog:
+  - at: 2027-01-02T14:50:07.099Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2027-01-02T14:50:07.099Z
 ---
