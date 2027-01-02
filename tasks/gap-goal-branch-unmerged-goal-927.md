@@ -62,7 +62,7 @@ Fix `goal/GOAL-927` so the merge succeeds (resolve the conflict or make the veri
 - 预构建产物（scoped 门的前提，⛔ 不是我手搓 dist）：worktree 内 `node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist` ⇒ exit 0（`packages/quay/dist/quay.js` 实测存在）。
 - `bash ./scripts/test.sh --for-task gap-goal-branch-unmerged-goal-927 --allow-thin` ⇒ **exit 0**，`tests 207 / pass 206 / fail 0 / cancelled 0 / skipped 1`，`duration_ms≈77310`，`tmp-root-telemetry … leaked=0 evaluated=true`。
   - 对照：同一 argv 在**没有** dist 时 ⇒ exit 3（`PREBUILT_DIST_MISSING`）且 `13/36 输入 not-evaluated`——这条对照同时坐实了 §4/§5 的成因链。
-- `worker-driver.ts --verify-run` ⇒ 第一次（`ee235fbdbc` 树、选择集为空）exit 0 / `classification:green` / `wallMs=56097`；第二次（带代码改动、选择集变大）`exitCode:null wallMs:300115 classification:"not-evaluated" reason:"no-failing-lines-in-suite-log"`——5 分钟墙钟到顶被截断，如实记 not-evaluated，⛔ 不当绿（真正的绿读数取自上一条直接跑）。
+- `worker-driver.ts --verify-run` ⇒ 第一次（`ee235fbdbc` 树、选择集为空）exit 0 / `classification:green` / `wallMs=56097`；第二次（带代码改动、选择集变大）`exitCode:null wallMs=300115 classification:"not-evaluated" reason:"no-failing-lines-in-suite-log"`——5 分钟墙钟到顶被截断，如实记 not-evaluated，⛔ 不当绿（真正的绿读数取自上一条直接跑）。
 - `registry-bare-filename-scan.ts --check --root <wt>` ⇒ exit 0，`none in dead set (after=15)`。
 - `anti-drift-touches-check.ts --task … --merge-target goal/GOAL-927` ⇒ exit 0，`3 actual file(s), all within declared Touches (3 glob(s))`。
 - `worker-driver.ts --write-scoped-gate-cache` ⇒ `{"event":"scoped-gate-cache-written","developSha":"20ddef7f2842…","cacheFile":"<root>/.quay/scoped-gate-cache.json"}`。
@@ -75,6 +75,17 @@ Fix `goal/GOAL-927` so the merge succeeds (resolve the conflict or make the veri
 **§9 本轮结束时的 wedge 读数（正面证据：为什么必须靠 tip 前进）**
 - `pendingGoalMerges` ⇒ `[]`；`stalledGoalMerges` 的 GOAL-927 ⇒ `{signature:"suite :: full-suite-runner: FINAL state=red reason=aborted durationMs=<ms> exit=3", attempts:3, cap:3, capped:true}`——签名把 `durationMs` 归一化，所以那几次 aborted 是同一个签名、3 次就打满。⇒ 在既有 tip 上**不会再有任何自动重试**；只有 tip 前进才按裁定⑳重开预算，而本任务落地正是那次前进。
 
+**§10 本轮的追平合并（2027-01-02 10:1x–10:5x，续做上一轮 exited-not-landed 的第 3 次尝试）**
+- **两次追平合并**（上一轮卡在 `step=catch-up-develop`）：`e77b2abeea`（解 2 处冲突：`goals/AC-1110-….md` + `plugin/scripts/goal-driver.ts`）与 `936547a1c7`（develop 在本会话中又前进 28 提交，解 1 处：`goals/AC-1111-….md`）。两次都是 merge commit；`git merge-base --is-ancestor develop HEAD` ⇒ **YES**（fan-in 的 ff 可行）。
+- **goals 冲突的解（两处同形，并集而非二选一）**：HEAD 侧 `timeoutMs: 120000`、develop 侧 `superseded-by: - AC-11xx` 是两个不同键，各自都是真改动 ⇒ 两个键都留（`AC-1110` 留 `superseded-by: AC-1124`，`AC-1111` 留 `superseded-by: AC-1125`）。⛔ 没有「取 develop 版」丢掉 timeoutMs，也⛔ 没有丢掉 supersede 镜像声明。
+- **`goal-driver.ts` 的冲突不是一个「两边都改了一点」的冲突，而是同一机制的**两份并行实现**（两类都 done）：分支侧是 driver 内的 `declaredQuayCarriers`（全字符串超集扫描）+ `provisionCriterionCarrier`（symlink）+ `provisionDeclaredCarriers`（按 (AC,载体) 归因，`2026-12-31`，任务 `gap-goal-criterion-carrier-provision-at-judging-root`）；develop 侧是 Core 的 `carrierRefsOf`/`carrierRefsByGoal`（`packages/quay/src/core/goal-store-criterion-address.ts`）+ `linkCriterionCarriers`（`goal-preview.ts`），由 `3a2568b9c4`（`gap-meta-criterioncwdfor`，**2027-01-02 02:00**）落地且已生效。
+- **解（单源，⛔ 不是二选一地把另一侧丢掉）**：处置**只留 Core 一处**——`ensureGoalCriterionWorktree` 每次装配**一次** `linkCriterionCarriers` 调用同时派生两个视图：`carrierLinks`（Core 按-ref 读数，develop 侧消费者用）与 `carriers`（按 (AC,载体) 归因，分支侧消费者用）。后者是**纯投影** `projectCarrierReadings`，⛔ 不处置、⛔ 不碰盘 ⇒ 两个视图不可能对同一个名字各说各话。分支侧 driver 内的 symlink 实现已删除（`DECLARED_CARRIER_RE` / `provisionCriterionCarrier` 的手搓 symlink 体）；`declaredQuayCarriers` 保留为对 `carrierRefsOf` 的**一个委托**（装配路径与运维入口仍按这个名字取载体）。
+- **两侧的既有判据都仍成立（这是「并集」而不是「选边」的实测证据）**：分支侧 `plugin/test/worktree-runtime-carrier-provision.test.mjs` ⇒ **4/4 pass**（入口四态退出码、类覆盖、幂等、`source-absent` + `undecidable-at-judging-root:<ac>:<载体>`、删链接能取假）；分支侧 `goal-driver-criterion-worktree.test.mjs` 的 AC-1110 两臂 ⇒ **2/2 pass**（首轮 `linked`、次轮 `readable`、刷新不沿链接截断源、空载体可读但判据仍非 0）；develop 侧 `packages/quay/test/goal-preview.test.mjs` ⇒ **8/8 pass**（`carrierRefsOf` 任意字符串字段、六态、`current` 修复臂）。
+- **状态枚举随之收敛（硬规则 3b：声明不得留下已不存在的取值）**：投影后按-AC 视图的可取状态是 `linked`/`readable`/`source-absent`/`failed`（分支侧原有的 `source-not-file` 不再存在——Core 用 `present-local`/`target-is-source` 表达「本来就可读」，投影为 `readable`）。`plugin/scripts/capability-catalog-declarations.json` 的三处声明（状态枚举、失效前提 ③、`谁按` 的退出码说明）同步改为「两条路径都把处置落在 Core 的同一次 `linkCriterionCarriers` 上、并经同一个 `projectCarrierReadings` 投影」，`bash plugin/scripts/capability-catalog.sh --summary` ⇒ `515 scripts | 515 declared | 0 unclassified`。
+- **dist 必须随追平合并重建（本轮的实测坑）**：`packages/quay/dist/quay.js`（02:33 构建）**不含** develop 的 `carrierRefsOf`/`linkCriterionCarriers`（`grep -c` ⇒ 0），而 `scripts/test.sh` 从不构建 ⇒ 追平合并后不重建 dist，新 Core 符号在 dist 侧就是「不存在」。worktree 内重跑 `build-dist.mjs`（两个 package）+ `sync-vendor.sh --sync-dist` 后 `grep -c linkCriterionCarriers packages/quay/dist/quay.js` ⇒ 2。
+- **本轮门读数（最终树上，两次追平合并之后）**：`scripts/test.sh --for-task gap-goal-branch-unmerged-goal-927 --allow-thin` ⇒ **exit 0**，`tests 207 / pass 206 / fail 0 / cancelled 0 / skipped 1`，`duration_ms≈78824`，`leaked=0`；`registry-bare-filename-scan.ts --check` ⇒ exit 0；`anti-drift-touches-check.ts --task … --merge-target goal/GOAL-927` ⇒ exit 0，`3 actual file(s), all within declared Touches`（两个 merge commit 自带的路由文件按两条基线扣除，未把 develop 的 405+28 条落地算作本任务改动）；`--write-scoped-gate-cache` ⇒ `developSha=d16be0c67948…`。
+- **AC 判定（⛔ 未动批注）**：AC 仍为 1/1（`- [x]`，其批注已如实写明第三半 `outcome=landed` **本轮仍未观测**、只能发生在本任务落地之后）；DoD 仍为 1/1。本轮只做「让那棵树真的可并 + 可测」，⛔ 没有把「未观测」改写成「已观测」。
+
 ## Touches
 
 - tasks/gap-goal-branch-unmerged-goal-927.md
@@ -83,13 +94,4 @@ Fix `goal/GOAL-927` so the merge succeeds (resolve the conflict or make the veri
 
 ## Blocker
 
-**2027-01-01T18:48:16.129Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=catch-up-develop: Auto-merging goals/AC-1110-an-achieved-ac-whose-criterion-reads-a-gitignored-quay-carri.md
-CONFLICT (content): Merge conflict in goals/AC-1110-an-achieved-ac-whose-criterion-reads-a-gitignored-quay-carri.md
-Auto-merging packages/quay/src/core/goal-store-criterion-address.ts
-Auto-merging plugin/scripts/driver-runtime.ts
-Auto-merging plugin/scripts/goal-driver.ts
-CONFLICT (content): Merge conflict in plugin/scripts/goal-driver.ts
-Automatic merge failed; fix conflicts and then commit the result.
-- run_id：wk-prod-anchor
+（无）上一轮 `2027-01-01T18:48:16.129Z` 的 `step=catch-up-develop` 冲突已在本轮解除：两次追平合并均以 merge commit 落地（`e77b2abeea` / `936547a1c7`），`git merge-base --is-ancestor develop HEAD` ⇒ YES，且追平后的树上 scoped 门 exit 0（§10）。`worker-fan-in.ts` / `worker-driver.test.mjs` 的代码增量与既有取证保持上一轮原样。
