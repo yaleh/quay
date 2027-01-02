@@ -101,3 +101,10 @@ compact 回答契约在真实付费 run 上暴露的每一条都是「**一个�
 - scripts/analysis/domain-history-execution-binding.mjs
 - scripts/analysis/domain-history-task-analysis.mjs
 - tasks/gap-domain-history-counts-drop-refs.md
+
+## Blocker
+
+**2027-01-02T00:55:34.664Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 6/9，剩余未勾 3）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
