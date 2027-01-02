@@ -2,7 +2,7 @@
 id: gap-meta-ac-1130
 title: AC-1130's criterion must not read 'goal branch ref absent' as 'branch not
   an ancestor of develop'
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
