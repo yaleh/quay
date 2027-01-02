@@ -93,11 +93,14 @@ extra:
 **Falsifiability（硬规则 4 推论三）**：把分类器改成恒 `content`（在函数首行插入 `return "content"`）后重跑，
 三条新测试全红（3/3 fail）；恢复后 3/3 绿。核心单测与既有 e2e 不受影响：
 `packages/quay/test/goal-merge.test.mjs` 14/14、`plugin/test/worker-fan-in.test.mjs` 17/17、
-`plugin/test/worker-driver.test.mjs --test-name-pattern=goal-merge` 13/13。
+`plugin/test/worker-driver.test.mjs --test-name-pattern=goal-merge` 13/13；worktree scoped 门
+`scripts/test.sh --for-task gap-goal-merge-retry-cap-cause-aware --allow-thin` = 104/104 pass，exit 0。
 
-**已知取舍（不隐藏）**：按 Proposal 的设计，环境红**永不**计入 cap，故一个持续存在的环境故障（例如某项目
-一直不声明 suite 能力）会让该 goal 每轮自动重试而不转 needs-human。`suite-capability`（未声明测试能力）
-被**故意**判为 `content`：它是稳定属性而非瞬时噪声，若豁免就正好重开 cap 要关掉的无界重试。
-`stalledGoalMerges()` 仍逐轮报告该 goal（`capped:false`），立案与信号不断。
+**已知取舍（不隐藏）**：按 Proposal 的设计，环境红**永不**计入 cap，故一个持续存在的环境故障会让该 goal
+每轮自动重试而不转 needs-human。`suite-capability`（未声明测试能力）被**故意**判为 `content`：它是稳定
+属性而非瞬时噪声，若豁免就正好重开 cap 要关掉的无界重试。`stalledGoalMerges()` 仍逐轮报告该 goal
+（`capped:false`），立案与信号不断。
 
-**ADR-007 暗轴**：该轴仍暗,理由:本次只在 goal-merge 的重试计数里加一层成因分类（Core 一个纯函数 + 既有调用点），未新增或删除任何模块依赖边，L_D/L_C 结构不变。
+## ADR-007 暗轴
+
+- L_D 该轴仍暗,理由:本次只在 goal-merge 的重试计数里加一层成因分类（Core 一个纯函数 + 既有调用点），未新增或删除任何模块依赖边，L_D/L_C 结构不变。
