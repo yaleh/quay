@@ -43,10 +43,18 @@ import { execFileSync, spawnSync } from "node:child_process";
 // The module UNDER TEST — imported directly (the fan-in orchestration module, not a re-export hub).
 import {
   runMechanicalFanIn,
+  runGoalMergeFanIn,
   goalMergeWorktreeBase,
   removeGoalMergeWorktreeParent,
+  isGoalRecordConflictPath,
+  GOAL_MERGE_TRACE_KIND,
   GOAL_MERGE_WORKTREE_ROOT_ENV,
 } from "../scripts/worker-fan-in.ts";
+// 读数是 goal-record-authority.ts 的（与 goal-driver / meta-driver 同一实现）——测它，⛔ 不在用例里重算。
+import {
+  readGoalRecordConflictResolutions,
+  formatGoalRecordConflictResolution,
+} from "../scripts/goal-record-authority.ts";
 import { snapshotQuayDirInto, PREVIEW_SNAPSHOT_SKIP_DIRS } from "../../packages/quay/src/goal-preview.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -652,3 +660,282 @@ test("AC2b — `.quay/` 快照跳过【活的】goal-merge worktree 目录（否
     fs.rmSync(dst, { recursive: true, force: true });
   }
 });
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-goal-merge-record-conflict-reuse-authority — goal-merge 的 `goals/*.md` 冲突机械处置
+//
+// 缺陷：`runGoalMergeFanIn` 的 merge 步在同一类 `goals/*.md` 冲突上反复 red（2027-01-02 实测
+// AC-1110 ×2 / AC-1111 ×1），每次只能由人裁「取 develop 侧」⇒ 同一处循环、branch-mode goal 存活期内
+// 一直复发。裁决（人 2026-12-26）早已存在：landed 权威，分支上更新的记录只是 `record-behind-branch`
+// 读数。本组用例把「处置 + 读数」两件事都钉在**真跑一次并入**的直接量上：
+//   · 读数的直接量 = `goal-merge-result` 台账 + 其上的 CLI（⛔ 不是「函数被调用过」）；
+//   · 处置的直接量 = 落地后 develop 上那条记录的文本 + 分支侧 blob 是否仍可按名取回；
+//   · 「不再让 fan-in red」的直接量 = `.quay/fan-in-step-trace.jsonl` 里 kind=goal-merge 的步序列。
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+
+const GOAL_ID = "GOAL-927";
+const GOAL_REF = `goal/${GOAL_ID}`;
+const AUTHORITY_CLI = path.join(REPO, "plugin", "scripts", "goal-record-authority.ts");
+
+/** 一条 goal 记录（frontmatter + 正文标记行）：两侧各改一行就足以让 git 在同一个 hunk 上冲突。 */
+function goalRecordText(id, { status = "active", criterion = "exit 0", marker = "base" } = {}) {
+  return `---\nid: ${id}\nstatus: ${status}\ncriterion: "${criterion}"\n---\n${marker}\n`;
+}
+
+/**
+ * 真并入夹具：`develop` 与 `goal/GOAL-927` 从**同一个 base** 各自改同一批记录 ⇒ 真冲突。
+ * 时间刻意拉开（develop 侧改得更早、分支侧更晚）：`record-behind-branch` 断言的正是「分支更晚」，
+ * 同秒提交会让 `%ct` 相等而读成 `landed-authoritative`（⛔ 那是夹具缺陷，不是判据放宽）。
+ * 主检出错开 develop（`develop-work`）——与生产一致：develop 永远不是一个被检出的分支。
+ */
+function makeGoalRecordConflictRepo(tag, { developEdits = {}, branchEdits = {} } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `goal-record-conflict-${tag}-`));
+  const run = (args, env) => execFileSync("git", ["-C", root, ...args], {
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...(env === undefined ? {} : { env }),
+  }).trim();
+  const write = (rel, body) => {
+    const p = path.join(root, rel);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, body, "utf8");
+  };
+  const datedEnv = (msAgo) => ({ ...process.env, GIT_AUTHOR_DATE: new Date(Date.now() - msAgo).toISOString(), GIT_COMMITTER_DATE: new Date(Date.now() - msAgo).toISOString() });
+
+  run(["init", "-q"]);
+  run(["config", "user.email", "t@example.com"]);
+  run(["config", "user.name", "T"]);
+  run(["branch", "-M", "develop"]);
+  write(".gitignore", ".quay/\n");
+  write(`goals/${GOAL_ID}-a-goal.md`, goalRecordText(GOAL_ID, { status: "active", criterion: "exit 0", marker: "a goal" }));
+  write("goals/AC-1110-a-record.md", goalRecordText("AC-1110"));
+  write("goals/AC-1111-b-record.md", goalRecordText("AC-1111"));
+  write("goals/AC-1112-c-record.md", goalRecordText("AC-1112"));
+  write("src/code.js", "export const v = 1;\n");
+  run(["add", "-A"]);
+  run(["commit", "-q", "-m", "base"], datedEnv(3 * 3600_000));
+  const base = run(["rev-parse", "HEAD"]);
+
+  // develop 侧（更早）：landed 权威面被改。
+  for (const [rel, body] of Object.entries(developEdits)) write(rel, body);
+  if (Object.keys(developEdits).length > 0) {
+    run(["add", "-A"]);
+    run(["commit", "-q", "-m", "develop: authority edit"], datedEnv(2 * 3600_000));
+  }
+  // 分支从 base 分出（两侧真的分叉），分支侧（更晚）。
+  run(["branch", GOAL_REF, base]);
+  run(["checkout", "-q", GOAL_REF]);
+  for (const [rel, body] of Object.entries(branchEdits)) write(rel, body);
+  if (Object.keys(branchEdits).length > 0) {
+    run(["add", "-A"]);
+    run(["commit", "-q", "-m", "branch: repair records"], datedEnv(60 * 60_000));
+  }
+  run(["checkout", "-q", "-b", "develop-work", "develop"]);
+  return root;
+}
+
+function goalMergeRequest(root) {
+  return {
+    eventId: "evt-goal-927-fixture",
+    goalId: GOAL_ID,
+    actor: "fixture",
+    reason: "fixture",
+    tipSha: execFileSync("git", ["-C", root, "rev-parse", GOAL_REF], { encoding: "utf8" }).trim(),
+    override: null,
+    unmetAcs: [],
+    timestamp: new Date().toISOString(),
+  };
+}
+
+const goalMergeOpts = (root, suiteCommand) => ({
+  root, goalId: GOAL_ID, suiteCommand,
+  ffMergeModule: FF_MERGE_MODULE,
+  scriptsDir: path.join(REPO, "plugin", "scripts"),
+});
+
+/** `.quay/fan-in-step-trace.jsonl` 里 kind=goal-merge ∧ task=本 GOAL 的记录（判别键只取一次）。 */
+function goalMergeSteps(root) {
+  const file = path.join(root, ".quay", "fan-in-step-trace.jsonl");
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, "utf8").split("\n").map((l) => l.trim()).filter(Boolean)
+    .map((l) => JSON.parse(l))
+    .filter((e) => e.kind === GOAL_MERGE_TRACE_KIND && e.task === GOAL_ID);
+}
+
+/** AC1 的读数命令（⛔ 不调内部函数取读数：读数形状本身就是被验的对象）。 */
+function goalConflictCli(root) {
+  return execFileSync(process.execPath, [
+    "--no-warnings", "--experimental-strip-types", AUTHORITY_CLI,
+    "--goal-merge-conflicts", "--root", root,
+  ], { encoding: "utf8" });
+}
+
+test("AC1 + DoD — 三次真实形态的 goals/*.md 冲突（AC-1110 ×2、AC-1111 ×1）：机械处置落 develop，一条命令 3 行读数，分支侧改写按名可取回", async () => {
+  const devRecord1110 = goalRecordText("AC-1110", { status: "superseded", criterion: "exit 0", marker: "develop-side authority" });
+  const devRecord1111 = goalRecordText("AC-1111", { status: "superseded", criterion: "exit 0", marker: "develop-side authority" });
+  const brRecord1110 = goalRecordText("AC-1110", { criterion: "exit 1", marker: "branch-side rewrite marker" });
+  const brRecord1111 = goalRecordText("AC-1111", { criterion: "exit 1", marker: "branch-side rewrite marker" });
+  const root = makeGoalRecordConflictRepo("ac1", {
+    developEdits: { "goals/AC-1110-a-record.md": devRecord1110, "goals/AC-1111-b-record.md": devRecord1111 },
+    branchEdits: { "goals/AC-1110-a-record.md": brRecord1110, "goals/AC-1111-b-record.md": brRecord1111 },
+  });
+  try {
+    const marker = path.join(root, ".quay", "red-once-marker");
+    // 第一次尝试 suite 红、第二次绿：两条尝试都会在 merge 步撞同一批冲突 ⇒ 台账里 AC-1110 出现两次
+    // （与 2027-01-02 的真实形态同形：同一记录跨两次执行各撞一次）。
+    const suite = ["bash", "-c", `if [ -f "${marker}" ]; then exit 0; fi; mkdir -p "${path.dirname(marker)}"; touch "${marker}"; exit 1`];
+    const devBefore = execFileSync("git", ["-C", root, "rev-parse", "develop"], { encoding: "utf8" }).trim();
+
+    // ── 尝试 1：冲突被机械处置，但 suite 红 ⇒ refs 不动，读数照样落台账 ──────────────────────────
+    const r1 = await runGoalMergeFanIn({ ...goalMergeOpts(root, suite), request: goalMergeRequest(root) });
+    assert.equal(r1.outcome, "red");
+    assert.equal(r1.step, "suite", `红在 suite 而不是 merge-conflict（实测 step=${r1.step}）——冲突已被处置`);
+    assert.equal(execFileSync("git", ["-C", root, "rev-parse", "develop"], { encoding: "utf8" }).trim(), devBefore,
+      "红尝试不动 develop");
+
+    // 第二次尝试前，把分支上的 AC-1111 对齐到已落地的 develop 文本（现实里人裁「取 develop」的等价物）
+    // ⇒ 这次只剩 AC-1110 一处冲突。⛔ 不是为了让用例变绿而放宽判据：它复现的正是「同一条记录撞两次」。
+    const landed1111 = execFileSync("git", ["-C", root, "show", `develop:goals/AC-1111-b-record.md`], { encoding: "utf8" });
+    execFileSync("git", ["-C", root, "checkout", "-q", GOAL_REF], { stdio: ["ignore", "pipe", "pipe"] });
+    fs.writeFileSync(path.join(root, "goals", "AC-1111-b-record.md"), landed1111, "utf8");
+    execFileSync("git", ["-C", root, "add", "-A"], { stdio: ["ignore", "pipe", "pipe"] });
+    execFileSync("git", ["-C", root, "commit", "-q", "-m", "branch: adopt landed AC-1111"], { stdio: ["ignore", "pipe", "pipe"] });
+    execFileSync("git", ["-C", root, "checkout", "-q", "develop-work"], { stdio: ["ignore", "pipe", "pipe"] });
+
+    // ── 尝试 2：同上，suite 绿 ⇒ 并入落 develop ────────────────────────────────────────────────
+    const r2 = await runGoalMergeFanIn({ ...goalMergeOpts(root, suite), request: goalMergeRequest(root) });
+    assert.equal(r2.outcome, "landed", `第二次并入必须落地（step=${r2.step} reason=${r2.reason}）`);
+    const devTip = execFileSync("git", ["-C", root, "rev-parse", "develop"], { encoding: "utf8" }).trim();
+    assert.equal(r2.landedSha, devTip, "develop 被 ff 到合并提交");
+
+    // ── AC1 读数：一条命令、3 行、每行 记录 → resolved-by → behind-branch 摘要 ──────────────────
+    const lines = goalConflictCli(root).trim().split("\n").filter(Boolean);
+    assert.equal(lines.length, 3, `读数必须是 3 行（实测 ${JSON.stringify(lines)}）`);
+    assert.deepEqual(
+      lines.map((l) => l.split(" → ")[0]),
+      ["goals/AC-1110-a-record.md", "goals/AC-1111-b-record.md", "goals/AC-1110-a-record.md"],
+      "逐条点名三次真实冲突（AC-1110 ×2、AC-1111 ×1）",
+    );
+    for (const line of lines) {
+      assert.match(line, / → resolved-by=develop-authority → /, `resolved-by 是 develop 权威（实测 ${line}）`);
+      assert.match(line, /behind-branch=yes/, `behind-branch 摘要非空（实测 ${line}）`);
+      assert.match(line, /state=record-behind-branch/, `复用的权威读数是 record-behind-branch（实测 ${line}）`);
+      assert.match(line, /behind-branch=yes/, `「分支侧改写被覆盖」是两侧 blob 的直接量（实测 ${line}）`);
+    }
+
+    // ── 分支侧被覆盖的改写按名可取回（读数里的 branchBlob 就是它的名字）────────────────────────
+    const ledger = readGoalRecordConflictResolutions(path.join(root, ".quay", "gate-events.jsonl"), GOAL_ID);
+    assert.equal(ledger.entries.length, 3, "台账里的处置读数 = 3 条");
+    assert.equal(ledger.unreadable, 0, "台账里没有被读不懂的处置条目");
+    assert.equal(ledger.events, 2, "两次 goal-merge-result 事件（一红一绿）都带读数");
+    for (const entry of ledger.entries) {
+      assert.equal(entry.resolution.resolvedBy, "develop-authority");
+      assert.equal(entry.resolution.branchSideOverwritten, true, "两侧 blob 不同 ⇒ 分支侧改写确实被覆盖");
+      const branchText = execFileSync("git", ["-C", root, "cat-file", "-p", entry.resolution.branchBlob], { encoding: "utf8" });
+      assert.match(branchText, /branch-side rewrite marker/, "被覆盖的分支侧内容按 blob sha 取回得原文");
+      assert.match(formatGoalRecordConflictResolution(entry), /→ resolved-by=develop-authority → /);
+    }
+
+    // ── DoD：develop 上的记录 = develop 侧内容（分支侧改写没有被静默「合并」进来）────────────────
+    const landed1110 = execFileSync("git", ["-C", root, "show", "develop:goals/AC-1110-a-record.md"], { encoding: "utf8" });
+    assert.equal(landed1110, devRecord1110, "落地文本逐字 = develop 侧（AC-1110）");
+    assert.equal(landed1110.includes("branch-side rewrite marker"), false, "分支侧改写不得混进落地树");
+    assert.equal(
+      execFileSync("git", ["-C", root, "show", "develop:goals/AC-1111-b-record.md"], { encoding: "utf8" }),
+      landed1111,
+      "AC-1111 落地文本 = develop 侧",
+    );
+
+    // ── AC3：连续 2 次 goal fan-in 的 step trace 里没有 merge-conflict ────────────────────────────
+    const trace = goalMergeSteps(root);
+    assert.deepEqual(trace.filter((e) => e.step === "merge-conflict"), [],
+      `goal-merge 的步序列里不得再出现 merge-conflict（实测 ${JSON.stringify(trace.filter((e) => e.step === "merge-conflict"))}）`);
+    const mergeEnds = trace.filter((e) => e.step === "merge" && e.event === "step-end");
+    assert.equal(mergeEnds.length, 2, "两次尝试各一条 merge 步 end");
+    assert.ok(mergeEnds.every((e) => e.ok === true), `两次 merge 步都是 ok:true（实测 ${JSON.stringify(mergeEnds.map((e) => e.ok))}）`);
+    assert.ok(mergeEnds.every((e) => e.resolvedBy === "develop-authority"),
+      "merge 步的 end 自己就带着处置方式（读 step 的人不必回读台账）");
+    const suiteEnds = trace.filter((e) => e.step === "suite" && e.event === "step-end");
+    assert.deepEqual(suiteEnds.map((e) => e.ok), [false, true], "第一次红在 suite、第二次绿——两次都走完了整个并入路径");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC2 负控制 — 「只有分支侧改过 criterion」：develop 侧生效，且该分支侧差异出现在读数里（⛔ 不是静默消失）", async () => {
+  // develop 侧只改 `status:`；分支侧只改 `criterion:`（相邻行 ⇒ 同一个 hunk ⇒ 真冲突）。
+  const devRecord1110 = goalRecordText("AC-1110", { status: "superseded", criterion: "exit 0", marker: "develop-side authority" });
+  const brRecord1110 = goalRecordText("AC-1110", { status: "active", criterion: "exit 1", marker: "branch-side rewrite marker" });
+  const devRecord1112 = goalRecordText("AC-1112", { status: "superseded", criterion: "exit 0", marker: "develop-side authority" });
+  const root = makeGoalRecordConflictRepo("ac2", {
+    developEdits: { "goals/AC-1110-a-record.md": devRecord1110, "goals/AC-1112-c-record.md": devRecord1112 },
+    branchEdits: { "goals/AC-1110-a-record.md": brRecord1110 },
+  });
+  try {
+    const r = await runGoalMergeFanIn({ ...goalMergeOpts(root, ["bash", "-c", "exit 0"]), request: goalMergeRequest(root) });
+    assert.equal(r.outcome, "landed", `正臂必须落地（step=${r.step} reason=${r.reason}）`);
+
+    // develop 侧内容生效：criterion 仍是 develop 的 "exit 0"（分支的 "exit 1" 不落地）。
+    const landed = execFileSync("git", ["-C", root, "show", "develop:goals/AC-1110-a-record.md"], { encoding: "utf8" });
+    assert.equal(landed, devRecord1110, "落地文本逐字 = develop 侧");
+    assert.match(landed, /criterion: "exit 0"/, "分支侧 criterion 改写未生效");
+    assert.match(landed, /status: superseded/, "develop 侧的 status 生效");
+
+    // 分支侧差异**在读数里**（同一条命令的字段），且可按名取回。
+    const lines = goalConflictCli(root).trim().split("\n").filter(Boolean);
+    assert.equal(lines.length, 1, `只有一条记录撞了冲突 ⇒ 一行（实测 ${JSON.stringify(lines)}）`);
+    assert.match(lines[0], /^goals\/AC-1110-a-record\.md → resolved-by=develop-authority → /);
+    assert.match(lines[0], /behind-branch=yes/, "分支侧改过 ∧ 被覆盖 ⇒ behind-branch=yes（两侧 blob 的直接量）");
+    const ledger = readGoalRecordConflictResolutions(path.join(root, ".quay", "gate-events.jsonl"), GOAL_ID);
+    const entry = ledger.entries[0];
+    assert.equal(entry.resolution.branchSideOverwritten, true);
+    assert.match(
+      execFileSync("git", ["-C", root, "cat-file", "-p", entry.resolution.branchBlob], { encoding: "utf8" }),
+      /criterion: "exit 1"/,
+      "被覆盖的 criterion 按 blob sha 取回得原文",
+    );
+
+    // 另一半：分支**没改**的那条记录（AC-1112 只有 develop 改过）不得被报成「被覆盖」
+    // ——「分支侧本来就没改」与「分支侧改写被覆盖」必须区分得开。
+    assert.ok(ledger.entries.every((e) => e.resolution.record !== "goals/AC-1112-c-record.md"),
+      "只有 develop 改过的记录不产生「被覆盖」读数");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("负控制 — 非 goal 记录的冲突仍然 red（⛔ 不越权处置代码/生成物，并逐条点名非 goal 路径）", async () => {
+  const root = makeGoalRecordConflictRepo("code", {
+    developEdits: { "src/code.js": "export const v = 2; // develop side\n" },
+    branchEdits: { "src/code.js": "export const v = 3; // branch side\n" },
+  });
+  try {
+    const devBefore = execFileSync("git", ["-C", root, "rev-parse", "develop"], { encoding: "utf8" }).trim();
+    const r = await runGoalMergeFanIn({ ...goalMergeOpts(root, ["bash", "-c", "exit 0"]), request: goalMergeRequest(root) });
+    assert.equal(r.outcome, "red");
+    assert.equal(r.step, "merge-conflict", "代码冲突没有机械的权威面 ⇒ 仍 red 在 merge-conflict");
+    assert.match(r.reason, /src\/code\.js/, "reason 逐条点名非 goal 路径");
+    assert.equal(execFileSync("git", ["-C", root, "rev-parse", "develop"], { encoding: "utf8" }).trim(), devBefore,
+      "red 尝试不动 develop");
+    const ledger = readGoalRecordConflictResolutions(path.join(root, ".quay", "gate-events.jsonl"), GOAL_ID);
+    assert.equal(ledger.entries.length, 0, "没有 goal 记录被处置 ⇒ 台账里没有处置读数（⛔ 不凭空产一条）");
+    assert.deepEqual(goalMergeSteps(root).filter((e) => e.step === "merge-conflict"), [],
+      "merge-conflict 不进 step trace（它是 merge 步的红，不另成一步）");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("判据 — isGoalRecordConflictPath：goal 记录正臂 / 非记录负臂（两条都直接测，⛔ 不从并入结局反推）", () => {
+  assert.equal(isGoalRecordConflictPath("goals/AC-1110-a-record.md"), true);
+  assert.equal(isGoalRecordConflictPath("goals/GOAL-927-a-goal.md"), true);
+  for (const p of [
+    "goals/sub/AC-1110-record.md", // 子目录 ⇒ 不是 store 的记录布局
+    "goals/AC-1110-record.txt",    // 不是 markdown
+    "goals/.md",                   // 只有扩展名
+    "tasks/gap-x.md",              // 别的目录
+    "src/code.js",
+    "goals",                       // 裸目录
+  ]) {
+    assert.equal(isGoalRecordConflictPath(p), false, `${p} 不得被判成 goal 记录`);
+  }
+});
+

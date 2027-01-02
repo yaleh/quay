@@ -71,6 +71,12 @@ import {
   type GoalMergeRetryState,
   type StalledGoalMerge,
 } from "../../packages/quay/src/goal-merge.ts";
+// `goals/*.md` 冲突的权威读数（landed 权威 + record-behind-branch）住在 goal-record-authority.ts ——
+// goal-driver / meta-driver 与本文件的并入处置**共用同一实现**（⛔ 不在这里重写一份两侧比对）。
+import {
+  resolveGoalRecordConflictByDevelopAuthority,
+  type GoalRecordConflictResolution,
+} from "./goal-record-authority.ts";
 // gate-script-base 是叶子（只 import node 内建）——⛔ 不成环。normalizeRel 供本文件的 suite 日志
 // 失败行解析（自 worker-driver.ts 迁入，见该簇的注释）。
 import { normalizeRel } from "./gate-script-base.ts";
@@ -6475,6 +6481,15 @@ export function mirrorMechanicalFanInSuiteState(opts: {
  *  分载体（P5 writer-split 的字面实例）。 */
 export const GOAL_MERGE_TRACE_KIND = "goal-merge";
 
+/** 「这条冲突路径是一条 goal 记录吗」——并入能否机械处置的**唯一**判据（`goals/<file>.md`，一层、
+ *  `.md` 结尾）。导出给用例：正臂（goal 记录）/ 负臂（`goals/` 下的子目录、非 md、代码路径）都要被
+ *  直接测到，⛔ 只从并入的结局反推。 */
+export function isGoalRecordConflictPath(relPath: string): boolean {
+  if (!relPath.startsWith("goals/") || !relPath.endsWith(".md")) return false;
+  const rest = relPath.slice("goals/".length);
+  return rest.length > ".md".length && !rest.includes("/");
+}
+
 /** 写一条 `goal-merge-result` GateEvent（§4.7 裁定⑫：worker-driver 把结果写成 goal 侧可读的事件，
  *  由现有 gap-filing 立「有请求 ∧ 最近一次执行红」的 gap——⛔ 事件里不含任何 fan-in 载体路径，
  *  以过 `goal-driver-task-boundary-check.ts`）。与 appendCompleteGateEvent 同款动态 import（shipped
@@ -6803,9 +6818,19 @@ export async function runGoalMergeFanIn(opts: GoalMergeFanInOptions): Promise<Go
     return v;
   };
 
+  // `goals/*.md` 冲突的处置读数（本次尝试产出的那些；未发生冲突 ⇒ 空数组）。红/绿两条收尾路径都把它
+  // 带进 `goal-merge-result` 台账——否则「冲突已按 develop 权威处置、但后面的 suite 红了」这次尝试的
+  // 读数就只存在于 trace 里，而 AC 的读数面是台账（⛔ 两处各写一份）。
+  let conflictResolutions: GoalRecordConflictResolution[] = [];
+  const resolutionFields = (): Record<string, unknown> =>
+    conflictResolutions.length === 0
+      ? {}
+      : { conflictResolutions, resolvedBy: "develop-authority" };
+
   const red = async (step: string | null, reason: string): Promise<GoalMergeFanInResult> => {
     await appendGoalMergeResultEvent(root, goalId, {
       outcome: "red", step, reason, tipSha, requestEventId: request.eventId, landedSha: null,
+      ...resolutionFields(),
     });
     return { outcome: "red", step, reason, tipSha, landedSha: null, mergeCommitSha: null, requestEventId: request.eventId };
   };
@@ -6868,23 +6893,74 @@ export async function runGoalMergeFanIn(opts: GoalMergeFanInOptions): Promise<Go
     // 主检出没有依赖时不建链（读数由 merge 结果本身如实反映），⛔ 不抛。
     ensureWorktreeNodeModules(root, tmpWorktree);
     const mergeMsg = `merge: ${branch} into develop (request ${request.eventId})`;
-    const merge = await tracedStep(
+    // ── `goals/*.md` 冲突的机械处置（gap-goal-merge-record-conflict-reuse-authority）────────────────
+    // 缺陷读数（2027-01-02）：本步在 `goals/*.md` 上反复撞**同一类**内容冲突（AC-1110 ×2、AC-1111 ×1），
+    // 每次只能由人裁「取 develop 侧」⇒ 同一处循环、branch-mode goal 存活期内一直复发（develop 每几分钟
+    // 落一个提交）。裁决早已存在（人 2026-12-26：**landed 权威**，分支上更新的记录是 `record-behind-
+    // branch` 读数，不是验收文本）——本步只是把它机械化，⛔ 不新造策略层：
+    //   · 只有【退出码 1 ∧ 索引里确有未合并路径 ∧ 未合并路径全是 goal 记录】才走处置；其余仍 red
+    //     （代码/生成物冲突没有机械的权威面，⛔ 不在这里赌一个策略）；
+    //   · 处置 = 取 ours（临时 worktree 检出的就是 develop）⇒ 落地后的树与 develop 该路径逐字相同；
+    //   · 每条冲突同时产出 `record-behind-branch` 读数（`resolveGoalRecordConflictByDevelopAuthority`），
+    //     写进 `goal-merge-result` 台账 ⇒ 分支侧被覆盖的改写**按名可取回**（读数带 branchBlob），且与
+    //     「分支侧本来就没改」区分得开（两侧 blob 不同的直接量，⛔ 不看 state：landed 更晚时 state 也是
+    //     `landed-authoritative`，那时分支侧改写同样被覆盖）。
+    type MergeAttempt =
+      | { ok: true; resolutions: GoalRecordConflictResolution[] }
+      | { ok: false; step: "merge-failed" | "merge-conflict"; reason: string };
+    const mergeAttempt = await tracedStep<MergeAttempt>(
       "merge",
-      () => mechSh(["git", "-C", tmpWorktree as string, "merge", "--no-ff", branch, "-m", mergeMsg], 120_000),
-      (r) => r.ok,
-      (r) => (r.ok ? {} : { reason: (r.stderr || r.stdout || "merge failed").trim() }),
+      async (): Promise<MergeAttempt> => {
+        const r = await mechSh(["git", "-C", tmpWorktree as string, "merge", "--no-ff", branch, "-m", mergeMsg], 120_000);
+        if (r.ok) return { ok: true, resolutions: [] };
+        // 失败分类（硬规则 3b）：`git merge` 非 0 有两种成因——内容冲突与基础设施失败（钩子崩了、spawn
+        // 失败等），⛔ 不得同形。只有【退出码 1 ∧ 索引里确有未合并路径】才是内容冲突；其余写
+        // `merge-failed`，`reason` 保留 git 原文（GOAL-904 演练里 pre-merge-commit 钩子
+        // ERR_MODULE_NOT_FOUND 被误标成 merge-conflict，读 step 的人被引去找冲突）。
+        const unmergedOut = await mechSh(["git", "-C", tmpWorktree as string, "diff", "--name-only", "--diff-filter=U"], 30_000);
+        const unmerged = unmergedOut.stdout.trim();
+        if (r.status !== 1 || unmerged === "") {
+          return { ok: false, step: "merge-failed", reason: (r.stderr || r.stdout || "merge failed").trim() };
+        }
+        const paths = unmerged.split("\n").map((s) => s.trim()).filter(Boolean);
+        const others = paths.filter((p) => !isGoalRecordConflictPath(p));
+        if (others.length > 0) {
+          // 枚举，不布尔：reason 点名**每一个**非 goal 记录的冲突路径，读的人不必回读 worktree。
+          return {
+            ok: false,
+            step: "merge-conflict",
+            reason: `unresolvable conflicts (not goal records): ${others.join(", ")}`,
+          };
+        }
+        const ours = await mechSh(["git", "-C", tmpWorktree as string, "checkout", "--ours", "--", ...paths], 60_000);
+        if (!ours.ok) {
+          return { ok: false, step: "merge-conflict", reason: `resolve goal records with --ours failed: ${(ours.stderr || ours.stdout).trim()}` };
+        }
+        const staged = await mechSh(["git", "-C", tmpWorktree as string, "add", "--", ...paths], 60_000);
+        if (!staged.ok) {
+          return { ok: false, step: "merge-conflict", reason: `staging resolved goal records failed: ${(staged.stderr || staged.stdout).trim()}` };
+        }
+        // 读数在【提交之前】读：此刻 develop ref 仍是合并前的权威面，分支记录也在（读的就是被覆盖的那一侧）。
+        const resolutions = paths.map((p) => resolveGoalRecordConflictByDevelopAuthority(root, goalId, p));
+        // `--no-verify`：合并提交之后 suite 会验证整棵树，而 pre-commit/commit-msg 钩子（本仓有
+        // precommit-guard）在这个临时 worktree 里没有理由拦住并入——与 task 文件提交的既有约定一致。
+        const committed = await mechSh(["git", "-C", tmpWorktree as string, "commit", "--no-verify", "--no-edit"], 120_000);
+        if (!committed.ok) {
+          return { ok: false, step: "merge-conflict", reason: `commit after resolving goal records failed: ${(committed.stderr || committed.stdout).trim()}` };
+        }
+        return { ok: true, resolutions };
+      },
+      (v) => v.ok,
+      (v) => (v.ok
+        ? (v.resolutions.length === 0 ? {} : { resolvedBy: "develop-authority", resolvedConflicts: v.resolutions.length })
+        : { reason: v.reason }),
     );
-    if (!merge.ok) {
-      // 失败分类（硬规则 3b）：`git merge` 非 0 有两种成因——内容冲突与基础设施失败（钩子崩了、spawn
-      // 失败等），⛔ 不得同形。只有【退出码 1 ∧ 索引里确有未合并路径】才是 `merge-conflict`；其余写
-      // `merge-failed`，`reason` 保留 git 原文（GOAL-904 演练里 pre-merge-commit 钩子 ERR_MODULE_NOT_FOUND
-      // 被误标成 merge-conflict，读 step 的人被引去找冲突）。
-      const unmerged = (await mechSh(["git", "-C", tmpWorktree, "diff", "--name-only", "--diff-filter=U"], 30_000)).stdout.trim();
-      const step = merge.status === 1 && unmerged !== "" ? "merge-conflict" : "merge-failed";
-      await mechSh(["git", "-C", tmpWorktree, "merge", "--abort"], 30_000);
-      return red(step, (merge.stderr || merge.stdout || "merge failed").trim());
+    if (!mergeAttempt.ok) {
+      await mechSh(["git", "-C", tmpWorktree as string, "merge", "--abort"], 30_000);
+      return red(mergeAttempt.step, mergeAttempt.reason);
     }
-    const mergeCommitSha = (await mechSh(["git", "-C", tmpWorktree, "rev-parse", "HEAD"], 30_000)).stdout.trim();
+    conflictResolutions = mergeAttempt.resolutions;
+    const mergeCommitSha = (await mechSh(["git", "-C", tmpWorktree as string, "rev-parse", "HEAD"], 30_000)).stdout.trim();
     if (!mergeCommitSha) return red("merge-commit", "merge produced no commit sha");
 
     // 2b. `.quay/` 快照（gap-goal-merge-temp-worktree-lacks-quay-snapshot-no-suite-tooling）——
@@ -6994,11 +7070,12 @@ export async function runGoalMergeFanIn(opts: GoalMergeFanInOptions): Promise<Go
     if (!del.ok) {
       await appendGoalMergeResultEvent(root, goalId, {
         outcome: "landed", step: "branch-delete", reason: (del.stderr || "branch -D failed").trim(),
-        tipSha, requestEventId: request.eventId, landedSha,
+        tipSha, requestEventId: request.eventId, landedSha, ...resolutionFields(),
       });
     }
     await appendGoalMergeResultEvent(root, goalId, {
       outcome: "landed", step: null, reason: null, tipSha, requestEventId: request.eventId, landedSha,
+      ...resolutionFields(),
     });
     return { outcome: "landed", step: null, reason: null, tipSha, landedSha, mergeCommitSha, requestEventId: request.eventId };
   } catch (e) {
