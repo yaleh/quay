@@ -2,7 +2,7 @@
 id: gap-meta-evaluatereportrepairlink
 title: The repair handoff's repair-not-ready predicate compares a FROZEN repair
   codec with a LIVE shipped codec, so a landed repair can never clear it
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
