@@ -2,7 +2,7 @@
 id: gap-meta-report-failed-run-repair-handoff
 title: The failed-run repair handoff must not serve a projection it can no
   longer re-derive
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
