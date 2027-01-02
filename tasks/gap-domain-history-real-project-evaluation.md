@@ -74,7 +74,7 @@ Execute the separately user-approved real-model evaluation stage for GOAL-932 / 
 - [ ] `node scripts/analysis/domain-history-real-evaluation.mjs --check` exits 0 with these NAMED arms PASS: `EVIDENCE-SHAPE`, `IMPLEMENTATION`, `SOURCE-STORE`, `PRESERVED-OTHER-KIND-LATEST`, `CONTROL-REPLAY-ONLY`, `CONTROL-PREIMPLEMENTATION`; and all three declared real evaluations carry `transport.mode = "model"` with `replayed < shards` — a PLAN-ONLY or REFUSED reading cannot satisfy this arm (a plan is a different arm, not an evaluation).
 - [ ] Each PUBLISHED report is reviewed by a reviewer independent of the executor on a stratified sample of **≥20 items** covering every claim kind the report contains, every citation resolves to a frozen span, and — **for every STRUCTURED claim kind (state, citations, membership, direction, counts, scope) — adverse = 0**. A NAMED adverse item in a structured class is an ACTIONABLE DEFECT: fixed in the product and the report re-run, never absorbed as a limitation.
 - [ ] PROSE claims (`expectation` / `interpretation` / `note` / `reason` / `summary`) are reviewed and their adverse items are **recorded as named limitations of that report, ⛔ not required to be zero**. The report must disclose each one; the bar is 「disclosed and attributed」, not 「never wrong」. Rationale, measured: prose adverse ran ~16–20% while whole-artifact structured checks were 0/450; four prompt rules added to suppress the prose class produced no measurable improvement, while three validator/projection changes removed entire classes.
-- [ ] The two mechanisms the prose-reduction policy depends on EXIST and are exercised by their own witnesses with negative controls: (a) counts and unit-scope assertions are carried in structured fields and checked against the frozen `recordCount` / unit membership, with the report's quantitative sentences rendered FROM those fields rather than copied from prose (`gap-domain-history-structured-quantitative-claims`); (b) a citation to a section longer than `TASK_SECTION_EXCERPT_CHARS` must declare that only the prefix was read, and the report prints that qualifier (`gap-domain-history-truncated-citation-must-declare-prefix`).
+- [ ] The two mechanisms the prose-reduction policy depends on EXIST and are exercised by their own witnesses with negative controls: (a) counts and unit-scope assertions are carried in structured fields and checked against the frozen `recordCount` / unit membership, with the report's quantitative sentences rendered FROM those fields rather than copied from prose (`gap-domain-history-structured-quantitative-claims`); (b) a citation to a section longer than `TASK_SECTION_EXCERPT_CHARS` is ANNOTATED by the decoder with the boundary it measured (`{shownChars, sectionChars}` from the frozen lengths) and the report prints that qualifier — the reply no longer declares it (`gap-domain-history-prefix-boundary-computed-not-declared`; the earlier "must declare" form was withdrawn after three paid runs, see the criterion-correction record below).
 - [ ] `bash scripts/test.sh plugin/test/domain-history-evaluation-checker.test.mjs` exits 0 with nonzero tests; checker rejects absent/malformed/swapped evidence, fake model-origin/preimplementation/replay-only runs, altered scope and semantic/citation mismatches, while a complete well-formed private positive control passes.
 
 ## Definition of Done
@@ -455,7 +455,7 @@ No campaign has been launched by this handoff; the driver remains blocked on the
 
 - **变体 1 仍出现**（4 条）：规则写在 prompt 里，模型仍然从 600 字符前缀推断计数（"two HARD RED runs"实为一次、"Both AC are ticked"实为五条）。
 - **`depends_on` 方向颠倒 9 条里 3 条**：反向违约自身 note 与冻结 `dependsOn` 字段；校验器只验引用可解析与 hash，不验方向。
-- **两条最伤的**："冻结 attempt 行里没有失败原因"——而事实投影**从不打印** `process.failureReason` / `fanIn.reason`，被引用的行里恰恰写着失败原因。这是变体 3 在事实侧的实例。
+- **两条最伤的**："冻结 attempt 行里没有失败原因"——而事实投影**从不打印**`process.failureReason` / `fanIn.reason`，被引用的行里恰恰写着失败原因。这是变体 3 在事实侧的实例。
 
 ### 结论：本任务**不通过**，且不得以「三项 PUBLISHED」代替
 
@@ -528,3 +528,19 @@ AC3 要求独立复核的样本支持本评估。复核给出的 adverse 是具�
 5. Land the branch: the checker must run against `develop`, which does not yet carry these fixes. Landing vehicle: task `gap-domain-history-counts-drop-refs` (mechanical fan-in by the driver; ⛔ no hand-ff).
 
 **Q9 stays `todo`**: its release arm needs Q8 green AND a human-named publishing destination.
+
+## 判据更正记录（2027-01-02）：AC4(b) 由「回复必须声明」改为「解码器自动标注」
+
+**原作废的判据**：a citation to a section longer than `TASK_SECTION_EXCERPT_CHARS` must declare that only the prefix was read, and the report prints that qualifier.
+
+**为什么作废（实测，不是偏好）**：prompt 把 section 印成前 600 字符，而「哪一段被截断」是解码器精确知道、回复看不见的事实。要求回复声明，等于把答案压在一个它在打印摘要里无法分辨的阈值上（612 与 600 无法区分）。三次付费 run 逐条读数：
+
+| run | unit | 读数 | 形态 |
+|---|---|---|---|
+| `rep-20270101T173416Z-b9bd17` | u003 | 48,820 + 4,529 tokens | 先对 592 字符（放得下）的 section 声明 → `answer-prefix-declaration-unfounded`；修完又在 612 字符的 section 上漏声明 → `answer-truncated-citation-undeclared` |
+| `rep-20270101T161808Z-4a8448` | u003 | 57,822 tokens | 对放得下的 section 声明 |
+| `rep-20270101T173215Z-eeb1bf` | u002 | 25,141 tokens | 同上，且前一次为 `answer-malformed-json` |
+
+**现判据（更强的那一半保留）**：边界由解码器按冻结长度自动标注，两个拒绝码 `answer-truncated-citation-undeclared` / `answer-prefix-declaration-unfounded` 退役；**报告仍必须打印该 qualifier**（`PrefixReading{shownChars, sectionChars}` 已在契约闭合集内并有自己的校验：`sectionChars > shownChars`，否则 `prefix-declaration-unfounded` 拒收）。⛔ 这不是放宽：原先判据的两半里，被去掉的是「要求回复计算它看不见的数字」，保留并被加强的是「报告必须披露边界」。
+
+**见证**：`plugin/test/domain-history-truncated-citation.test.mjs` 臂 1/2/3（`BOUNDARY-IS-COMPUTED` / `DECLARATION-IS-IGNORED` / `SHORT-SECTION-CARRIES-NO-BOUNDARY`），负控制实测：把「未声明⇒接受并标注」改回「未声明⇒拒绝」⇒ 臂 1 红（`plugin/test` 5 条里 2 红），恢复后 5/5 绿。
