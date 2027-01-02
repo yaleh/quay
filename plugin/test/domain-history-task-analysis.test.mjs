@@ -36,6 +36,12 @@
 //                        attempt cap (0 ⇒ one attempt, malformed answer kept on the ledger), and
 //                        `--model-max-wall-ms N` stops before the next invocation while `0` stays
 //                        unlimited (2026-12-30 refutation C1–C3).
+//   9 OUTPUT-CAP-PER-CALL a unit's output cap is the PER-CALL reserve, bounded only by that shard's
+//                        own window: the SAME unit is planned at the SAME cap in a 2-unit plan and
+//                        an 8-unit plan. Read from the REAL planner (`plan()`), ⛔ not from the
+//                        helper — the `reserve / shardCount` division that truncated wesep's units
+//                        twice at 40,366 identical tokens lived in the CALL SITE
+//                        (task gap-domain-history-shard-output-cap-divides-by-shard-count).
 //
 // Run: bash scripts/test.sh plugin/test/domain-history-task-analysis.test.mjs
 //      (⛔ no test spawns a model, no test invokes a build, every workspace is an isolated mkdtemp)
@@ -1270,4 +1276,92 @@ test("8a a domain run leaves the legacy claims schema, bytes and pointer untouch
   const claimsAgain = await S.executeReportRun({ root: ws.root, runId: again.runId });
   assert.equal(claimsAgain.run.phase, "succeeded", claimsAgain.error);
   assert.equal(claimsAgain.report.schema, "quay-report/v1");
+});
+
+// ══ 9. A SHARD'S OUTPUT CAP IS ITS OWN — IT DOES NOT SHRINK AS THE CORPUS GROWS ═════════════════
+// MEASURED on `rep-20270101T161808Z-4a8448` (wesep-js, 16 shards): every unit was planned for
+// `outputReserveTokens / shardCount` = 32,000 / 16 = 2,000 output tokens, so a unit answer carrying
+// several tasks, their relations and their open items was cut off mid-JSON and refused
+// `answer-truncated` TWICE at the identical 40,366 bytes — one reading, paid for twice, nothing
+// learned (the re-ask used the SAME cap, so it could not produce different bytes).
+// `outputReserveTokens` is what ONE call reserves for its OWN answer — a PER-CALL quantity — and the
+// per-shard window already contains it (`plannerCapacityTokens` compares `input + output` against
+// `contextTokens`), so dividing it by the number of shards asks a model for an answer the shard's
+// own material cannot fit into.
+//
+// ⛔ THE ARM READS THE REAL PLANNER, ⛔ NOT THE HELPER IN ISOLATION: the division lived in
+// `plannedShards`'s CALL SITE. Measured while writing this arm: with `/ shardIds.length` put back at
+// that call site, the helper-level arm in `domain-history-mechanical-claim-checks.test.mjs` plus
+// `domain-history-task-analysis` / `domain-history-execution-binding` / `domain-history-runtime`
+// (28 + 40 tests) all stayed GREEN — a cap read from the planner is the only shape that can witness
+// this defect. So this arm plans the SAME corpus at two sizes and compares the caps `plannedShards`
+// really emitted.
+test("9 ARM OUTPUT-CAP-INDEPENDENT-OF-SHARD-COUNT: the same unit gets the SAME cap whether the corpus is 2 units or 8, and that cap is the per-call reserve", () => {
+  const BUDGET = { contextTokens: 120_000, outputReserveTokens: 16_000, callOverheadTokens: 900, unitOverheadTokens: 0 };
+  // Ids that sort AFTER the fixture's own, so the fixture's FIRST unit keeps exactly its members
+  // (`planTaskUnits` orders by id BEFORE batching): the only thing that changes between the two
+  // plans is HOW MANY units exist — the shard whose cap is compared is the same shard.
+  const filler = Array.from({ length: 24 }, (_, i) => ({
+    id: `zz-filler-${String(i).padStart(2, "0")}`,
+    title: `filler ${i}`,
+    status: "done",
+    labels: ["gap"],
+    depends_on: [],
+    goal_ac: null,
+    body: `## Finding\n\nfiller task ${i} — present only to change the SHARD COUNT.\n`,
+  }));
+
+  const unitsOf = (workspace, tasks) => {
+    const snapshot = freezeBoundQ2({ ...workspace, tasks });
+    const adapter = adapterFor(snapshot, {});
+    const frozen = adapter.buildFrozenInput(S.domainSnapshotFrozenSource(snapshot));
+    assert.equal(frozen.ok, true, `the approved input did not freeze: ${JSON.stringify(frozen)}`);
+    const planned = adapter.plan(frozen.value, BUDGET);
+    assert.equal(planned.ok, true, `the plan did not build: ${JSON.stringify(planned)}`);
+    return { shards: planned.value.shards, units: planned.value.shards.filter((shard) => shard.kind === "map") };
+  };
+
+  const base = makeWorkspace("cap-few");
+  const few = unitsOf(base, base.tasks);
+  const many = unitsOf(makeWorkspace("cap-many"), [...base.tasks, ...filler]);
+
+  // ── (a) THE PREMISE: the two plans really do differ in shard count, and the compared shard is the
+  //        SAME shard (else the comparison below would be vacuous).
+  assert.equal(few.units.length, 2, `the fixture corpus planned ${few.units.length} unit shards, not 2 — the contrast no longer holds`);
+  assert.equal(many.units.length, 8, `the enlarged corpus planned ${many.units.length} unit shards, not 8 — the contrast no longer holds`);
+  assert.equal(few.shards.length, 3);
+  assert.equal(many.shards.length, 9);
+  assert.equal(many.units[0].shardId, few.units[0].shardId, "the two plans do not share a unit shard — nothing is being compared");
+
+  // ── (b) THE WITNESS: the same shard, a plan with 3× as many shards, the SAME cap — and that cap is
+  //        the ACCEPTED per-call reserve, not a share of it.
+  assert.equal(many.units[0].estimatedOutputTokens, few.units[0].estimatedOutputTokens,
+    `one shard's cap changed with the number of shards (${few.units[0].estimatedOutputTokens} → ${many.units[0].estimatedOutputTokens}) — the reserve is being treated as a POOL`);
+  assert.equal(many.units[0].estimatedOutputTokens, BUDGET.outputReserveTokens,
+    `a 9-shard plan capped a shard at ${many.units[0].estimatedOutputTokens} of a ${BUDGET.outputReserveTokens}-token per-CALL reserve`);
+
+  // ── (c) THE FORM: every unit's cap is a function of THAT shard alone — `min(reserve, its window)` —
+  //        with no shard count anywhere in it (the window bound was never the defect and must hold).
+  for (const [label, planned] of [["few", few], ["many", many]]) {
+    for (const shard of planned.units) {
+      const expected = Math.max(1_024, Math.min(BUDGET.outputReserveTokens, BUDGET.contextTokens - shard.estimatedInputTokens));
+      assert.equal(shard.estimatedOutputTokens, expected,
+        `${label}: ${shard.shardId} (${shard.estimatedInputTokens} input tokens) was capped at ${shard.estimatedOutputTokens}, not ${expected} — its cap is not min(per-call reserve, its own window)`);
+      assert.ok(shard.estimatedInputTokens + shard.estimatedOutputTokens <= BUDGET.contextTokens,
+        `${label}: ${shard.shardId} does not fit its own window`);
+    }
+  }
+
+  // ── (d) THE NEGATIVE CONTROL, in arithmetic: the old pool arithmetic on THIS plan's shard count.
+  //        Reintroducing the division at the call site moves the reading onto this number and turns
+  //        (b)/(c) red — measured, not assumed.
+  //        Both the exact division the defect shipped (fractional, `532… / 5 333.3`) and a rounded
+  //        revival are named, so "somebody put it back" cannot slip through as a rounding difference.
+  const divided = BUDGET.outputReserveTokens / many.shards.length;
+  const dividedRounded = Math.max(1_024, Math.ceil(divided));
+  assert.ok(divided < BUDGET.outputReserveTokens, "the control is vacuous: reserve/shardCount is not below the reserve");
+  for (const pool of [divided, dividedRounded]) {
+    assert.notEqual(many.units[0].estimatedOutputTokens, pool,
+      `the shard's cap equals reserve / shardCount = ${pool} — the division that truncated wesep's units is back`);
+  }
 });
