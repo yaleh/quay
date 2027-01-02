@@ -185,3 +185,10 @@ bash scripts/test.sh --for-task gap-worker-loop-idles-without-reaching-dispatch-
 ⚠️ 本条 AC 原文写的是 `--test-concurrency=1` + 通配文件名；实际执行改为**同一目的的 task-scoped 门**（`--for-task`），
 因为 `scripts/test.sh` 只认**首位**参数，`--for-task` 必须排在 `--test-concurrency=` **之前**（实测：反序 ⇒ `node: bad option: --for-task`, exit 9）。
 dist 是**先构建后跑门**（`node packages/*/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist`），⛔ 门内未新增任何 build。
+
+## Blocker
+
+**2027-01-02T03:26:23.700Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 6/9，剩余未勾 3）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
