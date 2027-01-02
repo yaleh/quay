@@ -211,9 +211,12 @@ build 臂当场红，判词逐字为：
 
 ### 门/其它读数（本轮）
 - `scripts/test.sh --for-task gap-goal-merge-lock-shape-parity --allow-thin`：**101 tests / 101 pass / exit 0**（含上面三臂）
+- 第二次合并 develop（`5ae8163657`，即本次 task_write 的提交）后**重跑** scoped 门：**101 tests / 101 pass / exit 0**，
+  三臂的判词与上表逐条同形（夹具每次是新的临时仓，SHA 因此不同；`resource` 臂 waited_ms 1,440、`build`/`suite` 臂持有区间 1.5 s 量级）
+- `worker-driver.ts --verify-run`：`{"exitCode":0,"wallMs":89132,"classification":"green","mustFix":[],"baselineRed":[],"baselineAvailable":true,"failures":[]}`
 - `registry-bare-filename-scan --check`：`PASS … none in dead set`（exit 0）
 - `anti-drift-touches-check`：`ANTI-DRIFT OK — 3 actual file(s), all within declared Touches (4 glob(s))`
-- `worker-driver.ts --write-scoped-gate-cache`：`scoped-gate-cache-written`（developSha=`754ad268…`）
+- `worker-driver.ts --write-scoped-gate-cache`：`scoped-gate-cache-written`（developSha=`5ae8163657…`）
 
 暗轴（ADR-007）：
 - L_D import-graph-check: cycles=0 valueSccs=0 typeSccs=0 reverseEdges=0（891 files / 2974 edges，kernelChecked violations=0）
