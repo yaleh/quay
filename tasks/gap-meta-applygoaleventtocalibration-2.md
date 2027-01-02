@@ -2,7 +2,7 @@
 id: gap-meta-applygoaleventtocalibration-2
 title: Kills issued at the driver's OUTER bound are never recorded as
   calibration kills, so the AC they keep killing reads as cheap
-status: ready
+status: needs-human
 labels:
   - meta-driver
   - driver-candidate
@@ -100,10 +100,19 @@ scoped-gate cache 已按 develop `48817c71f4` 写入（`scoped-gate-cache-writte
 
 ## Blocker
 
-（无——本轮的落地方向已无阻塞：scoped 门绿、verify-run 绿、anti-drift OK、develop 已并入。）
+**2027-01-02T12:25:57.713Z — worker 未落地（exited-not-landed）**
 
-**已解除（历史）：2027-01-02T10:11:11.915Z — 上一轮 worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: suite NOT run (refused) — `[full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T10:11:11.891Z reason="another runner is already in flight (state=running, pid=39417); re-run after it finishes"` — **该轮未执行任何测试**，属机械拒绝而非判据失败。
-- 本轮已在同一 worktree 内实跑 scoped 门与 verify-run，两者皆绿（读数见上表），故该阻塞不再存在。
+- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T12:25:57.683Z reason="another runner is already in flight (state=running, pid=26440); re-run after it finishes" — no test was executed by this round
 - run_id：wk-prod-anchor
+- session_id：4db843fd-680e-44bd-99e5-5da5de1f91fa
+
+## Needs-Human
+
+**执行 2027-01-02T12:25:58.069Z — 停派终止（失败无法归因，⛔ 不再重派）**
+
+- 阻碍原因：exited-not-landed：本轮失败已被独立证据确认为**基建事件**（subtype=refused），同一代内的基建重试预算已用尽（第二次已确认基建失败）⇒ 停止重派，⛔ 不再拿新会话撞同一堵墙。⛔ 未计入实现重试预算；人的 resolve（needs-human→ready）会开启新一代并恢复整份额度：infra budget: generation=genesis (this task has no needs-human→ready resolve event on the carrier); included=2 attempt(s); verdicts: infra-refused-exempt=2; confirmed-infra=2/1 [refused=2]; excluded-pre-reset=0; duplicate-records=0; remaining=0 — a second confirmed infrastructure failure inside the same generation parks this task instead of spending another worker session; the ordinary implementation retry budget was NOT consumed (confirmed infra failures never do), and a human resolve (needs-human→ready, kind=resolve) starts a new generation with a full budget
+- 失败步/判词：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T12:25:57.683Z reason="another runner is already in flight (state=running, pid=26440); re-run after it finishes" — no test was executed by this round
+- run_id：wk-prod-anchor
+- session_id：4db843fd-680e-44bd-99e5-5da5de1f91fa
+- suite 日志：/data/home/yale/work/quay/.quay/fan-in-suite-gap-meta-applygoaleventtocalibration-2~wk-prod-anchor~1798890293130-49c90c.log
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-meta-applygoaleventtocalibration-2-wk-prod-anchor.log
