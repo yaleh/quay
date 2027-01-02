@@ -87,7 +87,7 @@ goal_ac: AC-1124
 6. **证据**：`docs/evidence/goal927/undecidability-sweep.json`（真实 run 的输出）+
    provenance 日志（命令 + 退出码 + 判据原文哈希），红臂与绿臂各一份。
 
-<!-- dedup-ref --> 机制关键词 `goal-undecidability-sweep` / `undecidable` / `criterionExit` 全库搜：唯一在办且同文件的是 `gap-meta-goal-undecidability-sweep`（ready），但它的 `goal_ac` 是 **AC-1110**，不是 AC-1124 —— 按「同一 goal_ac 的在办认领才算重复」，它不是本条重复项，故 **separate**（不 merge）：两条共享同一文件，调度器本就按 Touches 串行，合并不换来并行度；且 AC-1124 判据要的**覆盖臂/反空转臂**与**抗假阳性红臂**不在它的 AC 里。若它先落地了脚本，本任务不重建实现，只补缺臂并在任务体记录差异。
+<!-- dedup-ref --> 机制关键词 `goal-undecidability-sweep` / `undecidable` / `criterionExit` 全库搜：唯一在办且同文件的是 `gap-meta-goal-undecidability-sweep`（ready），但它的 `goal_ac` 是 **AC-1110**，不是 AC-1124 —— 按「同一 goal_ac 的在办认领才算重复」，它不是本条重复项，故 **separate**（不 merge）：两条共享同一文件，调度器本就按 Touches 串行，合并不换来并行度；且 AC-1124 判据要的**覆盖臂/反空转臂**与**抗假阳性红臂**不在它的 AC 里。若它已实现同一脚本，本任务不重建实现，只补缺臂并在任务体记录差异。
 
 ## AC
 
@@ -104,7 +104,7 @@ goal_ac: AC-1124
 - [ ] sweep 在 goal worktree 上被**真实执行过一次**，`docs/evidence/goal927/undecidability-sweep.json` 里是那次 run 的真实输出（`checkedCount` 与实际执行到的 AC id 列表都在），⛔ 不是 fixture 造的数
 - [ ] 规则以文字落在脚本头注释里、能从任务外读到：**可判定性 = 判据执行的退出码，⛔ 不是载体在判定根上的存在性** —— 这正是 AC 说它此前「neither revised nor cross-checked」的那一条被解除
 - [ ] 红臂（载体存在性）与绿臂（执行退出码）各有一份日志，两者结论**相反** ⇒ 判据能取假，不是恒绿
-- [ ] 没有产出与 `gap-meta-goal-undecidability-sweep` 并行的第二份 sweep 实现；若它先落地，本任务只补臂并把差异写进任务体
+- [ ] 没有产出第二份并行的 sweep 实现；若同一脚本已由同族任务实现，本任务只补覆盖臂与红臂，并把两实现的差异写进任务体（同族任务的处置见 `## Plan` 末段）
 
 ## Touches
 
