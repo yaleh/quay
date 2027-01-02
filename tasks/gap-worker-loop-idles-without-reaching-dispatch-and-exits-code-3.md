@@ -225,3 +225,11 @@ run B 的 round 载体：**124 轮**，`pool` 取值集合 = `{0, null}`，**只
 
 **载体留存**：`~/.cache/ac5-evidence/{anchor.log, worker-round.jsonl}`（run B 的原件副本）+ `/tmp/ac5-run2/ac5-report.json`（harness 机器判词 `verdict:"ok"`）。
 harness 脚本 = worktree 内 `.quay/ac5-anchor-run/harness.mjs`（scratch，退出前已移除；判据本身在 `plugin/test/` 的常设判据里，不依赖它）。
+
+## Blocker
+
+**2027-01-02T08:08:55.730Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T08:08:08.558Z reason="another runner is already in flight (state=red, pid=18398); re-run after it finishes" — no test was executed by this round
+- run_id：wk-prod-anchor
+- session_id：e9a60f99-9f98-49cf-8000-6fc7499e8a2c
