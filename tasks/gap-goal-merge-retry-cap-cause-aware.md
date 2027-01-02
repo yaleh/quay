@@ -1,7 +1,7 @@
 ---
 id: gap-goal-merge-retry-cap-cause-aware
 title: goal-merge 重试预算按成因分类：环境性红不计入 cap，内容性红才计
-status: todo
+status: ready
 labels:
   - gap
   - defect
