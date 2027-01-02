@@ -2,7 +2,7 @@
 id: gap-goal-merge-record-conflict-reuse-authority
 title: goal-merge 的 goals/*.md 冲突：复用 goal-record-authority 机械化处置，并保留
   record-behind-branch 读数
-status: ready
+status: done
 labels:
   - gap
   - defect
