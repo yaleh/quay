@@ -1,7 +1,7 @@
 ---
 id: gap-goal-merge-gate-baseline-red-delta
 title: goal-merge 判绿改为「新增红集为空」：复用 baseline-red delta，既有红枚举放行
-status: todo
+status: ready
 labels:
   - gap
   - defect

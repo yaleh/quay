@@ -45,8 +45,8 @@ extra:
 
 ## DoD
 
-- [ ] 上面每条 AC 的读数从 develop 重取
-- [ ] 本任务体记录三次 run 的逐字拒绝与 tokens（已在 Finding 的表中）
+- [ ] 上面每条 AC 的读数从 develop 重取（待外部）
+- [x] 本任务体记录三次 run 的逐字拒绝与 tokens（已在 Finding 的表中）；读数：`rep-20270101T173416Z-b9bd17` u003（48,820 + 4,529 tokens，先 `answer-prefix-declaration-unfounded` 后 `answer-truncated-citation-undeclared`）、`rep-20270101T161808Z-4a8448` u003（57,822 tokens）、`rep-20270101T173215Z-eeb1bf` u002（25,141 tokens）——三条均在 `## Finding` 的表中。
 - [x] Q8（`gap-domain-history-real-project-evaluation`）的 AC4(b) 判据随之重锚：它现在写「a citation to a section longer than `TASK_SECTION_EXCERPT_CHARS` must declare that only the prefix was read, and the report prints that qualifier」—— 前半句改由**解码器自动标注**满足，⛔ 不得整条删除：报告仍必须打印该 qualifier，只是不再由模型声明。重锚必须写进 Q8 的判据更正记录，并写明这次更换的理由与三次实测读数。；读数：Q8 的 AC4(b) 已按本任务要求重锚，并在其任务体追加「判据更正记录（2027-01-02）」，含三次 run 的逐条读数。
 
 ## Touches
