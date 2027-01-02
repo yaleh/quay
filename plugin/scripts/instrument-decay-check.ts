@@ -278,12 +278,24 @@ export const RECOVERY_LADDER_CONDITION_CMD =
  *   ③ **腐烂信号**：窗口内每条原轮（同 runId 的第一条）的触发，都必须等到同 task、120s 内的
  *      `suite-incomplete`；缺一条 ⇒ exit 1，并逐条点名（硬规则 3b：排除与缺失都进读数）。
  *
- *  ⛔ 与检测器同口径排除 kind=goal-merge（那不是任务 fan-in 的步骤链）。 */
+ * 🔴 **排除 kind=goal-merge 是【两侧】承重的，缺一侧就结构上恒 exit 1**
+ *    （gap-instrument-decay-suite-incomplete-condition-counts-goal-merge-rounds）：
+ *    **载体侧**（`inc` / `last` 的解析）排除 `kind==="goal-merge"` 记录，是历来就有的；**账本侧**（`V` / `win` / `bad`）
+ *    此前**没有任何对应排除** ⇒ 条件对每一个 goal 实体在窗口内的原轮都去找一条 `task === v.taskId` 的
+ *    `suite-incomplete`，而 goal-merge 的写手路径**从不写本组**（全历史 176 条里 `kind==="goal-merge"` 的是 0 条），
+ *    「结构上永远找不到」⇒ 只要窗口里落进一条 goal 实体原轮，条件就恒 exit 1。2027-01-01 实测：5 条 `GOAL-927`
+ *    原轮（`state:"red"` / `reason:"aborted"` / `single_phase_reason:"static-check-abort"`）把本组常驻报成 rate-stopped，
+ *    而它们的 suite 失败**已经被记录**，只是记在 goal-merge 的 `step:"suite"` 名下（另一个载体，不是本组）。
+ *    ⇒ 账本侧镜像同一条排除：同一趟载体解析里收集「被标为 `kind==="goal-merge"` 的实体集合」，窗口内 `taskId ∈ 集合`
+ *    的原轮**不计入 `bad`**，但**逐条在 stderr 点名**（硬规则 3b：排除与缺失都进读数，⛔ 不静默吞掉）。
+ *    ⛔ 判据读的是**写手写下的量**（`kind` 字段），不是 `taskId` 前缀 `GOAL-`——前缀是命名约定，换一个 goal 命名方案
+ *    就静默失效（硬规则 4 推论二同族）。
+ *    ⛔ 与检测器同口径排除 kind=goal-merge（那不是任务 fan-in 的步骤链）。 */
 export const SUITE_INCOMPLETE_TRIGGER_CMD =
-  `node --no-warnings --experimental-strip-types -e 'const fs=require("fs");const R=[];` +
+  `node --no-warnings --experimental-strip-types -e 'const fs=require("fs");const R=[];const G=new Set();` +
   `for(const l of fs.readFileSync(".quay/fan-in-step-trace.jsonl","utf8").split("\\n")){` +
   `if(!l.trim())continue;let r;try{r=JSON.parse(l)}catch{continue}` +
-  `if(r.kind==="goal-merge")continue;R.push(r)}` +
+  `if(r.kind==="goal-merge"){if(r.task)G.add(r.task);continue}R.push(r)}` +
   `const inc=R.filter(r=>r.step==="suite-incomplete"&&r.ts);` +
   `let last=null;for(const r of inc)if(!last||r.ts>last)last=r.ts;` +
   `if(!last)process.exit(1);` +
@@ -310,6 +322,9 @@ export const SUITE_INCOMPLETE_TRIGGER_CMD =
   `let bad=0;` +
   `for(const v of win){if(first.get(v.runId)!==v)continue;if(!trig(v))continue;` +
   `const e=endMs(v);` +
+  `if(G.has(v.taskId)){console.error("excluded window original round: task="+String(v.taskId)+` +
+  `" startedAt="+v.startedAt+" end="+new Date(e).toISOString()+" notEvaluated="+String(v.notEvaluated)+` +
+  `" (the carrier marks this entity kind=goal-merge, which structurally never writes this group - excluded, not missing)");continue}` +
   `if(!inc.some(r=>r.task===v.taskId&&Math.abs(Date.parse(r.ts)-e)<120000)){bad++;` +
   `console.error("unrecorded window original round: task="+String(v.taskId)+" startedAt="+v.startedAt+` +
   `" end="+new Date(e).toISOString()+" notEvaluated="+String(v.notEvaluated))}}` +
@@ -961,10 +976,10 @@ export const MANIFEST: CarrierSpec[] = [
         group: "suite-incomplete",
         kind: "conditional-on-input",
         reason:
-          "写手 worker-fan-in.ts:5476（2026-12-27 HEAD 实读；旧文写的 :5427 / :4748 已随文件增长漂移），" +
-          "进入条件是 :5467 `if (incompleteMarker !== null)`，标记由 :5466 " +
+          "写手 worker-fan-in.ts:5557（2027-01-01 HEAD 实读；旧文写的 :5476 / :5427 / :4748 已随文件增长漂移），" +
+          "进入条件是 :5558 `if (incompleteMarker !== null)`，标记由 :5557 " +
           "`extractSuiteIncompleteMarker(suiteLogText)` 产出（判定函数本体 :902）——即本轮 suite 日志里带了" +
-          " runner 印的 SUITE-INCOMPLETE 标记（`oom-killed (n)` / `incomplete (missing/planned files)`）。" +
+          " runner 印的 SUITE-INCOMPLETE 标记（`oom-killed (n)` / `incomplete (missing/planned files)`），:5567 写本组。" +
           "同一谓词由 runner 独立落进 .quay/verification-round.jsonl 的" +
           "`notEvaluated` 字段（full-suite-runner.ts 的 `notEvaluated` 表达式与 `if (incomplete || oomKilled)` " +
           "才印标记行 ⇒ 同源）" +
@@ -973,10 +988,20 @@ export const MANIFEST: CarrierSpec[] = [
           "suite-incomplete，就说明「一轮真的没得出完整结论」却没有被记录 ⇒ 本裁定立即失效、回到 decayed[]。" +
           "⚠️ 账本读数必须经 `readAllRecords()` 走 live ∪ archive：retention 会把末次触发轮移进 .gz 归档，" +
           "只读活段会让 `orig=0` 恒 exit 1（2026-12-16 已实测过这条缺陷）。" +
-          "复核读数（**截至 2026-12-27T00:12Z** 现读，会随载体增长漂移）：全历史 172 条、末次写入 " +
-          "2026-12-24T21:32:23.374Z；conditionCmd 2026-12-27 在生产载体上实跑 exit 0 ⇒ 窗口内没有未被记账的" +
-          "原轮 incomplete，成因仍成立。",
-        // ⚠️ 只读、亚秒级、可证伪；⛔ 恢复轮必须排除（它们自己也 OOM 时不写本组，留着会让条件在风暴后恒红）。
+          "🔴 **读数人群：载体侧与账本侧同口径排除 `kind:\"goal-merge\"`，两侧都是承重的**" +
+          "（gap-instrument-decay-suite-incomplete-condition-counts-goal-merge-rounds）。" +
+          "goal-merge 的 suite 步骤**从不写本组**——可重算：.quay/fan-in-step-trace.jsonl 里 " +
+          "`step===\"suite-incomplete\"` 且 `kind===\"goal-merge\"` 的记录数（2027-01-01 实读 = 0）——" +
+          "所以账本侧若不做同一条排除，条件会对每个 goal 实体在窗口内的原轮去找一条**结构上不可能存在**的对应记录 ⇒ 恒 exit 1。" +
+          "排除的轮次逐条进 stderr（判词 `excluded window original round:`），⛔ 不静默吞掉；" +
+          "排除读的是载体自己写下的 `kind` 字段，⛔ 不是 `taskId` 前缀 `GOAL-`（那是命名约定，换命名方案就静默失效）。" +
+          "判读形态（**可复算，⛔ 不写条数**——随载体增长漂移，catch-up-develop 先例）：" +
+          "末次写入时刻 + 静默 vs 本组自身历史最大写入间隔。截至 2027-01-02T10:20Z 现读：" +
+          "本组末次写入 2026-12-28T21:24:09.851Z、静默 ≈108.9h，本组自身历史最大写入间隔 574.98h" +
+          "（可直接重算：本组相邻写入时刻之差的最大值）⇒ 未超出自身节奏；" +
+          "同刻 conditionCmd 在生产载体上实跑 exit 0 ⇒ 窗口内没有未被记账的**任务链**原轮 incomplete，成因仍成立。",
+        // ⚠️ 只读、可证伪、单趟；⛔ 恢复轮必须排除（它们自己也 OOM 时不写本组，留着会让条件在风暴后恒红）。
+        // ⏱ 实测 ≈3.1s（14MB 载体 + 12MB 账本），与加排除前逐次对照无差；排除是同趟 Set 命中，无第二次文件读。
         conditionCmd: SUITE_INCOMPLETE_TRIGGER_CMD,
         reviewAfter: "2027-01-11T00:00:00.000Z",
       },
