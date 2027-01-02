@@ -1,7 +1,7 @@
 ---
 id: gap-worker-loop-idles-without-reaching-dispatch-and-exits-code-3
 title: worker 常驻环每 ~45 分钟以 exit 3 死一次重启，且它的轮次从未走到派发步（pool=null），池里有 6 个可派任务却一条都不在飞
-status: todo
+status: ready
 labels:
   - gap
   - defect
