@@ -317,7 +317,10 @@ export interface PrefixReading {
   sectionChars: number;
 }
 
-/** One evidence reference: a locator plus the spans read from it (at least one). */
+/** One evidence reference: a locator plus the spans read from it (at least one).
+ *  ⛔ NOT the same contract as `semantic/graph/contract/graph-contract.ts`'s `GraphEvidenceRef`
+ *  (a different field set: `{kind, locator: string, excerptHash, …}`, no spans, no `observedAt`).
+ *  The `Graph` prefix there names the owner; this unprefixed name is the domain-history one. */
 export interface EvidenceRef {
   evidenceId: string;
   locator: EvidenceLocator;

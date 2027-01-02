@@ -42,6 +42,10 @@ import {
   type SuiteIncompleteReading,
   type SuitePlanReading,
 } from "./worker-fan-in.ts";
+// The ONE "first of N regexes wins, keep its capture group" two-probe helper (routine finding
+// `duplicate-two-probe-regex-helper-lineTs-staticBlockNamedArtifact`): `staticBlockNamedArtifact`
+// below was one of the two carriers of that body. ⛔ Do not re-inline the probe loop here.
+import { firstCaptured } from "./line-probe-lib.ts";
 // 断言签名的归一化（唯一正本点 normalizeAssertionSignature 在 worker-pool.ts）。
 import { normalizeAssertionSignature } from "./worker-pool.ts";
 // 耐久台账路径 + 重试上限缺省 + 尝试记录类型（单一真相源 driver-filters.ts）。
@@ -141,11 +145,13 @@ const STATIC_FAIL_BLOCK_START_RE =
 /** 失败块【内】一条违规明细行 → 它指名的 artifact token（无 ⇒ null）。两种形态各带一个结构标记
  *  （`(dimension)` / `— code:`），⛔ 纯 `  - foo:` 的句子碎片不算指名（那会引入假归因）。 */
 function staticBlockNamedArtifact(line: string): string | null {
-  const dash = /^\s+-\s+(\S+)\s+\([a-z0-9_-]+\)\s*:/.exec(line);
-  if (dash) return dash[1];
-  const vio = /^\s*VIOLATION:\s*(\S+)\s*(?:—|-)\s*\S+\s*:/.exec(line);
-  if (vio) return vio[1];
-  return null;
+  // Order is the rule: the `(dimension)` dash form is tried before the `VIOLATION:` form. The two
+  // regexes stay HERE — they are this parser's knowledge of the checker output format, not the
+  // helper's (see line-probe-lib.ts: the duplication was the control flow, never the patterns).
+  return firstCaptured(line, [
+    /^\s+-\s+(\S+)\s+\([a-z0-9_-]+\)\s*:/,
+    /^\s*VIOLATION:\s*(\S+)\s*(?:—|-)\s*\S+\s*:/,
+  ]);
 }
 
 /** suite 日志 → 静态相位失败解析。⛔ 不返回「有没有可修对象」这种布尔——`staticPhaseRed`、

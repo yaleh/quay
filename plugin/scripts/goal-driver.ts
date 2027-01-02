@@ -46,6 +46,9 @@ import { createHash } from "node:crypto";
 import { spawnSync, spawn } from "node:child_process";
 import { isDirectEntry } from "./gate-script-base.ts";
 import { git as runGit } from "./git-runner.ts";
+// worktree 销毁的唯一出口（unlock → remove -f -f，三态可区分）：harness 锁定的 worktree 上单 `--force`
+// 必 exit 128（gap-fan-in-cleanup-locked-worktree-falsifies-landed-round）。⛔ 不再手拼 worktree remove。
+import { disposeWorktree } from "./worktree-disposal.ts";
 // Layer 0（driver-runtime 单一实现）：DRIVER_KINDS（controlFile/carriers 单源）、runAsync（非阻塞
 // spawn）、launchArgv（LLM 调用配置单一构造点）、splitArgs（测试缝覆盖命令切分）、Fact / RoutineSpec
 // （Layer 1b 例程契约）、parseBinaryVerdict（GOAL-032 判定器 stdout → 三态 verdict 的解析算法，
@@ -90,7 +93,7 @@ import { parse as parseYaml } from "yaml";
 //
 // ⚠️ 从 driver-runtime（Layer 0）取这两个核心符号，⛔ 不在此处直接写 Core 源码树的 import 字面量：
 // 「Core 的源码树在哪」是布局知识，唯一落点是 Layer 0（driver-runtime 的 Core 导入面）。
-import { inAchievedReverifyScope, readsFrozenPopulation, GOAL_ACCEPTANCE_ACTIVE_ENV, goalCriterionWorktreeDir, goalBranchName, goalBranchRefExists, goalBranchTip, ensureGoalBranch, readGoalMergeResults, realpathOrSelf, snapshotQuayDirInto, stopPreviewServe, ensureWorktreeNodeModules, goalRequestLedgerPath, readGoalRequestLedger, openGoalRequests, terminalStateOfVerdict, settleGoalRequests, type GoalBranchAction, type QuaySnapshotReading, type PreviewStopReading, type WorktreeNodeModulesReading, type GoalRequestTerminalState, type GoalRequestSettlement } from "./driver-runtime.ts";
+import { inAchievedReverifyScope, readsFrozenPopulation, GOAL_ACCEPTANCE_ACTIVE_ENV, goalCriterionWorktreeDir, goalBranchName, goalBranchRefExists, goalBranchTip, ensureGoalBranch, readGoalMergeResults, realpathOrSelf, snapshotQuayDirInto, stopPreviewServe, ensureWorktreeNodeModules, linkCriterionCarriers, carrierRefsByGoal, goalRequestLedgerPath, readGoalRequestLedger, openGoalRequests, terminalStateOfVerdict, settleGoalRequests, type GoalBranchAction, type QuaySnapshotReading, type PreviewStopReading, type WorktreeNodeModulesReading, type CriterionCarrierReading, type GoalRequestTerminalState, type GoalRequestSettlement } from "./driver-runtime.ts";
 
 // ⑨ CI run 载体的**生产调用点**（tasks/gap-develop-ci-first-decisive-green Requested action 2）。
 // ⛔ 本 driver 是 AC-265 的评估者，而 AC-265 读的是 `.quay/ci-runs.jsonl` 这个**本地载体**——
@@ -3446,6 +3449,13 @@ export interface CriterionWorktreeReading {
    *  ERR_MODULE_NOT_FOUND。建/刷/沿用（current）时处置并如实记读数；null = 本轮没走到处置
    *  （no-branch/failed/removed），⛔ 与「处置了且主检出没有依赖」（source-absent）不同形（硬规则 3b）。 */
   nodeModules: WorktreeNodeModulesReading | null;
+  /** 判据**读取的 `.quay/` 载体**在本轮的处置读数（`linkCriterionCarriers`，单一实现）：判据里点名的
+   *  每个 `.quay/<name>.<ext>` 都重新寻址到主检出的**活**载体上（⛔ 不拷贝——拷贝是冻结的，
+   *  快照之后写入的事件对判据不可见 ⇒ 一条 achieved AC 永远判在「停在上一轮快照的账本」上，
+   *  AC-1110 量的正是这个族）。`created`/`refreshed`/`current` 都处置（**`current` 是关键**：
+   *  存量 worktree 的 HEAD 不动就永远走不到建/刷，载体永远补不上）；null = 本轮没有 worktree 可挂
+   *  （no-branch/failed/removed）——⛔ 与「挂了但判据一个载体都没点名」（`[]`）不同形（硬规则 3b）。 */
+  carrierLinks: CriterionCarrierReading[] | null;
 }
 
 /** git 的机械调用（同步、无 shell）。⛔ 失败不抛——调用方要看的是读数，不是异常。 */
@@ -3480,38 +3490,51 @@ function criterionWorktreeRegistered(root: string, wtPath: string): boolean {
  *  §4.10 裁定㉓：建/刷之后立刻做一次主检出 `.quay/` 的**只读快照**（快照语义与排除项在 Core
  *  `snapshotQuayDirInto` 单一实现里）。⛔ 只在建/刷时做，`current` 不做——每轮对 5G 级的 `.quay/`
  *  重拷是把「快照」变成一次事故，而 refresh 正是「树变了、副本该重来」的那一次。 */
-function ensureGoalCriterionWorktree(root: string, goalId: string): CriterionWorktreeReading {
+function ensureGoalCriterionWorktree(root: string, goalId: string, carrierRefs: readonly string[] = []): CriterionWorktreeReading {
   const branch = goalBranchName(goalId);
   const wtPath = goalCriterionWorktreeDir(root, goalId);
   const tip = goalBranchTip(root, goalId);
-  const base = { goal: goalId, branch, path: wtPath, headSha: null as string | null, reason: null as string | null, quaySnapshot: null as QuaySnapshotReading | null, previewStop: null as PreviewStopReading | null, nodeModules: null as WorktreeNodeModulesReading | null };
+  const base = { goal: goalId, branch, path: wtPath, headSha: null as string | null, reason: null as string | null, quaySnapshot: null as QuaySnapshotReading | null, previewStop: null as PreviewStopReading | null, nodeModules: null as WorktreeNodeModulesReading | null, carrierLinks: null as CriterionCarrierReading[] | null };
+  // 判据点名的 `.quay/` 载体**不随快照拷贝**：它们由 `linkCriterionCarriers` 重新寻址到主检出的活载体上。
+  // 同一个路径上既有拷贝又有链接 = 两个读数对同一个名字各说各话；而且拷一份 300 MB+ 的账本再冻住它，
+  // 正是「achieved AC 判在停在上一轮快照的账本上」这个缺陷（AC-1110）。`snapshotQuayDirInto` 的 `skip`
+  // 回调就是为此存在的同一个 seam（并入临时 worktree 用它保护已跟踪文件）。
+  const carrierRelNames = new Set(carrierRefs.map((ref) => ref.slice(".quay/".length)));
+  const skipCarriers = (rel: string): string | null =>
+    carrierRelNames.has(rel.split(path.sep).join("/")) ? "criterion-referenced carrier — linked to the live one, ⛔ copied" : null;
+  // 每条有 worktree 的形态都处置载体（created / refreshed / **current**）：存量 worktree 的 HEAD 不前进
+  // 就永远走不到建/刷，载体也就永远补不上——`current` 正是生产的常态形态。
+  const withCarriers = (r: CriterionWorktreeReading): CriterionWorktreeReading =>
+    ({ ...r, carrierLinks: linkCriterionCarriers(root, wtPath, carrierRefs) });
   if (tip === null) return { ...base, state: "no-branch", reason: `branch ${branch} not resolvable` };
 
   const registered = criterionWorktreeRegistered(root, wtPath);
   if (!registered) {
     const add = gitIn(root, ["worktree", "add", "--detach", wtPath, tip]);
-    if (add.ok) return { ...base, state: "created", headSha: tip, quaySnapshot: snapshotQuayDirInto(root, wtPath), nodeModules: ensureWorktreeNodeModules(root, wtPath) };
+    if (add.ok) return withCarriers({ ...base, state: "created", headSha: tip, quaySnapshot: snapshotQuayDirInto(root, wtPath, { skip: skipCarriers }), nodeModules: ensureWorktreeNodeModules(root, wtPath) });
     // 「already registered」而登记表里没有 = 陈旧登记（目录被手工删过）⇒ prune 后重试一次。
     gitIn(root, ["worktree", "prune"]);
     const retry = gitIn(root, ["worktree", "add", "--detach", wtPath, tip]);
-    if (retry.ok) return { ...base, state: "created", headSha: tip, quaySnapshot: snapshotQuayDirInto(root, wtPath), nodeModules: ensureWorktreeNodeModules(root, wtPath) };
+    if (retry.ok) return withCarriers({ ...base, state: "created", headSha: tip, quaySnapshot: snapshotQuayDirInto(root, wtPath, { skip: skipCarriers }), nodeModules: ensureWorktreeNodeModules(root, wtPath) });
     return { ...base, state: "failed", reason: `worktree add failed: ${retry.stderr.slice(0, 200)}` };
   }
 
   const head = gitIn(wtPath, ["rev-parse", "HEAD"]);
-  if (head.ok && head.stdout === tip) return { ...base, state: "current", headSha: tip, nodeModules: ensureWorktreeNodeModules(root, wtPath) };
+  if (head.ok && head.stdout === tip) return withCarriers({ ...base, state: "current", headSha: tip, nodeModules: ensureWorktreeNodeModules(root, wtPath) });
 
   // 刷新：detached 移动 HEAD 到新 tip。`--force` 丢弃 worktree 里的本地改动——判据 worktree 是**一次性的
   // 求值面**（§4.10：预览内的写操作随刷新丢弃），保留它们只会让下一轮判据跑在一棵混合树上。
   const co = gitIn(wtPath, ["checkout", "--detach", "--force", tip]);
-  if (co.ok) return { ...base, state: "refreshed", headSha: tip, quaySnapshot: snapshotQuayDirInto(root, wtPath), nodeModules: ensureWorktreeNodeModules(root, wtPath) };
+  if (co.ok) return withCarriers({ ...base, state: "refreshed", headSha: tip, quaySnapshot: snapshotQuayDirInto(root, wtPath, { skip: skipCarriers }), nodeModules: ensureWorktreeNodeModules(root, wtPath) });
 
   // 刷新失败（例如未跟踪文件挡路）⇒ 拆掉重建，⛔ 不把失败留在原地当「已刷新」。
   // ⛔ 删之前先停 serve（§4.10）：否则留下一个 cwd 已被删除的孤儿进程。
   const previewStop = stopPreviewServe(wtPath);
-  gitIn(root, ["worktree", "remove", "--force", wtPath]);
+  // 共享叶子（unlock → remove -f -f）：本函数随后无条件 `worktree add` 重建，所以这里的失败不需要判定，
+  // 但读数仍是三态的（gap-fan-in-cleanup-locked-worktree-falsifies-landed-round）。
+  disposeWorktree({ root, path: wtPath });
   const readd = gitIn(root, ["worktree", "add", "--detach", wtPath, tip]);
-  if (readd.ok) return { ...base, state: "created", headSha: tip, quaySnapshot: snapshotQuayDirInto(root, wtPath), previewStop, nodeModules: ensureWorktreeNodeModules(root, wtPath) };
+  if (readd.ok) return withCarriers({ ...base, state: "created", headSha: tip, quaySnapshot: snapshotQuayDirInto(root, wtPath, { skip: skipCarriers }), previewStop, nodeModules: ensureWorktreeNodeModules(root, wtPath) });
   return { ...base, state: "failed", reason: `refresh failed (${co.stderr.slice(0, 120)}) and re-add failed (${readd.stderr.slice(0, 120)})`, previewStop };
 }
 
@@ -3592,6 +3615,10 @@ export function syncGoalCriterionWorktrees(
   goals: Array<Record<string, unknown>>,
 ): CriterionWorktreeReading[] {
   const out: CriterionWorktreeReading[] = [];
+  // 每条 branch-mode goal 的判据**读取的载体**集合（`carrierRefsByGoal`，Core 单一推导）：判据文本点名的
+  // `.quay/<name>.<ext>`。`goals` 是本轮的整份 records（GOAL + AC），所以这一份推导同时给出归属；⛔ 不
+  // 另扫一遍 store，也⛔ 不在 driver 侧重写正则（否则「哪些载体要紧」与 AC-1110 量的总体各自漂移）。
+  const carrierRefs = carrierRefsByGoal(goals);
   for (const g of goals) {
     if (g.branch !== true) continue;
     const gid = String(g.id ?? "");
@@ -3605,15 +3632,18 @@ export function syncGoalCriterionWorktrees(
         // §4.10 裁定㉒：**先停 serve 再删 worktree**——否则留下一个 cwd 已被删除的孤儿进程。
         // 读的是【该 root 自己】的 .quay/server.json（⛔ 不是主检出的登记），停不掉时读数照实带出。
         const previewStop = stopPreviewServe(wtPath);
-        const rm = gitIn(root, ["worktree", "remove", "--force", wtPath]);
-        if (rm.ok) { gitIn(root, ["worktree", "prune"]); out.push({ goal: gid, branch: goalBranchName(gid), path: wtPath, state: "removed", headSha: null, reason: null, quaySnapshot: null, previewStop, nodeModules: null }); }
-        else out.push({ goal: gid, branch: goalBranchName(gid), path: wtPath, state: "failed", headSha: null, reason: `worktree remove failed: ${rm.stderr.slice(0, 200)}`, quaySnapshot: null, previewStop, nodeModules: null });
+        // 共享叶子（unlock → remove -f -f）：harness 锁定的 worktree 上单 `--force` 必 exit 128
+        // （gap-fan-in-cleanup-locked-worktree-falsifies-landed-round）。`removed !== true` 保持
+        // fail-closed 方向：null（读不懂）当「没删掉」报 failed，⛔ 不与 removed 同形。
+        const disposal = disposeWorktree({ root, path: wtPath });
+        if (disposal.removed === true) { gitIn(root, ["worktree", "prune"]); out.push({ goal: gid, branch: goalBranchName(gid), path: wtPath, state: "removed", headSha: null, reason: null, quaySnapshot: null, previewStop, nodeModules: null, carrierLinks: null }); }
+        else out.push({ goal: gid, branch: goalBranchName(gid), path: wtPath, state: "failed", headSha: null, reason: `worktree remove failed: ${(disposal.removeStderr ?? disposal.reason ?? "unknown").slice(0, 200)}`, quaySnapshot: null, previewStop, nodeModules: null, carrierLinks: null });
       } else {
-        out.push({ goal: gid, branch: goalBranchName(gid), path: wtPath, state: "no-branch", headSha: null, reason: null, quaySnapshot: null, previewStop: null, nodeModules: null });
+        out.push({ goal: gid, branch: goalBranchName(gid), path: wtPath, state: "no-branch", headSha: null, reason: null, quaySnapshot: null, previewStop: null, nodeModules: null, carrierLinks: null });
       }
       continue;
     }
-    out.push(ensureGoalCriterionWorktree(root, gid));
+    out.push(ensureGoalCriterionWorktree(root, gid, carrierRefs.get(gid) ?? []));
   }
   return out;
 }

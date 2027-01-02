@@ -859,26 +859,45 @@ export function registerLifecycleHandlers(
   // TRANSITIONS map (ready->done delegates to complete; todo->ready runs the
   // 'dod' author gate). Illegal forward edge -> isError:true (assertTransition
   // throws). Mirrors `quay promote <task-id>`.
+  // `expectedStatus` (gap-lifecycle-promote-silently-walks-next-edge-after-concurrent-advance) lets a
+  // caller name the edge it means to walk: without it the verb picks the edge from the status it
+  // reads, so losing a race to the promotion-driver turns a `todo→ready` intent into `ready→done`.
   server.registerTool(
     "lifecycle_promote",
     {
       description:
         "Advance one task by exactly one legal forward lifecycle step (todo->ready via the 'dod' gate; ready->done via the same path as lifecycle_complete). " +
         "Returns { ok, reason, to }: on gate fail, ok:false and to:null (status unchanged). An ILLEGAL forward edge (e.g. task already 'done', or 'needs-human') returns isError:true. " +
-        "Mirrors `quay promote <task-id>`.",
+        "Pass `expectedStatus` to declare WHICH step you mean: if the task is no longer in that status (e.g. another actor, like the promotion-driver, advanced it since you read it), the call returns { ok:false, to:null, outcome:\"already-advanced\" } WITHOUT running any gate and WITHOUT advancing the task — instead of silently walking the next edge. Omit it for the historical read-then-walk behaviour. " +
+        "Mirrors `quay promote <task-id> [--expected-status <status>]`.",
       inputSchema: {
         provider: z.string().optional().describe("Provider id to write to (defaults to the first-enabled Provider in .quay/config.yml)."),
         id: z.string().describe("Task id to promote."),
+        expectedStatus: z
+          .string()
+          .optional()
+          .describe(
+            "The status you believe the task is in — i.e. which forward edge you mean to walk (e.g. 'todo' for todo->ready). " +
+              "A mismatch returns outcome:'already-advanced' with no gate run and no status change. Omit for read-then-walk."
+          ),
         file: z.string().optional().describe("Override the GateEvent log path (default <workspaceRoot>/.quay/gate-events.jsonl)."),
       },
     },
-    async ({ provider, id, file }) => {
+    async ({ provider, id, expectedStatus, file }) => {
       const prevCwd = process.env.QUAY_ACCEPTANCE_CWD;
       try {
         const { client } = await getClient(provider);
         const logPath = resolveGateLogPath(cfg.workspaceRoot, { file });
         process.env.QUAY_ACCEPTANCE_CWD = cfg.workspaceRoot;
-        const result = await runPromote({ client: client as unknown as Parameters<typeof runPromote>[0]['client'], id, logPath, workspaceRoot: cfg.workspaceRoot, actorKind: "mcp", log: mcpProgress });
+        const result = await runPromote({
+          client: client as unknown as Parameters<typeof runPromote>[0]['client'],
+          id,
+          logPath,
+          workspaceRoot: cfg.workspaceRoot,
+          actorKind: "mcp",
+          ...(expectedStatus !== undefined ? { expectStatus: expectedStatus } : {}),
+          log: mcpProgress,
+        });
         process.exitCode = 0; // DIR-086: reset stale exitCode from lifecycle function (MCP is long-running)
         return {
           content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],

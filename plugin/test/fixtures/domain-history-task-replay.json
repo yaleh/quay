@@ -209,8 +209,8 @@
             {
               "taskId": "gap-domain-a",
               "labels": [
-                "domain-history",
-                "gap"
+                "gap",
+                "domain-history"
               ]
             },
             {
@@ -238,8 +238,8 @@
             {
               "taskId": "gap-domain-b",
               "labels": [
-                "tests",
-                "domain-history"
+                "domain-history",
+                "tests"
               ]
             }
           ]
@@ -253,8 +253,8 @@
             {
               "taskId": "gap-domain-c",
               "labels": [
-                "report",
-                "gap"
+                "gap",
+                "report"
               ]
             }
           ]
@@ -268,15 +268,15 @@
             {
               "taskId": "gap-domain-d",
               "labels": [
-                "docs",
-                "domain-history"
+                "domain-history",
+                "docs"
               ]
             },
             {
               "taskId": "gap-domain-f",
               "labels": [
-                "docs",
-                "runtime"
+                "runtime",
+                "docs"
               ]
             }
           ]
@@ -290,8 +290,8 @@
             {
               "taskId": "gap-domain-e",
               "labels": [
-                "runtime",
-                "gap"
+                "gap",
+                "runtime"
               ]
             },
             {
@@ -336,8 +336,8 @@
             {
               "taskId": "gap-domain-b",
               "labels": [
-                "tests",
-                "domain-history"
+                "domain-history",
+                "tests"
               ]
             }
           ]
@@ -352,8 +352,8 @@
             {
               "taskId": "gap-domain-c",
               "labels": [
-                "report",
-                "gap"
+                "gap",
+                "report"
               ]
             }
           ]
@@ -368,8 +368,8 @@
             {
               "taskId": "gap-domain-d",
               "labels": [
-                "docs",
-                "domain-history"
+                "domain-history",
+                "docs"
               ]
             }
           ]
@@ -384,8 +384,8 @@
             {
               "taskId": "gap-domain-e",
               "labels": [
-                "runtime",
-                "gap"
+                "gap",
+                "runtime"
               ]
             }
           ]
@@ -400,8 +400,8 @@
             {
               "taskId": "gap-domain-f",
               "labels": [
-                "docs",
-                "runtime"
+                "runtime",
+                "docs"
               ]
             }
           ]
@@ -431,8 +431,8 @@
             {
               "taskId": "gap-domain-b",
               "labels": [
-                "tests",
-                "gap"
+                "gap",
+                "tests"
               ]
             }
           ]
@@ -446,15 +446,15 @@
             {
               "taskId": "gap-domain-d",
               "labels": [
-                "docs",
-                "domain-history"
+                "domain-history",
+                "docs"
               ]
             },
             {
               "taskId": "gap-domain-f",
               "labels": [
-                "docs",
-                "runtime"
+                "runtime",
+                "docs"
               ]
             }
           ]
@@ -469,15 +469,15 @@
             {
               "taskId": "gap-domain-a",
               "labels": [
-                "domain-history",
-                "gap"
+                "gap",
+                "domain-history"
               ]
             },
             {
               "taskId": "gap-domain-e",
               "labels": [
-                "runtime",
-                "gap"
+                "gap",
+                "runtime"
               ]
             }
           ]

@@ -128,6 +128,9 @@ export interface QueryRefusal {
 
 // ── the normalized query (what a cursor is bound to) ────────────────────────────────────────
 
+/** ⛔ NOT the same contract as `semantic/graph/history-query.ts`'s `GraphHistoryQuery` (that one is
+ *  the graph history window `{asOf, from, to, clock, themeId, …}`; this one is a normalized
+ *  domain-history query pinned to a cursor). The `Graph` prefix there names the owner. */
 export interface NormalizedQuery {
   schema: typeof DOMAIN_QUERY_SCHEMA;
   kind: QueryKind;

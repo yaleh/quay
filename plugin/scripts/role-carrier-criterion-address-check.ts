@@ -39,6 +39,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { helpExit, isDirectEntry } from "./gate-script-base.ts";
+import { notEvaluatedReport, type EmptiedCountsPolicy } from "./not-evaluated-report.ts";
 
 const USAGE = `role-carrier-criterion-address-check — role-carrier goal criteria bind the template's LIVE HOME.
 
@@ -116,8 +117,11 @@ export interface RoleCarrierReading {
 
 export interface Report {
   evaluated: boolean;
-  /** Set exactly when `evaluated:false`; starts with `NOT-EVALUATED`. */
-  cause?: string;
+  /** Set exactly when `evaluated:false`. The canonical bone key is `reason` (not-evaluated-report.ts);
+   *  the old `cause` spelling is drift — see notEvaluated() below. */
+  reason?: string;
+  /** Declared null-vs-zero policy (not-evaluated-report.ts); present exactly when `evaluated:false`. */
+  countsPolicy?: EmptiedCountsPolicy;
   root: string;
   goalsDir: string;
   facade: string;
@@ -257,11 +261,18 @@ export function scanGoalDir(goalDir: string): ScanResult {
   return { records, unreadable };
 }
 
-/** A NOT-EVALUATED report: its own value, carrying a cause, ⛔ never an empty pass (硬规则 3b). */
-function notEvaluated(root: string, goalsDir: string, cause: string): Report {
-  return {
-    evaluated: false,
-    cause: `NOT-EVALUATED: ${cause}`,
+/** A NOT-EVALUATED report: its own value, carrying a cause, ⛔ never an empty pass (硬规则 3b).
+ *
+ *  ⚠️ DRIFT FIXED (task gap-routine-semantic-dedup-scan-not-evaluated-envelope-nine): this report used
+ *  to carry the cause under `cause:` while the six sibling reports carry it under `reason:` — so a
+ *  reader keyed on the canonical key read `undefined` here and the NOT-EVALUATED state silently
+ *  degraded into "no reason given". The key is now the shared bone from not-evaluated-report.ts, and
+ *  the "NOT-EVALUATED:" prefix moved out of the value (the envelope's `evaluated:false` already says
+ *  it; the prefix stays only in the stderr line that has no envelope to carry it). */
+function notEvaluated(root: string, goalsDir: string, reason: string): Report {
+  // "zero" policy, DECLARED: `goals/` was never read, so no criterion was read — 0 here means "the
+  // carrier was not judged", which `evaluated:false` + `reason` keep from reading as "nothing stale".
+  return notEvaluatedReport(reason, "zero", {
     root,
     goalsDir,
     facade: path.join(root, FACADE_REL),
@@ -271,7 +282,7 @@ function notEvaluated(root: string, goalsDir: string, cause: string): Report {
     roleCarrier: [],
     violations: [],
     exempt: [],
-  };
+  });
 }
 
 /** The whole judgment. `--root` is the workspace root that owns `goals/` and `packages/`. */
@@ -420,7 +431,8 @@ function main(argv: readonly string[]): number {
   if (json) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   } else if (!report.evaluated) {
-    process.stderr.write(`role-carrier-criterion-address-check: ${report.cause}\n`);
+    // The envelope's key is the canonical `reason` (see notEvaluated above) — ⛔ not `cause`.
+    process.stderr.write(`role-carrier-criterion-address-check: NOT-EVALUATED: ${report.reason}\n`);
   } else if (report.violations.length === 0) {
     const exemptNote = report.exempt.length
       ? `; ${report.exempt.length} exempt: ${report.exempt.map((e) => e.id).join(", ")}`

@@ -14,6 +14,27 @@ extra:
   acceptance: bash scripts/test.sh
     plugin/test/domain-history-evaluation-checker.test.mjs && node
     scripts/analysis/domain-history-real-evaluation.mjs --check
+  report_repair_links:
+    - schema: quay-report-repair-link/v1
+      runId: rep-20270101T135653Z-cab602
+      shardId: task:units:u000-df80677fd887
+      attempt: 1
+      execution: 2
+      obligation:
+        taskId: gap-domain-history-real-project-evaluation
+        ac: AC-1108
+      owner:
+        kind: branch-commit
+        id: task/gap-domain-history-counts-drop-refs
+        revision: c23ca3a9d6d15f5d1387d978ea756ae320e584e8
+      repair:
+        codecVersion: quay-domain-history-task-codec/compact/v5
+        revision: c23ca3a9d6d15f5d1387d978ea756ae320e584e8
+      rawHash: 65c31b60a341df241a34f0b67df67a2dd224ac96fb827daee756690fec6bc08f
+      note: "The reply was RIGHT: a unit answer counts its own unit's 4 tasks, and v4
+        judged every task count against the WHOLE corpus (10). The repair moves
+        the count's SCOPE, not its fields, so the SAME bytes are re-judged under
+        the same frozen corpus."
 depends_on:
   - gap-domain-history-public-query-evidence
   - gap-domain-history-q8-offline-readiness
@@ -480,3 +501,30 @@ AC3 要求独立复核的样本支持本评估。复核给出的 adverse 是具�
 ⇒ 结论：**用结构换准确率，不是用字数换准确率。**
 
 本任务此前的 AC2 要求"所有 adverse = 0"，在此政策下**不可达且会永久阻塞**；改为按类别分治：结构化必须为 0，散文必须**披露并归属**。这不是放松——结构化那一半被**加严**了（新增 counts/scope 两类零容错判据与 prefixes 声明判据）。
+
+## Round 11 (2027-01-02, eleventh round): the compact contract's own traps are gone — ONE evaluation PUBLISHED and independently reviewed; two corpora named their next defect and it is filed
+
+**Published for the first time under the corrected contract**: `rep-20270101T160821Z-640c67` (quay-cohort, 10 tasks / 4 shards) — `phase: succeeded`, 4 model calls, `replayed 0/4`, `reportValidated: true`, ~220k tokens, and **zero repair attempts** (all three unit shards and the reduce answered first time).
+
+**Nine paid refusals became named, fixed, witnessed traps** (branch `task/gap-domain-history-counts-drop-refs`, task `gap-domain-history-counts-drop-refs`):
+`counts` 的 `refs: []` 二义性（删字段，v15）· 引号占位符被抄成 `"42"`（裸 JSON，v14）· `refs` 先 kind 校验后解析 · count 判据按全语料而非「被问到的任务」（codec v5）· `scope[].subject` 写 prompt 自己印的 `taskId` 被判「invented」（codec v6 接受印过的 `taskId`）· `{ref}` 少一键被判 shape（codec v6 = 裸 token）· 组装期 `unknown-field …readPrefix`（契约闭合集缺该字段）· reduce 表头不打印 `excerptTruncated` 使规则不可判（prompt v16）· 修复注记教了被判据拒绝的写法（新增 `declaration` 注记）。
+
+**The published report was reviewed by an INDEPENDENT reviewer** (fresh context, read-only), 41 stratified items: 26 structured / 15 prose, **38 supported / 3 adverse / 0 unresolved**.
+- STRUCTURED adverse ×2 — **the same defect**: `omitted` was computed as `factAmount − mergedList.length`, and the merged list also carries non-fact items, so the report claimed 「20 omitted」 where 30 fact-derived rows were dropped and 「33」 where 49 were. The declaration `truncated` was honest; the NUMBER beside it was not. **Fixed** (`collectionOfCapped(items, available, publishedFactDerived)` + ARM 5 with the measured 90/60/10 shape and a complete-collection negative control), commit `535b3b72f6`. ⇒ this published report does NOT satisfy the structured-adverse-zero AC; it must be re-published and re-reviewed.
+- PROSE adverse ×1 — one open item attributes its requirement to the wrong section (substance right). To be recorded as a named limitation of the re-run.
+- Everything else verified at scale: 291/291 task spans re-derive byte-exactly (`body.slice == excerpt`, sha256 == rawHash), 900/900 fact rawHash, 40/40 section contentHash, 10/10 statuses from `develop@0a697f6`, **9/9 `depends_on` directions correct** (the round-10 「3 of 9 inverted」 is gone), 60/60 `readPrefix` declarations with exact lengths and 0 unfounded.
+
+**The other two corpora named their next defect** (both fixed, both need a re-run):
+- `plantuml-js` `rep-20270101T161729Z-8d0558` — 9 calls, 6 units through (u004 repaired fine), died on `answer-fact-unbound-task` **after** its repair: the repair note for that code describes a DIFFERENT defect (「cite a token this prompt printed」, which the reply had done). Root cause: the fact's own declared `taskIds` did not name the claimed task. Fixed with a fifth note kind `association`.
+- `wesep-js` `rep-20270101T161808Z-4a8448` — 13 calls, 8 units through (three repairs succeeded), died on `answer-truncated` **twice with the identical 40,366-token bytes**: the per-shard output cap is `outputReserveTokens ÷ shardCount` = 2,000, while `outputReserveTokens` is a PER-CALL quantity. Filed as `gap-domain-history-shard-output-cap-divides-by-shard-count` (todo) with the measured readings, the three judgement surfaces a fix must move (two `ENVELOPE-*` arms, their `.mjs` criterion, and `plan-unbuildable`'s capacity comparison), and the `requestEnvelopeProblem` never-truncate discipline that must be reconciled first. ⛔ A half-done version of that fix was written and REVERTED rather than shipped unverified.
+
+**Current readings** (worktree `gap-domain-history-counts-drop-refs`, family + layering): `bash scripts/test.sh --test-concurrency=1 plugin/test/domain-history-*.test.mjs` → 288 tests / 288 pass / 0 fail; `node --test packages/quay/test/domain-history-layering.test.mjs` → 8/8.
+
+**What remains for THIS task** (⛔ none of it is a waiver):
+1. `gap-domain-history-shard-output-cap-divides-by-shard-count` lands ⇒ wesep-js can run.
+2. Re-publish all three evaluations under the fixed contract; the quay-cohort re-run is REQUIRED by the structured-adverse-zero AC (the current published report has 2).
+3. Re-review each published report independently (≥20 stratified items) and record the prose limitations.
+4. `docs/evidence/domain-history-real-evaluation.json` rebuilt from the new bundles; `node scripts/analysis/domain-history-real-evaluation.mjs --check` green — it currently FAILs `REQUIRED-ARMS` (wesep-js / plantuml-js are still refused runs), `PRESERVED-OTHER-KIND-LATEST` (stale recorded after-reading), and the per-evaluation arms still read the OLD refusal blocks.
+5. Land the branch: the checker must run against `develop`, which does not yet carry these fixes. Landing vehicle: task `gap-domain-history-counts-drop-refs` (mechanical fan-in by the driver; ⛔ no hand-ff).
+
+**Q9 stays `todo`**: its release arm needs Q8 green AND a human-named publishing destination.

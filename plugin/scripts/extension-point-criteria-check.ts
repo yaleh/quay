@@ -58,6 +58,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { helpExit, emitPass, emitFail, emitNotEvaluated, isDirectEntry, flagValue } from "./gate-script-base.ts";
 import { parseFrontmatterCompletely, frontmatterLabels, extractSectionFenceAware } from "./task-schema.ts";
+import { resolveTasksDir } from "./tasks-dir-resolve.ts";
 
 // ── The arm vocabulary (ONE definition — the template, the test and the human output share it) ────
 
@@ -361,22 +362,14 @@ usage: extension-point-criteria-check.ts (--task-id <id> | --task <file> | --sca
   exit 2 = usage / environment error
   exit 3 = NOT-EVALUATED (task file, frontmatter, or '## Acceptance Criteria' section unreadable)`;
 
-function resolveTasksDir(root: string): string {
-  // .quay/config.yml can point the native tasks_dir elsewhere; read it when present, else <root>/tasks.
-  try {
-    const cfg = fs.readFileSync(path.join(root, ".quay", "config.yml"), "utf8");
-    const m = cfg.match(/^\s*tasks_dir:\s*["']?([^"'\n#]+)["']?/m);
-    if (m) {
-      const p = String(m[1]).trim();
-      return path.isAbsolute(p) ? p : path.resolve(root, p);
-    }
-  } catch {
-    /* absent config ⇒ the conventional default below */
-  }
-  return path.join(root, "tasks");
-}
+// Tasks-dir resolution: SINGLE SOURCE (routine `semantic-dedup-scan`, finding
+// `resolve-tasks-dir-fork`, runId `semantic-dedup-scan-1798803948836`) — `plugin/scripts/tasks-dir-resolve.ts`,
+// the same judge malformed-task-check.ts uses. ⛔ Do NOT put a local reader back here: the regex this
+// replaced scraped the FIRST `tasks_dir:` line in the file, blind to provider selection (enabled vs
+// disabled vs foreign provider block, commented or fenced lines) and resolving against `--root`
+// rather than the config's own `workspaceRoot`. That is why `main` below is async.
 
-function main(): number {
+async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   if (argv.includes("--help") || argv.includes("-h")) helpExit(USAGE);
 
@@ -392,7 +385,7 @@ function main(): number {
   }
 
   if (scan) {
-    const tasksDir = path.resolve(flagValue(argv, "--tasks-dir") ?? resolveTasksDir(root));
+    const tasksDir = path.resolve(flagValue(argv, "--tasks-dir") ?? (await resolveTasksDir(root)));
     const result = scanTasksDir(tasksDir);
     if (!result.evaluated) {
       return emitNotEvaluated(`NOT-EVALUATED — cannot read the tasks directory ${tasksDir}; no reading was produced`, {
@@ -416,7 +409,7 @@ function main(): number {
 
   let reading: Reading;
   if (taskId !== undefined) {
-    const tasksDir = resolveTasksDir(root);
+    const tasksDir = await resolveTasksDir(root);
     reading = judgeTaskFile(path.join(tasksDir, `${taskId}.md`), taskId);
   } else {
     reading = judgeTaskFile(path.resolve(taskFileArg as string));
@@ -468,5 +461,5 @@ function main(): number {
 }
 
 if (isDirectEntry(import.meta, process.argv[1], "extension-point-criteria-check")) {
-  process.exit(main());
+  process.exit(await main());
 }

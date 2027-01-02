@@ -44,7 +44,7 @@
 //
 // ── LAYERING ──────────────────────────────────────────────────────────────────────────────────
 // `semantic/` siblings only (`graph-store.ts` for the store projection + evidence union,
-// `graph-contract.ts` for the `Coverage`/`EvidenceRef` vocabulary) plus kernel leaves
+// `graph-contract.ts` for the `Coverage`/`GraphEvidenceRef` vocabulary) plus kernel leaves
 // (`sha256.ts`, `plain-record.ts`). No `plugin/**` import, no model call, no backend.
 
 import fs from "node:fs";
@@ -53,7 +53,7 @@ import path from "node:path";
 import { sha256Hex } from "../../kernel/sha256.ts";
 import { isPlainRecord as isPlainObject } from "../../kernel/plain-record.ts";
 import { themeAnchorProjections, unionEvidenceRefs } from "./graph-store.ts";
-import type { Coverage, EvidenceRef } from "./contract/graph-contract.ts";
+import type { Coverage, GraphEvidenceRef } from "./contract/graph-contract.ts";
 import type { GraphStoreFile, ThemeAnchorProjection } from "./graph-store.ts";
 
 // ── LAYOUT + VERSIONS ────────────────────────────────────────────────────────────────────────
@@ -163,7 +163,7 @@ export interface ThemeObservation {
   key: string | null;
   title: string | null;
   anchors: string[];
-  evidenceRefs: EvidenceRef[];
+  evidenceRefs: GraphEvidenceRef[];
   coverage: Coverage;
   /** Open questions about this theme (missing anchors, partial source coverage). */
   unknown: string[];
@@ -185,7 +185,7 @@ export interface ThemeIdentityRecord {
   displayKey: string | null;
   displayTitle: string | null;
   aliases: ThemeAlias[];
-  evidenceRefs: EvidenceRef[];
+  evidenceRefs: GraphEvidenceRef[];
   coverage: Coverage;
   unknown: string[];
   firstSeenAt: string;
@@ -204,7 +204,7 @@ export interface UnresolvedThemeObservation {
   reason: string;
   candidates: Array<{ id: string; anchors: string[]; retired: boolean }>;
   overlappingAnchors: string[];
-  evidenceRefs: EvidenceRef[];
+  evidenceRefs: GraphEvidenceRef[];
   at: string;
 }
 
@@ -223,7 +223,7 @@ export interface ThemeIdentityEvent {
   anchors: string[];
   /** The state the subject identity has AFTER this event (null when no identity is involved). */
   state: "anchored" | "proposed" | null;
-  evidenceRefs: EvidenceRef[];
+  evidenceRefs: GraphEvidenceRef[];
   note: string;
 }
 
@@ -297,10 +297,14 @@ export interface LineageEdge {
   from: string;
   to: string;
   at: string;
-  evidenceRefs: EvidenceRef[];
+  evidenceRefs: GraphEvidenceRef[];
 }
 
-export interface LineageReplay {
+/** ⛔ The `Graph` prefix names the OWNER: `domain-history/identity.ts` declares a same-named
+ *  `LineageReplay` over the subject-lineage journal (different fields, different journal), so an
+ *  unprefixed name would bind to whichever sibling the reader happened to open
+ *  (`plugin/scripts/semantic-cross-package-name-collision-check.ts` keeps that at 0). */
+export interface GraphLineageReplay {
   state: "ok" | "not-evaluated";
   reason: string | null;
   /** id → what the journal says about it. `null` when the replay could not run. */
@@ -1270,7 +1274,7 @@ function classify(
  *   · a truncated journal → `not-evaluated` (the surviving suffix is not the history);
  *   · an event whose payload is unreadable → `not-evaluated`.
  */
-export function replayThemeLineage(ledger: ThemeIdentityLedger): LineageReplay {
+export function replayThemeLineage(ledger: ThemeIdentityLedger): GraphLineageReplay {
   const issues: ThemeIdentityIssue[] = [];
   if (!ledger || ledger.schemaVersion !== THEME_IDENTITY_SCHEMA_VERSION) {
     return {

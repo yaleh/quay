@@ -115,6 +115,10 @@ import * as fanInHooks from "./worker-fan-in-hooks.ts";
 // re-implemented here.
 import { appendTaskStatusEvent, edgeKindFor, gitBlobSha } from "../../packages/quay/src/domain/task-transition.ts";
 import { fetchTaskStatusAtRef } from "./task-schema.ts";
+// worktree 销毁的唯一出口（unlock → remove → branch -D，三态可区分）：harness 锁定的 worktree 上单
+// `--force` 必 exit 128，曾把已落地的轮次记成 exited-not-landed
+// （gap-fan-in-cleanup-locked-worktree-falsifies-landed-round）。⛔ 不再在本文件手拼 worktree remove。
+import { disposeWorktreeAsync } from "./worktree-disposal.ts";
 // B2 (SPEC-goal-branch-2026-10-03 §5): the doc-face write path — main-checkout commit +
 // propagateDocBranchToDevelop (ff-only + semantic fallback). Importing it (⛔ not re-implementing
 // the push/semantic-fallback machinery) is safe for the import-graph ratchet: driver-filters.ts
@@ -6204,12 +6208,16 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
       ok: gateEvent.ok, ...(gateEvent.ok ? {} : { reason: gateEvent.reason ?? "write failed" }),
     });
 
-    // 9.5 清理 worktree + 删 task 分支（ff 成功后——landed 判据 = status done ∧ 无残留 worktree）。
-    // best-effort：移除失败不致命，landing 判定（computeLandingState）会据残留 worktree 诚实判未落地。
+    // 9.5 清理 worktree + 删 task 分支（ff 成功之后）。
+    // ⚠️ 这一段**不是**落地判据：修前注释写着「landing 判定会据残留 worktree 诚实判未落地」，而
+    // harness 锁定的 worktree 上单 `--force` 必 exit 128 ⇒ 已 ff 落地、已 flip done 的轮次被判未落地
+    // （5/5 生产实测）。现在落地只看 `landedSha` 的祖先关系，清理经共享叶子（先 unlock 再 remove），
+    // 失败只落在本步的 trace（带逐字 stderr）上
+    // —— gap-fan-in-cleanup-locked-worktree-falsifies-landed-round。
     const cleanupT0 = Date.now();
-    const wr = await mechSh(["git", "-C", root, "worktree", "remove", "--force", worktree], 60_000);
-    const bd = await mechSh(["git", "-C", root, "branch", "-D", `task/${task}`], 60_000);
-    const cleanupOk = wr.ok && bd.ok;
+    const disposal = await disposeWorktreeAsync({ root, path: worktree, branch: `task/${task}`, timeoutMs: 60_000 });
+    const cleanupOk = disposal.removed === true && disposal.branchDeleted === true;
+    const cleanupWhy = disposal.removeStderr ?? disposal.branchStderr ?? disposal.reason ?? null;
     // 轮转：landed ⇒ 清掉该任务名下全部历史 suite attempt 日志（⛔ 长期 .quay/ 无限堆积孤儿
     // fan-in-suite-*.log；gap-fan-in-suite-log-same-runid-overwrite AC3）。best-effort，非 landing 判据。
     const prunedSuiteLogs = pruneTaskSuiteLogs(root, task);
@@ -6217,7 +6225,7 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
       step: "cleanup", exit: cleanupOk ? 0 : 1, wall_ms: Date.now() - cleanupT0, ok: cleanupOk,
       ...(cleanupOk
         ? (prunedSuiteLogs > 0 ? { reason: `pruned ${prunedSuiteLogs} suite attempt log(s)` } : {})
-        : { reason: "worktree remove / branch delete best-effort (non-fatal)" }),
+        : { reason: cleanupWhy ?? "worktree remove / branch delete best-effort (non-fatal)" }),
     });
   } catch (e) {
     return failClean("exception", (e as Error)?.message ?? String(e));
@@ -6925,6 +6933,22 @@ export async function runGoalMergeFanIn(opts: GoalMergeFanInOptions): Promise<Go
       const t = await tracedStep("typecheck", () => mechSh(opts.typecheckCommand as string[], 180_000), (r) => r.ok);
       if (!t.ok) return red("typecheck", (t.stderr || t.stdout || `exit ${t.status}`).trim());
     }
+    // ── 2c. prebuilt dist（gap-goalmerge-suite-lacks-prebuilt-dist）───────────────────────────────
+    //     `scripts/test.sh` **从不构建**：`dist/` 是 gitignored（`.gitignore:4`）⇒ 从 `develop` 新建的
+    //     合并 worktree 天然没有 bundle，suite 在建 dist 之前就 `PREBUILT_DIST_MISSING`（exit 3）。
+    //     任务路径 step 5.7（`:5306`）与基线 A/B 路径（`:4829`）都在**同一入口** `ensurePrebuiltDist`
+    //     里铺过一次，**只有本路径漏了它** —— 实测后果：77 条 `goal-merge-result` 里 61 条红在 `suite`，
+    //     最后一次 landed 是 2026-10-30（GOAL-912），即任何 branch-mode goal 都并不进来。
+    //     ⛔ 放在 typecheck 之后、suite 之前：前两步读源树，本步只影响其后的消费面（与任务路径同序）。
+    //     ⛔ 不在这里另写一套构建命令：`ensurePrebuiltDist` 是唯一实现（ADR-004），按 `HEAD^{tree}` 键控
+    //     的 `.quay/prebuilt-dist` 缓存命中时零构建。
+    const prebuilt = await tracedStep(
+      "build-dist",
+      () => ensurePrebuiltDist({ worktree: tmpWorktree as string, root }),
+      (r) => r.ok,
+      (r) => (r.ok ? {} : { reason: r.reason ?? "prebuilt-dist failed" }),
+    );
+    if (!prebuilt.ok) return red("build-dist", prebuilt.reason ?? "prebuilt-dist failed");
     const suiteResolution: MechanicalSuiteResolution = opts.suiteCommand
       ? { argv: opts.suiteCommand, capabilityMissing: null }
       : resolveMechanicalSuiteCommand({ task: goalId, worktree: tmpWorktree, root, suiteLogFile, runId: perSuiteRunId });
@@ -6963,7 +6987,9 @@ export async function runGoalMergeFanIn(opts: GoalMergeFanInOptions): Promise<Go
     // 删 goal 分支（+ 判据 worktree，若存在）。best-effort：删不动 ⇒ 落痕但仍是 landed（判据是
     // 「Develop 上出现合并提交」，分支删除是收尾——残留分支不使已落地的合并消失）。
     const criterionWt = path.join(root, ".quay", `goal-criterion-${goalId}`);
-    await mechSh(["git", "-C", root, "worktree", "remove", "--force", criterionWt], 60_000);
+    // 共享叶子（先 unlock 再 remove）：判据 worktree 可能不存在，`removed:true, absentAfterFailure:true`
+    // 覆盖那条路径；结果在这里不参与判定（best-effort 收尾）。
+    await disposeWorktreeAsync({ root, path: criterionWt, timeoutMs: 60_000 });
     const del = await tracedStep("branch-delete", () => mechSh(["git", "-C", root, "branch", "-D", branch], 60_000), (r) => r.ok);
     if (!del.ok) {
       await appendGoalMergeResultEvent(root, goalId, {
@@ -6979,7 +7005,7 @@ export async function runGoalMergeFanIn(opts: GoalMergeFanInOptions): Promise<Go
     return red("exception", (e as Error)?.message ?? String(e));
   } finally {
     if (tmpWorktree) {
-      await mechSh(["git", "-C", root, "worktree", "remove", "--force", tmpWorktree], 60_000);
+      await disposeWorktreeAsync({ root, path: tmpWorktree, timeoutMs: 60_000 });
       try { fs.rmSync(tmpWorktree, { recursive: true, force: true }); } catch { /* best-effort */ }
     }
     // 上面那步只够得着 `wt` 子目录——再删 mkdtemp 出来的父目录，否则每次并入（成功或失败）都留一个空

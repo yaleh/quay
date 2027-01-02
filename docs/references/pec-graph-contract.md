@@ -45,7 +45,7 @@ GraphNode {
   kind: NodeKind             // 第 2 节的闭合集
   label: string
   attrs: Record<string, …>   // 按 kind 的必填键，见 NODE_ATTR_REQUIREMENTS
-  evidenceRefs: EvidenceRef[]
+  evidenceRefs: GraphEvidenceRef[]
   temporal: NodeTemporal
 }
 ```
@@ -62,7 +62,7 @@ GraphNode {
 | `theme` | `key` `title` | `key` 是 PEC-004 主题身份的前身 |
 | `goal` | `goalId` | |
 | `claim` | `claimId` `text` | |
-| `evidence` | `evidenceId` `summary` | 一条**证据节点**（不是 `EvidenceRef`：ref 是指向可重读载体的指针，evidence 节点是主张图里可被引用的实体；PEC-006 起用，见 `docs/references/pec-claim-residual.md`） |
+| `evidence` | `evidenceId` `summary` | 一条**证据节点**（不是 `GraphEvidenceRef`：ref 是指向可重读载体的指针，evidence 节点是主张图里可被引用的实体；PEC-006 起用，见 `docs/references/pec-claim-residual.md`） |
 | `residual` | `description` | |
 
 ### 1.2 关系
@@ -73,7 +73,7 @@ GraphRelation {
   kind: RelationKind
   from: string; to: string   // 端点必须出现在 nodes 中
   evidenceType: EvidenceType
-  evidenceRefs: EvidenceRef[]  // 必须非空
+  evidenceRefs: GraphEvidenceRef[]  // 必须非空
   assertedAt: string
   datePrecision: DatePrecision
   note: string | null
@@ -158,13 +158,18 @@ RelationReading { state: RelationState; relations: GraphRelation[]; reason: stri
 `evidenceRefs` 的每一项都必须能被**重新读到**：
 
 ```ts
-EvidenceRef {
+GraphEvidenceRef {
   kind: EvidenceKind
   locator: string          // 由该 kind 的必填字段推导，校验器会重推并比对
   excerptHash: string      // "sha256:<64 hex>"，必填
   …该 kind 的必填字段
 }
 ```
+
+⛔ 名字带 `Graph` 前缀是**所有权声明**，不是风格：`semantic/domain-history/contract.ts` 里另有一个字段集不相交的 `EvidenceRef`
+（`{evidenceId, locator: EvidenceLocator, spans, observedAt}`）。两个 sibling 子包导出同名顶层类型时，编译器不会报错
+（谁也不 import 对方的副本），而 `import type { EvidenceRef }` 会**按读者打开的是哪个包**绑定到不同契约。
+两个子包之间「同名顶层导出 = 0」由 `plugin/scripts/semantic-cross-package-name-collision-check.ts` 判定。
 
 各 kind 的 `locator` 推导式（`EVIDENCE_LOCATOR_SPECS`）：
 

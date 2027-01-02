@@ -226,7 +226,12 @@ test("goals dir unreadable exit-2 arm: a missing goals/ is NOT-EVALUATED, never 
     const { r: jr, report } = jsonReport(root);
     assert.equal(jr.code, 2);
     assert.equal(report.evaluated, false);
-    assert.match(report.cause, /NOT-EVALUATED/);
+    // The bone key is the canonical `reason` — `cause` was the drift this task fixed
+    // (gap-routine-semantic-dedup-scan-not-evaluated-envelope-nine): a reader keyed on the shared key
+    // read `undefined` here and the NOT-EVALUATED state degraded into "no reason given".
+    assert.equal(report.cause, undefined, "`cause` must not reappear — not-evaluated-report.ts owns the bone key");
+    assert.match(report.reason, /goals-dir-absent/);
+    assert.equal(report.countsPolicy, "zero");
   });
 });
 

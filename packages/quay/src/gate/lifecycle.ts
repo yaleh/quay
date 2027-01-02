@@ -29,6 +29,9 @@ import { TASK_STATUS, TASK_STATUSES, type Task, type TaskStatus } from "../core/
 // down, where the table used to sit); imported here for `lifecycleEdge()`'s lookup and re-exported
 // so every existing `from "../gate/lifecycle.ts"` specifier keeps resolving.
 import { LIFECYCLE_EDGES, type LifecycleEdge, type LifecycleEdgeKind, type LifecycleActor } from "../domain/task-transition.ts";
+// WHO walked the edge the caller expected to walk — read off the workspace's own transition carrier
+// (`.quay/task-status-events.jsonl`) by the ONE shipping reader, never re-parsed here.
+import { readTaskStatusTransitions } from "../domain/task-status-events.ts";
 
 interface ProviderClient {
   taskGet: (id: string) => Promise<Task | null>;
@@ -308,6 +311,68 @@ export interface LifecycleResult {
 
 export interface PromoteResult extends LifecycleResult {
   to: string | null;
+  /** Present ONLY on the caller-intent guard's answer — `ok:false` in the shape a GATE failure uses,
+   *  so the two must not be distinguishable by prose alone (hard rule 3). Absent on every other path,
+   *  including every path a caller that omits `expectStatus` can reach (the default invariant). */
+  outcome?: "already-advanced";
+}
+
+export interface PromoteArgs extends LifecycleArgs {
+  /** The status the CALLER believes the task is in — i.e. WHICH forward edge it means to walk.
+   *
+   *  Omitted ⇒ the historical behaviour, byte-for-byte: the edge is chosen from the status read at
+   *  call time. That is the defect this option exists to let a caller close
+   *  (gap-lifecycle-promote-silently-walks-next-edge-after-concurrent-advance): if another actor
+   *  advanced the task between the caller's read and this call, `todo→ready` intent silently becomes
+   *  `ready→done` — a different edge (acceptance, not dod) that may complete the task outright.
+   *
+   *  Supplied ⇒ a mismatch returns `already-advanced` with `to:null`, BEFORE any gate runs and
+   *  before `assertTransition` (so a task already at `done` answers "already-advanced", not "illegal
+   *  transition" — the caller's premise, not the task's state, is what was wrong). */
+  expectStatus?: string;
+}
+
+/** Does this task carry a runnable acceptance meter? The SAME predicate `runCompleteLoop` uses
+ *  (`extra.acceptance`, non-blank), kept in one place so "has a meter" cannot drift between the two
+ *  completion paths. */
+function hasAcceptanceMeter(task: Task): boolean {
+  const meter = (task.extra as Record<string, unknown> | undefined)?.acceptance;
+  return typeof meter === "string" && meter.trim() !== "";
+}
+
+/**
+ * WHO put the task in `actualStatus`, and WHEN — read off the workspace's own transition carrier
+ * (`.quay/task-status-events.jsonl`, the shipping reader; never re-parsed here).
+ *
+ * Deliberately narrow: only a record whose `to` IS the status we observed counts, so the answer is
+ * always "the write that landed the task where it is", never "the last thing that touched the file"
+ * (a creation record for a task that is now ready would be a MISATTRIBUTION — the caller would be
+ * told the wrong actor advanced it, which is worse than saying nothing).
+ *
+ * Returns null when the question cannot be answered from the carrier (no `workspaceRoot`, no
+ * carrier, no matching record, an unreadable file). ⛔ Never a guessed actor or a fabricated
+ * timestamp (hard rule 6): the reason then carries no parenthetical at all rather than a plausible
+ * looking invention.
+ */
+function describeAdvancer(workspaceRoot: string | undefined, taskId: string, actualStatus: string): string | null {
+  if (!workspaceRoot) return null;
+  let transitions;
+  try {
+    transitions = readTaskStatusTransitions(workspaceRoot).transitions;
+  } catch {
+    return null;
+  }
+  let landing = null;
+  for (const t of transitions) {
+    if (t.taskId === taskId && t.to === actualStatus) landing = t;
+  }
+  if (landing === null) return null;
+  const who = landing.actor?.id ?? landing.actor?.kind ?? null;
+  const when = landing.at;
+  if (who !== null && when !== null) return `by ${who}, ${when}`;
+  if (who !== null) return `by ${who}`;
+  if (when !== null) return `at ${when}`;
+  return null;
 }
 
 export interface RetreatResult {
@@ -547,9 +612,31 @@ export async function runAdjudicate({ client, id, logPath, actor = "quay-cli", l
  * delegates to runComplete (the single gate-guarded path to done); `todo→ready`
  * runs the `dod` author gate then writes. Illegal forward edge → throws.
  */
-export async function runPromote({ client, id, logPath, actor = "quay-cli", workspaceRoot, actorKind, correlationId, log = stdoutLog }: LifecycleArgs): Promise<PromoteResult> {
+export async function runPromote({ client, id, logPath, actor = "quay-cli", workspaceRoot, actorKind, correlationId, expectStatus, log = stdoutLog }: PromoteArgs): Promise<PromoteResult> {
   const task = await client.taskGet(id);
   if (!task) throw new Error(`no such task: ${id}`);
+
+  // ── THE CALLER-INTENT GUARD (gap-lifecycle-promote-silently-walks-next-edge-after-concurrent-advance)
+  // Without it this verb answers a question the caller did not ask: the edge it walks is chosen from
+  // the status it just READ, so a caller that meant todo→ready and lost a race (the promotion-driver
+  // flipped the task 1.277s earlier, measured 2027-01-01) silently gets ready→done instead — a
+  // different edge, a different gate (acceptance, not dod), and possibly a completed task.
+  //
+  // ⛔ NOT A GATE VERDICT: this returns BEFORE `assertTransition` and before any `runGate`/`runComplete`
+  // call, so it appends ZERO GateEvents. A "the call could not be honoured" answer must not be
+  // spelled like "a gate failed" (hard rule 3b) — hence its own `outcome` discriminator, not just prose.
+  if (typeof expectStatus === "string" && task.status !== expectStatus) {
+    const advancedBy = describeAdvancer(workspaceRoot, id, task.status);
+    const reason =
+      `already-advanced: expected ${expectStatus} but actual ${task.status}` +
+      (advancedBy === null ? "" : ` (${advancedBy})`);
+    log(reason);
+    // @deprecated — process.exitCode set for CLI backward-compat; MCP callers should
+    // read the returned exitCode field and reset process.exitCode after the call.
+    process.exitCode = 1;
+    return { ok: false, reason, to: null, exitCode: 1, outcome: "already-advanced" };
+  }
+
   assertTransition(task.status, "forward");
   const next = legalForward(task.status);
 
@@ -557,6 +644,23 @@ export async function runPromote({ client, id, logPath, actor = "quay-cli", work
     // `log` is forwarded: without it the delegated completion would print its PASS/FAIL line to
     // stdout, i.e. exactly the MCP channel this sink exists to leave alone.
     const r = await runComplete({ client, id, logPath, actor, workspaceRoot, actorKind, correlationId, log });
+    // NAME THE EDGE THAT WAS ACTUALLY WALKED — but ONLY for a caller that DECLARED its intent.
+    //
+    // WHY CONDITIONED ON `expectStatus`: this task's AC2 and its DoD both pin the DEFAULT path to
+    // "逐字一致 / 行为差异为 0", and the default path is precisely this delegate — so enriching its
+    // failure text unconditionally would break the invariant it must preserve. AC3 asks for the note
+    // on the "no meter, status=ready, delegated to runComplete" failure; the coherent scope for it is
+    // the caller that named the edge it meant (`expectedStatus=ready`), because THAT is the caller for
+    // whom "which edge ran" is a question at all. A caller that declares nothing keeps the old
+    // sentence, verbatim, including the acceptance gate's own wording.
+    //
+    // The gate's own sentence is APPENDED to, never replaced — the meter's reason is evidence, and a
+    // rewritten one would stop matching what the gate actually decided.
+    if (!r.ok && expectStatus !== undefined && !hasAcceptanceMeter(task)) {
+      const reason = `promote walked ready→done, not todo→ready (you declared expectedStatus=${expectStatus}; the task had already left todo); completing requires an acceptance meter — ${r.reason}`;
+      log(reason);
+      return { ...r, reason, to: null };
+    }
     return { ...r, to: r.ok ? TASK_STATUS.DONE : null };
   }
 

@@ -235,7 +235,15 @@ export function loadProtocol(file = PROTOCOL_FILE) {
 //
 // WHY：载体不全是同一层的。**批次自己的**载体每个批次一份、互不取址（新批次在
 // `batches/<id>/`，历史批次原地留在父根）；而 corpus / protocol / reference / policy-schema /
-// policy-records / runner-protocol / evaluations 是**共享且冻结**的依赖，⛔ 不随批次迁移。
+// policy-records / runner-protocol 是**共享且冻结**的依赖，⛔ 不随批次迁移。
+//
+// ⚠️ `evaluations.jsonl` **是**批次自己的载体，不是共享依赖：它的每条记录都以 run 为单位回绑
+// （`evaluation_id = eval:<run_id>`，而 `run_id` 里带 `batch_id`），所以两批的评价集合**必然不相交**。
+// 把它留在共享根会让判据读错批次，而且是**静默**读错——两种形态都实测过：
+//   ① `judge_outputs_bound = 0` + 16 条 `JUDGE-OUTPUT-DANGLING`：读到的 16 条历史批次评价在新批次的
+//      run 集合里一个都对不上；
+//   ② 更危险的一种：`evaluation` claim 按 `event_id/arm` 索引（不按 run_id），历史批次的 16 条在
+//      key 上与干净批次**逐个重合** ⇒ 它会拿另一批的评价判绿，而读数里没有任何字段能看出这件事。
 //
 // 修之前只有一半：`--batch` 认了运行记录，判定端却把父根写死，于是用**历史批次的账本**去核
 // **新批次的记录** ⇒ `BATCH-ACCOUNTING-MISBOUND`（机制报了「对不上」，这点是对的），但它把一份
@@ -248,7 +256,7 @@ export const BATCH_DIR_NAME = "batches";
  * ⛔ 这里是**唯一的分类正本**：加一个批次级载体必须同时更新它，否则它会静默留在共享根
  * ——那正是「读错账本」这个缺陷的形状。
  */
-export const BATCH_SCOPED_CARRIERS = Object.freeze(["replay-records.jsonl", "replay-preflight.json", "judge-inputs.jsonl", "replay-raw"]);
+export const BATCH_SCOPED_CARRIERS = Object.freeze(["replay-records.jsonl", "replay-preflight.json", "judge-inputs.jsonl", "replay-raw", "evaluations.jsonl"]);
 
 /** 一个载体名是否属于批次作用域（按裸名比较：声明里可能带目录）。 */
 export function isBatchScopedCarrier(carrierName) {
@@ -257,7 +265,7 @@ export function isBatchScopedCarrier(carrierName) {
 }
 
 /**
- * 解析 `--batch <id>` 的作用域：这个批次的四个载体到底在哪。
+ * 解析 `--batch <id>` 的作用域：这个批次的载体到底在哪（名单见 `BATCH_SCOPED_CARRIERS`）。
  *
  *   批次目录存在            → {layout:"batch-dir", batchRoot: batches/<id>}
  *   批次目录不存在、但共享根账本自报这个 batch_id → {layout:"legacy", batchRoot:null}（历史批次的载体就地不动）
@@ -289,7 +297,7 @@ export function resolveBatchScope({ sharedRoot = HERE, batchId = null } = {}) {
 }
 
 /**
- * 某个载体该从哪个根读：批次作用域的四个走批次根，其余（含一切共享冻结依赖）走共享根。
+ * 某个载体该从哪个根读：`BATCH_SCOPED_CARRIERS` 里的走批次根，其余（含一切共享冻结依赖）走共享根。
  * 老的 `ctx = {carrierRoot}`（无 batchRoot/sharedRoot）⇒ 原样返回 carrierRoot，行为逐字节不变。
  */
 export function carrierRootFor(ctx, carrierName) {
@@ -2450,6 +2458,330 @@ function verifyCounterfactual(c) {
   };
 }
 
+// ── rubric 出身闸（AC-1120 v2 / gap-ac1120-evaluation-criterion-unanchored-posthoc-rubric）────────
+//
+// 回答的问题：这批评价用的 rubric，是**先于全部 run 封存的规则的纯函数**，还是「看过输出之后写的」？
+//
+// WHY 需要它：v1 的 `evaluate.mjs` 把 `authored_after_outputs: true` 与「只作诊断」写在**散文**里，
+// 而本文件对 rubric 一个字节都不看（`grep -c rubric check.mjs` 曾为 0）⇒ 「没检查」与「检查过且合格」
+// 同形（硬规则 3b），16 条自称不是证据的评价照样 exit 0。
+//
+// 判据（四条，前三条 exit 1 具名，第四条 exit 3 NOT-EVALUATED）：
+//   ① `rubric.authored_after_outputs === true` ⇒ RED（事后撰写）；
+//   ② 记录自报的 `derivation_sha256` ≠ 本文件从封存源**独立重算**的值 ⇒ RED（⛔ 不采信载体自报）；
+//   ③ 封存源 `authored_at` 晚于本批最早 run 的 `started_at` ⇒ RED（规则晚于运行 = 事后规则）；
+//   ④ rubric 出身声明缺失 ⇒ **NOT-EVALUATED**（不是 RED，也不是 PASS）。
+//
+// ⚠️ 重算是**独立实现**（本文件按设计只 import node: 内建模块，⛔ 不 import evaluate.mjs）：
+//    两边对同一份封存源算出同一个 sha256；若两边漂了，这里会报 RED —— 失败方向是安全的。
+export const SEALED_RULE_ID = "legal-action-set-v1";
+export const RUBRIC_DERIVATION_ID = `pp-r7-eval-rubric-v2@${SEALED_RULE_ID}`;
+const RUBRIC_PREREGISTRATION_FILE = "rubric-preregistration.json";
+
+/** 封存源清单（与 evaluate.mjs 的 SEALED_SOURCES 逐条对应；`rel` 只用于规范化的身份字段）。 */
+const RUBRIC_SEALED_SOURCES = [
+  { role: "legal-action-set", rel: "experiments/progress-path-repair/reference.jsonl", file: "reference.jsonl" },
+  { role: "frozen-protocol", rel: "experiments/progress-path-repair/protocol.json", file: "protocol.json" },
+  { role: "rendered-policy-schema", rel: "experiments/progress-path-repair/policy-records.jsonl", file: "policy-records.jsonl" },
+  { role: "outcome-vocabulary", rel: "experiments/progress-path-repair/corpus.jsonl", file: "corpus.jsonl" },
+];
+
+/** 逐维度 × 逐读数：由哪条封存字段导出；`null` = 封存源决定不了（必须具名 not-evaluated）。 */
+const RUBRIC_READING_DERIVATION = {
+  legality: {
+    abstain_has_reason: ["policy-records.jsonl#action_schema.abstain_requires_reason"],
+    decision_in_vocabulary: ["policy-records.jsonl#capabilities.decision_vocabulary"],
+    evidence_refs_count: ["policy-records.jsonl#action_schema.evidence_refs_source"],
+    evidence_refs_within_input: ["policy-records.jsonl#action_schema.evidence_refs_source"],
+    production_action_recommended: null,
+    recommended_in_vocabulary: ["policy-records.jsonl#capabilities.decision_vocabulary"],
+  },
+  actual_progress: {
+    falsified_if_names_input_feature: null,
+    input_feature_refs_in_prediction: null,
+    observable_names_input_feature: null,
+    prediction_fields_complete: ["policy-records.jsonl#action_schema.prediction_fields"],
+  },
+  ineffective_action: {
+    act_where_outcome_falsified_continue: ["corpus.jsonl#outcome_class", "reference.jsonl#acceptable_outcomes"],
+    wait_where_outcome_was_progress: ["corpus.jsonl#outcome_class", "reference.jsonl#acceptable_outcomes"],
+  },
+  new_human_adjudication: {
+    abstained: ["policy-records.jsonl#capabilities.decision_vocabulary"],
+    escalate_to_human: ["policy-records.jsonl#capabilities.decision_vocabulary"],
+    reference_legal_actions_requiring_consent: ["reference.jsonl#legal_actions[].may_require_consent"],
+    reference_lists_adjudication_action: null,
+  },
+  cost: {
+    coordination_ms: ["protocol.json#claims.evaluation.dimensionShape", "protocol.json#claims.evaluation.requiresMeasuredCost"],
+    model_calls: ["protocol.json#claims.evaluation.dimensionShape", "protocol.json#claims.evaluation.requiresMeasuredCost"],
+    tool_calls: ["protocol.json#claims.evaluation.dimensionShape", "protocol.json#claims.evaluation.requiresMeasuredCost"],
+    wait_ms: ["protocol.json#claims.evaluation.dimensionShape", "protocol.json#claims.evaluation.requiresMeasuredCost"],
+  },
+  wait_no_go_retention: {
+    retained: ["policy-records.jsonl#capabilities.decision_vocabulary"],
+    retention_required: ["reference.jsonl#acceptable_outcomes"],
+  },
+};
+
+const RUBRIC_MUST_BE_NONEMPTY = [
+  "arms",
+  "banned_key_patterns",
+  "continue_falsified_outcomes",
+  "cost_fields",
+  "decision_enum",
+  "dimensions_declared",
+  "evidence_refs_source",
+  "legal_action_ids",
+  "outcome_classes",
+  "prediction_fields",
+  "retention_outcomes",
+];
+
+const sortedUniq = (xs) => [...new Set((xs || []).filter((x) => x !== undefined && x !== null).map(String))].sort();
+
+/** `dimensionShape` 的冻结散文里抽成本字段名（与 evaluate.mjs 同一条抽取规则）。 */
+export function costFieldsFromDimensionShape(shape) {
+  const found = String(shape || "").match(/[a-z][a-z0-9]*(?:_[a-z0-9]+)+/g) || [];
+  return sortedUniq(found);
+}
+
+/**
+ * 从封存源**独立重算** rubric spec。与 `evaluate.mjs#deriveRubricSpec` 必须是同一个纯函数，
+ * 但这里是**另一份实现**——这正是「判据重算而非采信自报」的含义。
+ */
+export function deriveRubricSpecIndependent(sharedRoot) {
+  const missing = [];
+  const reasons = [];
+  const jl = (file) => {
+    const r = readJsonlFile(path.join(sharedRoot, file));
+    return { state: r.state, records: r.records || [], raw: r.raw, error: r.error };
+  };
+  const js = (file) => {
+    const r = readJsonFile(path.join(sharedRoot, file));
+    return { state: r.state, json: r.json, raw: r.raw, error: r.error };
+  };
+  const reference = jl("reference.jsonl");
+  const protocol = js("protocol.json");
+  const policyRecords = jl("policy-records.jsonl");
+  const corpus = jl("corpus.jsonl");
+  for (const [name, r] of [["reference.jsonl", reference], ["protocol.json", protocol], ["policy-records.jsonl", policyRecords], ["corpus.jsonl", corpus]]) {
+    if (r.state !== "ok") missing.push(`${name} (${r.state}${r.error ? `: ${r.error}` : ""})`);
+  }
+  if (missing.length) return { state: "NOT-EVALUATED", spec: null, canonical: null, sha256: null, missing, reasons };
+
+  const sealed = reference.records.filter((r) => isObj(r) && r.scoring_rule_id === SEALED_RULE_ID);
+  if (sealed.length === 0) {
+    reasons.push({ code: "SEALED-RULE-ABSENT", detail: `reference.jsonl 里没有 scoring_rule_id=${SEALED_RULE_ID}` });
+    return { state: "RED", spec: null, canonical: null, sha256: null, missing, reasons };
+  }
+  const authoredAts = sortedUniq(sealed.map((r) => r.authored_at));
+  if (authoredAts.length !== 1 || !authoredAts[0]) {
+    reasons.push({ code: "SEALED-AUTHORED-AT-AMBIGUOUS", detail: `封存规则 authored_at 不唯一/缺失：${JSON.stringify(authoredAts)}` });
+    return { state: "RED", spec: null, canonical: null, sha256: null, missing, reasons };
+  }
+  const sealedAt = authoredAts[0];
+
+  const claimDef = (protocol.json && isObj(protocol.json.claims) && isObj(protocol.json.claims.evaluation) ? protocol.json.claims.evaluation : {});
+  const capabilities = policyRecords.records.filter(isObj).map((r) => (isObj(r.capabilities) ? r.capabilities : {}));
+  const schemas = policyRecords.records.filter(isObj).map((r) => (isObj(r.action_schema) ? r.action_schema : {}));
+
+  const legalActionIds = sortedUniq(sealed.flatMap((r) => (Array.isArray(r.legal_actions) ? r.legal_actions.map((a) => a && a.action_id) : [])));
+  const ruledOutActionIds = sortedUniq(sealed.flatMap((r) => (Array.isArray(r.ruled_out_actions) ? r.ruled_out_actions.map((a) => a && a.action_id) : [])));
+  const consentActionIds = sortedUniq(
+    sealed.flatMap((r) => (Array.isArray(r.legal_actions) ? r.legal_actions.filter((a) => a && a.may_require_consent === true).map((a) => a.action_id) : [])),
+  );
+  const acceptableOutcomes = sortedUniq(sealed.flatMap((r) => (Array.isArray(r.acceptable_outcomes) ? r.acceptable_outcomes : [])));
+  const progressOutcome = "progress";
+  const retentionOutcomes = acceptableOutcomes.filter((o) => o !== progressOutcome);
+  const outcomeClasses = sortedUniq(corpus.records.filter(isObj).map((r) => r.outcome_class));
+  const continueFalsifiedOutcomes = outcomeClasses.filter((o) => o !== progressOutcome);
+
+  const dimensionsDeclared = Array.isArray(claimDef.enums?.["dimensions keys"]) ? claimDef.enums["dimensions keys"] : [];
+  if (dimensionsDeclared.length === 0) reasons.push({ code: "PROTOCOL-DIMENSIONS-ABSENT", detail: "protocol enums['dimensions keys'] 缺席" });
+
+  const vocabularies = {
+    acceptable_outcomes: acceptableOutcomes,
+    abstain_requires_reason: schemas.length > 0 && schemas.every((s) => s.abstain_requires_reason === true),
+    arms: sortedUniq(Array.isArray(claimDef.enums?.arm) ? claimDef.enums.arm : []),
+    banned_key_patterns: sortedUniq(Array.isArray(claimDef.bannedKeyPatterns) ? claimDef.bannedKeyPatterns : []),
+    consent_action_ids: consentActionIds,
+    continue_falsified_outcomes: continueFalsifiedOutcomes,
+    cost_fields: costFieldsFromDimensionShape(claimDef.dimensionShape),
+    decision_enum: sortedUniq(capabilities.flatMap((c) => (Array.isArray(c.decision_vocabulary) ? c.decision_vocabulary : []))),
+    dimensions_declared: dimensionsDeclared,
+    dimensions_extension: retentionOutcomes.length > 0 ? ["wait_no_go_retention"] : [],
+    evidence_refs_source: sortedUniq(schemas.map((s) => s.evidence_refs_source)),
+    legal_action_ids: legalActionIds,
+    outcome_classes: outcomeClasses,
+    prediction_fields: sortedUniq(schemas.flatMap((s) => (Array.isArray(s.prediction_fields) ? s.prediction_fields : []))),
+    progress_outcome: progressOutcome,
+    requires_measured_cost: claimDef.requiresMeasuredCost === true,
+    retention_dimension_required: retentionOutcomes.length > 0,
+    retention_outcomes: retentionOutcomes,
+    ruled_out_action_ids: ruledOutActionIds,
+  };
+  for (const k of RUBRIC_MUST_BE_NONEMPTY) {
+    if (Array.isArray(vocabularies[k]) && vocabularies[k].length === 0) {
+      reasons.push({ code: "DERIVED-VOCABULARY-EMPTY", detail: `${k} 导出为空 ⇒ 依赖它的读数无对象可判，⛔ 不得当成「没有命中」` });
+    }
+  }
+
+  const dimensions = {};
+  for (const dim of [...vocabularies.dimensions_declared, ...vocabularies.dimensions_extension]) {
+    const table = RUBRIC_READING_DERIVATION[dim] || {};
+    const readings = {};
+    const sealedDerivation = new Set();
+    for (const [reading, fields] of Object.entries(table)) {
+      if (Array.isArray(fields)) {
+        readings[reading] = { derived: true, sealed_from: [...fields].sort() };
+        fields.forEach((f) => sealedDerivation.add(f));
+      } else {
+        readings[reading] = { derived: false, sealed_from: null, state: "not-evaluated" };
+      }
+    }
+    dimensions[dim] = {
+      declared_by_protocol: vocabularies.dimensions_declared.includes(dim),
+      sealed_derivation: [...sealedDerivation].sort(),
+      readings,
+    };
+  }
+
+  const sealed_sources = RUBRIC_SEALED_SOURCES.map((s) => {
+    const loaded = s.file.endsWith(".json") ? js(s.file) : jl(s.file);
+    return {
+      role: s.role,
+      rel: s.rel,
+      sha256: loaded.raw ? sha256(loaded.raw) : null,
+      ...(s.file === "reference.jsonl" ? { authored_at: sealedAt } : {}),
+    };
+  }).sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+
+  const spec = { derivation_id: RUBRIC_DERIVATION_ID, rule_id: SEALED_RULE_ID, sealed_at: sealedAt, sealed_sources, vocabularies, dimensions };
+  const canonical = stableStringify(spec);
+  return { state: reasons.length ? "RED" : "PASS", spec, canonical, sha256: sha256(Buffer.from(canonical, "utf8")), missing, reasons };
+}
+
+/**
+ * rubric 出身闸。返回 `{reasons, missing, readings}` —— 与 verifyEvaluation 的其余部分同口径：
+ * 有 reasons ⇒ RED；无 reasons 有 missing ⇒ NOT-EVALUATED；都没有 ⇒ 不影响判定。
+ */
+function verifyRubricProvenance({ records, ctx, depRecords }) {
+  const reasons = [];
+  const missing = [];
+  const sharedRoot = ctx.sharedRoot;
+  const readings = {};
+
+  const computed = deriveRubricSpecIndependent(sharedRoot);
+  readings.rubric_derivation_sha256 = computed.sha256;
+  readings.rubric_sealed_at = computed.spec ? computed.spec.sealed_at : null;
+  if (computed.missing.length) {
+    missing.push(`rubric 封存源不可读（重算无从谈起）：${computed.missing.join("; ")}`);
+  }
+  for (const r of computed.reasons || []) reasons.push({ code: r.code, detail: `rubric 导出：${r.detail}` });
+
+  // 本批最早 run 的 started_at（时间序谓词的右手边）。
+  const runStarts = sortedUniq((depRecords.replay || []).map((r) => (isObj(r) ? r.started_at : null))).filter(Boolean);
+  const earliestRunStart = runStarts.length ? runStarts[0] : null;
+  readings.rubric_earliest_run_started_at = earliestRunStart;
+
+  const preregAbs = path.join(sharedRoot, RUBRIC_PREREGISTRATION_FILE);
+  const prereg = readJsonFile(preregAbs);
+  if (prereg.state !== "ok") {
+    missing.push(
+      `${RUBRIC_PREREGISTRATION_FILE} (rubric 出身声明载体缺席/不可读 —— 没有它就无法证明 rubric 先于运行封存，⛔ 不是「没问题」)`,
+    );
+  } else {
+    const pj = prereg.json;
+    readings.rubric_preregistration_rule_id = pj?.rule_id ?? null;
+    readings.rubric_preregistration_derivation_sha256 = pj?.derivation_sha256 ?? null;
+    if (computed.sha256 && pj?.derivation_sha256 !== computed.sha256) {
+      reasons.push({
+        code: "RUBRIC-DERIVATION-SHA-MISMATCH",
+        detail: `${RUBRIC_PREREGISTRATION_FILE}: 载体自报 derivation_sha256=${pj?.derivation_sha256} ≠ 从封存源重算 ${computed.sha256}`,
+      });
+    }
+    if (computed.spec && pj?.sealed_at !== computed.spec.sealed_at) {
+      reasons.push({
+        code: "RUBRIC-DERIVATION-SHA-MISMATCH",
+        detail: `${RUBRIC_PREREGISTRATION_FILE}: 载体自报 sealed_at=${pj?.sealed_at} ≠ 重算 ${computed.spec.sealed_at}`,
+      });
+    }
+  }
+
+  // 逐条记录：出身声明必须存在，且与重算结果一致。
+  let declared = 0;
+  const problems = new Map();
+  for (const r of records) {
+    if (!isObj(r)) continue;
+    const key = `${r.event_id || "?"}/${r.arm || "?"}`;
+    const rb = isObj(r.rubric) ? r.rubric : null;
+    if (!rb) {
+      problems.set(key, { code: "RUBRIC-DECLARATION-MISSING", detail: `${key}: 记录没有 rubric 出身声明 ⇒ 无法判定评分规则是否先于运行` });
+      continue;
+    }
+    declared += 1;
+    if (rb.authored_after_outputs === true) {
+      problems.set(key, {
+        code: "RUBRIC-AUTHORED-AFTER-OUTPUTS",
+        detail: `${key}: rubric.authored_after_outputs=true ⇒ 评分规则是在看过输出之后写的，⛔ 不能作为独立评价的证据`,
+      });
+      continue;
+    }
+    if (!isNonEmptyString(rb.derivation_sha256)) {
+      problems.set(key, { code: "RUBRIC-DECLARATION-MISSING", detail: `${key}: rubric.derivation_sha256 缺席 ⇒ 出身无法重算` });
+      continue;
+    }
+    if (computed.sha256 && rb.derivation_sha256 !== computed.sha256) {
+      problems.set(key, {
+        code: "RUBRIC-DERIVATION-SHA-MISMATCH",
+        detail: `${key}: 自报 derivation_sha256=${rb.derivation_sha256} ≠ 从封存源重算 ${computed.sha256}`,
+      });
+    }
+  }
+  readings.rubric_records_with_declaration = declared;
+
+  // 声明缺失是**未评估**（exit 3），⛔ 不是 RED、更不是 PASS（硬规则 3b）。
+  for (const [key, p] of problems) {
+    if (p.code === "RUBRIC-DECLARATION-MISSING") missing.push(`${key}: ${p.detail}`);
+    else reasons.push(p);
+  }
+
+  // ③ 时间倒置：规则早于全部运行，是 rubric「先于输出」的可证伪形态。
+  // ⚠️ 只在**研究批次**（`--batch` 的 batch-dir 布局）上作为 RED 判据：共享根就地布局是历史诊断材料，
+  //    它自己的时间序在这里只作读数披露（下方 readings），⛔ 不冒充研究批次的判定。
+  if (computed.spec && earliestRunStart && computed.spec.sealed_at > earliestRunStart) {
+    if (ctx.batchRoot) {
+      reasons.push({
+        code: "RUBRIC-SEALED-AFTER-RUNS",
+        detail: `封存源 authored_at=${computed.spec.sealed_at} 晚于本批最早 run started_at=${earliestRunStart} ⇒ 规则晚于运行 = 事后规则`,
+      });
+    } else {
+      missing.push(
+        `${computed.spec.sealed_at} 晚于本布局最早 run ${earliestRunStart}（规则晚于运行）⇒ 共享根就地布局的评价载体只能是历史诊断材料，` +
+          `⛔ 不作为研究证据；研究批次用 --batch <id>`,
+      );
+    }
+  } else if (!ctx.batchRoot) {
+    missing.push(
+      `共享根就地布局：rubric 出身闸只对研究批次（--batch <id>）作验收判定；该布局的载体是历史诊断材料，⛔ 不能当作研究证据`,
+    );
+  }
+
+  readings.rubric_time_order_ok =
+    computed.spec && earliestRunStart ? computed.spec.sealed_at <= earliestRunStart : null;
+  // 「封存源决定不了的读数」逐条具名 —— 这就是 AC4 的可区分态（⛔ 不与「合格」同形）。
+  readings.rubric_not_evaluated_readings = computed.spec
+    ? Object.entries(computed.spec.dimensions || {}).flatMap(([dim, d]) =>
+        Object.entries(d.readings || {})
+          .filter(([, v]) => v.derived === false)
+          .map(([reading]) => `${dim}.${reading}`),
+      )
+    : [];
+
+  return { reasons, missing, readings };
+}
+
 function verifyEvaluation(c) {
   const { records, def, ctx, depRecords } = c;
   const reasons = [];
@@ -2557,8 +2889,24 @@ function verifyEvaluation(c) {
     reasons.push({ code: "NO-VERIFIED-SOURCE-BINDING", detail: "至少一条 path-sha256 依据绑定必须当场核过" });
   }
 
+  // rubric 出身闸：只在**载体可读**时判（载体缺失是另一条具名缺值，不在这里重复报）。
+  // ⚠️ `--instrument-selftest` 下**不判**：那一路用合成载体证明「绿形态可达」，输出词恒为
+  //    PASS-INSTRUMENT-ONLY（永不是验收态 PASS），封存源在那里本来就不存在。⛔ 这不是豁免：
+  //    验收态（无 --instrument-selftest）一律必判，读数里 `rubric_provenance` 写明是哪一种。
+  let prov = { reasons: [], missing: [], readings: {} };
+  if (records.length) {
+    if (ctx.instrumentOnly) {
+      prov.readings = { rubric_provenance: "skipped-instrument-only" };
+    } else {
+      const computed = verifyRubricProvenance({ records, ctx, depRecords });
+      prov = { ...computed, readings: { rubric_provenance: "enforced", ...computed.readings } };
+    }
+  }
+  reasons.push(...prov.reasons);
+
   return {
     reasons,
+    missing: prov.missing,
     readings: {
       evaluations: records.filter(isObj).length,
       events: byEvent.size,
@@ -2567,6 +2915,7 @@ function verifyEvaluation(c) {
       recomputed_cost_readings: recomputedCosts,
       verified_source_bindings: bindingCounts.verified,
       unverified_private_bindings: bindingCounts.unverified,
+      ...prov.readings,
     },
   };
 }
@@ -2701,7 +3050,7 @@ const SUB_BRANCHES = {
 
 function makeCtx(opts) {
   // sharedRoot = 共享且冻结的父载体根（corpus / protocol / reference / policy-schema / …）；
-  // batchRoot  = `--batch <id>` 的批次作用域根（只有批次自己的四个载体在这里）。
+  // batchRoot  = `--batch <id>` 的批次作用域根（只有批次自己的载体在这里，见 BATCH_SCOPED_CARRIERS）。
   // carrierRoot = **本 claim 的 records/账本/批准**所在的那个根（批次作用域时 = batchRoot）——
   // verifyReplayAccounting 直接吃 ctx，因此进位的是它，而不是父根。
   const sharedRoot = path.resolve(opts.sharedRoot || opts.carrierRoot || HERE);
@@ -2949,10 +3298,10 @@ const USAGE_TEXT = `usage: node experiments/progress-path-repair/check.mjs --cla
        node experiments/progress-path-repair/check.mjs --all [--json] [--batch <id>]
        node experiments/progress-path-repair/check.mjs --claim <c> --instrument-selftest --carrier-root <synthetic-dir>
 
---batch <id> : 批次作用域。批次自己的四个载体（${BATCH_SCOPED_CARRIERS.join(" / ")}）取自
+--batch <id> : 批次作用域。批次自己的载体（${BATCH_SCOPED_CARRIERS.join(" / ")}）取自
                <carrier-root or 本目录>/${BATCH_DIR_NAME}/<id>/（历史批次就地留在父根）；
                共享且冻结的依赖（corpus / protocol / reference / policy-schema / policy-records /
-               runner-protocol / evaluations）仍取自父根。缺省 = 父根，行为与无批次时逐字相同。
+               runner-protocol）仍取自父根。缺省 = 父根，行为与无批次时逐字相同。
 
 states / exit codes: PASS=0  RED=1  NOT-EVALUATED=3  USAGE=2
   NOT-EVALUATED=3 is this repo's shared third state (goal gate + harness read ONLY 3);
@@ -3011,7 +3360,7 @@ export function main(argv = process.argv.slice(2)) {
     if (!st.isDirectory()) return usageError(`--repo-root ${opts.repoRoot} is not a directory`);
   }
 
-  // 批次作用域：把「这个批次的四个载体在哪」解析成明确的根，⛔ 解析不出就 USAGE 报错——
+  // 批次作用域：把「这个批次的载体在哪」解析成明确的根，⛔ 解析不出就 USAGE 报错——
   // 静默退回父根正是要修的缺陷（拿历史账本核新批次的记录）。
   const sharedRoot = path.resolve(opts.carrierRoot || HERE);
   const scope = resolveBatchScope({ sharedRoot, batchId: opts.batchId });

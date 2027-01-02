@@ -61,6 +61,8 @@ import { mainCheckoutRoot, repoRoot } from "./repo-root.ts";
 // and the ONE invariant/judgment (`core/branch-model.ts`, whose own closure is ancestry + git-runner).
 import { resolveDocBranchName } from "../../packages/quay/src/core/config.ts";
 import { checkDocBranchInvariant, ensureDocBranch } from "../../packages/quay/src/core/branch-model.ts";
+// kernel leaf — the ONE finite-number narrowing (see `readReportRepairReading`; ⛔ no local copy).
+import { finiteNumberOrNull as num } from "../../packages/quay/src/kernel/finite-number.ts";
 // Layer 1a · filters（AC152 单一实现：可组合谓词列表，两 driver 共用）。
 import { TASK_FILTERS, applyTaskFilters, makeFilterContext, allDepsDone, readTaskStatus } from "./driver-filters.ts";
 // Layer 0 · ResultVocab + verify（AC153 单一实现：核心不变式 + 词表强制含 not-evaluated）。
@@ -687,6 +689,131 @@ export class DispatchWakeObserver {
 // 每个 kind 的差异全部由这张【数据表】承载（⛔ 非两份代码分支，AC139-2）。新增一个 kind = 这里加一行 +
 // 写该 kind 的 .ts（继承 Layer 0 + 1a 或 1b），⛔ 不需要重写 respawn 循环/心跳/判停。
 
+// ── THE FAILED-RUN REPAIR-HANDOFF READING (task gap-report-failed-run-obligation-repair-handoff) ──
+//
+// A failed report run is a terminal fact about ONE evaluation, not about the obligation it served.
+// The chain 「failed run → unpaid obligation → owning repair + revision → zero-model re-judgment of
+// the SAME bytes → next action」 is PRODUCED by
+// `scripts/analysis/report-failed-run-repair-handoff.mjs` (the one judge; it can import Core) and
+// CONSUMED here — ⛔ this layer never re-runs the codec, never re-parses the raw reply and never
+// spends a model call. That is the division every other reading in this file follows: the carrier's
+// producer owns the judgement, the driver layer owns the reading (「消费者，不是并列生产者」).
+//
+// ⛔ THREE STATES, ⛔ never two (硬规则 3b): `evaluated:false` (the carrier is absent, unparseable,
+// or not produced by this implementation) is a DIFFERENT reading from 「read, and it says X」. A
+// missing carrier reported as an empty reading would let 「nobody ever wired this」 and 「there is
+// nothing to repair」 wear the same value.
+// ⛔ It lives UNDER `.quay/reports/` on purpose: that directory is gitignored WHOLESALE (it is all
+// report runtime state), so this projection needs no new ignore rule and cannot be mistaken for a
+// source artifact.
+export const REPORT_REPAIR_READING_REL = path.join(".quay", "reports", "report-repair-reading.json");
+
+/** The projection's own closed state set — re-declared here as a VALUE because this layer must be
+ *  able to reject a foreign carrier without importing Core (plugin/scripts imports no
+ *  `packages/quay/**`, and that boundary is load-bearing: it is what keeps the driver bundle
+ *  installable without the source tree). ⛔ The two lists drifting is itself checked by
+ *  `plugin/test/report-failed-run-repair-handoff.test.mjs` (it imports both and compares). */
+export const REPORT_REPAIR_STATES = [
+  "link-missing",
+  "link-invalid",
+  "source-carrier-missing",
+  "source-carrier-unreadable",
+  "owner-unresolved",
+  "repair-not-ready",
+  "rejudge-refused",
+  "rejudge-passed",
+  "awaiting-human",
+] as const;
+export type ReportRepairState = (typeof REPORT_REPAIR_STATES)[number];
+
+export interface ReportRepairMetaReading {
+  evaluated: boolean;
+  /** A named cause when `evaluated` is false — ⛔ never an empty string, ⛔ never folded into a state. */
+  cause: string | null;
+  state: ReportRepairState | null;
+  nextAction: string | null;
+  runId: string | null;
+  /** The segment bindings a consumer needs to act WITHOUT re-reading the prose around them. */
+  shardId: string | null;
+  inputHash: string | null;
+  rawHash: string | null;
+  obligationTaskId: string | null;
+  ownerId: string | null;
+  ownerRevision: string | null;
+  rejudgeOutcome: string | null;
+  rejudgeCode: string | null;
+  /** true ⇔ the judging codec IS the repair's declared codec (see the projection's doc comment). */
+  rejudgeAttributable: boolean | null;
+  shippedCodecVersion: string | null;
+  unitTaskCount: number | null;
+  corpusTaskCount: number | null;
+  implementationRevision: string | null;
+  /** When the PRODUCER made this projection (not when this layer read it). */
+  readingAt: string | null;
+}
+
+/** Read the projection carrier. Pure fs; no spawn, no codec, no git. */
+export function readReportRepairReading(root: string): ReportRepairMetaReading {
+  const blank: ReportRepairMetaReading = {
+    evaluated: false, cause: null, state: null, nextAction: null, runId: null, shardId: null,
+    inputHash: null, rawHash: null, obligationTaskId: null, ownerId: null, ownerRevision: null,
+    rejudgeOutcome: null, rejudgeCode: null, rejudgeAttributable: null, shippedCodecVersion: null,
+    unitTaskCount: null, corpusTaskCount: null, implementationRevision: null, readingAt: null,
+  };
+  const file = path.join(root, REPORT_REPAIR_READING_REL);
+  if (!fs.existsSync(file)) return { ...blank, cause: "carrier-absent" };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (e) {
+    return { ...blank, cause: `carrier-unreadable: ${(e as Error).message}` };
+  }
+  const carrier = parsed as Record<string, unknown> | null;
+  if (!carrier || typeof carrier !== "object" || carrier.schema !== "quay-report-repair-reading-carrier/v1") {
+    return { ...blank, cause: "carrier-not-a-projection" };
+  }
+  const reading = carrier.reading as Record<string, unknown> | null | undefined;
+  if (!reading || typeof reading !== "object") return { ...blank, cause: "carrier-has-no-reading" };
+  const state = typeof reading.state === "string" ? reading.state : "";
+  if (!(REPORT_REPAIR_STATES as readonly string[]).includes(state)) {
+    // ⛔ A foreign string is NOT 「a state I do not know yet」 — it is a carrier this layer cannot
+    // read, and it must not be able to look like a valid one.
+    return { ...blank, cause: `carrier-state-not-in-the-closed-set: ${JSON.stringify(reading.state)}` };
+  }
+  const nextAction = reading.nextAction as Record<string, unknown> | null | undefined;
+  const segments = reading.segments as Record<string, unknown> | null | undefined;
+  const event = segments?.event as Record<string, unknown> | null | undefined;
+  const obligation = segments?.obligation as Record<string, unknown> | null | undefined;
+  const owner = segments?.owner as Record<string, unknown> | null | undefined;
+  const rejudge = segments?.rejudge as Record<string, unknown> | null | undefined;
+  const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
+  // ⛔ NOT a local narrowing — the finite-number body has exactly one home (kernel leaf
+  // `packages/quay/src/kernel/finite-number.ts`), and `packages/quay/test/kernel-finite-number.test.mjs`
+  // ① fails if a second copy reappears. `num` is the local reading label, imported (not re-declared).
+  const bool = (value: unknown): boolean | null => (typeof value === "boolean" ? value : null);
+  return {
+    evaluated: true,
+    cause: null,
+    state: state as ReportRepairState,
+    nextAction: str(nextAction?.kind),
+    runId: str(event?.runId),
+    shardId: str(event?.shardId),
+    inputHash: str(event?.inputHash),
+    rawHash: str(event?.rawHash),
+    obligationTaskId: str(obligation?.taskId),
+    ownerId: str(owner?.id),
+    ownerRevision: str(owner?.revision),
+    rejudgeOutcome: str(rejudge?.outcome),
+    rejudgeCode: str(rejudge?.code),
+    rejudgeAttributable: bool(rejudge?.attributable),
+    shippedCodecVersion: str(reading.shippedCodecVersion),
+    unitTaskCount: num(rejudge?.unitTaskCount),
+    corpusTaskCount: num(rejudge?.corpusTaskCount),
+    implementationRevision: str(reading.implementationRevision),
+    readingAt: str(reading.readingAt),
+  };
+}
+
 // ── Layer 0 · registry 表（数据，由 promotion-driver-launch.sh 港进）───────────────────────────────
 // 表本体已迁出到 driver-kinds.ts：两个读簇（载体观测 / 版本读数）要成为叶子模块，就必须能静态
 // import 这张表。本文件 import + 原样再导出，公开面与调用点都不变。
@@ -984,10 +1111,23 @@ export {
   stopPreviewServe,
   previewWorktreeDir,
   ensureWorktreeNodeModules,
+  // The criterion KEY half: a `.quay/` carrier a criterion NAMES is re-addressed to the main
+  // checkout's LIVE carrier (⛔ not copied) — see `goal-preview.ts`'s carrier section for why a
+  // frozen copy makes an achieved AC judge a ledger that stopped at the last refresh (AC-1110).
+  linkCriterionCarriers,
   type QuaySnapshotReading,
   type PreviewStopReading,
   type WorktreeNodeModulesReading,
+  type CriterionCarrierReading,
+  type CriterionCarrierState,
 } from "../../packages/quay/src/goal-preview.ts";
+// The carrier POPULATION (`carrierRefsOf` / `carrierRefsByGoal`) lives beside the tree derivation in
+// Core `goal-store-criterion-address.ts`: "which tree" and "which carrier" are two halves of one
+// address (hard rule 5b). Surfaced here so the driver takes the symbol, ⛔ never the Core layout.
+export {
+  carrierRefsOf,
+  carrierRefsByGoal,
+} from "../../packages/quay/src/core/goal-store-criterion-address.ts";
 // GOAL-032：judge-stdout → 三态 verdict 的解析算法（Core kernel leaf）。goal-driver 的
 // `parseSemanticSufficiencyVerdict` 与产品侧 `criterion-fidelity.ts::parseFidelityVerdict` 此前各有一份
 // 逐字相同的解析循环，现收敛到 Core 的单一实现；driver 只是**取符号**，布局知识仍只在本节出现一次
