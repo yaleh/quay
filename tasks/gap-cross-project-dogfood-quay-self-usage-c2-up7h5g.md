@@ -2,7 +2,7 @@
 id: gap-cross-project-dogfood-quay-self-usage-c2-up7h5g
 title: "[cross-project dogfood] claim-task.ts:997 folds an ambiguous marker push
   into 'rejected', so admitMain prints 'already-claimed: another machine…"
-status: todo
+status: ready
 labels:
   - gap
   - cross-project-dogfood
