@@ -706,7 +706,38 @@ export class DispatchWakeObserver {
 // ⛔ It lives UNDER `.quay/reports/` on purpose: that directory is gitignored WHOLESALE (it is all
 // report runtime state), so this projection needs no new ignore rule and cannot be mistaken for a
 // source artifact.
+//
+// ── A PROJECTION IS A CONCLUSION ABOUT ONE TREE, AND THE TREE MOVES (task gap-meta-readreportrepairreading)
+//
+// `--emit` runs when somebody runs it; ⛔ NOTHING in the loop re-runs it. So the carrier is a
+// conclusion frozen at `implementationRevision`, served to every later round as if it were current.
+// The concrete damage: a projection that says `land-repair-revision` asserts 「the repair revision is
+// NOT in this tree」. Once that revision lands, the instruction is **already satisfied**, and landing
+// it again cannot change anything — yet the frozen carrier keeps saying it, every round, forever
+// (`repair-not-ready` on run rep-20270101T135653Z-cab602 outlived the repair c23ca3a9 by a day and
+// kept GOAL-932's obligation parked on a human).
+//
+// ⇒ THE READING IS NOT PURE, AND THAT IS THE FIX, NOT A COMPROMISE: before serving an instruction it
+// CHECKS THAT INSTRUCTION'S OWN PREMISE against the tree (one `git merge-base --is-ancestor`), and
+// when the premise has been satisfied it RE-MATERIALISES the projection through the one producer
+// (`--emit`) rather than deriving a second verdict here. ⛔ This is still 「consumer, never a second
+// producer」: no state is derived in this layer, the state that comes back is the producer's own, and
+// the closed state set below is untouched. The alternative — teaching this layer to decide
+// `repair-superseded` itself — IS the parallel mechanism this repo has paid for repeatedly.
 export const REPORT_REPAIR_READING_REL = path.join(".quay", "reports", "report-repair-reading.json");
+
+/** The ONE judge's path, relative to the tree THIS MODULE was loaded from (⛔ never `root`: in a task
+ *  worktree the judges must come from the worktree while the carriers come from `root` — the
+ *  producer's own `CODE_ROOT`/`ROOT` split, read backwards). */
+const REPORT_REPAIR_PRODUCER_REL = path.join("scripts", "analysis", "report-failed-run-repair-handoff.mjs");
+
+/** The ONE instruction whose premise is checkable from here, and the only one this layer may re-derive
+ *  over: it names a git fact (`the revision is absent from this tree`), not a codec judgement. */
+const REPORT_REPAIR_LAND_INSTRUCTION = "land-repair-revision";
+
+/** Re-deriving runs the codec over the SAME bytes in a child process: measured ~1.3s, and ⛔ it is NOT
+ *  an unlimited wait — the bound exists so a wedged producer cannot hold a meta round open. */
+const REPORT_REPAIR_REDERIVE_TIMEOUT_MS = 120_000;
 
 /** The projection's own closed state set — re-declared here as a VALUE because this layer must be
  *  able to reject a foreign carrier without importing Core (plugin/scripts imports no
@@ -754,8 +785,12 @@ export interface ReportRepairMetaReading {
   readingAt: string | null;
 }
 
-/** Read the projection carrier. Pure fs; no spawn, no codec, no git. */
-export function readReportRepairReading(root: string): ReportRepairMetaReading {
+/** Read the projection carrier AS IT SITS — no spawn, no codec, no git, no re-derivation.
+ *
+ *  ⛔ Use this only where 「what does the file say」 is itself the question (a witness, a digest of
+ *  the stored projection). A CONSUMER deciding what to do next must call `readReportRepairReading`,
+ *  which refuses to hand on an instruction whose premise the tree has already satisfied. */
+export function readReportRepairProjection(root: string): ReportRepairMetaReading {
   const blank: ReportRepairMetaReading = {
     evaluated: false, cause: null, state: null, nextAction: null, runId: null, shardId: null,
     inputHash: null, rawHash: null, obligationTaskId: null, ownerId: null, ownerRevision: null,
@@ -813,6 +848,86 @@ export function readReportRepairReading(root: string): ReportRepairMetaReading {
     corpusTaskCount: num(rejudge?.corpusTaskCount),
     implementationRevision: str(reading.implementationRevision),
     readingAt: str(reading.readingAt),
+  };
+}
+
+/** The tree this module was loaded from — the code whose judgement the projection is supposed to
+ *  describe. ⛔ `root` is deliberately NOT used: it is the carrier side (a workspace, possibly a
+ *  worktree's production root), and asking it 「is the revision an ancestor of HEAD」 would answer
+ *  about a different tree than the one that judged. */
+function driverCodeRoot(): string {
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+}
+
+/** IS THE PROJECTION'S `land-repair-revision` STILL UNDONE? THREE outcomes, ⛔ never two (硬规则 3b):
+ *  `false` = the revision really is absent, so the instruction is still live; `true` = it is an
+ *  ancestor of HEAD, so 「land it」 cannot change anything; `null` = could not decide (no git, not a
+ *  repository, a non-commit revision) — and `null` is NEVER folded into either, because folding it to
+ *  `false` would re-serve an instruction nobody verified and folding it to `true` would re-derive over
+ *  a measurement that failed. Both non-`false` outcomes go to the producer, which owns the states. */
+function repairRevisionAlreadyInTree(revision: string | null): boolean | null {
+  if (typeof revision !== "string" || revision.trim() === "") return null;
+  const out = spawnSync("git", ["merge-base", "--is-ancestor", revision, "HEAD"], { cwd: driverCodeRoot(), encoding: "utf8" });
+  if (out.status === 0) return true;
+  if (out.status === 1) return false;
+  return null;
+}
+
+/** RE-MATERIALISE the projection through the ONE judge (`--emit`) — never a verdict of our own. */
+function rederiveReportRepairProjection(root: string): { ok: true } | { ok: false; cause: string } {
+  const script = path.join(driverCodeRoot(), REPORT_REPAIR_PRODUCER_REL);
+  if (!fs.existsSync(script)) return { ok: false, cause: `producer-absent: ${script}` };
+  let out: ReturnType<typeof spawnSync>;
+  try {
+    out = spawnSync(process.execPath, ["--no-warnings", script, "--emit", "--root", root], {
+      cwd: driverCodeRoot(), encoding: "utf8", timeout: REPORT_REPAIR_REDERIVE_TIMEOUT_MS,
+    });
+  } catch (e) {
+    return { ok: false, cause: `producer-unrunnable: ${(e as Error).message}` };
+  }
+  if (out.status !== 0) {
+    const why = String(out.stderr ?? "").trim() || String(out.stdout ?? "").trim() || "no output";
+    return { ok: false, cause: `producer-failed: exit ${out.status === null ? "null (killed or timed out)" : out.status}: ${why.slice(0, 400)}` };
+  }
+  return { ok: true };
+}
+
+/** THE CONSUMER'S READING — the projection, unless its instruction is already satisfied by this tree.
+ *
+ *  ⛔ It never invents a state: when the projection has gone stale it asks the producer to re-derive
+ *  one, and serves whatever the producer says (its words are in the closed set by construction). When
+ *  the producer cannot be run, the answer is `evaluated:false` with a NAMED cause — ⛔ never the stale
+ *  instruction, and ⛔ never a silent 「nothing to do」: 「I could not re-derive it」 and 「there is
+ *  nothing to repair」 are different facts (硬规则 3b), and the first one is what keeps an obligation
+ *  parked forever if it is reported as the second. */
+export function readReportRepairReading(root: string): ReportRepairMetaReading {
+  const stored = readReportRepairProjection(root);
+  if (stored.evaluated !== true || stored.nextAction !== REPORT_REPAIR_LAND_INSTRUCTION) return stored;
+  const inTree = repairRevisionAlreadyInTree(stored.ownerRevision);
+  // The projection's premise still holds (the revision really is absent) ⇒ serve it untouched.
+  if (inTree === false) return stored;
+
+  const redrive = rederiveReportRepairProjection(root);
+  if (redrive.ok === false) {
+    return {
+      // ⛔ `nextAction` is cleared WITH the state: an un-evaluated reading that still carries the
+      // instruction hands the very defect back to any consumer that reads the action without first
+      // checking `evaluated` — the stale conclusion would survive the refusal to vouch for it.
+      ...stored, evaluated: false, state: null, nextAction: null,
+      cause: `projection-stale-and-unrefreshable: the projection says ${REPORT_REPAIR_LAND_INSTRUCTION} for repair ${stored.ownerRevision ?? "(unstated)"}, ` +
+        `${inTree === true ? "but that revision is ALREADY an ancestor of HEAD" : "and whether that revision is an ancestor of HEAD could not be decided"}, ` +
+        `and re-deriving it through the one producer failed (${redrive.cause})`,
+    };
+  }
+  const fresh = readReportRepairProjection(root);
+  if (fresh.evaluated === true && fresh.nextAction !== REPORT_REPAIR_LAND_INSTRUCTION) return fresh;
+  // Re-derived and STILL asking to land it: the two measurements disagree, and neither may be
+  // swallowed. ⛔ Not-evaluated, never 「the instruction stands」.
+  return {
+    ...stored, evaluated: false, state: null, nextAction: null,
+    cause: `projection-rederive-disagrees: after re-deriving, the projection still says ${REPORT_REPAIR_LAND_INSTRUCTION} ` +
+      `(state ${JSON.stringify(fresh.state)}, cause ${JSON.stringify(fresh.cause)}) while ${stored.ownerRevision ?? "(unstated)"} ` +
+      `${inTree === true ? "IS" : "could not be shown NOT to be"} an ancestor of this tree's HEAD`,
   };
 }
 

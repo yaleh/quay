@@ -26,6 +26,14 @@
 //                 carries `value.scope="report-repair-only"` so a bounded round cannot be read as a
 //                 full one. Turning the wiring off (no carrier) must change the reading — and it does,
 //                 to `carrier-absent`.
+//                 ⇒ AND IT REFUSES TO HAND ON AN INSTRUCTION THIS TREE HAS ALREADY SATISFIED
+//                 (gap-meta-readreportrepairreading): `land-repair-revision` asserts 「the repair is not
+//                 in this tree」, so the consumer checks exactly that premise and, when the revision IS
+//                 an ancestor of HEAD, re-derives the projection through the ONE producer instead of
+//                 re-serving it. Without that, a frozen carrier recommended `land-repair-revision` for
+//                 a repair that had already landed — every round, for a day — and GOAL-932's
+//                 obligation stayed parked on a human. Turning the re-derivation off makes both arms
+//                 red by name (the served value returns to `land-repair-revision`).
 //   BOUNDARY      `run-recovery.ts` still classifies a `running` run with a dead executor as an
 //                 INTERRUPTION, and `needs-human` parking is never auto-resumed: the two positive
 //                 controls that must NOT change when this chain is added.
@@ -57,6 +65,7 @@ import {
 } from "../../packages/quay/src/report/run-store/types.ts";
 import {
   REPORT_REPAIR_STATES as DRIVER_STATES,
+  readReportRepairProjection,
   readReportRepairReading,
 } from "../scripts/driver-runtime.ts";
 import {
@@ -406,10 +415,14 @@ test("the driver layer: carrier-absent / unreadable / foreign-state are THREE na
   assert.match(String(r3.cause), /not-in-the-closed-set/);
 
   // …and a REAL projection reads as evaluated, with every segment binding carried through.
+  // ⚠️ `readReportRepairProjection` — the PURE reader — is the subject here on purpose: this arm is
+  // about 「the stored file is parsed into every segment binding」, and the CONSUMER entry point adds a
+  // second question (「is that instruction still live?」) which needs a workspace the producer can
+  // re-derive in. That question has its own arm below.
   const good = tmpRoot("good");
   const reading = notReady();
   writeCarrier(good, reading);
-  const r4 = readReportRepairReading(good);
+  const r4 = readReportRepairProjection(good);
   assert.equal(r4.evaluated, true);
   assert.equal(r4.state, "repair-not-ready");
   assert.equal(r4.runId, REAL_RUN_ID);
@@ -421,6 +434,50 @@ test("the driver layer: carrier-absent / unreadable / foreign-state are THREE na
 
   // The three non-readings must be distinguishable from each other AND from the good one.
   assert.equal(new Set([r1.cause, r2.cause, r3.cause].map(String)).size, 3);
+});
+
+test("the driver layer re-derives a STALE `land-repair-revision` instead of serving it (gap-meta-readreportrepairreading)", (t) => {
+  // A projection is a conclusion about ONE tree, and `--emit` is run by nobody in the loop, so the
+  // carrier is frozen at `implementationRevision` and served to every later round as if it were
+  // current. `land-repair-revision` asserts 「the repair revision is NOT in this tree」; once that
+  // revision lands the instruction is already satisfied and landing it again cannot change anything.
+  //
+  // ① THE INSTRUCTION IS STILL LIVE (a root with no workspace to re-derive in cannot show otherwise,
+  //    so this arm is the one that proves 「not-evaluated」 is reachable, ⛔ not a silent pass).
+  const blind = tmpRoot("stale-blind");
+  writeCarrier(blind, notReady());
+  const blindReading = readReportRepairReading(blind);
+  assert.equal(blindReading.evaluated, false, "an unsatisfied-but-unverifiable premise must not read as a pass");
+  assert.match(String(blindReading.cause), /^projection-stale-and-unrefreshable: /);
+  assert.equal(blindReading.state, null, "⛔ the stale instruction must not survive as a state");
+  assert.equal(blindReading.nextAction, null, "⛔ and it must not survive as an action either");
+
+  // ② THE INSTRUCTION IS ALREADY SATISFIED — measured against the real carriers. Skipping by NAME
+  //    when the premise does not hold in this checkout (the same discipline as the REAL-CASE arms).
+  if (!realCarriersPresent()) return t.skip("cab602-carriers-absent");
+  const inTree = repairRevisionInThisTree();
+  if (inTree !== true) return t.skip(`declared-repair-not-in-tree (${String(inTree)})`);
+  const root = fixtureWorkspace("stale-consumer");
+  writeCarrier(root, notReady());
+  assert.equal(readReportRepairProjection(root).nextAction, "land-repair-revision", "the stored projection must really be the stale one");
+
+  const reading = readReportRepairReading(root);
+  assert.equal(reading.evaluated, true, `the reading must be RE-DERIVED, not withheld: ${reading.cause}`);
+  assert.notEqual(reading.nextAction, "land-repair-revision", "⛔ an instruction this tree has already satisfied must not be re-served");
+  assert.notEqual(reading.state, "repair-not-ready");
+  // …and what comes back is the PRODUCER's verdict for this tree — this layer derives no state.
+  // The readiness family is compared against the ancestry measurement ONLY when the re-derived
+  // reading actually landed in it: a checkout that ships the declared codec re-judges instead, and
+  // pinning the state there would make this arm fail for a reason it is not about.
+  if (["repair-not-ready", "repair-superseded", "repair-readiness-undecidable"].includes(reading.state)) {
+    assert.equal(reading.state, expectedReadiness().state);
+    assert.equal(reading.nextAction, expectedReadiness().nextAction);
+  }
+  assert.equal(reading.unitTaskCount, 4, "the re-derived reading keeps the unit's own scope");
+  assert.equal(reading.corpusTaskCount, 10);
+  // ⛔ It CONVERGED: the producer re-materialised the carrier, so the next round is a plain read and
+  // the loop does not pay the re-derivation again on every tick.
+  assert.equal(readReportRepairProjection(root).state, reading.state, "the projection on disk must be the re-derived one");
 });
 
 test("the driver layer's closed state set does not drift from Core's", () => {
@@ -436,16 +493,24 @@ test("the digest sees a CHANGED conclusion but not a re-emitted one", () => {
   // say look like one whose conclusion moved. The absence is still visible in the round record.
   assert.deepEqual(readingsDigestPartsForReportRepair(absent), []);
 
+  // ⚠️ The subject here is the STORED conclusion (「does a re-emitted projection look like a change?」),
+  // so the PURE reader is used: routing these fixtures through the consumer would turn them into
+  // `not-evaluated` (their instruction is a `land-repair-revision` a tmp root cannot re-derive), and
+  // 「[] equals []」 would then pass without ever exercising the property this arm exists for —
+  // 硬规则 4c's 空转 shape, a green that measured nothing.
   const root = tmpRoot("d2");
   const reading = notReady();
   writeCarrier(root, reading);
-  const first = readingsDigestPartsForReportRepair(readReportRepairReading(root));
+  const first = readingsDigestPartsForReportRepair(readReportRepairProjection(root));
   // `readingAt` moves on every producer run; the digest must NOT.
   writeCarrier(root, { ...reading, readingAt: "2027-01-01T23:59:59.000Z" });
-  const second = readingsDigestPartsForReportRepair(readReportRepairReading(root));
+  const second = readingsDigestPartsForReportRepair(readReportRepairProjection(root));
+  assert.equal(first.length, 4, "the fixture must contribute the four conclusion tokens, not an empty set");
   assert.deepEqual(first, second, "a re-emitted projection with the same conclusion must not look like a change");
 
   // …but a real conclusion change must. This is the arm that proves the wiring can wake the layer.
+  // (A `rejudge-passed` reading is NOT a `land-repair-revision`, so the CONSUMER serves it as-is —
+  // the digest below is fed through the production entry point, not around it.)
   writeCarrier(root, stateOf({ rejudge: rejudge({ outcome: "accepted", code: null }) }));
   const third = readingsDigestPartsForReportRepair(readReportRepairReading(root));
   assert.notDeepEqual(second, third, "a repair landing must change the digest");
@@ -453,7 +518,12 @@ test("the digest sees a CHANGED conclusion but not a re-emitted one", () => {
 
 test("the bounded meta round writes a fact a full round cannot be mistaken for", () => {
   const root = tmpRoot("round");
-  writeCarrier(root, notReady());
+  // ⚠️ A `rejudge-passed` projection, NOT `notReady()`: this arm is about the round record's SHAPE
+  // (`scope`, and the fields a bounded round must not carry). `notReady()` states a
+  // `land-repair-revision`, which the consumer must re-derive — and a tmp root has no workspace for
+  // the producer to re-derive in, so the record would carry a `not-evaluated` cause and the shape
+  // assertion below would be made against a reading this arm never meant to construct.
+  writeCarrier(root, stateOf({ rejudge: rejudge({ outcome: "accepted", code: null }) }));
   const rc = spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", path.join(REPO_ROOT, "plugin", "scripts", "meta-driver.ts"), "--root", root, "--report-repair-round"], { encoding: "utf8" });
   assert.equal(rc.status, 0, `the bounded round failed: ${rc.stderr.slice(0, 600)}`);
   const lines = fs.readFileSync(path.join(root, ".quay", "meta-driver-round.jsonl"), "utf8").trim().split("\n");
@@ -462,7 +532,8 @@ test("the bounded meta round writes a fact a full round cannot be mistaken for",
   const fact = record.facts.find((f) => f.name === "meta-driver");
   assert.ok(fact, "the round record must carry a meta-driver fact");
   assert.equal(fact.value.scope, "report-repair-only", "a bounded round MUST be distinguishable from a full one (硬规则 3b)");
-  assert.equal(fact.value.reportRepair.state, "repair-not-ready");
+  assert.equal(fact.value.reportRepair.state, "rejudge-passed");
+  assert.equal(fact.value.reportRepair.nextAction, "obligation-rejudged");
   // ⛔ A full round's fields must NOT be present-but-zero here: 「0 divergences」 for work this round
   // never did is precisely the fabrication the scope field exists to prevent.
   assert.equal(Object.prototype.hasOwnProperty.call(fact.value, "divergences"), false);
