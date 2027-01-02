@@ -178,7 +178,7 @@ grep -lE '^\s*@residual\s*\{' tasks/*.md | wc -l                     # 0
 ## ADR-007 读数
 
 - L_G archguard: cycles=0（包粒度 `evaluated=true`、`semantic/domain-history` 无环；`directory-cycle.test.mjs` 13/13、`domain-history-layering.test.mjs` 8/8 —— 文件级亦 0 环）
-- L_D import-graph-check: files=287 relations=1126 unresolved=25（全部为 `*.mjs`/`../package.json` 这类非 `.ts` 目标，真树既有；本任务**未改任何模块**）⇒ 该轴对本任务无增量
+- L_D import-graph-check: files=891 edges=2974 valueSccs=0 typeSccs=0 reverseEdges=0 gateLayerViolations=0（本 worktree scoped gate 的 early gate 实跑读数；`headBaseline` 同值 0/0/0 ⇒ 本次交付对该轴 **0 增量**）
 
 ## AC
 - [x] `.quay/routine-findings.jsonl` 中 finding `god-package-semantic-domain-history-425-entities`（routine `architecture-analysis`，runId `architecture-analysis-1798815247515`）所描述的问题被复核并处置
