@@ -83,3 +83,10 @@ AC-1068 is not-evaluated (cause spawn, 'spawn timeout after 30000ms') for 5 cons
 - `packages/quay/src/core/goal-ac-cost-calibration.ts`
 - `plugin/test/meta-driver-spawn-kill-calibration.test.mjs`
 - `tasks/gap-meta-applygoaleventtocalibration-2.md`
+
+## Blocker
+
+**2027-01-02T10:11:11.915Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T10:11:11.891Z reason="another runner is already in flight (state=running, pid=39417); re-run after it finishes" — no test was executed by this round
+- run_id：wk-prod-anchor
