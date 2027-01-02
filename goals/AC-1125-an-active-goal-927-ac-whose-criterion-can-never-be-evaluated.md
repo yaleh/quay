@@ -2,7 +2,7 @@
 id: AC-1125
 title: An ACTIVE GOAL-927 AC whose criterion can never be evaluated must be
   retired or re-anchored, not left reading not-evaluated
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -66,6 +66,17 @@ origin: divergences AC-1111 (kind not-evaluated, verdict not-evaluated
   live .quay/gate-events.jsonl tail exits 1 naming AC-1111 (one of one judged).
   This proposal only DECLARES the replacement — retiring AC-1111 remains a human
   decision, since the goal driver has no retire write surface (AC-211).
+activatedAt: 2027-01-02T01:22:32.685Z
+statusLog:
+  - at: 2027-01-02T01:22:32.685Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
 supersedes:
   - AC-1111
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2027-01-02T01:22:32.684Z
 ---
