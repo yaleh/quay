@@ -3,7 +3,7 @@ id: AC-1126
 title: "No AC may be recorded as killed by the acceptance bound while declaring
   no timeoutMs of its own: the population must be read from observed kills in
   the gate-event carrier, not from a scan of criterion text"
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -49,4 +49,15 @@ origin: "This round's readings contradict each other on the same question:
   actually produced, so it cannot be satisfied by reformatting a record.
   Additive to AC-1064, not a replacement of it — retiring AC-1064 remains a
   human decision."
+activatedAt: 2027-01-02T11:27:26.316Z
+statusLog:
+  - at: 2027-01-02T11:27:26.316Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2027-01-02T11:27:26.316Z
 ---
