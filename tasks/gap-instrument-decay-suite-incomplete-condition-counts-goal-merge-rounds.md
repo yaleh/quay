@@ -2,7 +2,7 @@
 id: gap-instrument-decay-suite-incomplete-condition-counts-goal-merge-rounds
 title: "instrument-decay: suite-incomplete 的 rate-stopped 条件把 goal-merge
   原轮算进触发输入 — 5 条 GOAL-927 原轮（static 阶段 abort）使条件结构性恒 exit 1；缺席其实已解释，坏的是读数人群口径"
-status: todo
+status: ready
 labels:
   - gap
   - defect
