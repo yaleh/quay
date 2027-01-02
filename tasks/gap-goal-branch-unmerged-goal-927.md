@@ -86,6 +86,31 @@ Fix `goal/GOAL-927` so the merge succeeds (resolve the conflict or make the veri
 - **本轮门读数（最终树上，两次追平合并之后）**：`scripts/test.sh --for-task gap-goal-branch-unmerged-goal-927 --allow-thin` ⇒ **exit 0**，`tests 207 / pass 206 / fail 0 / cancelled 0 / skipped 1`，`duration_ms≈78824`，`leaked=0`；`registry-bare-filename-scan.ts --check` ⇒ exit 0；`anti-drift-touches-check.ts --task … --merge-target goal/GOAL-927` ⇒ exit 0，`3 actual file(s), all within declared Touches`（两个 merge commit 自带的路由文件按两条基线扣除，未把 develop 的 405+28 条落地算作本任务改动）；`--write-scoped-gate-cache` ⇒ `developSha=d16be0c67948…`。
 - **AC 判定（⛔ 未动批注）**：AC 仍为 1/1（`- [x]`，其批注已如实写明第三半 `outcome=landed` **本轮仍未观测**、只能发生在本任务落地之后）；DoD 仍为 1/1。本轮只做「让那棵树真的可并 + 可测」，⛔ 没有把「未观测」改写成「已观测」。
 
+**§11 本轮（2027-01-02 23:3x 起，续做上一轮 exited-not-landed 的第 4 次尝试）：冲突解**按合并目标自己已经做过的裁定**，不重新发明**
+
+- **进入时的现场不是「干净树要合并」，而是「上一次合并没做完」**：worktree 里 `MERGE_HEAD=1a6b03c39c`（`goal/GOAL-927` 第 4 轮并入提交），4 处未合并路径（两条 goal 记录 + `capability-catalog-declarations.json` + `goal-driver.ts`）外加 1 个 modify/delete。⛔ 没有带着未合并路径退出：先解完、提交成 `56781262eb`。
+- **机械解析器先跑**（⛔ 不手解它覆盖的）：`conflict-resolution-rules.ts --resolve-all <wt>` ⇒ 1 条机器可判（`goal-criterion-carriers-provision.ts` 的 delete 侧）+ 4 条 MANUAL。
+- **4 条 MANUAL 的判据逐条可核（不是本轮的偏好）**：
+  - **两条 goal 记录取 goal 分支侧（= develop 侧）**：`git diff develop 1a6b03c39c -- <两条记录>` ⇒ **空**（目标侧与 develop 逐字相同）；`284198fd28`「第 3 轮，AC-1110 双实现对账：**全取 develop 侧**」；`1a6b03c39c` 提交体记录人裁（2027-01-02：「goals/AC-1111-…md 的 goal 记录取 develop 侧」⇒ goal 记录的 status/超替链以 develop 为权威）。故本分支那份 `timeoutMs: 120000`（`4ac35d2609`/`b15c0b4364`，2026-12-30 两次 `field:timeoutMs` 写入，`git merge-base --is-ancestor` ⇒ 均 **不在 develop**，且随 goal 分支 reset 也已不在目标侧）与旧 criterion 一并让位。⛔ 这不是「取 develop 版丢掉了本侧 AC 勾」，AC/超替链的权威本就声明在 develop 侧。
+  - **`goal-driver.ts` 取本分支侧**：不是二选一——两侧都走 Core 的 `linkCriterionCarriers`，本侧在**同一次**调用上再派生按 (AC, 载体) 的纯投影 `projectCarrierReadings`（`carriers` 视图，⛔ 不二次处置）。判据是**集合关系**而非措辞：`git diff HEAD develop -- plugin/scripts/goal-driver.ts` ⇒ 本侧独有 **493** 行（含 develop 未含的死局载体段）、develop 独有 **39** 行（`carrierRefs` 参数 + `withCarriers` 变体），前者 ⊃ 后者 ⇒ 并集落在本侧。
+  - **`capability-catalog-declarations.json` 取 goal 分支侧**：`goal-criterion-carriers-provision.ts` 已随 `284198fd28` 退役（`git show develop:<该脚本>` ⇒ 不存在；目标侧同样无），其 3 条声明与它的测试 `worktree-runtime-carrier-provision.test.mjs` 同删——**声明必须与盘上的脚本集合一致**。复核：`bash plugin/scripts/capability-catalog.sh --summary` ⇒ `514 scripts | 514 declared | 0 unclassified | 507 ship`（未出现「声明一个不存在的脚本」）。
+- **modify/delete 按规则 5 先判「哪一侧删的」**（逐 ref 实测 `git cat-file -e <ref>:<file>`）：`ee235fbdbc`（旧 goal tip）**EXISTS** / `2e551219`（develop 侧 merge base）ABSENT / `284198fd28` ABSENT / `1a6b03c39c` ABSENT / `develop` ABSENT ⇒ **合并目标侧确已删除**，⛔ 不静默恢复，接受删除。
+- **四笔提交**：`56781262eb`（`goal/GOAL-927` → 本分支，解上述 4+1 处）、`54bb33c86b`（→ develop，clean 0 冲突，`64 files changed, 4089 insertions(+), 444 deletions(-)`）、`698a0165c9`（develop 追平 1 提交）、`9aca17ca8d`（develop 在本轮门跑期间又前进 1 提交，追平）。后两次各自只动 `tasks/gap-meta-report-failed-run-repair-handoff.md`（`1 file changed` 各一次）。`git merge-base --is-ancestor develop HEAD` ⇒ **YES**（fan-in 的 ff 可行）。
+- **dist 必须随追平合并重建**（上一轮的坑，本轮再现）：worktree 内 `build-dist.mjs`（quay + quay-native）+ `sync-vendor.sh --sync-dist` ⇒ exit 0；`grep -c linkCriterionCarriers packages/quay/dist/quay.js` ⇒ **2**（未重建时新 Core 符号在 dist 侧就是「不存在」，而 `scripts/test.sh` 从不构建）。
+- **本轮门读数（同一 argv 跑了两次，两次同形）**：
+  - `scripts/test.sh --for-task … --allow-thin` ⇒ **exit 0**：树 `54bb33c86b` 上 `tests 207 / pass 206 / fail 0 / cancelled 0 / skipped 1`，`duration_ms 78831`；树 `698a0165c9` 上同样 `207 / 206 / 0 / 0 / 1`，`duration_ms 77445`；两次都 `tmp-root-telemetry … leaked=0 evaluated=true`。墙钟每次约 10–40 min（本机同时有多条 suite 占屏，单飞槽位上排队；`duration_ms` 才是真跑的时间）。
+  - 门之后 develop 又前进 1 提交（`00d2a454f9`，仍只动 `tasks/gap-meta-report-failed-run-repair-handoff.md`），按裁定「develop 在长 suite 期间前进 ⇒ 再并一次 develop 即可」并进 `9aca17ca8d`，⛔ 未把这次的 1 个任务体改动算进门内、也⛔ 未假装门跑在 `9aca17ca8d` 上。
+  - `registry-bare-filename-scan.ts --check --root <wt>` ⇒ exit 0，`none in dead set (after=15)`。
+  - `anti-drift-touches-check.ts --task … --merge-target goal/GOAL-927` ⇒ exit 0，`3 actual file(s), all within declared Touches (3 glob(s))`（最末一笔合并之后再跑一次，仍 exit 0）。
+  - `fan-in-ac-completion-gate.ts` ⇒ `{ok:true, total:2, checked:2, unchecked:0}`。
+  - `worker-driver.ts --write-scoped-gate-cache` ⇒ `{"event":"scoped-gate-cache-written","developSha":"00d2a454f970…"}`（最终 develop sha）。
+- **wedge 的当前读数（⛔ 不写成「已解除」）**：`readGoalMergeResults("/data/home/yale/work/quay")`（主检出 `.quay/gate-events.jsonl`，⛔ 不是 worktree 的 `.quay/`——那里没有账本，读到 `[]` 是「无来源」不是「无失败」）过滤 GOAL-927 ⇒ **51 条**，最后一条 `2027-01-02T15:31:05Z outcome=red step=worktree-add`；goal tip `701f153800`（较上一轮的 `ee235fbdbc18` 又前进）；`pendingGoalMerges(GOAL-927)` = `[{retry:{kind:"same-signature-retry", attempts:1, cap:3, capped:false}}]` ⇒ **自动重试已武装且未打满**（AC 第二半成立），`stalledGoalMerges` 同一条。⇒ **`outcome=landed` 本轮仍未观测**：它结构上只能发生在**本任务落地之后**的下一轮。⛔ 没有把「未观测」改写成「已观测」；AC/DoD 的勾选状态本轮**未动**。
+- **本轮代码增量 = 0**（除冲突解本身）：`git diff --stat 56781262eb~1 HEAD -- plugin/scripts/worker-fan-in.ts plugin/test/worker-driver.test.mjs` ⇒ **空** ⇒ 上一轮新增的两臂测试仍在，本轮只做「让那棵树能并、能测」。
+- **两条新观察（⛔ 不阻塞本任务，成因未定 †）**：
+  1. 该 tip 的 `goal-merge-result` 红**已不再是** `PREBUILT_DIST_MISSING`：两次 `step=suite reason="FINAL state=red reason=aborted … durationMs=1229832/1237099 exit=0"`（≈20 分钟墙钟后 `aborted`，`exit=0`——runner 起了但没跑完），一次 `step=suite` 带一条真实失败用例 `script-stale 臂1/臂2 … fail 1`。⇒ 「并入的 suite 能起来」这半点已被跨过，**「起得来却跑不完/跑不绿」是新缺口**，不属于本任务判据。
+  2. 最新一次红在 `step=worktree-add`（`worker-fan-in.ts:7142`，`add.ok === false` ⇒ 真失败，⛔ 不是标记错位），而落痕的 `reason` 逐字只是 git 的进度输出（`Preparing worktree (detached HEAD bf30404379) … Updating files: 100% … done.`），**看不到 fatal 行**。已排除的两条：磁盘非满（`/data` 614G avail）；无 `core.hooksPath`，`hooks/` 只有 `pre-commit`/`pre-merge-commit`（无 `post-checkout`）；`git worktree prune --dry-run` 无 prunable 项。**† 成因未定**（硬规则 4 推论四：能解释现象的说法不是被检验的结论），留作后续任务的观察项。
+- **一处已知的文档残留（本轮 ⛔ 不改，理由在判据里）**：`plugin/scripts/goal-driver.ts:3874` 的注释仍把 `plugin/scripts/goal-criterion-carriers-provision.ts` 列成「运维入口」，而该脚本已退役。改它会把 `goal-driver.ts` 变成**不在 `## Touches` 里**的改动文件（`anti-drift-touches-check` 会由 3 文件变 4 文件而转红），且该文件是两条基线自带的 ⇒ 留给后续任务与目录声明一起收敛。
+
 ## Touches
 
 - tasks/gap-goal-branch-unmerged-goal-927.md
