@@ -28,9 +28,9 @@ extra: {}
 
 本轮在**生产载体**上实测（2027-01-02T15:36:21Z）：改前服务 `repair-not-ready`/`land-repair-revision`/`compact/v3`（`readingAt` 2027-01-01T16:02:43Z）；改后同一消费者给出 `repair-superseded`/`redeclare-link`/`compact/v7`，磁盘投影收敛为同一读数。
 
-同一缺陷的**运行面**一半（不属本次代码改动，留给操作）：常驻 meta 锚定进程 pid 16716 起于 16:47（本地），早于消费者修复提交 `b1904134f4`（21:03 本地），所以 21:03Z 之后那几轮仍端出 v3 —— 修复要在**重启锚定/driver**后才进内存；上面的载体已经重算过，故「读到的投影」此刻已正确。
+同一缺陷的**运行面**一半（不属本次代码改动，留给操作）：常驻 meta 锚定进程 pid 16716 起于 16:47（本地），早于消费者修复提交 `b1904134f4`（21:03 本地），所以那之后几轮仍端出 v3 —— 修复要在**重启锚定/driver**后才进内存；上面的载体已经重算过，故「读到的投影」此刻已正确。
 
-## AC（draft）
+## AC
 - [x] `node -e 'const fs=require("fs");const P=".quay/reports/report-repair-reading.json";let d=null;try{d=JSON.parse(fs.readFileSync(P,"utf8"))}catch(e){}const m=fs.readFileSync("packages/quay/src/semantic/domain-history/compact-answer.ts","utf8").match(/COMPACT_CODEC_VERSION\s*=\s*"(quay-[^"]+)"/);if(!m){console.error("NOT-EVALUATED: shipped codec constant unreadable");process.exit(3)}const src=m[1];if(d&&d.reading&&d.reading.shippedCodecVersion!==src){console.error("STALE projection served: declares "+d.reading.shippedCodecVersion+", tree ships "+src);process.exit(1)}console.log("fresh: "+src)'` ⇒ A consumer is either served a projection re-derived against the codec this tree actually ships, or is refused with an explicit not-evaluated cause; it is never served `land-repair-revision` for a revision already in the tree. (Criterion verified failing today with exit 1 — served v3 / tree ships v7 — and verified to pass on a matching projection.)
   - 实测（cwd = 生产根 `/data/home/yale/work/quay`，投影已由修好的消费者重算）：exit 0，`fresh: quay-domain-history-task-codec/compact/v7`。
   - 实测（cwd = 任务工作树，无投影载体）：exit 0，同一行 —— 判据在「没有投影」这一态下也不假装验过（`d===null` 只跳过比较）。
@@ -38,16 +38,17 @@ extra: {}
   - 不可评估臂（`compact-answer.ts` 里读不出常量）：exit 3，`NOT-EVALUATED: shipped codec constant unreadable`，⛔ 不会被读成 pass。
   - 起点读数（改前，同一条链的机械读数）：`{"state":"repair-not-ready","nextAction":"land-repair-revision","shippedCodecVersion":"…/compact/v3","readingAt":"2027-01-01T16:02:43Z"}`。
 
-## DoD（draft）
+## DoD
 - [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-  - 见 AC 下 arm 实跑四行：pass / 取假 / not-evaluated / 起点读数。
+  - 见 AC 下实跑四行：pass / 取假 / not-evaluated / 起点读数。
   - 见证者同步扩了一臂（`plugin/test/report-failed-run-repair-handoff.test.mjs`「…whose CODEC this tree no longer ships」）：① **负控制** —— 同一读数只把 codec 改成当前 ship 的值 ⇒ 原样服务（证明绿灯不是「消费者一律重算」）；② tmp 根（无法重算）⇒ `evaluated:false` + `cause` 前缀 `projection-stale-and-unrefreshable: ` 且 `state`/`nextAction` 均清空；③ 真载体夹具 ⇒ 重算后的读数 `shippedCodecVersion` = 本树 ship 的 codec 且磁盘投影收敛。
   - 取假实测（同一测试文件，只把 `driver-runtime.ts` 换回改前）：该臂红，`a projection from another codec must not be served as current: actual true, expected false`；换回改后：绿。
-  - scoped 门：`bash scripts/test.sh --for-task gap-meta-report-failed-run-repair-handoff --allow-thin` ⇒ exit 0（254 pass / 0 fail / 5 skipped —— 5 个 skip 是「生产载体不在检出里」按名跳过，与既有三臂同款）。
+  - scoped 门：`bash scripts/test.sh --for-task gap-meta-report-failed-run-repair-handoff --allow-thin` ⇒ exit 0（254 pass / 0 fail / 5 skipped —— 5 个 skip 是「生产载体不在检出里」按名跳过，与既有三臂同款）；`worker-driver.ts --verify-run` ⇒ `classification:"green"`, `mustFix:[]`。
 - [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
   - 修的是**既有消费者的读取契约**（`plugin/scripts/driver-runtime.ts#readReportRepairReading`）：服务前测**两条轴**（投影声明的 codec 是否是本树 ship 的；`land-repair-revision` 的前提是否已被树满足），任一移动就退回唯一生产者 `--emit` 重算。
   - codec **不在读取层重新声明**：由唯一生产者用新增的 `--codec` 探针给出（一行、不碰任何载体、答不出就 exit 3），消费者只比两个字符串 —— 仍是「消费者，不是并列生产者」，`REPORT_REPAIR_STATES` 闭集与两处列表漂移检查一字未动。
   - 真载体上已收敛：生产 `.quay/reports/report-repair-reading.json` 现在是 `repair-superseded`/`redeclare-link`/`compact/v7`，即 `land-repair-revision` 这条无法改变读数的指令在生产上不再出现；后续「按 v7 重新声明 `extra.report_repair_links`」是生产者给出的下一步，属该义务的处置，⛔ 不在本任务范围。
+  - 行为面收窄（有意）：探针答不出（如 dist-only 安装缺 `scripts/analysis/`）且载体存在时，读数为 `evaluated:false` + 具名 cause，⛔ 不再原样端出 —— 「无法担保的结论不得当结论端出」是硬规则 3b，不是回归。
 
 ## Touches
 - `scripts/analysis/report-failed-run-repair-handoff.mjs`
