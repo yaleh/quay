@@ -3,7 +3,7 @@ id: AC-1111
 title: "A declared replacement must have an executor: a non-superseded AC that
   declares `supersedes` on an achieved AC must be achieved, retired, or carried
   by a live todo/ready/needs-human task"
-status: active
+status: superseded
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -54,8 +54,16 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2027-01-02T01:22:32.686Z
+    from: active
+    to: superseded
+    actor: goal-driver
+    reason: "supersede mirror: AC-1125 is in force (active) and declares supersedes:
+      [AC-1111]"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
   at: 2027-01-01T11:28:13.614Z
+superseded-by:
+  - AC-1125
 ---

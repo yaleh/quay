@@ -31,12 +31,12 @@ compact 回答契约在真实付费 run 上暴露的每一条都是「**一个�
 - [x] `node --test packages/quay/test/domain-history-layering.test.mjs` 退出码 0（8/8）。**读数**：`ℹ tests 8 / ℹ pass 8 / ℹ fail 0`，EXIT=0（合并 develop 后复跑仍 8/8）。
 - [x] 六条见证臂按名存在（`grep -c` 于 plugin/test）：`ARM TASK-COUNT-IS-UNIT-SCOPED`、`ARM RAW-TASK-ID-BINDS`、`ARM WRAPPED-TOKEN-IS-THE-TOKEN`、`PREFIX-READING-IS-IN-THE-CLOSED-SET`、`declaration` 注记臂（`domain-history-corrective-retry` 内）、`ARM REFS-IS-NAMED`。**读数**：前四条各 `1` 命中、`ARM REFS-IS-NAMED` `2` 命中；declaration 臂 = `domain-history-corrective-retry.test.mjs:708` 断言 `RR.repairNoteKind(code) === "declaration"`（覆盖 `answer-truncated-citation-undeclared` 与 `answer-prefix-declaration-unfounded` 两码）。
 - [x] 本条契约下的 quay-cohort 评估 PUBLISHED：`rep-20270101T160821Z-640c67`，`phase: succeeded`，producer 报 `reportValidated: true` 且 `replayed: "0/4"`。**读数**（`.quay/archive/domain-history-evaluation/quay-cohort-2027-01-01T16-08-10-603Z/producer.json`）：`run.runId=rep-20270101T160821Z-640c67`、`run.phase=succeeded`、`report.validated=true`、`report.contractIssues=[]`、`replay.shardsOnDisk=4` + `replay.replayed=0`（⇒ `"0/4"`）；且确为**本条契约**产出：`producer.promptVersion=…/task-prompt/v16`、`producer.codecVersion=…/task-codec/compact/v6`，`sourceUnchanged=true`、`claimsLatestUnchanged=true`、`report.counts={taskSemantics:10,themes:4,relations:70,developments:10,openItems:76}`。
-- [ ] 8 个提交经机械 fan-in 落进 develop（`git log --oneline develop | grep -c 'domain-history:'` 至少含 `c23ca3a9d6`、`5c6a44dde3`、`266140c57c`、`a417e6d81f`、`8749b2dea8`、`a0163704da`）。**未勾——本轮取不到该读数，原因见 `## Evidence` 的「为什么 AC6 / DoD1 / DoD2 未勾」一节**（不是遗漏，是结构上本执行者取不到）。
+- [ ] 8 个提交经机械 fan-in 落进 develop（`git log --oneline develop | grep -c 'domain-history:'` 至少含 `c23ca3a9d6`、`5c6a44dde3`、`266140c57c`、`a417e6d81f`、`8749b2dea8`、`a0163704da`）。**未勾——本轮取不到该读数，原因见 `## Evidence` 的「为什么 AC6 / DoD1 / DoD2 未勾」一节**（不是遗漏，是结构上本执行者取不到；fan-in 的 ff 之后才可能为真）（待外部）
 
 ## DoD
 
-- [ ] 落进 develop 后，上面每一条 AC 的读数**从 develop 重新取**（⛔ 不引用分支读数），并写进 `## Evidence`。—— 落地后的复取义务，本轮无 develop 侧读数可取（原因同上）。
-- [ ] `quay task check` 返回 `ok:true`；未落地前本任务不得为 done（merge ≠ done 的反向同样成立：done 需要 develop 上的读数）。—— 退出前读数 `ok:false, acChecked 5/6, dodChecked 1/3`（经 ABI 取）；它只在前两条落地读数成立后才可能转 true。
+- [ ] 落进 develop 后，上面每一条 AC 的读数**从 develop 重新取**（⛔ 不引用分支读数），并写进 `## Evidence`。—— 落地后的复取义务，本轮无 develop 侧读数可取（原因同上）（待外部）
+- [ ] `quay task check` 返回 `ok:true`；未落地前本任务不得为 done（merge ≠ done 的反向同样成立：done 需要 develop 上的读数）。—— 退出前读数 `ok:false, acChecked 5/6, dodChecked 1/3`（经 ABI 取）；它只在前两条落地读数成立后才可能转 true（待外部）
 - [x] 本任务体记录 9 次 run 的逐条 run id 与 tokens（已在 Proposal 中）。**读数**：Proposal 列 9 条 run（`d2948b` / `f6f62e` / `a00f89` / `cab602` / `2fe2d7` / `356203` / `f5f459` / `d430fb` / `640c67`），其中 6 条带实测 tokens。
 
 ## Evidence
@@ -101,3 +101,12 @@ compact 回答契约在真实付费 run 上暴露的每一条都是「**一个�
 - scripts/analysis/domain-history-execution-binding.mjs
 - scripts/analysis/domain-history-task-analysis.mjs
 - tasks/gap-domain-history-counts-drop-refs.md
+
+## Blocker
+
+**2027-01-02T00:55:34.664Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 6/9，剩余未勾 3）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+
+**2027-01-02 作者侧动作（manager）**：按本任务 `## Evidence` 的「需要作者侧做的一步」，已给 AC6 / DoD1 / DoD2 补 `（待外部）` 标注（位置在行尾，符合 `ready-pool-check.ts` 的 `EXTERNAL_ANNOTATION_SENTENCE_END`）。这三条都是 fan-in 的 ff 之后才可能为真的判据；标注之后 `fan-in-ac-completion-gate.ts` 的 pass-external 臂即可放行 flip。⛔ 不是豁免判据本身：ff 完成后它们仍须以 develop 侧读数被复核。
