@@ -47,6 +47,9 @@ import {
   goalMergeWorktreeBase,
   removeGoalMergeWorktreeParent,
   isGoalRecordConflictPath,
+  findGoalBranchUnmergedTask,
+  nextGoalGapTaskId,
+  GOAL_UNMERGED_GAP_KIND,
   GOAL_MERGE_TRACE_KIND,
   GOAL_MERGE_WORKTREE_ROOT_ENV,
 } from "../scripts/worker-fan-in.ts";
@@ -960,3 +963,81 @@ test("判据 — isGoalRecordConflictPath：goal 记录正臂 / 非记录负臂�
   }
 });
 
+
+// ── gap-meta-findgoalbranchunmergedtask ─────────────────────────────────────────────────────────
+//
+// THE DEFECT: `findGoalBranchUnmergedTask` matched on (extra.kind, extra.goal) and ignored the
+// task's `status`, while the filed-then-stop contract is "the branch actually merges"
+// (`stalledGoalMerges` stops reporting the goal once it lands). So a gap task that went `done`
+// WITHOUT the branch landing bricked that goal permanently: no live carrier, yet every later
+// round answers `already filed as <done task>`.
+//
+// The judge must answer "is there a LIVE carrier?", so the two fixtures below are one root apart:
+// the SAME identity with `status: done` (retired ⇒ no carrier) vs `ready` (live ⇒ carrier).
+
+/** 建一个只有 `tasks/` 的 fixture 根，写一条带身份的 gap 任务；`extraGoal`/`goalAc` 各自可单开一条识别臂。 */
+function goalGapFixture({ status, extraGoal = "GOAL-ZZZ", goalAc = null }) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "gbu-"));
+  fs.mkdirSync(path.join(root, "tasks"));
+  const fm = ["---", "id: gap-goal-branch-unmerged-goal-zzz", `status: ${status}`];
+  fm.push("extra:", `  kind: ${GOAL_UNMERGED_GAP_KIND}`);
+  if (extraGoal !== null) fm.push(`  goal: ${extraGoal}`);
+  if (goalAc !== null) fm.push(`goal_ac: ${goalAc}`);
+  fm.push("---", "");
+  fs.writeFileSync(path.join(root, "tasks", "gap-goal-branch-unmerged-goal-zzz.md"), fm.join("\n"));
+  return root;
+}
+
+test("AC1 — 退役的 gap 任务（done/superseded）不再答 already-filed；活载体（ready/todo/needs-human）仍然答", () => {
+  const ID = "gap-goal-branch-unmerged-goal-zzz";
+  for (const retired of ["done", "superseded"]) {
+    const root = goalGapFixture({ status: retired });
+    try {
+      assert.equal(findGoalBranchUnmergedTask(root, "GOAL-ZZZ", []), null,
+        `status=${retired} 的任务已退役，不是活载体——答 already-filed 会永久堵死该 goal 的再次立案`);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  }
+  for (const live of ["ready", "todo", "needs-human"]) {
+    const root = goalGapFixture({ status: live });
+    try {
+      assert.equal(findGoalBranchUnmergedTask(root, "GOAL-ZZZ", []), ID,
+        `status=${live} 是活载体，必须仍答 already-filed（否则每轮重立一条重复任务）`);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  }
+});
+
+test("AC1b — 两条识别臂都过状态闸：只靠 goal_ac 命中的 done 任务同样不算活载体", () => {
+  const ID = "gap-goal-branch-unmerged-goal-zzz";
+  // extra.goal 缺失/不同 ⇒ 只能靠 goal_ac 命中（本仓现成的 gap-goal-branch-unmerged-goal-927 同时命中两臂，
+  // 只闸一条会把 done 任务从另一条臂放回来）。
+  const doneRoot = goalGapFixture({ status: "done", extraGoal: "GOAL-OTHER", goalAc: "AC-1052" });
+  try {
+    assert.equal(findGoalBranchUnmergedTask(doneRoot, "GOAL-ZZZ", ["AC-1052"]), null,
+      "goal_ac 臂漏了状态闸，退役任务会从这里被当成活载体");
+  } finally { fs.rmSync(doneRoot, { recursive: true, force: true }); }
+  const readyRoot = goalGapFixture({ status: "ready", extraGoal: "GOAL-OTHER", goalAc: "AC-1052" });
+  try {
+    assert.equal(findGoalBranchUnmergedTask(readyRoot, "GOAL-ZZZ", ["AC-1052"]), ID,
+      "goal_ac 臂仍须认出活载体");
+  } finally { fs.rmSync(readyRoot, { recursive: true, force: true }); }
+});
+
+test("AC1c — 新立案取一个空闲 id：规范 id 被退役任务占着时⛔不原地 upsert 那条 done 任务", () => {
+  const BASE = "gap-goal-branch-unmerged-goal-zzz";
+  const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), "gbu-id-"));
+  fs.mkdirSync(path.join(emptyRoot, "tasks"));
+  try {
+    assert.equal(nextGoalGapTaskId(emptyRoot, BASE), BASE, "id 空闲 ⇒ 用规范 id（不制造无谓后缀）");
+  } finally { fs.rmSync(emptyRoot, { recursive: true, force: true }); }
+
+  const takenRoot = goalGapFixture({ status: "done" });
+  try {
+    const fresh = nextGoalGapTaskId(takenRoot, BASE);
+    assert.notEqual(fresh, BASE,
+      "规范 id 已被 done 任务占用 ⇒ 原地 upsert 只会改写那条 done 任务的 body，新载体永远不会被派发");
+    assert.equal(fs.existsSync(path.join(takenRoot, "tasks", `${fresh}.md`)), false, "返回的必须是空闲 id");
+    // 连号占用也要往后走（不是只试一次）。
+    fs.writeFileSync(path.join(takenRoot, "tasks", `${fresh}.md`), "---\nid: x\nstatus: done\n---\n");
+    assert.equal(nextGoalGapTaskId(takenRoot, BASE), `${BASE}-r3`, "第二个被占 ⇒ 继续往后取");
+  } finally { fs.rmSync(takenRoot, { recursive: true, force: true }); }
+});

@@ -2,7 +2,7 @@
 id: gap-meta-findgoalbranchunmergedtask
 title: The goal-branch-unmerged gap filer treats a `done` gap task as 'already
   filed', so any goal branch flipped done-before-landing can never be re-filed
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
