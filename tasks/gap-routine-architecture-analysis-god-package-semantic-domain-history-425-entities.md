@@ -40,7 +40,7 @@ split by the seam already visible: contract/facts (type surface), ingest (legacy
 
 ## 处置（disposition）
 
-**结论：`accepted-residual`（同主体第 3 次裁定）—— 请求动作按它自己的口径不成立，而且它破的正是它自己要保的那条约束。** 下列读数全部在本 worktree 实跑，§8 逐条给命令。
+**结论：`accepted-residual`（同主体第 3 次裁定）—— 请求动作按它自己的口径不成立，而且它破的正是它自己要保的那条约束。** 下列读数全部在本 worktree 实跑，§9 逐条给命令。
 
 ⚠️ 关于 Effect Prediction 的诚实说明：本任务**不兑现** `concept_recurs_after_merge: false`。§7 点名了它为什么不兑现（闸的 `done-only` 状态读不到「以 residual 结案」），也点名了改闸的前置条件今天未达。不把这条写成「已修掉」。
 
@@ -104,7 +104,7 @@ child→parent 这条边**是接缝本身产生的**，加不加 barrel 都存�
 
 ### 6. 该轴上的另一个实测：真正的「干净」需要多少
 
-要把 `semantic/domain-history` 从 size-only 名单里去掉，需 `entityCount ≤ 49`，即 **432 − 49 = 383 个实体（89%）必须离开本目录**，且 `contract.ts` 单文件 61 > 49 ⇒ 必须**按实体**切开一个文件（不是按文件搬）。这是**为指标塑形**，不是设计（硬规则 4：成本结构未知前不设数值阈值；本目录 17 文件 / 9209 relations 的图里没有任何一段依赖闭联的子集，§4）。前两次裁定（`…-354-entities`、`…-418-entities`，均 done）已各测过一遍，本任务测的是**本条 finding 指定的那个接缝**，结论同向、算术更差。
+要把 `semantic/domain-history` 从 size-only 名单里去掉，需 `entityCount ≤ 49`，即 **432 − 49 = 383 个实体（89%）必须离开本目录**，且 `contract.ts` 单文件 61 > 49 ⇒ 必须**按实体**切开一个文件（不是按文件搬）。这是**为指标塑形**，不是设计（硬规则 4：成本结构未知前不设数值阈值；本目录的图里没有任何一段依赖闭联的子集，§4）。前两次裁定（`…-354-entities`、`…-418-entities`，均 done）已各测过一遍，本任务测的是**本条 finding 指定的那个接缝**，结论同向、算术更差。
 
 ### 7. 失败在哪一步（AC 第二臂点名的那一步）
 
@@ -124,7 +124,7 @@ child→parent 这条边**是接缝本身产生的**，加不加 barrel 都存�
 ⇒ 闸即使想读也没有 key 可对；而每次复发都换一个新 concept_key（`…-354` → `…-418` → `…-425` → …），concept_key 去重同样不成立。
 
 **(c) 本任务不改闸，因为前置未达（有据）**：前置审计 `tasks/gap-architecture-analysis-residual-disposition-audit.md`（done）把这条写死——重开条件是「窗口 ≥2026-12-14 的后续审计在非空候选集上得到 0 条 `same accepted residual`」**或**「处置侧变可机械 join（**≥90% 任务单一处置标题** ∧ 报告能配对至少一条复立案与前置处置）」，并明令「⛔ 不动 `routine-file-gate` 的 filing/dedup/suppression」。本任务实测 **216 种拼法 / 0 条机器可读记录** ⇒ 前置未达。
-⇒ 本任务按 AC 第二臂交付「点名失败步骤 + 可复核读数」，并按 §9 写下**第一条**机器可读残留记录（它是**样本，不是机制**）。
+⇒ 本任务按 AC 第二臂交付「点名失败步骤 + 可复核读数」，并在「Residual Disposition」一节写下**第一条**机器可读残留记录（它是**样本，不是机制**）。
 
 ### 8. 本任务刻意不做的事（连同理由）
 
