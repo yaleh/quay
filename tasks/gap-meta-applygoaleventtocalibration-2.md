@@ -17,11 +17,62 @@ AC-1068 is not-evaluated (cause spawn, 'spawn timeout after 30000ms') for 5 cons
 ⚠️ 机制词 `applyGoalEventToCalibration` 命中【已完成】任务：gap-ac1087-carrier-derivation-version-invalidation.md[done]、gap-ac1116-bound-kill-arm-unparsable-and-cause-inverted.md[done]、gap-meta-applygoaleventtocalibration.md[done]、gap-meta-goal-ac-cost-calibration-check.md[done]——问题仍在而任务已 done ⇒ 先查那些任务为何没解决它，⛔ 不要在它们旁边新造一个并行机制。
 
 ## AC（draft）
-- [ ] `node --test plugin/test/meta-driver-spawn-kill-calibration.test.mjs` ⇒ The new test drives a fixture gate child that is SIGKILLed at the driver's outer bound (not at the record's inner deadline) and asserts that AC's calibration entry gains killCount > 0 with declaredTimeoutMsAtKill equal to the record's declared value; a kill at the outer bound must be recorded as a kill, never as 'no data'.
+- [x] `node --test plugin/test/meta-driver-spawn-kill-calibration.test.mjs` ⇒ The new test drives a fixture gate child that is SIGKILLed at the driver's outer bound (not at the record's inner deadline) and asserts that AC's calibration entry gains killCount > 0 with declaredTimeoutMsAtKill equal to the record's declared value; a kill at the outer bound must be recorded as a kill, never as 'no data'.
 
 ## DoD（draft）
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+
+## Evidence
+
+环境：worktree `/data/home/yale/work/quay-worktrees/gap-meta-applygoaleventtocalibration-2`，branch `task/gap-meta-applygoaleventtocalibration-2`，已 merge develop `cff2affa1e`。实现提交 `f0d65776d8`。
+
+### 缺陷的真实形态（在真实 store 上实测，⛔ 不是转述）
+
+- `goals/AC-1068-*.md` 声明 `timeoutMs: 15000`；驱动者的外层界 = 15000 + `GOAL_DRIVER_SPAWN_GRACE_MS`(15000) = **30000ms**，与 meta 轮 divergence 的 `spawn timeout after 30000ms` 逐字对上。
+- `.quay/goal-ac-cost-calibration.json` 的 AC-1068 条目：`{"maxDurationMs": 214.514451, "durationSamples": 719, "killCount": 0, "lastKillReason": ""}`。⇒ 五轮被杀，载体里 **0 次杀**、成本 **214ms**。
+- 原因不是谓词错，而是**没有行**：被 SIGKILL 的 `goal gate` 子进程是 `gate:"goal"` 行的唯一写入者，它的 SIGTERM handler 只放锁后 `process.exit(143)`，一行都不写。载体是账本的派生 ⇒ 账本没有 ⇒ 载体没有 ⇒ AC-1087 的两条臂（未声明界的界杀 / 达到自身界 60%）在**唯一为它存在的那条 AC 上永远不可能触发**。
+
+### AC① — 外层界杀落成一行账本、并被那**唯一一次 fold** 折成 kill
+
+命令：`node --no-warnings --experimental-strip-types --test plugin/test/meta-driver-spawn-kill-calibration.test.mjs`
+⇒ `ℹ tests 3 / ℹ pass 3 / ℹ fail 0`（约 4.8s）。三条臂：
+
+- **臂①（判据本体）**：fixture AC 声明 `timeoutMs: 15000`（内层界），驱动者的外层界设 `spawnTimeoutMs: 1200`。`gateCriterion` 的读数仍是 `{"verdict":"not-evaluated","reason":"gate spawn error: spawn timeout after 1200ms (SIGKILL): …","cause":"spawn"}`；账本落 **1 行** `gate:"goal"`：
+  `{"cause":"timeout","killedBy":"driver-outer-bound","appliedTimeoutMs":1200,"declaredTimeoutMs":15000,"durationMs":3215}`；
+  `openAcCostCalibration` 折出 `{"maxDurationMs":3215,"durationSamples":1,"killCount":1,"declaredTimeoutMsAtKill":15000}`。
+  两个界**不同**（1200 < 15000）⇒ 这条杀只可能是外层界的，不可能是记录自己的 deadline；`declaredTimeoutMsAtKill` 取的是**记录声明**（15000）而**不是**杀它的界（1200），且该 lookup 在测试里被故意设成返回 `null` ⇒ 证明声明来自**行本身**（记录 frontmatter 可变，事后抬高声明不得改写历史）。
+- **臂②（负控制）**：记录不声明 `timeoutMs`、`QUAY_ACCEPTANCE_TIMEOUT_MS=400`，外层界给 60000 ⇒ 子进程自己杀自己的 criterion 并写自己的行（`cause=timeout`，**无** `killedBy`/`appliedTimeoutMs`），驱动者**不**追加第二行：`rows.length === 1`、折出 `killCount: 1`、`declaredTimeoutMsAtKill: null`（声明为空的 AC 仍读作「未声明」）。
+- **臂③（负控制）**：`driverOuterBoundKillMs` 按**行首**判定 —— `spawn timeout after 30000ms (SIGKILL): …` ⇒ 30000；`spawn … ENOENT` / `spawn E2BIG` ⇒ null；停机消息（正文同时含 `spawn` 与 `SIGKILL`）⇒ null；一条**引用**了旧界 `spawn timeout after 120000ms` 的 `E2BIG` 消息 ⇒ null。
+
+**判据能取假（四个方向，逐条实跑，改坏即红）**：
+
+| 把实现改坏 | 红的臂 | 实际断言消息 |
+|---|---|---|
+| 不记录（`if (false && …)` 短路） | ① | `exactly one row must carry the kill (got [])` |
+| fold 退回用调用方的 lookup（忽略行内声明） | ① | `declaredTimeoutMsAtKill` ≠ 15000 |
+| 任何 `not-evaluated` 都记一行（双计） | ② | `the CHILD wrote the only row — the driver must not add a second` |
+| 判定改成子串（去掉 `^` 锚） | ③ | 引用了旧界的那条 `E2BIG` 被判成 120000 |
+
+### 修好之后的读数（同一条生产杀会发生什么）
+
+同一条 `spawn timeout after 30000ms` 现在会在账本落一行、载体折成 `killCount ≥ 1` 且 `maxDurationMs ≥ 30000`；AC-1087 的「达到自身界 60%」臂（30000 ≥ 15000×0.6）第一次能在 AC-1068 上触发。⛔ 这不是「把一条 AC 判红」，而是把一条**一直为真却读不到**的事实变成可读 —— 之前 `214ms` 是「账本里有什么」的诚实回答，同时是「这条判据花多少」的谎言。
+
+### 机制归属（DoD② — 修既有链，⛔ 未新建并行机制）
+
+- 账本仍是唯一真源：`recordDriverOuterBoundKill` 只**追加一行**，不写载体、不建第二份派生。
+- fold 仍只有一份：`applyGoalEventToCalibration`；载体仍由它派生 `killCount` / `declaredTimeoutMsAtKill`。
+- 已 done 的四条前置各自补的是别的洞（谓词口音 `gap-meta-applygoaleventtocalibration`、全史载体 `gap-ac1087-…`、界杀臂可运行 `gap-ac1116-…`、checker 四态 `gap-meta-goal-ac-cost-calibration-check`）——**它们都没有覆盖「驱动者自己的界杀掉子进程」这个写入点**，那里此前是空的；本次补的就是它，且沿用它们的谓词与载体。
+
+### 轴的读数（ADR-007）
+
+- L_D import-graph-check（本 worktree）：valueSccs=0 typeSccs=0 reverseEdges=0
+- L_G 该轴仍暗,理由:本轮未做包级分解/重复抽象测量，改动只是在一既有模块内补一个生产者、未移动模块边界
+
+### scoped 门
+
+`bash scripts/test.sh --for-task gap-meta-applygoaleventtocalibration-2 --allow-thin` ⇒ exit 0（`ℹ tests 312 / ℹ pass 312 / ℹ fail 0`，scoped 静态检查全 PASS）。anti-drift：`ANTI-DRIFT OK — 4 actual file(s), all within declared Touches (6 glob(s))`。`registry-bare-filename-scan --check` ⇒ PASS。`npx tsc --noEmit -p packages/*/` ⇒ 0 error。
+
 
 ## Touches
 - `plugin/scripts/meta-driver.ts`
