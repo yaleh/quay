@@ -115,7 +115,9 @@ goal_ac: AC-1124
 （`HEAD=011868ce84` 实现提交 + `7ee61db2fb` 证据提交），判定根
 `/data/home/yale/work/quay-worktrees/goal-GOAL-927`（`HEAD=1a6b03c39c`），node `v24.21.0`。
 sweep sha256 `4cb2a1693b90a17d955e91680bc1fb17b26717d1cf93c31e44434c8e647eeae3`。
-四条臂由 `docs/evidence/goal927/undecidability-sweep-arms.sh <arm>` 驱动，逐条可重跑。
+四条臂由 `docs/evidence/goal927/undecidability-sweep-arms.mjs <arm>` 驱动，逐条可重跑
+（2027-01-02 第二轮：该驱动由 `.sh` 移植为 `.mjs`，见 §Evidence「driver 移植」与
+`docs/evidence/goal927/undecidability-sweep-arms-port.log`）。
 
 **AC1｜tracked，不是只躺在工作树里**
 ```
@@ -230,6 +232,28 @@ whether the carrier its text names happens to exist at that root.」并给出 AC
 sweep 的对外承诺是 180s 内返回（`--budget-ms` 默认 165s，逐条 `--timeout-ms` 默认 150s），
 实测 117.9s < 165s，逐条最慢 AC-1072 约 103s。这不是 AC 的时间下限，是进程安全上界。
 
+**2027-01-02 第二轮｜driver 由 .sh 移植为 .mjs（sh-census 棘轮），以及被钉样本的时间性**
+
+- **为什么移植（阻断项是本任务自己的产物）**：`.sh` 是 205 有效行的 bash，体内几乎全是内嵌 `node`
+  ⇒ `sh-census-check` 读 `embeddedInterpreterLines 7112 > baseline 6907`，而 `7112 − 6907 = 205`
+  恰好等于该文件的代码行数，delta 里没有第二个来源。⛔ 没有走 `plugin/sh-census-exceptions.txt` 豁免
+  （那里每一条都是人 2026-09-19 的裁定，且豁免会让读数为**假**）；改为用 Node 重写 ⇒ bash 程序
+  **不再存在**，读数如实回到 `6907 ≤ 6907`（exit 0，不借余量）。
+- **移植是等价移植，不是重写语义**：同一判定根、相隔数分钟，旧 `.sh`（从 `HEAD:` 取出、**未跟踪**，
+  故 `git ls-files` 看不见它）与新 `.mjs` 逐臂对照 —— `positive` / `negative` / `criterion` 的读数
+  与退出码**逐行相同**（仅 `wall` 计时与夹具 mktemp 路径不同），`premerge` 同为 `exit 0` 且判据输出
+  同为 `{"flagged":4,"falsePositives":0}`。
+- **⚠️ 世界漂移（不是回归）**：两份已记录日志取自 2027-01-02T02:44Z、判定根 `1a6b03c39c`；判定根现已
+  到 `765c265397`，**两个驱动今天都会让 `positive` / `negative` 退出 1**：achieved 母体 16→17
+  （AC-1125 加入），且 **AC-1114 由 decidable 变 undecidable**——后者是**实质性**的（它的判据是整本
+  账本的不变量，现因 `AC-1068(GOAL-927)` starving 而自行 `exit 1`），⛔ 不是载体问题；旧规则的活体
+  假阳性随之变成 AC-1115 与 AC-1125。
+- **对本任务验收的影响：无。** AC-1124 判据数的是 `flagged` 与 `falsePositives`，`falsePositives`
+  仍为 **0**（AC-1114 的非零退出现在是**真**判定），`premerge` 实测 `{"flagged":4,"falsePositives":0}` / `exit 0`。
+- **不重开 AC**：AC4 / AC5 的「AC-1114 ∈ decidable / 被点名」是 02:44Z 那次读数的记录，仍然如实；本段
+  只记录该样本**具有时间性**——AC-1114 是活的账本不变量，从来不是**稳定**的「已知为真」样本，这是
+  **样本选择**的缺陷，不是规则或移植的缺陷。
+
 ## ADR-007 暗轴
 
 - L_D archguard: cycles=0 (scope 6cbb3d15 = plugin/test 17 entities, maxScc=1, stale=fresh @HEAD 011868ce84)
@@ -244,7 +268,9 @@ sweep 的对外承诺是 180s 内返回（`--budget-ms` 默认 165s，逐条 `--
 - docs/evidence/goal927/undecidability-sweep.json (new)
 - docs/evidence/goal927/undecidability-sweep.positive.log (new)
 - docs/evidence/goal927/undecidability-sweep.negative-control.log (new)
-- docs/evidence/goal927/undecidability-sweep-arms.sh (new)
+- docs/evidence/goal927/undecidability-sweep-arms.sh (new；2027-01-02 第二轮 **删除** —— 整份移植为 .mjs，理由见 port log §1)
+- docs/evidence/goal927/undecidability-sweep-arms.mjs (new；.sh 的 Node 移植，四臂逐条 A/B 等价)
+- docs/evidence/goal927/undecidability-sweep-arms-port.log (new；移植理由 + A/B 对照 + 世界漂移读数)
 - tasks/gap-ac1124-undecidability-sweep-crosschecked.md
 
 ## Blocker
