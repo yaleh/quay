@@ -2,7 +2,7 @@
 id: gap-meta-resolveacceptancetimeoutms-2
 title: Declare AC-1124's record timeoutMs so the undecidability sweep it just
   landed can be judged at all
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
