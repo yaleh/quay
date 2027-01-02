@@ -3,7 +3,7 @@ id: AC-1129
 title: "The published reportRepair reading must round-trip the repair-projection
   carrier on disk: a readable projection may never surface as not-evaluated, and
   its state may never differ from the carrier"
-status: draft
+status: active
 kind: criterion
 goal: GOAL-932
 criterion: "node -e 'const fs=require(\"fs\");let
@@ -42,4 +42,15 @@ origin: "readings.reportRepair = {evaluated:false,
   mechanism documents this state as 'the process loaded its code BEFORE that
   script changed'. AC-1127 is unmeasurable for the same single cause, so the
   defect currently has no gate that can see it."
+activatedAt: 2027-01-02T17:27:04.737Z
+statusLog:
+  - at: 2027-01-02T17:27:04.737Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2027-01-02T17:27:04.737Z
 ---
