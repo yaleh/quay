@@ -2,7 +2,7 @@
 id: gap-ac1124-undecidability-sweep-crosschecked
 title: AC-1124 的可判定性规则必须由可运行 sweep 承载：undecidable 判定逐条用判据执行复核，canonical common
   dir 载体不得读成「不存在」
-status: ready
+status: done
 labels:
   - gap
   - defect
