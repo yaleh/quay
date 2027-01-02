@@ -414,17 +414,22 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
 - `reportRepair`: THE FAILED-RUN REPAIR HANDOFF — what became of a report run that ended
   `phase:"failed"`. A failed run is a terminal fact about ONE evaluation, ⛔ not about the obligation
   that evaluation was serving; this block is the ONLY place that chain is visible to you.
-  `state` is one of nine, and they are NOT interchangeable: `link-missing` (no declaration exists),
+  `state` is one of eleven, and they are NOT interchangeable: `link-missing` (no declaration exists),
   `link-invalid` (a declaration exists and does not hold), `source-carrier-missing` / `source-carrier-
   unreadable` (the run.json or its attempt record is gone / present-but-corrupt), `owner-unresolved`
-  (nobody verifiably owns the repair), `repair-not-ready` (the repair revision's codec is not what THIS
-  tree ships — a verdict from any other codec is not a verdict about that repair), `rejudge-refused`
+  (nobody verifiably owns the repair), `repair-readiness-undecidable` (the readiness axis could not be
+  MEASURED: this tree's shipped codec, or the declared revision's ancestry, is unknown),
+  `repair-not-ready` (the repair revision is NOT in this tree and the tree ships another codec — a
+  verdict from any other codec is not a verdict about that repair), `repair-superseded` (the repair
+  revision IS already in this tree and the tree's codec has moved on PAST it — the DECLARATION is what
+  is stale, and landing that revision again cannot change what the tree ships), `rejudge-refused`
   (judged under the repair's own codec and still refused), `rejudge-passed` (judged under the repair's
   own codec and accepted — ⛔ this is NOT 「the obligation is met」), and `awaiting-human` (a human
   decision is parked on the obligation; ⛔ nothing may be auto-resumed from here).
   `nextAction` is the closed instruction for that state (`declare-link` / `repair-link` /
-  `read-source-carrier` / `resolve-owner` / `land-repair-revision` / `await-human` /
-  `rejudge-failed-reply` / `obligation-rejudged`), and the segments carry the bindings you need to act
+  `read-source-carrier` / `resolve-owner` / `measure-repair-readiness` / `land-repair-revision` /
+  `redeclare-link` / `await-human` / `rejudge-failed-reply` / `obligation-rejudged`), and the segments
+  carry the bindings you need to act
   without guessing: `runId`, `shardId`, `inputHash`, `rawHash`, `obligationTaskId`, `ownerId`,
   `ownerRevision`, `rejudgeOutcome`/`rejudgeCode`, `rejudgeAttributable`, `shippedCodecVersion`, and the
   two SCOPE counts `unitTaskCount` (the unit the answer was asked about) vs `corpusTaskCount` (the whole
@@ -435,9 +440,15 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
   is NOT 「nothing needs repairing」 and ⛔ never a reason to narrate a state you were not given.
   DISPOSITION: you are a READER of this block, ⛔ never its producer. Do not re-judge the reply, do not
   re-derive the scope, do not name a state — those are the producer's, and a second judge is exactly the
-  `gap-domain-history` failure mode. What you MAY do is route the instruction: a `repair-not-ready` whose
-  `ownerRevision` is real but whose codec is not in this tree is an `autoDrive` candidate for landing
-  that revision (name the task/revision, ⛔ do not re-file the underlying domain-history defect task);
+  `gap-domain-history` failure mode. What you MAY do is route the instruction: a `repair-not-ready`
+  whose `ownerRevision` is real but not yet an ancestor of this tree is an `autoDrive` candidate for
+  landing that revision (name the task/revision, ⛔ do not re-file the underlying domain-history defect
+  task); a `repair-superseded` is ⛔ NOT that candidate — the revision is already here and the tree's
+  codec moved past it, so recommending `land-repair-revision` for it can never change the reading
+  (4 consecutive rounds were spent exactly that way before this state existed). Route it as work on
+  the DECLARATION instead (re-anchor the link at the codec this tree ships, then re-judge the same
+  bytes). `repair-readiness-undecidable` is neither: it is 「go measure」 — ⛔ never a reason to
+  recommend landing anything;
   `owner-unresolved` and `link-missing` are `decisions` for the human when no owner can be found, because
   inventing one is exactly what this reading refuses to do. `awaiting-human` gets NO action at all.
 

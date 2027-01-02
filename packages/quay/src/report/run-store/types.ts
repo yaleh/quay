@@ -514,10 +514,19 @@ export type GoalCarrierInstallState = "installed" | "skipped" | "failed";
 //
 // ⛔ THE STATES ARE INDEPENDENT (硬规则 3b). 「no link was ever declared」, 「the link is malformed」,
 // 「the run carrier is gone」, 「the carrier is there but unparseable」, 「nobody owns the repair」,
-// 「the repair has not landed in this tree」, 「the reply was re-judged and refused」, 「re-judged and
-// accepted」 and 「a human must rule」 are NINE different facts. Folding any two of them into one value
-// would let 「I could not check」 wear the same word as 「it checked out」 — the exact defect this
+// 「the readiness axis could not be MEASURED」, 「the repair is NOT in this tree」, 「the repair IS in
+// this tree and the codec moved on past it」, 「the reply was re-judged and refused」, 「re-judged and
+// accepted」 and 「a human must rule」 are ELEVEN different facts. Folding any two of them into one
+// value would let 「I could not check」 wear the same word as 「it checked out」 — the exact defect this
 // family of states exists to refuse.
+//
+// ⚠️ The three readiness states were ONE value until gap-meta-evaluatereportrepairlink. The predicate
+// was 「shipped codec ≠ declared codec ⇒ repair-not-ready」, whose single instruction is
+// `land-repair-revision`; a repair that had ALREADY landed while the tree's codec advanced past it
+// therefore read `repair-not-ready` forever and the meta driver recommended an action that could not
+// possibly change the reading (4 consecutive rounds). The equality itself is untouched — it is still
+// what makes a verdict attributable — but the two situations it cannot tell apart now have their own
+// states, and 「I could not measure it」 has a third.
 export const REPORT_REPAIR_LINK_SCHEMA = "quay-report-repair-link/v1";
 
 export const REPORT_REPAIR_STATES = [
@@ -526,7 +535,9 @@ export const REPORT_REPAIR_STATES = [
   "source-carrier-missing",
   "source-carrier-unreadable",
   "owner-unresolved",
+  "repair-readiness-undecidable",
   "repair-not-ready",
+  "repair-superseded",
   "rejudge-refused",
   "rejudge-passed",
   "awaiting-human",
@@ -535,13 +546,18 @@ export type ReportRepairState = (typeof REPORT_REPAIR_STATES)[number];
 
 /** WHAT A HUMAN/DRIVER SHOULD DO NEXT. A closed vocabulary for the same reason the states are one:
  *  「the repair revision must land」 and 「the reply must be re-judged」 are different instructions,
- *  and a free-text `nextAction` would let two different situations share one sentence. */
+ *  and a free-text `nextAction` would let two different situations share one sentence.
+ *  ⚠️ `measure-repair-readiness` and `redeclare-link` exist because `land-repair-revision` was being
+ *  issued for a repair that was already in the tree — an instruction that cannot change the reading
+ *  is worse than no instruction, since the consumer spends a round on it every round. */
 export const REPORT_REPAIR_NEXT_ACTIONS = [
   "declare-link",
   "repair-link",
   "read-source-carrier",
   "resolve-owner",
+  "measure-repair-readiness",
   "land-repair-revision",
+  "redeclare-link",
   "await-human",
   "rejudge-failed-reply",
   "obligation-rejudged",
@@ -588,7 +604,8 @@ export interface ReportRepairLink {
   owner: ReportRepairOwner;
   /** WHAT the repair promises: the codec version the reply must be re-judged UNDER, and the commit
    *  that moved it. The two are separate on purpose — a commit can land the code without this tree
-   *  shipping it, and that is exactly `repair-not-ready`. */
+   *  shipping it (`repair-not-ready`), and this tree's codec can have moved on PAST it
+   *  (`repair-superseded`). Both are refusals to attribute; ⛔ neither is 「the repair failed」. */
   repair: { codecVersion: string; revision: string };
   /** The raw reply's sha256 — the identity the re-judgment consumes. Re-judging DIFFERENT bytes is
    *  not a re-judgment of this obligation, so the reading re-derives this from the attempt carrier. */
@@ -609,7 +626,8 @@ export interface ReportRepairRejudgement {
   codecVersion: string | null;
   /** true ⇔ `codecVersion` IS the version the repair revision declares — i.e. the verdict is
    *  attributable to the repair. ⛔ `false` never means 「the repair failed」: it means 「this tree
-   *  cannot answer that question yet」, and the state says `repair-not-ready`. */
+   *  cannot answer that question yet」, and the state says WHICH readiness fact applies
+   *  (`repair-not-ready` / `repair-superseded` / `repair-readiness-undecidable`). */
   attributable: boolean;
   /** The frozen input hash the judgment was made against (the attempt's own `inputHash`). */
   inputHash: string | null;

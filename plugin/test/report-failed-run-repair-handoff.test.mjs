@@ -4,10 +4,16 @@
 //
 // WHAT THIS LOCKS (and, for each arm, WHAT WOULD MAKE IT RED):
 //
-//   STATES        every one of the nine states is reachable from its OWN inputs, and the four that
+//   STATES        every one of the eleven states is reachable from its OWN inputs, and the four that
 //                 used to be indistinguishable — 「no link」 / 「unreadable carrier」 / 「owner
 //                 unknown」 / 「a complete valid link」 — take DIFFERENT values AND different next
 //                 actions. A state machine that folded two of them would fail the distinctness arm.
+//   READINESS     the readiness axis is TWO measurements: the shipped codec AND whether the declared
+//                 repair revision is already an ancestor of HEAD. A mismatch reads `repair-superseded`
+//                 (re-declare — the DECLARATION is stale), `repair-not-ready` (land it), or
+//                 `repair-readiness-undecidable` (go measure) — three states, three instructions, and
+//                 ⛔ `land-repair-revision` is never issued for a repair that is already in the tree.
+//                 Collapsing any two of them goes red by name (gap-meta-evaluatereportrepairlink).
 //   PRECEDENCE    `repair-not-ready` cannot be promoted to `rejudge-passed` by a verdict from a codec
 //                 that is not the repair's (`attributable:false`); a non-`failed` phase is refused by
 //                 NAME (so `running` + dead executor stays `run-recovery.ts`'s); a parking fact wins
@@ -146,6 +152,10 @@ function baseInputs(overrides = {}) {
     owner: OK_OWNER,
     obligationStatus: "needs-human",
     shippedCodecVersion: VALID_LINK.repair.codecVersion,
+    // The readiness axis's SECOND half. The default is `false` = 「the declared revision is not an
+    // ancestor of this tree」, i.e. the ordinary 「the repair has not landed here」 case; the other two
+    // values are exercised explicitly by the readiness test below.
+    repairRevisionInTree: false,
     rejudge: rejudge(),
     parked: null,
     implementationRevision: "a".repeat(40),
@@ -164,13 +174,23 @@ function notReady(overrides = {}) {
   return stateOf({ shippedCodecVersion: shipped, rejudge: rejudge({ codecVersion: shipped, attributable: false }), ...overrides });
 }
 
-// ── STATES: nine states, nine different readings ────────────────────────────────────────────
+// ── STATES: eleven states, eleven different readings ────────────────────────────────────────
 
-test("every state is reachable from its own inputs, and all nine are distinct readings", () => {
+test("every state is reachable from its own inputs, and all eleven are distinct readings", () => {
   const produced = new Map();
   produced.set("rejudge-refused", stateOf({}));
   produced.set("rejudge-passed", stateOf({ rejudge: rejudge({ outcome: "accepted", code: null, reason: "accepted" }) }));
   produced.set("repair-not-ready", notReady());
+  produced.set("repair-superseded", stateOf({
+    shippedCodecVersion: "quay-domain-history-task-codec/compact/v7",
+    repairRevisionInTree: true,
+    rejudge: rejudge({ codecVersion: "quay-domain-history-task-codec/compact/v7", attributable: false }),
+  }));
+  produced.set("repair-readiness-undecidable", stateOf({
+    shippedCodecVersion: "quay-domain-history-task-codec/compact/v7",
+    repairRevisionInTree: null,
+    rejudge: rejudge({ codecVersion: "quay-domain-history-task-codec/compact/v7", attributable: false }),
+  }));
   produced.set("owner-unresolved", stateOf({ owner: { state: "unresolved", kind: null, id: null, revision: null, detail: "commit does not exist" } }));
   produced.set("source-carrier-missing", stateOf({ run: { state: "absent", run: null, reason: null } }));
   produced.set("source-carrier-unreadable", stateOf({ run: { state: "unreadable", run: null, reason: "bad json" } }));
@@ -192,6 +212,41 @@ test("every state is reachable from its own inputs, and all nine are distinct re
   assert.equal(produced.get("source-carrier-unreadable").nextAction.kind, "read-source-carrier");
   assert.equal(produced.get("owner-unresolved").nextAction.kind, "resolve-owner");
   assert.equal(produced.get("rejudge-passed").nextAction.kind, "obligation-rejudged");
+});
+
+test("the readiness axis is TWO measurements: a codec mismatch is classified by ancestry, not by the codec alone", () => {
+  // gap-meta-evaluatereportrepairlink. `shipped ≠ declared` used to be ONE state whose instruction was
+  // `land-repair-revision` — but a repair revision that is ALREADY an ancestor of HEAD cannot be made
+  // to change what the tree ships by landing it again, so that instruction was unexecutable forever
+  // (the meta driver issued it for 4 consecutive rounds). The equality itself is NOT relaxed: all
+  // three readings below refuse to attribute a verdict from the shipped codec.
+  const shipped = "quay-domain-history-task-codec/compact/v7";
+  const wrongCodec = rejudge({ outcome: "accepted", code: null, attributable: false, codecVersion: shipped });
+  const inTree = stateOf({ shippedCodecVersion: shipped, repairRevisionInTree: true, rejudge: wrongCodec });
+  const absent = stateOf({ shippedCodecVersion: shipped, repairRevisionInTree: false, rejudge: wrongCodec });
+  const unknown = stateOf({ shippedCodecVersion: shipped, repairRevisionInTree: null, rejudge: wrongCodec });
+
+  assert.equal(inTree.state, "repair-superseded");
+  assert.equal(absent.state, "repair-not-ready");
+  assert.equal(unknown.state, "repair-readiness-undecidable");
+  // Three states, three INSTRUCTIONS — the distinction that matters to the consumer:
+  assert.equal(inTree.nextAction.kind, "redeclare-link");
+  assert.equal(absent.nextAction.kind, "land-repair-revision");
+  assert.equal(unknown.nextAction.kind, "measure-repair-readiness");
+  assert.notEqual(inTree.nextAction.kind, "land-repair-revision", "a landed repair must never be told to land");
+  // ⛔ and NONE of them may launder the shipped codec's acceptance into 「the repair passed」.
+  for (const reading of [inTree, absent, unknown]) {
+    assert.equal(reading.segments.rejudge.outcome, "accepted", "the verdict is carried — it is a real reading");
+    assert.equal(reading.segments.rejudge.attributable, false);
+  }
+  // The undecidable arm NAMES which half was unmeasured, and the superseded arm names the revision.
+  assert.match(unknown.reason, /ancestor|could not be decided/);
+  assert.match(inTree.reason, /ALREADY in this tree/);
+  assert.match(inTree.reason, new RegExp(VALID_LINK.owner.revision.slice(0, 8)));
+  // An unresolved SHIPPED codec is the other way the axis is unmeasurable — same state, its own reason.
+  const noShipped = stateOf({ shippedCodecVersion: null, rejudge: rejudge({ codecVersion: null, attributable: false }) });
+  assert.equal(noShipped.state, "repair-readiness-undecidable");
+  assert.match(noShipped.reason, /codec version could not be resolved/);
 });
 
 test("every declared state has a next action, and every next action is a declared one", () => {
@@ -493,6 +548,27 @@ function realCarriersPresent() {
   return fs.existsSync(attempts) && fs.readdirSync(attempts).some((f) => f.endsWith(".json"));
 }
 
+/** The readiness axis's SECOND half, measured the way the producer measures it (same repository, same
+ *  revision, `merge-base --is-ancestor`): `true` / `false` / `null` (undecidable — ⛔ never coerced).
+ *  The real-carrier tests below state the reading that FOLLOWS from it instead of accepting whichever
+ *  readiness state happens to appear. */
+function repairRevisionInThisTree() {
+  const out = spawnSync("git", ["merge-base", "--is-ancestor", VALID_LINK.owner.revision, "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" });
+  if (out.status === 0) return true;
+  if (out.status === 1) return false;
+  return null;
+}
+
+/** The codec-mismatch reading the two measurements imply. Only meaningful when this tree does NOT
+ *  ship the declared codec — the callers check that first. */
+function expectedReadiness() {
+  const inTree = repairRevisionInThisTree();
+  if (inTree === null) return { state: "repair-readiness-undecidable", nextAction: "measure-repair-readiness" };
+  return inTree
+    ? { state: "repair-superseded", nextAction: "redeclare-link" }
+    : { state: "repair-not-ready", nextAction: "land-repair-revision" };
+}
+
 /**
  * A PRIVATE copy of the real carriers + the obligation task, with the link declared.
  *
@@ -572,13 +648,31 @@ test("REAL cab602: unit 4 of corpus 10 re-derived, same bytes re-judged by the S
   assert.notEqual(readingA.segments.rejudge.outcome, "not-run", "the re-judgment must actually run");
   assert.equal(readingA.segments.rejudge.inputHash, "6fc52ecd836c9c298fa4f505024c7b780f1385c46891d27ee81ee4c23f7a9249");
   // ④ the state is the HONEST one for a tree that does not ship the repair, and the next action names
-  //    exactly what must land. ⛔ `rejudge-passed` here would be a lie about this checkout.
-  assert.ok(["repair-not-ready", "rejudge-passed", "rejudge-refused"].includes(readingA.state), `unexpected state ${readingA.state}: ${readingA.reason}`);
+  //    exactly what must land. ⛔ `rejudge-passed` here would be a lie about this checkout. WHICH
+  //    readiness state it is depends on the axis's second measurement (is the declared repair
+  //    revision already an ancestor of HEAD?), so the expectation is COMPUTED here, not assumed —
+  //    that is the whole point of gap-meta-evaluatereportrepairlink.
+  assert.ok(
+    ["repair-not-ready", "repair-superseded", "repair-readiness-undecidable", "rejudge-passed", "rejudge-refused"].includes(readingA.state),
+    `unexpected state ${readingA.state}: ${readingA.reason}`,
+  );
   // ④b the parking carrier MUST NOT be read as a parking unless it actually says so: this obligation's
   //     production entry is `not-evaluated` (「the parking record carries no readable reason」), and an
   //     unreadable record that silently became `awaiting-human` would park the obligation forever.
   assert.notEqual(readingA.state, "awaiting-human", "an `not-evaluated` parking record is NOT a parking (硬规则 3b)");
-  if (readingA.state !== "rejudge-passed") assert.equal(readingA.nextAction.kind, "land-repair-revision");
+  if (readingA.state === "rejudge-passed" || readingA.state === "rejudge-refused") {
+    // This checkout ships the repair's own codec ⇒ the verdict IS attributable to the repair.
+    assert.equal(readingA.segments.rejudge.codecVersion, VALID_LINK.repair.codecVersion);
+    assert.equal(readingA.segments.rejudge.attributable, true);
+  } else {
+    const readiness = expectedReadiness();
+    assert.equal(readingA.state, readiness.state, `readiness reading disagrees with merge-base --is-ancestor: ${readingA.reason}`);
+    assert.equal(readingA.nextAction.kind, readiness.nextAction);
+    assert.equal(readingA.segments.rejudge.attributable, false);
+    // ④c the criterion's OWN defect: a revision that is already an ancestor of this tree must never
+    //     carry 「land that revision」 — that instruction cannot change what this tree ships.
+    if (repairRevisionInThisTree() === true) assert.notEqual(readingA.nextAction.kind, "land-repair-revision");
+  }
 
   // ⑤ a FRESH PROCESS reaches the same substantive state and next action (no parent memory)
   const second = runScript(["--emit", "--json"], root);
@@ -608,7 +702,11 @@ test("REAL cab602: a READABLE parking record is a parking; an unreadable one is 
   const unreadableParking = fixtureWorkspace("park-unreadable", { withParking: "not-evaluated" });
   const a = JSON.parse(runScript(["--emit", "--json"], unreadableParking).stdout);
   assert.notEqual(a.state, "awaiting-human");
-  assert.equal(a.nextAction.kind, "land-repair-revision");
+  assert.notEqual(a.nextAction.kind, "await-human");
+  // …and it is the same readiness reading the axis implies (never 「land」 for a landed repair).
+  if (["repair-not-ready", "repair-superseded", "repair-readiness-undecidable"].includes(a.state)) {
+    assert.equal(a.nextAction.kind, expectedReadiness().nextAction);
+  }
 
   const readableParking = fixtureWorkspace("park-still-blocked", { withParking: "still-blocked" });
   const b = JSON.parse(runScript(["--emit", "--json"], readableParking).stdout);
@@ -617,7 +715,7 @@ test("REAL cab602: a READABLE parking record is a parking; an unreadable one is 
   assert.match(b.reason, /still-blocked/);
 });
 
-test("REAL cab602: the criterion reports every arm, and its four controls each go red by name", (t) => {
+test("REAL cab602: the criterion reports every arm, and its five controls each go red by name", (t) => {
   if (!realCarriersPresent()) return t.skip("cab602-carriers-absent");
   const root = fixtureWorkspace("check");
   const withMeta = runScript(["--check", "--json"], root);
@@ -637,8 +735,8 @@ test("REAL cab602: the criterion reports every arm, and its four controls each g
   const consumption = parsed.arms.find((a) => a.name === "CONSUMPTION");
   assert.equal(consumption.state, "failed", "a copy with no meta round must NOT report the consumer arm as satisfied");
   assert.match(String(consumption.reason), /reportRepair|meta round/);
-  // …and the four injected defects must each be exercised by name.
-  for (const control of ["link-unbound", "obligation-segment-dropped", "rawhash-tampered", "scope-substituted"]) {
+  // …and the five injected defects must each be exercised by name.
+  for (const control of ["link-unbound", "obligation-segment-dropped", "rawhash-tampered", "scope-substituted", "readiness-axis"]) {
     assert.match(JSON.stringify(parsed.arms.find((a) => a.name === "CONTROLS")), new RegExp(control), `control ${control} was not exercised`);
   }
   // The controls arm itself must be GREEN: each injected defect produced its own expected non-pass.
