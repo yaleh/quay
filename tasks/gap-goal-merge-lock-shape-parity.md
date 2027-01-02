@@ -27,13 +27,13 @@ extra:
 ## Acceptance Criteria
 
 - [x] `runGoalMergeFanIn` 的步骤序里 `acquire-develop-lock` 出现在 `build-dist` 与 `suite` **之后**、`ff` **之前**；读数 = `fan-in-step-trace.jsonl` 中 `kind:"goal-merge"` 各 step-begin 的 ts 顺序，且 develop 锁持有区间 < 5s
-- [ ] 一次真实 goal-merge 期间，同期任务 fan-in 的 `suite-admission` `waited_ms` p95 < 30_000（今天基线 3.5–21 分钟；读数来自 `.quay/fan-in-gap-*.log` 的 `"step":"suite-admission"` 行）
+- [ ] develop 落地锁不覆盖 build、suite 或资源排队：在隔离真实 Git 仓中运行生产 `runGoalMergeFanIn`，用可控屏障分别停在 build/suite/等待资源阶段；独立并发写入者必须在屏障尚未放行时取得同一 develop 落地锁并合法推进 develop。放行后，原候选必须由既有 `validatedCandidate`/CAS 路径拒绝陈旧代码基线，或仅按既有惰性增量规则安全恢复；不得覆盖并发提交。读数须逐臂给出 goal/task/runId、锁路径、acquire/release、屏障事件、baseSha/observedTip/candidateSha/landedSha 与祖先检查；锁等待和 suite-admission 等待分列，未知值单列 not-evaluated，不以固定 suite 等待阈值判移锁通过。
 - [x] 负控制：验证期间人为让 develop 前进一个提交 ⇒ ff 被拒并把该前进判为 delta，只对新增提交复验，**不重跑全量 suite**（读数：trace 中不出现第二次 `step-begin suite`，且出现一次 delta 判定行）
 - [x] `validatedCandidate` 仍是唯一落地授权面（读数：`grep -c "validatedCandidate" packages/quay/src/fan-in/ff-merge.ts` 的调用点仍为 1，未复制第二份 CAS）
 
 ## Definition of Done
 
-一次真实 goal-merge 落到 develop，且**同一轮**里 ≥2 个任务 fan-in 在 30 秒内拿到 suite 槽（读数：各自 `suite-admission.waited_ms` + goal-merge 的 trace）；`ff-merge.ts` 未被复制出第二份 CAS 实现。
+生产调用链的真实隔离 Git 集成正负臂均已执行并可复核：验证/资源排队在 develop 落地锁外；另一写入者能在验证屏障内取得同一锁并推进基线；非惰性推进使旧候选安全拒绝，既有合法惰性恢复保留双方提交；最终 ref 更新仍复用唯一 `ff-merge.ts` CAS。源码/测试按既有 fan-in 流程验证、集成，完成由独立落地结果判定，不能以本任务必须先落 develop 才能得到的观察作为自身落地前置。suite 仍全量，资源并发配置不变，suite-admission 等待仅记录、不作为移锁效果。不得以夹具通过冒充本仓生产已运行；本仓后续 goal-merge 的锁区间与 CAS 读数另记跟踪观察，不得无证宣称完成。
 
 ## 验证记录（2027-01-02，worker 会话）
 
@@ -128,6 +128,24 @@ develop 锁才是剩下的那条串行链，正是本改动的对象。
 - packages/quay/src/fan-in/ff-merge.ts
 - plugin/test/worker-fan-in.test.mjs
 - tasks/gap-goal-merge-lock-shape-parity.md
+
+## 人的裁定（2027-01-03：AC2/DoD 修正与恢复授权）
+
+用户逐字授权：「同意首选：先批准第 1 条 AC/DoD 修正，再恢复锁形状任务。」
+
+本次只重锚 AC2 与 DoD：旧要求把 develop 锁的写入串行化与 S=1 的 suite 资源队列混为一谈；移走 develop 锁不消除全量 suite 自身的排队。suite 等待保留为独立观察，不能靠挑安静窗口或增加并发来声称移锁通过。
+
+旧 AC2 原文（归档，不再是现行验收项）：
+
+> 一次真实 goal-merge 期间，同期任务 fan-in 的 `suite-admission` `waited_ms` p95 < 30_000（今天基线 3.5–21 分钟；读数来自 `.quay/fan-in-gap-*.log` 的 `"step":"suite-admission"` 行）
+
+旧 DoD 原文（归档，不再是现行验收项）：
+
+> 一次真实 goal-merge 落到 develop，且**同一轮**里 ≥2 个任务 fan-in 在 30 秒内拿到 suite 槽（读数：各自 `suite-admission.waited_ms` + goal-merge 的 trace）；`ff-merge.ts` 未被复制出第二份 CAS 实现。
+
+既有验证记录与末尾 Blocker 原样保留为历史：旧读数不证明新 AC2 已通过，旧「checked 0/4」也不是当前复选框状态。AC1/AC3/AC4 原文及勾选状态均未改；新 AC2 保持未勾，不新增勾选，不授权写 done。
+
+续做要求：先重新读取当前 canonical 任务，按既有流程同步到该任务既有 worktree，复用任务分支实现 `61b7970958`；重新验证新 AC2 及 DoD，不照抄历史勾选，不启动第二套 worker。本次只修订任务体并授权恢复，产品验证、实现及落地交给既有 driver/worker；本仓后续生产观察单独记录，缺读数不得宣称已完成。
 
 ## Blocker
 
