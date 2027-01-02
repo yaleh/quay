@@ -37,6 +37,7 @@ extra: {}
   - 取假（同一命令、同一份载体副本，只把 `reading.shippedCodecVersion` 改回 `compact/v3`）：exit 1，`STALE projection served: declares quay-domain-history-task-codec/compact/v3, tree ships quay-domain-history-task-codec/compact/v7`。
   - 不可评估臂（`compact-answer.ts` 里读不出常量）：exit 3，`NOT-EVALUATED: shipped codec constant unreadable`，⛔ 不会被读成 pass。
   - 起点读数（改前，同一条链的机械读数）：`{"state":"repair-not-ready","nextAction":"land-repair-revision","shippedCodecVersion":"…/compact/v3","readingAt":"2027-01-01T16:02:43Z"}`。
+  - 复核（2027-01-03，本轮 exited-not-landed 复跑 —— 上轮在 fan-in 处【一个测试都没跑】，原因是 single-flight 拒绝而非红）：四臂在临时树上逐条重跑，读数与上表逐字一致（生产根 exit 0 `fresh: …/compact/v7`；工作树 exit 0 同值；同一载体改回 v3 ⇒ exit 1 且消息逐字相同；常量读不出 ⇒ exit 3）；`--verify-run` ⇒ `classification:"green"`, `mustFix:[]`, `failures:[]`, `baselineAvailable:true`；scoped 门 `--for-task gap-meta-report-failed-run-repair-handoff --allow-thin` ⇒ exit 0（`tests 259 / pass 254 / fail 0 / skipped 5`，5 个 skip 全为 `cab602-carriers-absent`，与既有三臂同款），tmp-root `created=3 reaped=3 leaked=0`。
 
 ## DoD
 - [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
@@ -44,11 +45,13 @@ extra: {}
   - 见证者同步扩了一臂（`plugin/test/report-failed-run-repair-handoff.test.mjs`「…whose CODEC this tree no longer ships」）：① **负控制** —— 同一读数只把 codec 改成当前 ship 的值 ⇒ 原样服务（证明绿灯不是「消费者一律重算」）；② tmp 根（无法重算）⇒ `evaluated:false` + `cause` 前缀 `projection-stale-and-unrefreshable: ` 且 `state`/`nextAction` 均清空；③ 真载体夹具 ⇒ 重算后的读数 `shippedCodecVersion` = 本树 ship 的 codec 且磁盘投影收敛。
   - 取假实测（同一测试文件，只把 `driver-runtime.ts` 换回改前）：该臂红，`a projection from another codec must not be served as current: actual true, expected false`；换回改后：绿。
   - scoped 门：`bash scripts/test.sh --for-task gap-meta-report-failed-run-repair-handoff --allow-thin` ⇒ exit 0（254 pass / 0 fail / 5 skipped —— 5 个 skip 是「生产载体不在检出里」按名跳过，与既有三臂同款）；`worker-driver.ts --verify-run` ⇒ `classification:"green"`, `mustFix:[]`。
+  - ⚠️ 该臂的 ③ 在本检出里走的是 `t.skip("cab602-carriers-absent")`（真载体不在任务工作树里），① 与 ② 在 skip 之前已执行 —— 即「拒绝旧 codec」这一半在本检出里是真跑的，「重算成功」这一半由生产载体上的实跑（AC 第 1 行）与生产投影收敛共同覆盖。
 - [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
   - 修的是**既有消费者的读取契约**（`plugin/scripts/driver-runtime.ts#readReportRepairReading`）：服务前测**两条轴**（投影声明的 codec 是否是本树 ship 的；`land-repair-revision` 的前提是否已被树满足），任一移动就退回唯一生产者 `--emit` 重算。
   - codec **不在读取层重新声明**：由唯一生产者用新增的 `--codec` 探针给出（一行、不碰任何载体、答不出就 exit 3），消费者只比两个字符串 —— 仍是「消费者，不是并列生产者」，`REPORT_REPAIR_STATES` 闭集与两处列表漂移检查一字未动。
   - 真载体上已收敛：生产 `.quay/reports/report-repair-reading.json` 现在是 `repair-superseded`/`redeclare-link`/`compact/v7`，即 `land-repair-revision` 这条无法改变读数的指令在生产上不再出现；后续「按 v7 重新声明 `extra.report_repair_links`」是生产者给出的下一步，属该义务的处置，⛔ 不在本任务范围。
   - 行为面收窄（有意）：探针答不出（如 dist-only 安装缺 `scripts/analysis/`）且载体存在时，读数为 `evaluated:false` + 具名 cause，⛔ 不再原样端出 —— 「无法担保的结论不得当结论端出」是硬规则 3b，不是回归。
+  - 复核（2027-01-03）：`driverCodeRoot()` 与既有 `repairRevisionAlreadyInTree` 用的是同一个树基准（本次探针沿用它，未新增第二个「本树」定义）；scoped 选择器解析出 2 个测试文件，含 `plugin/test/report-failed-run-repair-handoff.test.mjs`（它 `import` 自 `../scripts/driver-runtime.ts`，即改动模块确实被选中并被跑）。
 
 ## Touches
 - `scripts/analysis/report-failed-run-repair-handoff.mjs`
@@ -68,3 +71,8 @@ extra: {}
 - 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T15:56:54.258Z reason="another runner is already in flight (state=running, pid=31083); re-run after it finishes" — no test was executed by this round
 - run_id：wk-prod-anchor
 - session_id：c0eb2bf0-70ec-43f1-96e9-ec0cabf5c4ed
+
+**2027-01-03 — 复跑归因（该 Blocker 的成因已消失，不是红）**
+
+- 查证：`.quay/full-suite-state.json` 当时记的 `pid=31083` 已不存在，且该文件现为 **terminal**（`state:"red"`, `finishedAt` 已写）⇒ `isRunnerInFlight()` 的「state=running + 活 pid」两条不再同时成立，single-flight 拒绝的前提已解除。故上轮是**并发争用**，不是测试失败 —— 上轮日志只有那一行 SUITE-NOT-RUN，零测试。
+- 本轮重跑：merge develop（两次，develop 在验证期间前进了 1 个提交 `ab7ef7b7`，已再合入，`behind:0`）；scoped 门 exit 0（254 pass / 0 fail / 5 skipped）；`--verify-run` green；anti-drift Touches exit 0（3 个实际文件全在声明的 5 条内）；registry bare-filename scan exit 0（PASS）。
