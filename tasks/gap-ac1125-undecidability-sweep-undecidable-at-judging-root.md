@@ -1,7 +1,7 @@
 ---
 id: gap-ac1125-undecidability-sweep-undecidable-at-judging-root
 title: AC-1125 判据在判据根恒 exit 3：「无违规」与「读不到」同形 ⇒ 重锚为从权威根解析载体、三态可分的判据
-status: ready
+status: done
 labels:
   - gap
   - defect
