@@ -695,6 +695,7 @@ function makeGoalRecordConflictRepo(tag, { developEdits = {}, branchEdits = {} }
   }).trim();
   const write = (rel, body) => {
     const p = path.join(root, rel);
+    if (body === null) { fs.rmSync(p, { force: true }); return; } // null = 该侧删掉这条路径
     fs.mkdirSync(path.dirname(p), { recursive: true });
     fs.writeFileSync(p, body, "utf8");
   };
@@ -919,6 +920,26 @@ test("负控制 — 非 goal 记录的冲突仍然 red（⛔ 不越权处置代�
     assert.equal(ledger.entries.length, 0, "没有 goal 记录被处置 ⇒ 台账里没有处置读数（⛔ 不凭空产一条）");
     assert.deepEqual(goalMergeSteps(root).filter((e) => e.step === "merge-conflict"), [],
       "merge-conflict 不进 step trace（它是 merge 步的红，不另成一步）");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("负控制 — 两侧只有一侧可读（develop 删、分支改）⇒ 具名拒绝，⛔ 不装作处置过", async () => {
+  const root = makeGoalRecordConflictRepo("delete-modify", {
+    developEdits: { "goals/AC-1110-a-record.md": null },
+    branchEdits: { "goals/AC-1110-a-record.md": goalRecordText("AC-1110", { criterion: "exit 1", marker: "branch-side rewrite marker" }) },
+  });
+  try {
+    const devBefore = execFileSync("git", ["-C", root, "rev-parse", "develop"], { encoding: "utf8" }).trim();
+    const r = await runGoalMergeFanIn({ ...goalMergeOpts(root, ["bash", "-c", "exit 0"]), request: goalMergeRequest(root) });
+    assert.equal(r.outcome, "red");
+    assert.equal(r.step, "merge-conflict");
+    assert.match(r.reason, /landed-blob-unreadable/, "读不出的那一面被具名（⛔ 不折成「取 develop 侧」）");
+    assert.equal(execFileSync("git", ["-C", root, "rev-parse", "develop"], { encoding: "utf8" }).trim(), devBefore,
+      "red 尝试不动 develop");
+    const ledger = readGoalRecordConflictResolutions(path.join(root, ".quay", "gate-events.jsonl"), GOAL_ID);
+    assert.equal(ledger.entries.length, 0, "未处置 ⇒ 台账里没有处置读数");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

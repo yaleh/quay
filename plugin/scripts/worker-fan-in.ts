@@ -6932,6 +6932,17 @@ export async function runGoalMergeFanIn(opts: GoalMergeFanInOptions): Promise<Go
             reason: `unresolvable conflicts (not goal records): ${others.join(", ")}`,
           };
         }
+        // 读数先读、动作后做：两侧只有一侧可读（rename / delete-modify 这类）时**不知道**被覆盖了什么，
+        // 就不得装作处置过它（硬规则 3b）——具名拒绝，交给人的那一臂。
+        const resolutions = paths.map((p) => resolveGoalRecordConflictByDevelopAuthority(root, goalId, p));
+        const unreadable = resolutions.filter((x) => x.state === "not-evaluated");
+        if (unreadable.length > 0) {
+          return {
+            ok: false,
+            step: "merge-conflict",
+            reason: `cannot read both faces for goal records: ${unreadable.map((x) => `${x.record} (${x.cause ?? "unknown"})`).join(", ")}`,
+          };
+        }
         const ours = await mechSh(["git", "-C", tmpWorktree as string, "checkout", "--ours", "--", ...paths], 60_000);
         if (!ours.ok) {
           return { ok: false, step: "merge-conflict", reason: `resolve goal records with --ours failed: ${(ours.stderr || ours.stdout).trim()}` };
@@ -6940,8 +6951,6 @@ export async function runGoalMergeFanIn(opts: GoalMergeFanInOptions): Promise<Go
         if (!staged.ok) {
           return { ok: false, step: "merge-conflict", reason: `staging resolved goal records failed: ${(staged.stderr || staged.stdout).trim()}` };
         }
-        // 读数在【提交之前】读：此刻 develop ref 仍是合并前的权威面，分支记录也在（读的就是被覆盖的那一侧）。
-        const resolutions = paths.map((p) => resolveGoalRecordConflictByDevelopAuthority(root, goalId, p));
         // `--no-verify`：合并提交之后 suite 会验证整棵树，而 pre-commit/commit-msg 钩子（本仓有
         // precommit-guard）在这个临时 worktree 里没有理由拦住并入——与 task 文件提交的既有约定一致。
         const committed = await mechSh(["git", "-C", tmpWorktree as string, "commit", "--no-verify", "--no-edit"], 120_000);
