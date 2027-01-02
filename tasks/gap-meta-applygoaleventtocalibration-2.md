@@ -2,7 +2,7 @@
 id: gap-meta-applygoaleventtocalibration-2
 title: Kills issued at the driver's OUTER bound are never recorded as
   calibration kills, so the AC they keep killing reads as cheap
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
