@@ -12,7 +12,11 @@
 // author-typed `consumed: true`, or this file's own echo:
 //
 //   LINK          a declaration exists for the run and parses; ⛔ 「declared」 alone never satisfies
-//                 the obligation arm below it
+//                 the obligation arm below it. Its detail also carries the SECOND half of the
+//                 readiness axis — `repairInTree`: is the declared repair revision already an
+//                 ancestor of HEAD (`true` / `false` / `null` = could not decide)? A codec mismatch
+//                 means 「land it」 only when that answer is `false`; a repair that is ALREADY here
+//                 cannot be made true by landing it again (gap-meta-evaluatereportrepairlink)
 //   EVENT         the run is TERMINAL FAILED and the attempt carrier holds the COMPLETE refused
 //                 bytes: the record's own digest re-derives, `rawHash` re-hashes `rawText`, and the
 //                 attempt's `inputHash` is the one the run's accepted PLAN dispatched
@@ -102,7 +106,26 @@ const rel = (p) => path.relative(ROOT, p) || ".";
  *  hold the carriers. */
 function git(args) {
   const out = spawnSync("git", args, { cwd: CODE_ROOT, encoding: "utf8" });
-  return { ok: out.status === 0, stdout: (out.stdout ?? "").trim(), stderr: (out.stderr ?? "").trim() };
+  // ⚠️ `status` is carried ALONGSIDE `ok`: `merge-base --is-ancestor` answers with 0 (yes) / 1 (no) /
+  // anything-else (could not decide), and folding that third value into `false` is how 「I could not
+  // look」 becomes 「it is not there」 (硬规则 3b).
+  return { status: typeof out.status === "number" ? out.status : null, ok: out.status === 0, stdout: (out.stdout ?? "").trim(), stderr: (out.stderr ?? "").trim() };
+}
+
+/** IS THE DECLARED REPAIR REVISION ALREADY AN ANCESTOR OF THIS TREE? — the SECOND half of the
+ *  readiness predicate, and the one this criterion was missing. `merge-base --is-ancestor` has THREE
+ *  outcomes, so this returns three: `true` / `false` / `null` (undecidable — the git call failed or
+ *  the revision is not a commit in this repository). ⛔ `null` is never coerced to `false`: the
+ *  evaluator uses `false` to say 「the repair is absent, land it」, and issuing that instruction for a
+ *  tree nobody could look at is exactly the defect this arm exists to remove. */
+function repairAncestry(revision) {
+  if (typeof revision !== "string" || revision.trim() === "") {
+    return { inTree: null, detail: "the declaration names no repair revision, so its ancestry in this tree cannot be decided" };
+  }
+  const out = git(["merge-base", "--is-ancestor", revision, "HEAD"]);
+  if (out.status === 0) return { inTree: true, detail: `${revision} IS an ancestor of HEAD — the repair is already in this tree` };
+  if (out.status === 1) return { inTree: false, detail: `${revision} is NOT an ancestor of HEAD — the repair is absent from this tree` };
+  return { inTree: null, detail: `whether ${revision} is an ancestor of HEAD could not be decided (git ${out.status === null ? "did not run" : `exited ${out.status}`}: ${out.stderr || "no stderr"})` };
 }
 
 /** The tasks this store holds, by id. An unparseable frontmatter is RETURNED as unreadable (⛔ never
@@ -342,6 +365,13 @@ function computeReading(root, override = {}) {
 
   const parked = override.parked !== undefined ? override.parked : readParking(root);
   const shipped = CA.COMPACT_CODEC_VERSION;
+  // THE READINESS AXIS'S SECOND HALF (gap-meta-evaluatereportrepairlink). Read off the DECLARATION —
+  // `link.owner.revision` is the commit the repair was made at — and ⛔ never defaulted: three
+  // outcomes (in the tree / not in the tree / could not be decided) because the evaluator issues a
+  // different instruction for each.
+  const ancestry = link === null
+    ? { inTree: null, detail: "no link parses, so no repair revision was named" }
+    : (override.ancestry ?? repairAncestry(link.owner.revision));
   const rev = git(["rev-parse", "HEAD"]);
 
   const reading = LINKS.evaluateReportRepairLink({
@@ -352,12 +382,13 @@ function computeReading(root, override = {}) {
     owner,
     obligationStatus: obligation.status,
     shippedCodecVersion: shipped,
+    repairRevisionInTree: ancestry.inTree,
     rejudge: judgement,
     parked,
     implementationRevision: rev.ok ? rev.stdout : null,
     now: new Date().toISOString(),
   });
-  return { reading, link, attempt, attemptRef, scope, judgement, obligation, owner, run, shipped };
+  return { reading, link, attempt, attemptRef, scope, judgement, obligation, owner, run, shipped, ancestry };
 }
 
 /** Re-materialise a parsed link so the pure evaluator can re-parse it (ONE parse path, ⛔ not two). */
@@ -480,7 +511,7 @@ function runCheck() {
 
   // ── LINK ─────────────────────────────────────────────────────────────────────────────────
   const linkState = reading.state === "link-missing" || reading.state === "link-invalid" ? reading.state : "ok";
-  arm("LINK", linkState === "ok" ? "ok" : "failed", linkState === "ok" ? null : `${linkState}: ${reading.reason}`, link === null ? null : { runId: link.runId, shardId: link.shardId, obligation: link.obligation, owner: link.owner, repair: link.repair });
+  arm("LINK", linkState === "ok" ? "ok" : "failed", linkState === "ok" ? null : `${linkState}: ${reading.reason}`, link === null ? null : { runId: link.runId, shardId: link.shardId, obligation: link.obligation, owner: link.owner, repair: link.repair, repairInTree: computed.ancestry.inTree, ancestryDetail: computed.ancestry.detail });
 
   // ── EVENT ────────────────────────────────────────────────────────────────────────────────
   const eventProblems = [];
@@ -576,6 +607,36 @@ function runCheck() {
       return problems;
     })();
     controlResults.push({ name: "scope-substituted", expected: "named-non-pass", observed: scopeArm.length === 0 ? "pass" : `unit-scope-substituted: ${substituted.reason}`, ok: substituted.state !== "ok", reason: scopeArm.join("; ") });
+  }
+  // (5) THE READINESS AXIS MUST BE TWO MEASUREMENTS, NOT ONE (gap-meta-evaluatereportrepairlink).
+  //     A codec mismatch is forced with a version this tree cannot ship, so this control does not
+  //     decay when the real declaration is eventually re-anchored. The SAME mismatch must then read:
+  //     `repair-superseded` when the repair revision is already an ancestor of HEAD,
+  //     `repair-not-ready` when it is not, and `repair-readiness-undecidable` when the ancestry could
+  //     not be decided. If those three ever collapse back into one value, this control goes red by
+  //     name — which is the whole point: a landed repair must never carry 「land it」 as its action.
+  {
+    const mismatched = link === null ? undefined : { ...link, repair: { ...link.repair, codecVersion: "quay-domain-history-task-codec/compact/__not-shipped-by-any-tree__" } };
+    const axis = [
+      { name: "readiness-in-tree", ancestry: { inTree: true, detail: "injected by the criterion" }, expected: "repair-superseded", next: "redeclare-link" },
+      { name: "readiness-absent", ancestry: { inTree: false, detail: "injected by the criterion" }, expected: "repair-not-ready", next: "land-repair-revision" },
+      { name: "readiness-undecidable", ancestry: { inTree: null, detail: "injected by the criterion" }, expected: "repair-readiness-undecidable", next: "measure-repair-readiness" },
+    ];
+    const observed = axis.map((entry) => {
+      if (mismatched === undefined) return { ...entry, observed: "no-link-to-control", next: null, ok: false, reason: "the link did not parse, so the readiness axis cannot be controlled at all" };
+      const produced = computeReading(ROOT, { linkInput: mismatched, ancestry: entry.ancestry }).reading;
+      const next = produced.nextAction.kind;
+      // BOTH halves are pinned: the state AND its instruction. 「a landed repair that is told to
+      // land」 is the defect, so equality of the state alone would not be enough to catch it.
+      return { ...entry, observed: produced.state, next, ok: produced.state === entry.expected && next === entry.next, reason: produced.reason };
+    });
+    controlResults.push({
+      name: "readiness-axis",
+      expected: "three distinct readiness states (repair-superseded / repair-not-ready / repair-readiness-undecidable)",
+      observed: observed.map((entry) => `${entry.name}=${entry.observed} (next ${entry.next ?? "none"})`).join(", "),
+      ok: observed.every((entry) => entry.ok),
+      reason: observed.filter((entry) => !entry.ok).map((entry) => `${entry.name}: expected ${entry.expected}, observed ${entry.observed} with next ${entry.next ?? "none"}`).join("; "),
+    });
   }
   arm("CONTROLS", controlResults.every((c) => c.ok) ? "ok" : "failed", controlResults.filter((c) => !c.ok).map((c) => `${c.name}: expected ${c.expected}, observed ${c.observed}`).join("; ") || null, controlResults);
 

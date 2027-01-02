@@ -36,20 +36,34 @@
 //     to be.
 //
 // ── THE STATE PRECEDENCE (one order, stated once) ─────────────────────────────────────────────
-//   1 `link-missing`            no declaration for this run at all
-//   2 `link-invalid`            a declaration that does not hold (a named field is wrong)
-//   3 `source-carrier-missing`  the run.json or the attempt record is not there
-//   4 `source-carrier-unreadable` it IS there and cannot be read (corrupt / digest does not re-derive)
-//   5 `awaiting-human`          a parking fact is bound to this obligation
-//   6 `owner-unresolved`        nobody verifiably owns the repair
-//   7 `repair-not-ready`        the repair revision's codec is not what this tree ships
-//   8 `rejudge-refused`         judged under the repair's own codec and still refused
-//   9 `rejudge-passed`          judged under the repair's own codec and accepted
+//   1 `link-missing`                 no declaration for this run at all
+//   2 `link-invalid`                 a declaration that does not hold (a named field is wrong)
+//   3 `source-carrier-missing`       the run.json or the attempt record is not there
+//   4 `source-carrier-unreadable`    it IS there and cannot be read (corrupt / digest does not re-derive)
+//   5 `awaiting-human`               a parking fact is bound to this obligation
+//   6 `owner-unresolved`             nobody verifiably owns the repair
+//   7 `repair-readiness-undecidable` the readiness axis could not be MEASURED (shipped codec unknown,
+//                                    or the declared revision's ancestry unknown)
+//   8 `repair-not-ready`             the repair is NOT in this tree, and this tree ships another codec
+//   9 `repair-superseded`            the repair IS in this tree, and the codec moved on PAST it
+//  10 `rejudge-refused`              judged under the repair's own codec and still refused
+//  11 `rejudge-passed`               judged under the repair's own codec and accepted
 //
 // The order is not arbitrary: 1–4 are 「I could not obtain the material」, 5 is 「a human took it」,
-// 6–7 are 「the mechanism is not in place」, 8–9 are 「it ran」. A later state is only reachable when
-// every earlier one was positively cleared — which is why `rejudge-passed` cannot be produced by a
-// tree that does not ship the repair.
+// 6–9 are 「the mechanism is not in place (or I could not tell)」, 10–11 are 「it ran」. A later state
+// is only reachable when every earlier one was positively cleared — which is why `rejudge-passed`
+// cannot be produced by a tree that does not ship the repair.
+//
+// ⚠️ 7/8/9 are THREE states, not one (gap-meta-evaluatereportrepairlink). The readiness predicate is
+// TWO measurements — 「does this tree ship the declared codec」 and 「is the declared revision already
+// in this tree」 — and only the pair chooses the instruction. Reading the first alone collapsed
+// 「the repair is absent, land it」 (action possible) together with 「the repair landed and a later
+// codec superseded it」 (re-landing that revision can NEVER change what this tree ships), so the
+// second case sat at `land-repair-revision` forever: the meta driver recommended it for 4 consecutive
+// rounds with no possible effect. The codec equality itself is NOT relaxed — it is still the rule
+// that makes a verdict attributable — and `repair-superseded` still refuses to attribute a judgment
+// made by the shipped codec, because a verdict from a codec the repair does not name is not a
+// verdict about the repair.
 
 import {
   type AnalyzerAttemptRead,
@@ -195,6 +209,16 @@ export interface ReportRepairEvaluationInputs {
   obligationStatus: string | null;
   /** The codec version THIS tree ships (`null` ⇔ it could not be resolved). */
   shippedCodecVersion: string | null;
+  /** Whether the DECLARED repair revision (`link.owner.revision` — the commit the repair was made
+   *  at) is already an ancestor of this tree. `null` ⇔ the ancestry could not be decided, and ⛔ it
+   *  must never be defaulted to `false`: 「the repair is absent」 and 「I could not look」 are different
+   *  instructions (the first re-lands, the second must not act).
+   *
+   *  This is the SECOND half of the readiness predicate. Without it the reading cannot tell 「the
+   *  repair has not landed here」 from 「the repair landed and this tree's codec moved on past it」,
+   *  and the second case carries an instruction (`land-repair-revision`) that cannot change the
+   *  reading — which is the state this field exists to make unreachable. */
+  repairRevisionInTree: boolean | null;
   /** The zero-model re-judgment of the SAME bytes. `null` ⇔ it was not run (named by the state). */
   rejudge: ReportRepairRejudgement | null;
   /** A parking fact bound to this obligation (`null` ⇔ none). */
@@ -207,7 +231,7 @@ export interface ReportRepairEvaluationInputs {
  *  a state the consumer cannot act on, which is the 「半登记」 defect this repo keeps paying for. */
 export function reportRepairNextActionFor(
   state: ReportRepairState,
-  detail: { runId: string | null; ownerId: string | null; revision: string | null; repairCodecVersion: string | null },
+  detail: { runId: string | null; ownerId: string | null; revision: string | null; repairCodecVersion: string | null; shippedCodecVersion: string | null },
 ): { kind: ReportRepairNextAction; detail: string } {
   const run = detail.runId ?? "(unresolved run)";
   switch (state) {
@@ -223,8 +247,12 @@ export function reportRepairNextActionFor(
       return { kind: "await-human", detail: `a human decision is parked on the obligation for run ${run}; ⛔ no automatic re-judgment, no un-parking, no new spend` };
     case "owner-unresolved":
       return { kind: "resolve-owner", detail: `owner ${detail.ownerId ?? "(unnamed)"} of the repair for run ${run} could not be verified — bind it to a real ABI task or to a commit that touches the codec, ⛔ do not invent one` };
+    case "repair-readiness-undecidable":
+      return { kind: "measure-repair-readiness", detail: `the readiness of the repair for run ${run} could not be MEASURED (this tree's shipped codec, or the ancestry of the declared revision ${detail.revision ?? "(unstated)"}) — measure it before acting; ⛔ 「I could not check」 is neither 「land the repair」 nor 「re-declare it」` };
     case "repair-not-ready":
-      return { kind: "land-repair-revision", detail: `the repair for run ${run} declares codec ${detail.repairCodecVersion ?? "(unstated)"} at ${detail.revision ?? "(unstated)"} but this tree ships a different codec — land that revision, then re-judge the SAME bytes` };
+      return { kind: "land-repair-revision", detail: `the repair for run ${run} declares codec ${detail.repairCodecVersion ?? "(unstated)"} at ${detail.revision ?? "(unstated)"} but this tree ships a different codec — check whether that revision is ALREADY an ancestor of HEAD before landing it again (if it is, the state is repair-superseded and landing it cannot help); otherwise land that revision, then re-judge the SAME bytes` };
+    case "repair-superseded":
+      return { kind: "redeclare-link", detail: `the repair for run ${run} is ALREADY in this tree (${detail.revision ?? "(unstated)"} is an ancestor of HEAD) but the codec it declares (${detail.repairCodecVersion ?? "(unstated)"}) is not what this tree ships (${detail.shippedCodecVersion ?? "(unstated)"}) — re-declare extra.report_repair_links against the codec this tree actually ships and re-judge the SAME bytes; ⛔ landing that revision again cannot change the shipped codec, so it is not the action` };
     case "rejudge-refused":
       return { kind: "rejudge-failed-reply", detail: `the repair's codec is in place and STILL refuses run ${run}'s bytes — read the named code; the obligation stays unpaid` };
     case "rejudge-passed":
@@ -263,14 +291,20 @@ export function evaluateReportRepairLink(inputs: ReportRepairEvaluationInputs): 
 
   if (parsed.state === "missing") {
     const state: ReportRepairState = "link-missing";
-    return { ...base, state, reason: parsed.reason ?? "no link declared", nextAction: reportRepairNextActionFor(state, { runId: null, ownerId: null, revision: null, repairCodecVersion: null }), segments: emptySegments };
+    return { ...base, state, reason: parsed.reason ?? "no link declared", nextAction: reportRepairNextActionFor(state, { runId: null, ownerId: null, revision: null, repairCodecVersion: null, shippedCodecVersion: null }), segments: emptySegments };
   }
   if (parsed.state === "invalid" || parsed.link === null) {
     const state: ReportRepairState = "link-invalid";
-    return { ...base, state, reason: parsed.reason ?? "the declared link is malformed", nextAction: reportRepairNextActionFor(state, { runId: null, ownerId: null, revision: null, repairCodecVersion: null }), segments: emptySegments };
+    return { ...base, state, reason: parsed.reason ?? "the declared link is malformed", nextAction: reportRepairNextActionFor(state, { runId: null, ownerId: null, revision: null, repairCodecVersion: null, shippedCodecVersion: null }), segments: emptySegments };
   }
   const link = parsed.link;
-  const detail = { runId: link.runId, ownerId: link.owner.id, revision: link.owner.revision, repairCodecVersion: link.repair.codecVersion };
+  const detail = {
+    runId: link.runId,
+    ownerId: link.owner.id,
+    revision: link.owner.revision,
+    repairCodecVersion: link.repair.codecVersion,
+    shippedCodecVersion: inputs.shippedCodecVersion,
+  };
   const fail = (state: ReportRepairState, reason: string, segments: ReportRepairReading["segments"]): ReportRepairReading => ({
     ...base, state, reason, nextAction: reportRepairNextActionFor(state, detail), segments,
   });
@@ -336,14 +370,32 @@ export function evaluateReportRepairLink(inputs: ReportRepairEvaluationInputs): 
   if (inputs.owner.id !== link.owner.id || inputs.owner.revision !== link.owner.revision) {
     return fail("link-invalid", `the resolved owner ${String(inputs.owner.id)}@${String(inputs.owner.revision)} is not the declared ${link.owner.id}@${link.owner.revision}`, segments);
   }
-  // ── 7 the repair must be IN THIS TREE ─────────────────────────────────────────────────────
+  // ── 7/8/9 the repair must be IN THIS TREE, and its codec must still be what this tree ships ──
+  // TWO measurements, not one: (a) the shipped codec, (b) whether the declared revision is already
+  // an ancestor of HEAD. Only the pair picks the instruction, and each of the three failures below
+  // carries a DIFFERENT one — an unmeasurable axis (go measure), absent (land it), or present but
+  // superseded (re-declare; re-landing can never change what this tree ships).
   if (inputs.shippedCodecVersion === null) {
-    return fail("repair-not-ready", "this tree's codec version could not be resolved, so no verdict can be attributed to the repair", segments);
+    return fail("repair-readiness-undecidable", "this tree's codec version could not be resolved, so no verdict can be attributed to the repair — ⛔ an unmeasured axis is not 「the repair is absent」", segments);
   }
   if (inputs.shippedCodecVersion !== link.repair.codecVersion) {
+    if (inputs.repairRevisionInTree === null) {
+      return fail(
+        "repair-readiness-undecidable",
+        `this tree ships ${inputs.shippedCodecVersion}, not the declared ${link.repair.codecVersion}, and whether the declared revision ${link.owner.revision} is already an ancestor of this tree could not be decided — ⛔ 「the repair is absent」 and 「the repair landed and the codec moved on」 are different instructions, and this reading is in neither`,
+        segments,
+      );
+    }
+    if (inputs.repairRevisionInTree) {
+      return fail(
+        "repair-superseded",
+        `the repair is ALREADY in this tree (${link.owner.revision} is an ancestor of HEAD) but this tree ships ${inputs.shippedCodecVersion}, not the declared ${link.repair.codecVersion} — the declared codec was superseded, so landing that revision again cannot change what this tree ships; the declaration is what is stale`,
+        segments,
+      );
+    }
     return fail(
       "repair-not-ready",
-      `the repair declares codec ${link.repair.codecVersion} at ${link.repair.revision} but this tree ships ${inputs.shippedCodecVersion} — a verdict from any other codec is not a verdict about the repair`,
+      `the repair declares codec ${link.repair.codecVersion} at ${link.repair.revision} and this tree ships ${inputs.shippedCodecVersion}, and that revision is NOT in this tree — a verdict from any other codec is not a verdict about the repair`,
       segments,
     );
   }
