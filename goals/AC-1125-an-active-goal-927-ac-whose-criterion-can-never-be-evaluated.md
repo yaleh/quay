@@ -2,7 +2,7 @@
 id: AC-1125
 title: An ACTIVE GOAL-927 AC whose criterion can never be evaluated must be
   retired or re-anchored, not left reading not-evaluated
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const
@@ -93,6 +93,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2027-01-02T04:52:38.280Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 supersedes:
   - AC-1111
 fidelity:
