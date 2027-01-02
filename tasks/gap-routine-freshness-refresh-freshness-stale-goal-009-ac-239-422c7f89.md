@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-239-422c7f89
 title: "freshness-refresh: AC-239 rides the same producer run and the same aged
   evidence (carrier :566, ts 2026-12-28T16:48:21Z, d=174 recomputed to the same
   tip), but its leg has strictly"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
