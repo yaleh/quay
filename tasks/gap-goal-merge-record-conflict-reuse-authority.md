@@ -56,11 +56,16 @@ extra:
   文本、goal 分支被删；台账同时有 `resolvedBy` 与 `record-behind-branch` 两类读数，分支侧改写按 blob sha 可取回。
 - **越权负控制** — 非 goal 记录的冲突（`src/code.js`）仍 red 在 `merge-conflict`，reason 逐条点名路径，
   develop 不动、台账无处置条目（⛔ 不对代码/生成物赌一个权威面）。
+- **可读性负控制** — 两侧只有一侧可读（develop 删除 / 分支改）⇒ 处置前就具名拒绝
+  （reason 带 `landed-blob-unreadable`），develop 不动、台账无处置条目（⛔ 不装作处置过）。
 - **诚实边界（DIR-026 / 硬规则 4 推论三）** — Proposal 里「生成物：并集或重新生成」「代码：3-way + 定向测试」
   两臂**未实现**：仓内没有逐路径的生成器注册表，机械并集 JSON 等于赌一个策略。它们保持 red 并点名路径，
   ⛔ 不伪装成已处置；`goals/*.md` 一臂才是本条的验收面。
-- 用例命令：`node --no-warnings --experimental-strip-types --test plugin/test/worker-fan-in.test.mjs`（18/18 绿；
-  其中新增 4 条覆盖 AC1/AC2/越权负控制/判据正负臂）。
+- 用例命令：`node --no-warnings --experimental-strip-types --test plugin/test/worker-fan-in.test.mjs`（19/19 绿；
+  其中新增 5 条：AC1、AC2 负控制、非 goal 冲突仍 red、两侧只有一侧可读的具名拒绝、判据正负臂）。
+- scoped 门（driver fan-in 的同一 argv）：`bash scripts/test.sh --for-task gap-goal-merge-record-conflict-reuse-authority --allow-thin`
+  ⇒ exit 0（scoped suite 19/19 绿）；`worker-driver.ts --verify-run` 读数 `classification=green, mustFix=[], exitCode=0`。
+- `anti-drift-touches-check`：`ANTI-DRIFT OK — 3 actual file(s), all within declared Touches (4 glob(s))`。
 
 - L_D phase-declare --ld-reading（本变更，`git diff --numstat develop...HEAD`）: codeLines=724, docLines=0, ratio=0.000, verdict=PASS
 
