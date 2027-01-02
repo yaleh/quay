@@ -396,6 +396,52 @@ export function classifyPushResult({ status, stdout = "", stderr = "" }) {
   return "ambiguous";
 }
 
+// ── reading a MARKER publication's outcome (the admission tail's decision) ─────────────────────
+//
+// Publishing the `task/<id>` marker has the SAME four-outcome shape as the canonical CAS — it can
+// land, be refused, never reach the remote, or break after the request may have applied — so its
+// vocabulary keeps `classifyPushResult`'s four states apart (`applied` is reported as `pushed`).
+//
+// ⚠️ THE FOLD THIS REPLACES (gap-cross-project-dogfood-quay-self-usage-c2-up7h5g): `publishMarker`
+// used to answer `outcome === "definite-failure" ? "definite-failure" : "rejected"`, collapsing
+// `contended` (a decided verdict: another writer holds the marker) and `ambiguous` (NOT a verdict:
+// the outcome was never observed) into one value. `--admit` then printed
+//     already-claimed: task/<id> … (another machine claimed the marker first)
+// and exited 1 for both — but exit 1 is, by claim-task.sh's own contract, "a refusal … a DECIDED
+// verdict about an observed canonical state". Measured on a host whose marker push timed out AFTER
+// the ledger CAS landed: the shared remote held the ledger ref and NO `task/<id>` marker, i.e.
+// nobody had claimed the task, while stdout named another machine and the dispatch step skipped it.
+//
+// PURE: no filesystem, no git.
+const MARKER_STATES = Object.freeze(["pushed", "contended", "definite-failure", "ambiguous"]);
+
+/**
+ * @param {"pushed"|"contended"|"definite-failure"|"ambiguous"|"skipped"} marker
+ * @param {{admitted?: boolean}} [opts] `admitted` only distinguishes the one legitimate `skipped`
+ *   (nothing was admitted, so nothing was attempted).
+ * @returns {{published: boolean, refused: boolean, couldNotEvaluate: boolean}} exactly one of the
+ *   three is true, and a value this reader cannot explain is `couldNotEvaluate` — never a refusal.
+ */
+export function readMarkerOutcome(marker, { admitted = false } = {}) {
+  switch (marker) {
+    case "pushed":
+      return { published: true, refused: false, couldNotEvaluate: false };
+    case "contended":
+      return { published: false, refused: true, couldNotEvaluate: false };
+    case "definite-failure":
+      return { published: false, refused: false, couldNotEvaluate: true };
+    case "ambiguous":
+      return { published: false, refused: false, couldNotEvaluate: true };
+    case "skipped":
+      // No publication was attempted: a non-verdict when nothing was admitted (dry run / an earlier
+      // refusal), but an ADMITTED candidate with no marker attempt is could-not-evaluate.
+      return { published: false, refused: false, couldNotEvaluate: admitted };
+    default:
+      // Hard rule 3b: a state this reader does not understand must not take the shape of "refused".
+      return { published: false, refused: false, couldNotEvaluate: true };
+  }
+}
+
 // ── OWNER IDENTITY / GENERATION (gap-claim-owner-generation-fencing) ──────────────────────────
 //
 // PURE: these four functions decide "who owns this entry" and "what did this marker claim", with no
@@ -970,7 +1016,12 @@ function makeLedgerCas({ root, remote, candidateId }) {
  * `expectedOid` (reclaim) turns the push into a lease on the marker this attempt observed: a marker
  * that moved in between makes the push be REJECTED rather than overwriting a newer claim.
  *
- * @returns {"pushed"|"rejected"|"definite-failure"}
+ * @returns {"pushed"|"contended"|"definite-failure"|"ambiguous"} — the classifier's four states,
+ *   `applied` being reported as `pushed`. Both non-admissions are `definite-failure` (the remote was
+ *   never reached: nothing was attempted there) and `ambiguous` (the exchange broke after the request
+ *   may have applied: the outcome was never observed) — and `contended` (the remote REFUSED the ref
+ *   update) is the ONLY one that means another writer holds the marker. Use `readMarkerOutcome` to
+ *   turn this into a decision; do NOT compare it against a single value.
  */
 function publishMarker({ root, remote, taskId, generation, owner, expectedOid }) {
   const emptyTree = gitRun(root, ["hash-object", "-w", "-t", "tree", "/dev/null"]);
@@ -994,7 +1045,10 @@ function publishMarker({ root, remote, taskId, generation, owner, expectedOid })
   const push = gitRun(root, pushArgs);
   if (push.status === 0) return "pushed";
   const outcome = classifyPushResult({ status: push.status, stdout: push.stdout, stderr: push.stderr });
-  return outcome === "definite-failure" ? "definite-failure" : "rejected";
+  // Pass the classifier's answer through UNCHANGED (only `applied` is renamed): any extra mapping
+  // here is a fold, and folding `ambiguous` into a refusal makes a lost response look like a decided
+  // verdict about another machine's claim.
+  return outcome === "applied" ? "pushed" : outcome;
 }
 
 /**
@@ -1273,12 +1327,16 @@ function admitMain(args) {
       generation: out.generation,
       owner: admissionToken,
     });
-    if (marker === "definite-failure") couldNotEvaluate = true;
+    // An unverified publication is NOT a refusal: the ledger CAS already admitted this candidate,
+    // so reporting a peer's claim would both lie about who holds the task and exit 1 (a decided
+    // verdict), which the dispatch step reads as "skip it".
+    if (readMarkerOutcome(marker, { admitted: true }).couldNotEvaluate) couldNotEvaluate = true;
     if (marker === "pushed") {
       // The identity this admission was granted is what THIS clone may later release with.
       writeOwnerRecord({ root, remote, taskId: candidateId, generation: out.generation, owner: admissionToken });
     }
   }
+  const markerReading = readMarkerOutcome(marker, { admitted: out.admitted === true });
   const report = {
     ...out,
     task: candidateId,
@@ -1297,13 +1355,18 @@ function admitMain(args) {
   if (couldNotEvaluate) {
     // "Could not evaluate" is never a verdict: its cause goes to stderr in every output mode (the
     // JSON report on stdout still carries it, for a caller that only parses stdout).
-    process.stderr.write(`remote-failure: ${out.reason}${marker === "definite-failure" ? ` (marker publication could not reach ${remote})` : ""}\n`);
+    const markerCause = marker === "definite-failure"
+      ? ` (marker publication could not reach ${remote})`
+      : marker === "ambiguous"
+        ? ` (the task/${candidateId} marker publication is UNVERIFIED: the push broke after the request may have applied, so ${remote} may or may not hold it — re-read with 'claim-task.sh --status ${candidateId} --remote ${remote}' before retrying; nothing here says another machine claimed it)`
+        : "";
+    process.stderr.write(`remote-failure: ${out.reason}${markerCause}\n`);
     return 2;
   }
   if (!json) {
-    if (out.admitted && marker === "pushed") {
+    if (markerReading.published) {
       process.stdout.write(`claimed: task/${candidateId} → ${remote} (generation ${out.generation})\n`);
-    } else if (out.admitted) {
+    } else if (markerReading.refused) {
       process.stdout.write(`already-claimed: task/${candidateId} marker push rejected on ${remote} (another machine claimed the marker first)\n`);
     } else if (dryRun && out.accepted) {
       process.stdout.write(`would-claim: task/${candidateId} → ${remote} (dry-run; no branch pushed)\n`);
@@ -1311,7 +1374,7 @@ function admitMain(args) {
       process.stdout.write(`${out.verdict}: ${out.reason}\n`);
     }
   }
-  if (out.admitted && marker === "pushed") return 0;
+  if (markerReading.published) return 0;
   if (dryRun && out.accepted) return 0;
   return 1;
 }
@@ -1441,17 +1504,20 @@ function reclaimMain(args) {
       if (!ours) continue; // demonstrably not applied (or superseded): re-read and re-evaluate
     }
     // The canonical entry names us at `generation`. Republish the marker under a lease on the marker
-    // we verified; a rejected push means the claim moved, and the takeover is REPORTED incomplete.
+    // we verified; a REFUSED push means the claim moved, and an UNVERIFIED one means the exchange
+    // broke — either way the takeover is REPORTED incomplete (and the unverified case is also a
+    // could-not-evaluate whose cause goes to stderr, never a decided verdict).
     const published = publishMarker({ root, remote, taskId: id, generation, owner, expectedOid: observedMarkerOid });
     if (published === "pushed") {
       writeOwnerRecord({ root, remote, taskId: id, generation, owner });
       emit("reclaimed", `task/${id} (took over stale claim on ${remote}) generation=${generation}`, { generation, owner, marker: "pushed" });
       return 0;
     }
+    const publishedReading = readMarkerOutcome(published);
     emit(
       "reclaim-incomplete",
       `canonical entry for task/${id} advanced to generation ${generation} but the marker push was ${published} — the claim is NOT republished (the marker still names the previous owner); re-run reclaim after the admission grace window (${CLAIM_ADMISSION_GRACE_MS}ms)`,
-      { generation, owner, marker: published, definite: published === "definite-failure" },
+      { generation, owner, marker: published, definite: publishedReading.couldNotEvaluate },
     );
     return 2;
   }
