@@ -1,7 +1,7 @@
 ---
 id: gap-goal-merge-retry-cap-cause-aware
 title: goal-merge 重试预算按成因分类：环境性红不计入 cap，内容性红才计
-status: ready
+status: needs-human
 labels:
   - gap
   - defect
@@ -107,8 +107,19 @@ extra:
 
 ## Blocker
 
-**2027-01-02T14:17:56.381Z — worker 未落地（exited-not-landed）**
+**2027-01-02T15:04:19.648Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T14:17:29.886Z reason="another runner is already in flight (state=running, pid=26466); re-run after it finishes" — no test was executed by this round
+- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T15:03:58.494Z reason="another runner is already in flight (state=running, pid=44647); re-run after it finishes" — no test was executed by this round
 - run_id：wk-prod-anchor
-- session_id：272dca6f-cd9f-4a26-afec-80a3be8b12ba
+- session_id：62a88cc9-4502-4834-a975-440018307867
+
+## Needs-Human
+
+**执行 2027-01-02T15:04:20.016Z — 停派终止（失败无法归因，⛔ 不再重派）**
+
+- 阻碍原因：exited-not-landed：本轮失败已被独立证据确认为**基建事件**（subtype=refused），同一代内的基建重试预算已用尽（第二次已确认基建失败）⇒ 停止重派，⛔ 不再拿新会话撞同一堵墙。⛔ 未计入实现重试预算；人的 resolve（needs-human→ready）会开启新一代并恢复整份额度：infra budget: generation=genesis (this task has no needs-human→ready resolve event on the carrier); included=2 attempt(s); verdicts: infra-refused-exempt=2; confirmed-infra=2/1 [refused=2]; excluded-pre-reset=0; duplicate-records=0; remaining=0 — a second confirmed infrastructure failure inside the same generation parks this task instead of spending another worker session; the ordinary implementation retry budget was NOT consumed (confirmed infra failures never do), and a human resolve (needs-human→ready, kind=resolve) starts a new generation with a full budget
+- 失败步/判词：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T15:03:58.494Z reason="another runner is already in flight (state=running, pid=44647); re-run after it finishes" — no test was executed by this round
+- run_id：wk-prod-anchor
+- session_id：62a88cc9-4502-4834-a975-440018307867
+- suite 日志：/data/home/yale/work/quay/.quay/fan-in-suite-gap-goal-merge-retry-cap-cause-aware~wk-prod-anchor~1798901343131-411211.log
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-goal-merge-retry-cap-cause-aware-wk-prod-anchor.log
