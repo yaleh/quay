@@ -2,7 +2,7 @@
 id: gap-ac221-shortcircuit-replay-freeze-carrier
 title: AC-221 判据的 4 条 aged 短路事件永久判不出——回放源是 90 天滚动 reflog、且生产短路决策不留 develop
   侧读数；改为事件时刻自证 + 冻结载体，legacy 账封闭为 4 条且只许缩小
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
@@ -108,3 +108,9 @@ $ QUAY_GOAL_CRITERION_LIVE=1 node --no-warnings --experimental-strip-types \
 - `plugin/test/fixtures/ac221-frozen-readings.json`（新，丙）
 - `plugin/test/fixtures/ac221-legacy-undecidable.json`（新，丁）
 - `tasks/gap-ac221-shortcircuit-replay-freeze-carrier.md`（自 touch）
+
+## Needs-Human
+
+**执行 2027-01-02T04:09:36.179Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[`AC4（甲落地后缺字段即红）`：构造一条 ts 晚于甲落地时刻、且不带 develop 侧字段的 outcome fixture ⇒ 判据报红（载体停写不会被静默吞掉） | 五条腿（甲乙丙丁戊）全部落地并合入 develop，判据在主检出的**生产载体**（真实 `.quay/worker-outcome.jsonl` + 真实 `develop` ref）上跑绿——不是只在 fixture 上绿]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
