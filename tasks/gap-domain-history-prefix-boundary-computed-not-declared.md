@@ -64,3 +64,12 @@ extra:
 - tasks/gap-domain-history-prefix-boundary-computed-not-declared.md
 
 **2027-01-02 实施记录**：源码半边在 `14c4fa5614`（停在独立分支），臂的重锚在 `8a3f919f3f`（`task/domain-history-annotation-not-declaration`，工作树 `/home/yale/work/quay-worktrees/gap-domain-history-prefix-boundary-computed-not-declared`）。10 条红臂的处置：`truncated-citation` 臂 1/2/3 改为断言「边界由冻结长度算出」；`corrective-retry` 臂 5 由 thirteen 改 eleven 并断言两个退役码无家族/无注记；两个 prompt 身份臂钉到 v17/v7；paid-replay 的 `repairedPromptHash` 重录（v16 值保留为 `…V16`）。⛔ 无一条是放宽：每条新断言都能取假（负控制见 AC5）。
+
+## Evidence
+
+- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0
+  （`node --experimental-strip-types plugin/scripts/import-graph-check.ts . --json` 在本任务 worktree **合并 develop 之后**重取：891 files / 2974 edges / 已评估 / verdict 通过 / exit 0，HEAD `e9e0130584`。本次改动只在既有域内模块（task-codec / compact-answer / refusal-repair / analyzer）里替换判据，**不新增模块、不新增跨包 import 方向**，故承接这个读数：包依赖结构轴相对 develop 无增量、无环。）
+- 域内分层读数：`node --test packages/quay/test/domain-history-layering.test.mjs` → tests 8 / pass 8 / fail 0（本轮重取；arm 2 断言 L2 相邻层序成立且 L3 无文件环）。
+- 域内全局读数：`bash scripts/test.sh --test-concurrency=1 plugin/test/domain-history-*.test.mjs` → exit 0，tests 289 / pass 289 / fail 0（本轮重取，duration_ms 353611）。
+- 边界由解码器算得的实测形态（AC5 的取假对象）：新臂打印 `BOUNDARY-IS-COMPUTED ev:trunc-beta:Plan#0 {"shownChars":600,"sectionChars":1682}` —— 600 与 1682 都是冻结夹具长度算出来的，不是模型声明的；把 `task-codec.ts` 的「未声明 ⇒ 接受并标注」改回「未声明 ⇒ 拒」时该臂转红（上一轮实测 EXIT=1、2 红），恢复后回到 5/5。
+- ⛔ 仍未取的外部读数：AC6 的 plantuml-js / wesep-js 付费重跑（需要付费 run 与人的授权），本轮**未**勾选该项，留作（待外部）。
