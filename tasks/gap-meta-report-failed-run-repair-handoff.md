@@ -60,3 +60,11 @@ extra: {}
 ## ADR-007 暗轴记录
 
 - L_G archguard: cycles=0, maxScc=1, evaluated=true — scope `plugin/scripts`（17 package 节点），读数取于 2027-01-02T15:36:51Z，HEAD bf30404379；本改动只改一个既有模块的读取契约 + 给既有生产者加一个探针子命令，未新增 import 边（新的进程边界不是依赖边）。
+
+## Blocker
+
+**2027-01-02T15:56:54.281Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T15:56:54.258Z reason="another runner is already in flight (state=running, pid=31083); re-run after it finishes" — no test was executed by this round
+- run_id：wk-prod-anchor
+- session_id：c0eb2bf0-70ec-43f1-96e9-ec0cabf5c4ed
