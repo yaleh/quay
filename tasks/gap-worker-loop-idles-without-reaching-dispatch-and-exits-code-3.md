@@ -61,7 +61,7 @@ extra:
 
 ## Architecture axes（ADR-007）
 
-- L_D/L_G：该轴仍暗,理由:本任务只改驻留环的停机读数（`worker-driver.ts`）与进程内登记表的读/撤（`driver-runtime.ts`）＋一条测试判据，不新增或删除任何依赖边、不移动包边界 ⇒ 架构轴这次没有差分可读（不是「没查」，是**可查的量结构上无变化**）。
+- 该轴仍暗,理由:本任务只改驻留环的停机读数（`worker-driver.ts`）与进程内登记表的读/撤（`driver-runtime.ts`）加一条测试判据，不新增或删除任何依赖边、不移动包边界 ⇒ L_D/L_G 这次没有差分可读（不是「没查」，是**可查的量结构上无变化**）。判据形式见 `dark-axis-record-check.ts`，本轮 `state:DISCLAIMED` 可复读。
 
 ## Touches
 
