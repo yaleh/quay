@@ -2,7 +2,7 @@
 id: gap-meta-readreportrepairreading
 title: Land the domain-history repair revision c23ca3a9 so the failed report run
   can be re-judged instead of parked forever
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
