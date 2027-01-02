@@ -228,8 +228,8 @@ goal-merge 运行。本仓后续 goal-merge 的锁区间与 CAS 读数仍是 DoD
 
 ## Blocker
 
-**2027-01-02T11:41:36.152Z — worker 未落地（exited-not-landed）**
+**2027-01-02T17:57:24.270Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：AC 未全勾（checked 0/4，剩余未勾 4）——续做只需验证并勾选 AC
+- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T17:57:23.601Z reason="another runner is already in flight (state=running, pid=52021); re-run after it finishes" — no test was executed by this round
 - run_id：wk-prod-anchor
-- session_id：fb5bb2e4-3d23-4531-bc7e-4264a4bd63be
+- session_id：4988fc36-e670-4e83-9205-5a8b4c2d59ce
