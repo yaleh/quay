@@ -6558,9 +6558,22 @@ function goalGapTaskFrontmatter(root: string, file: string): Record<string, unkn
   }
 }
 
-/** 该 goal 是否已有带 `kind: goal-branch-unmerged` 身份的任务。identity = kind + GOAL id；`goal_ac`
- *  命中本 goal 的 AC 集也视为同一（兼容 `extra.goal` 缺失的旧立案）。 */
-function findGoalBranchUnmergedTask(root: string, goalId: string, acIds: string[]): string | null {
+/** gap 任务的「已退役」状态：这两态的任务已经不在任何人的待办里，**不构成一个活载体**。
+ *
+ *  ⛔ 去重判据必须是【活载体】而不是【文件存在】——gap-meta-findgoalbranchunmergedtask：
+ *  立案的停止条件是**分支真的并入**（见上「并入成功后 `stalledGoalMerges` 不再报告该 goal」），
+ *  不是「那条 gap 任务的 status 变成 done」。把 done 也算成「已立案」会让「done 但分支没并入」
+ *  这个状态**永久堵死**该 goal 的再次立案：没有活载体，却每轮都答 `already filed as <done-task>`。
+ *  `needs-human` **不在此列**：它是一个活载体（有人在等，问题的处置权在它手上）。 */
+const GOAL_GAP_RETIRED_STATUSES: ReadonlySet<string> = new Set(["done", "superseded"]);
+
+/** 该 goal 是否已有**活的**带 `kind: goal-branch-unmerged` 身份的任务。identity = kind + GOAL id；
+ *  `goal_ac` 命中本 goal 的 AC 集也视为同一（兼容 `extra.goal` 缺失的旧立案）。
+ *
+ *  两条识别臂**都**过状态闸：只闸一条的话，另一条仍会把刚退役的任务认成活载体（本仓现成实例：
+ *  `gap-goal-branch-unmerged-goal-927` 同时命中 extra.goal 与 goal_ac 两臂）。
+ *  导出给用例直接正负两臂测（⛔ 不从立案结局反推）。 */
+export function findGoalBranchUnmergedTask(root: string, goalId: string, acIds: string[]): string | null {
   let files: string[];
   try {
     files = fs.readdirSync(path.join(root, "tasks"));
@@ -6575,11 +6588,29 @@ function findGoalBranchUnmergedTask(root: string, goalId: string, acIds: string[
       ? (fm.extra as Record<string, unknown>)
       : {};
     if (extra.kind !== GOAL_UNMERGED_GAP_KIND) continue;
+    const status = typeof fm.status === "string" ? fm.status : null;
+    if (status !== null && GOAL_GAP_RETIRED_STATUSES.has(status)) continue;
     if (extra.goal === goalId) return typeof fm.id === "string" ? fm.id : f.replace(/\.md$/, "");
     const goalAc = typeof fm.goal_ac === "string" ? fm.goal_ac : null;
     if (goalAc !== null && acIds.includes(goalAc)) return typeof fm.id === "string" ? fm.id : f.replace(/\.md$/, "");
   }
   return null;
+}
+
+/** 新立案要用的任务 id：规范 id 若**已被占用**（典型是被一条已退役的旧 gap 占着），往后取第一个空闲的。
+ *
+ *  ⛔ 为什么必须换 id 而不是原地 upsert：`store.write` 是不带 status 的整任务替换，写一条 `done`
+ *  任务只会把它的 body 换掉、status 仍是 `done` ⇒ 派发永远看不见这条「新载载体」，
+ *  下一轮又判「没有活载体」再写一次 = 每轮静默重写一条无人会做的任务（与「没立案」同形）。
+ *  取「文件 id 是否已被占用」而不是「是否同 kind」：任何占着这个 id 的任务都会让 upsert 打到它身上。 */
+export function nextGoalGapTaskId(root: string, baseId: string): string {
+  const taken = (id: string): boolean => fs.existsSync(path.join(root, "tasks", `${id}.md`));
+  if (!taken(baseId)) return baseId;
+  for (let n = 2; n < 1000; n += 1) {
+    const candidate = `${baseId}-r${n}`;
+    if (!taken(candidate)) return candidate;
+  }
+  return `${baseId}-${Date.now()}`;
 }
 
 /** 机械渲染 gap 任务体（⛔ 不把写文件的权力交给 LLM——这里是 worker-driver 的机械立案，不是语义 agent）。
@@ -6675,7 +6706,7 @@ export async function fileGoalBranchUnmergedGaps(
       out.push({ goalId: s.goalId, filed: false, taskId: existing, reason: `already filed as ${existing}` });
       continue;
     }
-    const taskId = `gap-goal-branch-unmerged-${s.goalId.toLowerCase()}`;
+    const taskId = nextGoalGapTaskId(root, `gap-goal-branch-unmerged-${s.goalId.toLowerCase()}`);
     const res = fileGoalBranchUnmergedTask(root, {
       taskId, goalId: s.goalId, acId: acIds[0] ?? null, result: s.result, tipSha: s.tipSha, retry: s.retry, entry,
     });
