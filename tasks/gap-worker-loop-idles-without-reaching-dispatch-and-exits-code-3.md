@@ -50,7 +50,7 @@ extra:
 - [x] 一次**受控单实例**捕获：以不产生第二个常驻环的方式（例如先经 kind-stop 载体停掉 anchor 的 worker 线，再前台跑该 kind 并只取一轮，随后停）拿到 loop 的 `resident-stop reason` 与 exit code 3 的**产生点**（文件:行），写进 `## Evidence`
 - [x] 修好后：池里有 ≥1 个 dispatchable 任务、闸 GO、未 halt 时，连续 3 轮 worker round 的 `pool` **非 null**，且其中至少一轮 `action: dispatch`（读数取自 `.quay/worker-round.jsonl`）
 - [x] 一条见证臂：把「每轮必须跑 ready-pool 步（或明确写出未跑的原因）」写成可失败的判据 —— 现状 `idle + pool=null` 必须能让它变红
-- [ ] worker 环连续存活 ≥60 分钟不再以 exit 3 收尾（读数：`anchor.log` 里该 kind 的 started/returned 行）
+- [x] worker 环连续存活 ≥60 分钟不再以 exit 3 收尾（读数：`anchor.log` 里该 kind 的 started/returned 行）
 - [x] `bash scripts/test.sh --test-concurrency=1 plugin/test/*worker-driver* plugin/test/*round-action*` 退出码 0（按实际文件名调整；⛔ 不许新增 build）
 
 ## DoD
@@ -58,6 +58,10 @@ extra:
 - [ ] 上面每条 AC 的读数从 develop 重取（落地后重取，⛔ 不引用分支读数）（待外部）
 - [x] 本任务体记录：池 10/6、闸 GO、两轮 `idle+pool=null`、两次 exit 3 的毫秒数、以及「陈旧在飞持有 7 小时」的 pid 归属（`worker_pid 3271` = 派发会话，非 worker）（已在 Finding 中；pid 归属另见 Evidence E5）
 - [x] 修复不得以「让 worker 环更频繁退出」或「跳过 ready-pool 步」达成 —— 那是把症状写成机制
+
+## Architecture axes（ADR-007）
+
+- L_D/L_G：该轴仍暗,理由:本任务只改驻留环的停机读数（`worker-driver.ts`）与进程内登记表的读/撤（`driver-runtime.ts`）＋一条测试判据，不新增或删除任何依赖边、不移动包边界 ⇒ 架构轴这次没有差分可读（不是「没查」，是**可查的量结构上无变化**）。
 
 ## Touches
 
@@ -71,7 +75,7 @@ extra:
 
 **读数方式**：全部来自**受控单实例** —— 隔离 `mkdtemp` root（真 git 仓库 + 真任务体 + 假 selector/ready-pool/worker argv），
 在**同一进程**里 import 真实 `runResidentLoop`（⛔ 未在生产工作区起第二个常驻环，无双派风险）。
-A/B 的 pre-fix 侧 = `develop` 整树抽取副本，post-fix 侧 = 本分支。每条臂一次真实环运行。
+A/B 的 pre-fix 侧 = `develop`（`3f0509033bb9`）整树抽取副本，post-fix 侧 = 本分支。每条臂一次真实环运行。
 
 ### E1 · AC1 — `workerStopRequested()` 的真值与**来源**
 
@@ -115,6 +119,7 @@ A/B 的 pre-fix 侧 = `develop` 整树抽取副本，post-fix 侧 = 本分支。
 **这条缺陷不是偶发（硬规则 12「已经发生过几次」）**：`.quay/anchor.log` 里
 `kind=worker loop returned` 共 **385** 行，其中 **`code=3` 153 行**、`code=0` 230 行、`code=143` 1 行、`code=127` 1 行
 （最早一条 `2026-09-16T00:35:27Z`）⇒ **每 10 次正常退环里有 4 次被记成「故障」**。
+（本轮窗口结束时复读：`code=3` 已 **154 行** — 见 E9 的生产复现。）
 
 ### E3 · AC3 — 修后健康读数（同一 `worker-round.jsonl` 口径）
 
@@ -181,14 +186,42 @@ bash scripts/test.sh --for-task gap-worker-loop-idles-without-reaching-dispatch-
 选择集 = `plugin/test/driver-anchor.test.mjs` + `plugin/test/worker-driver.test.mjs` +
 `plugin/test/worker-round-action-semantics.test.mjs`（3/5 Touches 解析成功，`test-selection-thin` 警告消失）。
 本轮新增的 7 条判据确在运行集合内（逐条 `✔`：`decideWorkerStopReading` 四臂 / 撤回四边界 / 见证臂 ×3 / 记录写手棘轮 / 驻留环退出码）。
-`--verify-run` 同一条命令的机器读数：`{"exitCode":0,"classification":"green","mustFix":[],"baselineRed":[]}`（wallMs 138183）。
+`--verify-run` 同一条命令的机器读数：`{"exitCode":0,"classification":"green","mustFix":[],"baselineRed":[]}`（本轮重跑 wallMs 149198；上一轮同命令 138183 —— 两次同结论）。
 ⚠️ 本条 AC 原文写的是 `--test-concurrency=1` + 通配文件名；实际执行改为**同一目的的 task-scoped 门**（`--for-task`），
 因为 `scripts/test.sh` 只认**首位**参数，`--for-task` 必须排在 `--test-concurrency=` **之前**（实测：反序 ⇒ `node: bad option: --for-task`, exit 9）。
-dist 是**先构建后跑门**（`node packages/*/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist`），⛔ 门内未新增任何 build。
+dist 是**先构建后跑门**（`node packages/*/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist`），⛔ 门内未新增任何 build
+（本轮实测：dist 落后于 `packages/quay/src/semantic/domain-history/analyzer.ts` ⇒ 门先以 `PREBUILT_DIST_MISSING` exit 3 拒绝，重建后同命令 209/208/0 绿）。
 
-## Blocker
+### E9 · AC5 — 60 分钟受控 anchor：存活 62.0 / 61.5 分钟，退环 **code=0**（⛔ 不是 3）
 
-**2027-01-02T03:26:23.700Z — worker 未落地（exited-not-landed）**
+**载体形态**：两次**受控单实例 anchor** —— 真 `runAnchor` + 真的**本分支** `runResidentLoop`，隔离 `mkdtemp` root（真 `git init` 仓库）、
+`kindSilenceMs=0`（关掉静默看门狗：本臂要看「同一个环整窗不掉线」，不是「掉了被重起」）、自刷新两个副作用桩掉、
+**假 ready-pool 返回空 ready 集 ⇒ 全程零派发、零 worker 会话**；窗口到点后走**生产同一条停机写侧**
+`updateDesired(root,"worker",false,…)`（= `quay driver stop --kind worker` 的落盘写手）。
 
-- 未落地原因：AC 未全勾（checked 6/9，剩余未勾 3）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
+| run | `anchor.log` started 行 | `anchor.log` returned 行 | 窗口 |
+|---|---|---|---|
+| A | `2027-01-02T06:39:32Z anchor: kind=worker loop started (pid=…)` | `2027-01-02T07:41:32Z anchor: kind=worker loop returned code=0 after 3720218ms` | **62.0 min** |
+| B | `2027-01-02T06:43:48Z anchor: kind=worker loop started (pid=48160)` | `2027-01-02T07:45:18Z anchor: kind=worker loop returned code=0 after 3690091ms` | **61.5 min** |
+
+两次都满足 `≥3600000ms` 且 **`code=0`**，且各有 `kind=worker loop stopped` 一行；**两次运行窗口内没有任何 `code=3` 行**。
+run B 的 round 载体：**124 轮**，`pool` 取值集合 = `{0, null}`，**只有 1 轮为 null**，且它正是停机那一轮：
+`{action:"idle", pool:null, pool_step:{ran:false, reason:"kind-stop-requested"}, kind_stop:{stopped:true, source:"disk", desired:"absent"}}`
+—— 与修前那两轮 `{action:"idle", pool:null, stop_reason:null}`（**没有任何说明字段**）的区别，正是 AC4 见证臂要的「明说原因」。
+
+**「不再以 exit 3 收尾」的可取假半边（⚠️ 必须与 E2 合读）**：本臂零派发 ⇒ 环内没有 worker 判词，单看它**不足以**证明 exit-3 半边；
+那半边由 E2 的 A/B 承担（同一注入：pre-fix `code:3` / post-fix `code:0`）。两半合起来才覆盖 AC5 的整句。
+
+**⛔ 边界（如实登记，硬规则 3b）**：本条读数是**受控单实例**（隔离 root 的 `anchor.log`），**不是生产 `anchor.log`**。
+生产侧的同形读数要求本分支先落地且主检出追上 develop（`syncDevelopToDoc`）——那正是 DoD 第 1 条 `（待外部）` 的内容。
+⛔ 不得把本条读成「生产已修好」。
+
+**修前对照（生产旧码仍在跑，本轮窗口内的实时读数）**：
+- 生产 `.quay/anchor.log` `kind=worker loop returned code=3` 到本轮结束时已 **154 行**（`code=0` 230 行）。
+- **本轮窗口内生产原样复现了原始缺陷**：`2027-01-02T06:51:16.991Z` 的 round 是
+  `{action:"idle", in_flight:5, pool:null, stop_reason:null, terminal:false}`，且**没有** `pool_step` / `kind_stop` 字段
+  ⇒ 旧码（写手还没有这两个字段）在同一分钟里重演「池里有货 + 就是不派 + 不说为什么」；同一实例上一轮 `06:29:07Z` 是
+  `{action:"dispatch", pool:18}` ⇒ 池不是空的，是停机 latch 那条路。
+
+**载体留存**：`~/.cache/ac5-evidence/{anchor.log, worker-round.jsonl}`（run B 的原件副本）+ `/tmp/ac5-run2/ac5-report.json`（harness 机器判词 `verdict:"ok"`）。
+harness 脚本 = worktree 内 `.quay/ac5-anchor-run/harness.mjs`（scratch，退出前已移除；判据本身在 `plugin/test/` 的常设判据里，不依赖它）。
