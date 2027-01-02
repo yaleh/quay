@@ -2,7 +2,7 @@
 id: gap-develop-baseline-fix-20270101t1726z
 title: develop 基线连续 2 次非 clean（580 分钟，not-evaluated）—— 修基线，别让
   baseline-red-exempt 继续照常落地
-status: ready
+status: needs-human
 labels:
   - gap
   - priority:p1
@@ -79,8 +79,19 @@ develop 基线已经连续 **2** 次求值非 clean（起点 `2027-01-01T17:26:3
 
 ## Blocker
 
-**2027-01-02T06:51:05.409Z — worker 未落地（exited-not-landed）**
+**2027-01-02T08:36:58.448Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T06:50:38.452Z reason="another runner is already in flight (state=red, pid=2642); re-run after it finishes" — no test was executed by this round
+- 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T08:36:28.259Z reason="another runner is already in flight (state=running, pid=49806); re-run after it finishes" — no test was executed by this round
 - run_id：wk-prod-anchor
-- session_id：e942a881-c051-4bdf-814e-ae2341384f9f
+- session_id：f9868939-7d30-4371-8cef-008a09d07bfe
+
+## Needs-Human
+
+**执行 2027-01-02T08:36:58.815Z — 停派终止（失败无法归因，⛔ 不再重派）**
+
+- 阻碍原因：exited-not-landed：本轮失败已被独立证据确认为**基建事件**（subtype=refused），同一代内的基建重试预算已用尽（第二次已确认基建失败）⇒ 停止重派，⛔ 不再拿新会话撞同一堵墙。⛔ 未计入实现重试预算；人的 resolve（needs-human→ready）会开启新一代并恢复整份额度：infra budget: generation=genesis (this task has no needs-human→ready resolve event on the carrier); included=2 attempt(s); verdicts: infra-refused-exempt=2; confirmed-infra=2/1 [refused=2]; excluded-pre-reset=0; duplicate-records=0; remaining=0 — a second confirmed infrastructure failure inside the same generation parks this task instead of spending another worker session; the ordinary implementation retry budget was NOT consumed (confirmed infra failures never do), and a human resolve (needs-human→ready, kind=resolve) starts a new generation with a full budget
+- 失败步/判词：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T08:36:28.259Z reason="another runner is already in flight (state=running, pid=49806); re-run after it finishes" — no test was executed by this round
+- run_id：wk-prod-anchor
+- session_id：f9868939-7d30-4371-8cef-008a09d07bfe
+- suite 日志：/data/home/yale/work/quay/.quay/fan-in-suite-gap-develop-baseline-fix-20270101t1726z~wk-prod-anchor~1798877901699-68d92c.log
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-develop-baseline-fix-20270101t1726z-wk-prod-anchor.log
