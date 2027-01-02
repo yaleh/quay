@@ -56,15 +56,26 @@ extra:
 
 ## ADR-007 L_D/L_G 轴
 
-- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0, files=940 edges=3080, evaluated=true（本任务分支上实测：`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root <worktree> --json`）。本改动**没有新增任何 import 边**（新函数只用同模块既有符号 + 既有 import），所以这条读数是「结构量未回升」的直接量，⛔ 不是「这轴与本次改动无关」的推断。
+- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0, files=891 edges=2974, evaluated=true（**2027-01-02 续跑轮：合并 develop 之后**在本任务 worktree 实测：`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root <worktree> --json`；同一命令在合并前的树上是 files=940 edges=3080 且 SCC/violation 读数同样全 0 —— 两次数值不同只是因为 develop 侧文件增删，**判定量未动**）。本改动**没有新增任何 import 边**（新函数只用同模块既有符号 + 既有 import），所以这条读数是「结构量未回升」的直接量，⛔ 不是「这轴与本次改动无关」的推断。
 
 ## Verification（本轮实测命令与读数）
 
-- `npx tsc --noEmit`（worktree 根）⇒ exit 0。
-- `bash scripts/test.sh --for-task gap-goal-merge-gate-baseline-red-delta --allow-thin` ⇒ `ℹ tests 104 / pass 104 / fail 0`，exit 0（注意：前置 `build-dist` 必须真跑过，否则 `PREBUILT_DIST_MISSING` exit 3）。
+**2027-01-02 续跑轮（全部在本任务 worktree 根，坐标逐条可复跑）**：
+
+- `git merge --no-edit develop` ⇒ 无冲突；`develop` 为 HEAD 的祖先（可 ff）。
+- `npx tsc --noEmit` ⇒ exit 0。
+- `registry-bare-filename-scan.ts --check` ⇒ `PASS: … none in dead set (after=15)`，exit 0。
+- `anti-drift-touches-check --task … --merge-target develop` ⇒ `ANTI-DRIFT OK — 3 actual file(s), all within declared Touches`，exit 0（任务体更新后又跑了一次，读数相同）。
+- 首跑 `scripts/test.sh --for-task … --allow-thin` ⇒ **exit 3 `PREBUILT_DIST_STALE`**（⛔ 不是测试红：合并带进来的 `packages/quay/src/report/run-store/run-repair-links.ts` 比 dist 新）。按脚本自报的命令重建（`build-dist.mjs` ×2 + `sync-vendor.sh --sync-dist`；dist 已 gitignore ⇒ 工作树仍干净）后重跑。
+- 重跑 `bash scripts/test.sh --for-task gap-goal-merge-gate-baseline-red-delta --allow-thin` ⇒ `ℹ tests 104 / pass 104 / fail 0`，**exit 0**。
+- **最终树上的第三次同门**（任务体更新 + 再合并 develop 之后）⇒ 再次 `ℹ tests 104 / pass 104 / fail 0`，**exit 0**；三条 AC 用例在这一轮里逐条实绿：`✔ AC1 (负控) — … verdict not-evaluated, both fields null`、`✔ AC2 — merged tree red only with a PRE-EXISTING red ⇒ LANDS`、`✔ AC3/AC4 — an INJECTED new red …`。**这与 DoD 的关系**：这是**本任务自身代码**的 scoped 门，⛔ 不是 DoD 那条「真实 goal-merge 落到 develop」的生产读数（后者仍未取）。
+- 更新后的任务文件过形状门（`--strict-subset` 单文件）：`task-contract-check` ⇒ `no violations`；`malformed-task-check` ⇒ exit 0；`touches-one-entry-one-path-check` ⇒ `0 multi-path bullet(s)`，均 exit 0。
+- `worker-driver.ts --write-scoped-gate-cache --task … --develop-sha fa09dbc97b…` ⇒ `{"event":"scoped-gate-cache-written","developSha":"fa09dbc97b8288604c0544dbc13f6dd8daded935"}`，exit 0。**缓存键的已知短命性（如实记录）**：本文件这次写回本身又会让 develop 前进一个 docs-only 提交，所以 fan-in 读到的 develop sha 很可能与缓存键差一格 ⇒ 缓存**不命中 ⇒ 重跑 scoped 门**（`worker-fan-in.ts:5360` 的 `scopedCacheHit` 为假即走 run 分支）。这是安全方向：⛔ 不会把「没跑」读成绿。
+
+**实现轮（前序）读数（保留）**：
+
 - `node --experimental-strip-types --test plugin/test/worker-fan-in.test.mjs packages/quay/test/goal-merge.test.mjs` ⇒ 31 + 14 全绿。
 - `plugin/test/worker-driver.test.mjs` 的 11 条既有 `goal-merge e2e` 全绿（含「suite 红的最后一条 step-end 仍是 suite」——A/B 没跑时**不写**轨迹条目，这条既有判据逐字保持）。
-- `anti-drift-touches-check --task … --merge-target develop` ⇒ `ANTI-DRIFT OK — 3 actual file(s), all within declared Touches`。
 
 ## Touches
 
@@ -80,3 +91,4 @@ extra:
 - 未落地原因：step=suite: suite NOT run (refused) — [full-suite-runner] SUITE-NOT-RUN branch=single-flight-refusal ts=2027-01-02T07:43:04.647Z reason="another runner is already in flight (state=red, pid=41449); re-run after it finishes" — no test was executed by this round
 - run_id：wk-prod-anchor
 - session_id：9b0155be-5c99-478f-9272-0a87a1d02027
+- **续跑轮结论：该 blocker 不成立**——不是测试红，是另一棵树的 runner 持锁时的 single-flight 拒绝；本轮已按 ①合并 develop ②重建 dist ③scoped 门 exit 0 ④写缓存 的顺序走完。
