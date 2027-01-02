@@ -1,7 +1,7 @@
 ---
 id: gap-goal-merge-scoped-verification-instead-of-full
 title: 先测量再决定：定向（scoped/桶）验证能否替代 goal-merge 的全量 suite（含只能被全量检出的红的负控制）
-status: todo
+status: ready
 labels:
   - gap
 parent: null
