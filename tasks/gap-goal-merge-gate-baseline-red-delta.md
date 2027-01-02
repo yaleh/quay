@@ -26,16 +26,45 @@ extra:
 <!-- dedup-ref -->
 相关但不同机制：`gap-develop-baseline-red-classify-deterministic-vs-load`（done，做的是把基线红分成确定性/不稳定）提供的是读数质量，本条是把该读数接进 goal-merge 的判据。判定 **separate**。
 
+## Plan
+
+判据面**只**接任务路径既有的那一套（⛔ 不写第二份解析器/比较器，硬规则 5b）：`readFailedTestFiles`（该重跑哪些文件）→ `parseFailureSignatures`（两棵树各一次）→ `compareFailureSignatures`（同一「等价」定义）→ `resolveRerunCommand` / `ensurePrebuiltDist` / `dispatch-worktree-setup.sh`（基线树怎么跑起来）。
+
+- `plugin/scripts/worker-fan-in.ts`：`readGoalMergeRedInputs`（纯函数三态：合并树日志有没有可重跑的红）+ `classifyGoalMergeRedDelta`（起一棵 detached worktree @ `develop`、只重跑失败文件、比对）+ `goalMergeRedDeltaFromVerdict`（把三态判词折成两个**互斥枚举**）。`runGoalMergeFanIn` 的 suite 红分支接上它：`exempt` ⇒ 继续 ff；`hard-red` / `not-evaluated` ⇒ 红（fail-closed）。
+- 证书：红轮**也**写 `.quay/goal-merge-suite-<GOAL>.env`，但写 `suite_exit=1`（旧行为是「什么都不写」，于是重试轮会留着上一轮的 `suite_exit=0`——一张陈旧绿证书与「本轮已获准落地」同形）。放行轮写 `suite_exit=0` + `baseline_red_exempt=true`（与任务路径 `:6009` 的裁定同一条）。
+- `packages/quay/src/goal-merge.ts`：`GoalMergeResult` 读回 `newReds` / `preExistingReds` / `redDeltaVerdict`；`null` ≠ `[]`（缺值 = 未查）。
+
 ## Acceptance Criteria
 
-- [ ] goal-merge 的 result 同时给出 `newReds` 与 `preExistingReds` 两个**枚举**字段（读数：`goal-merge-result` 的 payload 键集，⛔ 不是单个布尔/计数）
-- [ ] 用今天 `AC1/AC3` 形状的既有红构造 ⇒ 判绿，且 `preExistingReds` 点名该测试文件（读数：同上 payload）
-- [ ] 注入一条新增红 ⇒ 判红，且 `newReds` 点名该文件、`preExistingReds` 不把它算进去（读数同上，两字段互斥可核）
-- [ ] 新增红仍会阻止 ff（读数：`ff-merge.ts` 拒绝路径被触发一次，develop 未前进）
+- [x] goal-merge 的 result 同时给出 `newReds` 与 `preExistingReds` 两个**枚举**字段（读数：`goal-merge-result` 的 payload 键集，⛔ 不是单个布尔/计数）
+  - 读数（AC2 臂的 payload，经 `readGoalMergeResults`）：`newReds=[]`、`preExistingReds=[{file:"plugin/test/design-evolution-readings.test.mjs", text:"AC1/AC3 (real carrier) — repo-relative identity, non-empty provenance"}]`、`redDeltaVerdict="exempt"`。三键见 `packages/quay/src/goal-merge.ts:GoalMergeResult`，写侧见 `plugin/scripts/worker-fan-in.ts:redDeltaPayload`（`red` 与两个 `landed` 出口都带）。`null` 与 `[]` 是**两个不同读数**：suite 全绿 ⇒ `[]`/`[]`（评估过的零）；没有可重跑的红 ⇒ `null`/`null` + `redDeltaVerdict:"not-evaluated"`。
+- [x] 用今天 `AC1/AC3` 形状的既有红构造 ⇒ 判绿，且 `preExistingReds` 点名该测试文件（读数：同上 payload）
+  - 读数：`plugin/test/worker-fan-in.test.mjs`「AC2 — merged tree red only with a PRE-EXISTING red」——夹具 develop 上有一条 `AC1/AC3` 形状的真红（真 `.mjs` 文件按 node spec reporter 打印 `test at …` + `✖ …` 并 exit 1），goal 分支没碰它。结果：`outcome=landed`、`develop` 真的前进（`git rev-parse develop` 前后不同、`--merges` 首父链上有 `goal/GOAL-901`）、`preExistingReds` 点名 `plugin/test/design-evolution-readings.test.mjs`、证书 `suite_exit=0` + `baseline_red_exempt=true`。
+  - **能取假**（负控①）：把 A/B 的入口改成恒不进（`if (!inputs.evaluated)` → `if (true)`）后同一条用例立刻变红，报错逐字复现本任务的症状：`既有红不得再挡住 goal 合并（实测 step=suite reason=✖ AC1/AC3 …）'red' !== 'landed'`。
+- [x] 注入一条新增红 ⇒ 判红，且 `newReds` 点名该文件、`preExistingReds` 不把它算进去（读数同上，两字段互斥可核）
+  - 读数：「AC3/AC4 — an INJECTED new red」——goal 分支新增 `plugin/test/brand-new-failure.test.mjs`（develop 上没有这个文件）。结果：`outcome=red`、`step=suite`、`newReds=[{file:"plugin/test/brand-new-failure.test.mjs"}]`、`preExistingReds=[{file:"plugin/test/design-evolution-readings.test.mjs"}]`、`redDeltaVerdict="hard-red"`；两字段交集为空（用例显式断言 `preExistingReds.filter(p => newFiles.has(p.file)).length === 0`）。
+  - **能取假**（负控②）：把 `hard-red` 折进 `exempt` 后同一条用例变红：`新增红必须拦下（实测 step=null reason=null）'landed' !== 'red'`。
+- [x] 新增红仍会阻止 ff（读数：`ff-merge.ts` 拒绝路径被触发一次，develop 未前进）
+  - 读数：红轮把**真读数**写进证书（`suite_exit=1`、`suite_head=<合并提交>`、`suite_red_verdict=hard-red`）；同一用例把这份**生产写出来的**证书喂给 `ffMerge(...)`，返回 `code≠0`、`stderr` 点名 `suite_exit=1`，并且 `git rev-parse develop` 前后相等（拒绝后 ref 一动未动）。
+  - 旧行为的缺口（本任务顺带修）：红轮**不写** capture ⇒ per-goal 固定路径上留着上一轮的 `suite_exit=0`，ff 闸的证书判据第一项恰好就是 `suite_exit === "0"` ⇒ 一张陈旧证书与「本轮已获准落地」同形（硬规则 3b）。
 
 ## Definition of Done
 
 一次真实 goal-merge 在 develop **存在既有红**时落到 develop，且 result 里 `newReds` / `preExistingReds` 都实枚举了内容；另有一次注入的**新增红**被拦下并点名。
+
+**DoD 状态（执行侧如实记录）**：AC2/AC3/AC4 三个臂都是**真执行**（真 git 仓库、真 `git worktree add --detach develop` 基线树、真 `node` 跑真测试文件、真 `--no-ff` 合并 + 真 ff 落地 / 真 ff 闸拒绝），但它们的仓库是夹具，**不是**本工作区的 `develop`。生产面那一条（拿一个真实的 `GOAL-NNN` 在本仓 develop 上试）需要一次真的人发起的 `quay goal merge` + 一轮 worker-driver，⛔ 不在本 worker 可执行范围（worker 不得动 develop）。⇒ 生产读数待下一次真实 goal 并入产生；本条已就绪的前提是：develop 当前那条既有红（`design-evolution-readings.test.mjs` AC1/AC3，在主检出实测 `fail 1`）会让该轮**走 exempt 分支**而不是硬红。
+
+## ADR-007 L_D/L_G 轴
+
+- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0, files=940 edges=3080, evaluated=true（本任务分支上实测：`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root <worktree> --json`）。本改动**没有新增任何 import 边**（新函数只用同模块既有符号 + 既有 import），所以这条读数是「结构量未回升」的直接量，⛔ 不是「这轴与本次改动无关」的推断。
+
+## Verification（本轮实测命令与读数）
+
+- `npx tsc --noEmit`（worktree 根）⇒ exit 0。
+- `bash scripts/test.sh --for-task gap-goal-merge-gate-baseline-red-delta --allow-thin` ⇒ `ℹ tests 104 / pass 104 / fail 0`，exit 0（注意：前置 `build-dist` 必须真跑过，否则 `PREBUILT_DIST_MISSING` exit 3）。
+- `node --experimental-strip-types --test plugin/test/worker-fan-in.test.mjs packages/quay/test/goal-merge.test.mjs` ⇒ 31 + 14 全绿。
+- `plugin/test/worker-driver.test.mjs` 的 11 条既有 `goal-merge e2e` 全绿（含「suite 红的最后一条 step-end 仍是 suite」——A/B 没跑时**不写**轨迹条目，这条既有判据逐字保持）。
+- `anti-drift-touches-check --task … --merge-target develop` ⇒ `ANTI-DRIFT OK — 3 actual file(s), all within declared Touches`。
 
 ## Touches
 
