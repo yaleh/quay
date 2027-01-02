@@ -94,4 +94,17 @@ Fix `goal/GOAL-927` so the merge succeeds (resolve the conflict or make the veri
 
 ## Blocker
 
-（无）上一轮 `2027-01-01T18:48:16.129Z` 的 `step=catch-up-develop` 冲突已在本轮解除：两次追平合并均以 merge commit 落地（`e77b2abeea` / `936547a1c7`），`git merge-base --is-ancestor develop HEAD` ⇒ YES，且追平后的树上 scoped 门 exit 0（§10）。`worker-fan-in.ts` / `worker-driver.test.mjs` 的代码增量与既有取证保持上一轮原样。
+**2027-01-02T02:59:57.318Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=merge-develop: Auto-merging goals/AC-1110-an-achieved-ac-whose-criterion-reads-a-gitignored-quay-carri.md
+CONFLICT (content): Merge conflict in goals/AC-1110-an-achieved-ac-whose-criterion-reads-a-gitignored-quay-carri.md
+Auto-merging goals/AC-1111-a-declared-replacement-must-have-an-executor-a-non-supersede.md
+CONFLICT (content): Merge conflict in goals/AC-1111-a-declared-replacement-must-have-an-executor-a-non-supersede.md
+Auto-merging plugin/scripts/capability-catalog-declarations.json
+CONFLICT (content): Merge conflict in plugin/scripts/capability-catalog-declarations.json
+CONFLICT (modify/delete): plugin/scripts/goal-criterion-carriers-provision.ts deleted in goal/GOAL-927 and modified in HEAD.  Version HEAD of plugin/scripts/goal-criterion-carriers-provision.ts left in tree.
+Auto-merging plugin/scripts/goal-driver.ts
+CONFLICT (content): Merge conflict in plugin/scripts/goal-driver.ts
+Automatic merge failed; fix conflicts and then commit the result.
+- run_id：wk-prod-anchor
+- session_id：062a788f-24a1-4e64-8f4f-e457b2f7426d

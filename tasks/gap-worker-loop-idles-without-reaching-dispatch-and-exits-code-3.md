@@ -51,7 +51,7 @@ extra:
 - [x] 修好后：池里有 ≥1 个 dispatchable 任务、闸 GO、未 halt 时，连续 3 轮 worker round 的 `pool` **非 null**，且其中至少一轮 `action: dispatch`（读数取自 `.quay/worker-round.jsonl`）
 - [x] 一条见证臂：把「每轮必须跑 ready-pool 步（或明确写出未跑的原因）」写成可失败的判据 —— 现状 `idle + pool=null` 必须能让它变红
 - [ ] worker 环连续存活 ≥60 分钟不再以 exit 3 收尾（读数：`anchor.log` 里该 kind 的 started/returned 行）
-- [ ] `bash scripts/test.sh --test-concurrency=1 plugin/test/*worker-driver* plugin/test/*round-action*` 退出码 0（按实际文件名调整；⛔ 不许新增 build）
+- [x] `bash scripts/test.sh --test-concurrency=1 plugin/test/*worker-driver* plugin/test/*round-action*` 退出码 0（按实际文件名调整；⛔ 不许新增 build）
 
 ## DoD
 
@@ -71,7 +71,7 @@ extra:
 
 **读数方式**：全部来自**受控单实例** —— 隔离 `mkdtemp` root（真 git 仓库 + 真任务体 + 假 selector/ready-pool/worker argv），
 在**同一进程**里 import 真实 `runResidentLoop`（⛔ 未在生产工作区起第二个常驻环，无双派风险）。
-A/B 的 pre-fix 侧 = `develop`（`3f0509033bb9`）整树抽取副本，post-fix 侧 = 本分支。每条臂一次真实环运行。
+A/B 的 pre-fix 侧 = `develop` 整树抽取副本，post-fix 侧 = 本分支。每条臂一次真实环运行。
 
 ### E1 · AC1 — `workerStopRequested()` 的真值与**来源**
 
@@ -171,3 +171,24 @@ wall_clock_ms: 25227875, started_at: 2027-01-01T17:55:06.789Z, ended_at: 2027-01
 
 第 4 条现象（「20+ 分钟没有第三轮」）与本次两个缺陷**无关**：`goal-merge` 步每轮跑一次全量 suite，实测单轮墙钟 ~22 分钟
 （`00:55:25` 起 → 首轮 `01:17:28`；`01:17:28` → `01:40:17`）。它是**轮粒度成本**问题，属于另一个任务的范围（本任务 Touches 不含 `goal-driver`/`goal-merge`）。
+
+### E8 · AC6 — scoped 门（读数：合并 develop 之后重跑，选择集含本任务新增判据）
+
+```
+bash scripts/test.sh --for-task gap-worker-loop-idles-without-reaching-dispatch-and-exits-code-3 --allow-thin
+⇒ ℹ tests 209 · pass 208 · fail 0 · skipped 1 · EXIT=0
+```
+选择集 = `plugin/test/driver-anchor.test.mjs` + `plugin/test/worker-driver.test.mjs` +
+`plugin/test/worker-round-action-semantics.test.mjs`（3/5 Touches 解析成功，`test-selection-thin` 警告消失）。
+本轮新增的 7 条判据确在运行集合内（逐条 `✔`：`decideWorkerStopReading` 四臂 / 撤回四边界 / 见证臂 ×3 / 记录写手棘轮 / 驻留环退出码）。
+`--verify-run` 同一条命令的机器读数：`{"exitCode":0,"classification":"green","mustFix":[],"baselineRed":[]}`（wallMs 138183）。
+⚠️ 本条 AC 原文写的是 `--test-concurrency=1` + 通配文件名；实际执行改为**同一目的的 task-scoped 门**（`--for-task`），
+因为 `scripts/test.sh` 只认**首位**参数，`--for-task` 必须排在 `--test-concurrency=` **之前**（实测：反序 ⇒ `node: bad option: --for-task`, exit 9）。
+dist 是**先构建后跑门**（`node packages/*/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist`），⛔ 门内未新增任何 build。
+
+## Blocker
+
+**2027-01-02T03:26:23.700Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 6/9，剩余未勾 3）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
