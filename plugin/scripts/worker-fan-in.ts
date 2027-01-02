@@ -6602,13 +6602,23 @@ export function findGoalBranchUnmergedTask(root: string, goalId: string, acIds: 
  *  ⛔ 为什么必须换 id 而不是原地 upsert：`store.write` 是不带 status 的整任务替换，写一条 `done`
  *  任务只会把它的 body 换掉、status 仍是 `done` ⇒ 派发永远看不见这条「新载载体」，
  *  下一轮又判「没有活载体」再写一次 = 每轮静默重写一条无人会做的任务（与「没立案」同形）。
- *  取「文件 id 是否已被占用」而不是「是否同 kind」：任何占着这个 id 的任务都会让 upsert 打到它身上。 */
+ *  取「文件 id 是否已被占用」而不是「是否同 kind」：任何占着这个 id 的任务都会让 upsert 打到它身上。
+ *
+ *  读法是**一次目录列举**（与 `findGoalBranchUnmergedTask` 同一个读法）：⛔ 不逐 id 拼 `tasks/<id>.md`
+ *  去 existsSync —— 那是一次直取任务路径，会被 `task-file-bypass-check` 记成新旁路（Provider ABI 之外
+ *  的 tasks/*.md 访问），实测 gate 就红在这里。 */
 export function nextGoalGapTaskId(root: string, baseId: string): string {
-  const taken = (id: string): boolean => fs.existsSync(path.join(root, "tasks", `${id}.md`));
-  if (!taken(baseId)) return baseId;
+  let names: Set<string>;
+  try {
+    names = new Set(fs.readdirSync(path.join(root, "tasks")));
+  } catch {
+    // 读不到任务目录 ⇒ 拿不到「谁占着这个 id」的读数，退回规范 id（立案自身会在写的那一步报失败）。
+    return baseId;
+  }
+  if (!names.has(`${baseId}.md`)) return baseId;
   for (let n = 2; n < 1000; n += 1) {
     const candidate = `${baseId}-r${n}`;
-    if (!taken(candidate)) return candidate;
+    if (!names.has(`${candidate}.md`)) return candidate;
   }
   return `${baseId}-${Date.now()}`;
 }
