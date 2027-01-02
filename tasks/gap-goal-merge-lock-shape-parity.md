@@ -27,7 +27,7 @@ extra:
 ## Acceptance Criteria
 
 - [x] `runGoalMergeFanIn` 的步骤序里 `acquire-develop-lock` 出现在 `build-dist` 与 `suite` **之后**、`ff` **之前**；读数 = `fan-in-step-trace.jsonl` 中 `kind:"goal-merge"` 各 step-begin 的 ts 顺序，且 develop 锁持有区间 < 5s
-- [ ] develop 落地锁不覆盖 build、suite 或资源排队：在隔离真实 Git 仓中运行生产 `runGoalMergeFanIn`，用可控屏障分别停在 build/suite/等待资源阶段；独立并发写入者必须在屏障尚未放行时取得同一 develop 落地锁并合法推进 develop。放行后，原候选必须由既有 `validatedCandidate`/CAS 路径拒绝陈旧代码基线，或仅按既有惰性增量规则安全恢复；不得覆盖并发提交。读数须逐臂给出 goal/task/runId、锁路径、acquire/release、屏障事件、baseSha/observedTip/candidateSha/landedSha 与祖先检查；锁等待和 suite-admission 等待分列，未知值单列 not-evaluated，不以固定 suite 等待阈值判移锁通过。
+- [x] develop 落地锁不覆盖 build、suite 或资源排队：在隔离真实 Git 仓中运行生产 `runGoalMergeFanIn`，用可控屏障分别停在 build/suite/等待资源阶段；独立并发写入者必须在屏障尚未放行时取得同一 develop 落地锁并合法推进 develop。放行后，原候选必须由既有 `validatedCandidate`/CAS 路径拒绝陈旧代码基线，或仅按既有惰性增量规则安全恢复；不得覆盖并发提交。读数须逐臂给出 goal/task/runId、锁路径、acquire/release、屏障事件、baseSha/observedTip/candidateSha/landedSha 与祖先检查；锁等待和 suite-admission 等待分列，未知值单列 not-evaluated，不以固定 suite 等待阈值判移锁通过。
 - [x] 负控制：验证期间人为让 develop 前进一个提交 ⇒ ff 被拒并把该前进判为 delta，只对新增提交复验，**不重跑全量 suite**（读数：trace 中不出现第二次 `step-begin suite`，且出现一次 delta 判定行）
 - [x] `validatedCandidate` 仍是唯一落地授权面（读数：`grep -c "validatedCandidate" packages/quay/src/fan-in/ff-merge.ts` 的调用点仍为 1，未复制第二份 CAS）
 
@@ -60,7 +60,7 @@ develop 锁持有区间 = `acquire-develop-lock` step-begin → 该 run 最后�
 即改动后锁罩住的那一段在生产里就是几十到一两百毫秒，与 AC1 的 < 5 s 同量级（⛔ 不是夹具造出来的数）。
 同一改动也消掉了 goal-merge **自己**排 develop 锁的等待（10 次 > 60 s：360 / 664 / 705 / 893 / 910 / 967 / 1375 / 1708 / 1712 / 3369 s）。
 
-### AC2 — **未满足（保留未勾）**
+### AC2 — **未满足（保留未勾）** —— ⚠️ 此小节是【旧 AC2】的读数，已被 2027-01-03 人的裁定重锚，不再是现行验收项（新 AC2 的读数见文末「AC2 验证记录（2027-01-03）」）
 
 读数（本工作区生产，`.quay/fan-in-gap-*.log` 的 `"step":"suite-admission"`）：goal-merge 窗口内同期任务 fan-in 的
 `waited_ms` = **2,101,210 / 1,227,474 / 767,555 / 486,517 / 316,333 / 461,517 ms**（`slots:1 source:file`）——p95 远大于 30,000。
@@ -146,6 +146,82 @@ develop 锁才是剩下的那条串行链，正是本改动的对象。
 既有验证记录与末尾 Blocker 原样保留为历史：旧读数不证明新 AC2 已通过，旧「checked 0/4」也不是当前复选框状态。AC1/AC3/AC4 原文及勾选状态均未改；新 AC2 保持未勾，不新增勾选，不授权写 done。
 
 续做要求：先重新读取当前 canonical 任务，按既有流程同步到该任务既有 worktree，复用任务分支实现 `61b7970958`；重新验证新 AC2 及 DoD，不照抄历史勾选，不启动第二套 worker。本次只修订任务体并授权恢复，产品验证、实现及落地交给既有 driver/worker；本仓后续生产观察单独记录，缺读数不得宣称已完成。
+
+## AC2 验证记录（2027-01-03，worker 续做）
+
+**本轮不改进生产代码**：被测形状就是 `61b7970958`（锁仍在落地段）。本轮补的是 AC2 的验证载体
+（`plugin/test/worker-fan-in.test.mjs`，commit `84dc372b7c`，三臂 + 一条能取假注入）与下面这份读数。
+suite 仍全量、资源并发配置未动（本轮零生产改动即为此）。
+
+### 三臂的形状（三臂都跑**生产** `runGoalMergeFanIn`，跑在真实隔离 Git 仓里）
+
+| 臂 | 停在哪一步 | 屏障是什么（都是生产机件在路径上） |
+|---|---|---|
+| build | `build-dist` | 生产 `ensurePrebuiltDist` 真的 spawn 夹具里的 `packages/quay/scripts/build-dist.mjs`（屏障就长在被 spawn 的那个文件里） |
+| suite | `suite` | 注入的 suite 命令就是屏障；生产 `mechSh(suiteResolution.argv)` 照常把它当全量 suite 跑 |
+| resource | `suite` 子进程里的资源排队 | **生产** `acquireSuiteAdmissionPermit`（任务 fan-in `:5034` 的同一个原语、同一 S 解析、同一 `<base>.admission.N` 槽族）；用例先用 `flock` 从外部持住唯一槽 ⇒ 这次并入真的在排队 |
+
+「独立并发写入者」= **另一个 Node 进程**（不是被测进程的线程/连接）：生产 `acquireFanInLock`（同一把
+`<git-common-dir>/fan-in.lock`）+ 生产 `ffMerge` 的 `validatedCandidate` CAS 落地 develop。
+
+### 逐臂读数（取自 scoped 门 `scripts/test.sh --for-task … --allow-thin` 的那次运行）
+
+主判据是**载体里的文件序**，⛔ 不是时长阈值：`.quay/fan-in-lock-events.jsonl` 是追加文件，写入者与原并入的
+acquire/release 同处一个载体 ⇒ `writerAcquire < writerRelease < runAcquire` 是精确先后（三臂均为 1 < 2 < 3）。
+
+**build 臂（代码推进 ⇒ 拒绝）**
+- goal=`GOAL-901` runId=`gm-ac2-build`；writer task=`TT-WRITER-build` runId=`writer-build-1798911835849`
+- 锁路径 `<fixture>/.git/fan-in.lock`；acquire/release 文件序 `writer 1 → writer 2 → run 3`
+- 屏障事件：blocked `17:43:55.643Z` → unblocked `17:43:57.150Z`（held 1,507 ms，写入者整段落地在期内）
+- baseSha=`571c4de2…` candidateSha=`2a7f2cd6…` observedTip=`7ffe7e95…` landedSha=`null`
+- `verdict=refused-stale`，`deltaPaths=["src/writer-advance.mjs"]`；develop 仍停在写入者的 `7ffe7e95…`（⛔ 未被覆盖）
+- 锁等待：并入侧 develop 锁 `13 ms`、写入者取同一把锁 `9 ms`；持有区间 `112 ms`
+- suite-admission 等待：**not-evaluated**（本臂由可控屏障按住，不经槽准入 —— ⛔ 不填 0 冒充已测）
+
+**suite 臂（bookkeeping 推进 ⇒ 既有惰性恢复）**
+- runId=`gm-ac2-suite`；writer `TT-WRITER-suite` / `writer-suite-1798911837645`；文件序 1 → 2 → 3
+- 屏障：blocked `17:43:57Z` → unblocked `17:43:58Z`（held 1,469 ms）
+- baseSha=`f3ec81c3…` candidateSha=`1b9fad5f…` observedTip=`7da7bb18…` landedSha=`14ecc6a2…`
+- `verdict=inert-base-advance-recovered`，`deltaPaths=["tasks/WRITER.md"]`
+- 祖先检查：写入者落地 `7da7bb18…` 与已验证候选 `1b9fad5f…` 均为 `14ecc6a2…` 的祖先（`merge-base --is-ancestor` 两臂 exit 0）
+  ⇒ 双方提交都在，且 `landedSha ≠ observedTip`（⛔ 不是把写入者的提交吞掉）
+- 锁等待 12 ms / 写入者 10 ms；持有区间 143 ms；suite-admission：not-evaluated（同上）
+
+**resource 臂（真排队 + 代码推进 ⇒ 拒绝）**
+- runId=`gm-ac2-resource`；writer `TT-WRITER-resource` / `writer-resource-1798911839676`；文件序 1 → 2 → 3
+- 屏障 = 槽：wait-begin `17:43:59.467Z` → admitted `17:44:00.965Z`；
+  **suite-admission waited_ms = 1,497**（`slots=1 source=seam slot=full-suite.lock.admission.0`）——这一臂是真排队，⛔ 不是文件屏障
+- baseSha=`e601401b…` candidateSha=`7592ca1f…` observedTip=`daccaa1b…` landedSha=`null`；`verdict=refused-stale`；
+  develop 停在写入者的 `daccaa1b…`
+- 锁等待：并入侧 10 ms、写入者 12 ms；持有区间 114 ms
+
+### 停放时刻的两条独立读数（⛔ 不靠「时长很短」推断）
+- 该步在 trace 里**只有 `step-begin`、没有 `step-end`**（`.quay/fan-in-step-trace.jsonl`，`kind:"goal-merge"`）
+- 载体里**没有任何** `lock:"fan-in.lock"` 的 acquire；并且 `flock -n <lock>` 当场可取到它
+  （非阻塞复读，**放在写入者之前**：旧锁形状下这一条会立刻红，而不是让写入者被无界锁挂住）
+- resource 臂额外：此刻 `admitted` 事件尚不存在 ⇒ 并入确实还在排队中
+
+### 能取假（硬规则 4 推论三）
+把 develop 锁临时搬回【段首】（旧形状：备份 `worker-fan-in.ts` → 注入 → 跑 → 还原，`git diff` 归零后继续），
+build 臂当场红，判词逐字为：
+
+    ⛔ develop 落地锁不得覆盖 build 阶段：此刻载体里已有 acquire [{"event":"acquire",…,"taskId":"GOAL-901","lock":"fan-in.lock"}]
+
+⇒ 这三臂在**旧锁形状下必然失败**，不是夹具自证（⛔ 也不是「挑一个安静窗口就能通过」）。
+
+### 门/其它读数（本轮）
+- `scripts/test.sh --for-task gap-goal-merge-lock-shape-parity --allow-thin`：**101 tests / 101 pass / exit 0**（含上面三臂）
+- `registry-bare-filename-scan --check`：`PASS … none in dead set`（exit 0）
+- `anti-drift-touches-check`：`ANTI-DRIFT OK — 3 actual file(s), all within declared Touches (4 glob(s))`
+- `worker-driver.ts --write-scoped-gate-cache`：`scoped-gate-cache-written`（developSha=`754ad268…`）
+
+暗轴（ADR-007）：
+- L_D import-graph-check: cycles=0 valueSccs=0 typeSccs=0 reverseEdges=0（891 files / 2974 edges，kernelChecked violations=0）
+
+### 边界（⛔ 本任务不宣称的）
+上面全部读数来自**隔离真实 Git 仓里跑生产函数**（AC2 逐字要求的形态），⛔ **不是**本仓 develop 上的生产
+goal-merge 运行。本仓后续 goal-merge 的锁区间与 CAS 读数仍是 DoD 末句说的**另记跟踪观察**——本任务不以它
+作为落地前置，也不在此宣称它已完成。
 
 ## Blocker
 
